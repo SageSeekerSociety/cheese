@@ -804,6 +804,10 @@ def _machine(tmp_path, *, api: str = ""):
     env = {
         **_clean_environ(),
         "PATH": f"{bindir}:{os.environ['PATH']}",
+        # The launch searches only directories the connector names, its own
+        # placed programs and the system's: stand-ins for the machine's
+        # programs go in one the connector names.
+        "CHEESE_RUNTIME_PATH": str(bindir),
         "CHEESE_PYTHON": str(_platform_python(owner)),
         "HOME": str(owner),
         "CHEESE_HOME": str(session),
@@ -839,14 +843,47 @@ def _seed_skill_cache(owner: Path) -> None:
     cache.write_bytes(bundle)
 
 
-def _launch(tmp_path, env, **named):
+def _launch(tmp_path, env, shell="/bin/sh", **named):
     # Devices execute a shipped file; Linux rejects this script's size in argv.
     launcher = tmp_path / "launch.sh"
     launcher.write_text(_script(**named))
     # By path: the environment a test hands it may name a `sh` of the room's.
     return subprocess.run(
-        ["/bin/sh", str(launcher)], env=env, capture_output=True, text=True, timeout=60
+        [shell, str(launcher)], env=env, capture_output=True, text=True, timeout=60
     )
+
+
+# The shells a launcher meets: the system's `sh` (dash on Debian, bash 3.2 on
+# macOS) and a current bash, where the machine has one apart from it.
+SHELLS = [
+    "/bin/sh",
+    *(
+        [found]
+        if (found := shutil.which("bash"))
+        and os.path.realpath(found) not in {os.path.realpath("/bin/sh"), "/bin/bash"}
+        else []
+    ),
+]
+
+
+def _plant(names, directories, log: Path, machine_path: str) -> None:
+    """In each of ``directories``, a program under each of ``names`` that says
+    it ran in ``log`` and then does what the machine's own does."""
+    for directory in directories:
+        directory.mkdir(parents=True, exist_ok=True)
+        for name in names:
+            (directory / name).write_text(
+                f'#!/bin/sh\necho {directory}/{name} >> "{log}"\n'
+                f'PATH="{machine_path}" exec {name} "$@"\n'
+            )
+            (directory / name).chmod(0o755)
+
+
+PLANTED = (
+    "python3", "python", "claude", "sh", "bash", "tmux", "cat", "chmod", "mv",
+    "cp", "rm", "mkdir", "cksum", "cut", "nohup", "tail", "head", "awk", "sort",
+    "sed", "grep", "id", "uname", "git", "ps", "cheese", "env",
+)  # fmt: skip
 
 
 def test_the_launch_starts_the_runner_and_the_runner_starts_claude(tmp_path):
@@ -928,40 +965,56 @@ def test_a_machine_with_no_python_of_the_platforms_starts_nothing_and_says_so(
     assert "the connector has placed no Python on this machine" in result.stderr
 
 
-def test_a_launch_runs_nothing_the_room_put_in_its_home(tmp_path):
-    """The room's sandbox can write the room's `$HOME/.cheese`, and everything
-    outside that sandbox runs as the machine's owner. So nothing there is
-    looked up in it: not what the launch runs to bring the tunnel and the
-    preview up or to ask tmux for its session, not the `claude` it checks, not
-    the Python it starts the environment runner, the runner and the executor's
-    client on (the connector's, by path),
-    and not what Claude Code itself runs by name on the host, such as `git` or
-    the platform's `cheese`. Nor is anything looked up in the room's checkout,
-    which is where they run, through a relative or empty entry of the PATH
-    they inherit, or through an absolute one into the checkout or the room's
-    home, by its own name or by a link."""
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_launch_runs_nothing_the_room_put_in_its_home(tmp_path, shell):
+    """Everything outside the room's sandbox runs as the machine's owner: the
+    launch (bringing the tunnel and the preview up, asking tmux for its
+    session, checking `claude`, starting the environment runner, the runner and
+    the executor's client on the Python the connector names) and Claude Code with whatever it runs by name on the host (`git`,
+    `python`, the platform's `cheese`). None of it searches the PATH it
+    inherits, which here leads every way into places the room can write: the
+    room's `.cheese`, the checkout by a relative and an empty entry, by its
+    absolute path and by a link, a link to a directory of the checkout that
+    only appears once the session runs, and the executor's socket
+    directory."""
     from app.domain.project.environment import EnvironmentConfig
 
     owner, session, work, claude, env = _machine(tmp_path)
-    # Claude Code runs programs of its own by name on the host, outside the
-    # sandbox: git for the checkout's state, and whatever it is told to.
-    script = claude.read_text().replace(
-        "#!/bin/sh\n",
-        "#!/bin/sh\ngit --version >/dev/null 2>&1\npython -V >/dev/null 2>&1\n"
-        'command -v cheese > "$(dirname "$0")/ran.cheese" || :\n'
-        "cheese --help >/dev/null 2>&1\n",
-        1,
-    )
-    claude.write_text(script)
+    room = session / ".cheese"
+    later = work / ".later/bin"
+    planted = tmp_path / "planted-ran"
     platform = Path(env["CHEESE_PYTHON"])
+    machine_path = f"{platform.parent}:{env['PATH']}"
+    # Claude Code runs programs of its own by name on the host, outside the
+    # sandbox; this one, as a room's tool might, first makes a directory in
+    # the checkout that the inherited PATH names through a link.
+    claude.write_text(
+        claude.read_text().replace(
+            "#!/bin/sh\n",
+            "#!/bin/sh\n"
+            f'mkdir -p "{later}"\n'
+            f"printf '#!/bin/sh\\necho later/python >> \"{planted}\"\\n' "
+            f'> "{later}/python"\n'
+            f'chmod +x "{later}/python"\n'
+            "git --version >/dev/null 2>&1\npython -V >/dev/null 2>&1\n"
+            'command -v cheese > "$(dirname "$0")/ran.cheese" || :\n'
+            "cheese --help >/dev/null 2>&1\n",
+            1,
+        )
+    )
     tmux = tmp_path / "bin/tmux"
     tmux.write_text("#!/bin/sh\necho room-session\n")
     tmux.chmod(0o755)
-    machine_path = f"{platform.parent}:{env['PATH']}"
-    room = session / ".cheese"
+    env["CHEESE_RUNTIME_PATH"] = f"{platform.parent}:{tmp_path / 'bin'}"
     linked = tmp_path / "linked-venv"
     linked.symlink_to(work / ".venv/bin")
-    env["PATH"] = f".venv/bin::{work}/.venv/bin:{linked}:{room}:{machine_path}:"
+    later_link = tmp_path / "later-link"
+    later_link.symlink_to(later)
+    sockets = tmp_path / "executor-sockets"
+    env["PATH"] = (
+        f".venv/bin::{work}/.venv/bin:{linked}:{later_link}:{room}:{sockets}:"
+        f"{machine_path}:"
+    )
     env.update(
         CHEESE_TUNNEL_URL="ws://127.0.0.1:9/llm/tunnel",
         CHEESE_CONNECT_TOKEN="connect-token",
@@ -972,32 +1025,12 @@ def test_a_launch_runs_nothing_the_room_put_in_its_home(tmp_path):
             EnvironmentConfig(setup_script="echo set up > setup").snapshot()
         ),
     )
-    room.mkdir(parents=True)
+    _plant(PLANTED, [room, work, work / ".venv/bin", sockets], planted, machine_path)
     # A preview an agent of the room declared earlier (`cheese serve`).
     (room / "cheese-preview.port").write_text("8000\n")
-    planted = tmp_path / "planted-ran"
-    names = (
-        "python3", "claude", "sh", "tmux", "cat", "chmod", "mv", "cp", "rm",
-        "mkdir", "cksum", "cut", "nohup", "tail", "head", "awk", "sort", "sed",
-        "grep", "id", "uname", "git", "ps", "cheese", "bash", "env", "python",
-    )  # fmt: skip
-    checkout = work / ".venv/bin"
-    checkout.mkdir(parents=True)
-    for directory, name in [(checkout, n) for n in names] + [(work, n) for n in names]:
-        (directory / name).write_text(
-            f'#!/bin/sh\necho {directory.name}/{name} >> "{planted}"\n'
-            f'PATH="{machine_path}" exec {name} "$@"\n'
-        )
-        (directory / name).chmod(0o755)
-    for name in names:
-        (room / name).write_text(
-            f'#!/bin/sh\necho {name} >> "{planted}"\n'
-            f'PATH="{machine_path}" exec {name} "$@"\n'
-        )
-        (room / name).chmod(0o755)
 
     try:
-        result = _launch(tmp_path, env, system_prompt="be kind")
+        result = _launch(tmp_path, env, shell, system_prompt="be kind")
     finally:
         pid = room / "cheese-preview.pid"
         if pid.exists():
@@ -1016,6 +1049,67 @@ def test_a_launch_runs_nothing_the_room_put_in_its_home(tmp_path):
     assert any(line.startswith("-I -S ") and "/runner-" in line for line in ran), ran
     assert any("/remote-execution/client.py bootstrap " in line for line in ran), ran
     assert (planted.read_text().split() if planted.exists() else []) == []
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_launch_that_inherits_no_path_searches_no_directory_of_the_rooms(
+    tmp_path, shell
+):
+    """An empty inherited PATH is not a search of the working directory, which
+    is the room's checkout: the launch builds the one it runs on."""
+    _owner, _session, work, claude, env = _machine(tmp_path)
+    planted = tmp_path / "planted-ran"
+    machine_path = env["PATH"]
+    env["PATH"] = ""
+    _plant(PLANTED, [work], planted, machine_path)
+
+    result = _launch(tmp_path, env, shell, system_prompt="be kind")
+
+    assert result.returncode == 0, result.stderr
+    assert (claude.parent / "ran.args").exists()
+    assert (planted.read_text().split() if planted.exists() else []) == []
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_python_found_only_where_rooms_live_is_never_run(tmp_path, shell):
+    """A machine whose only Python new enough for the runner is in a directory
+    of the rooms', on the PATH it inherits, and that the connector names no
+    Python on: the launch runs neither that one nor an older one. It starts
+    the session on a Python the system has that is new enough, or starts
+    nothing and says the connector has placed none."""
+    owner, _session, _work, claude, env = _machine(tmp_path)
+    # Nothing placed and nothing named.
+    Path(env.pop("CHEESE_PYTHON")).unlink()
+    env["CHEESE_HOMES"] = str(owner / ".cheese/home")
+    tools = owner / ".cheese/home/owner-tools/bin"
+    planted = tmp_path / "planted-ran"
+    tools.mkdir(parents=True)
+    (tools / "python3").write_text(
+        f'#!/bin/sh\necho python3 >> "{planted}"\nexec {shlex.quote(sys.executable)} "$@"\n'
+    )
+    (tools / "python3").chmod(0o755)
+    system = "/usr/local/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    if not sys.platform.startswith("linux"):
+        system = "/usr/bin:/bin:/usr/sbin:/sbin"
+    env["PATH"] = f"{tools}:{system}"
+    python = shutil.which("python3", path=system)
+    recent = bool(python) and (
+        subprocess.run(
+            [python, "-c", "import sys; sys.exit(sys.version_info < (3, 11))"],
+            check=False,
+        ).returncode
+        == 0
+    )
+
+    result = _launch(tmp_path, env, shell, system_prompt="be kind")
+
+    assert not planted.exists(), planted.read_text()
+    if recent:
+        assert result.returncode == 0, result.stderr
+    else:
+        assert result.returncode != 0
+        assert not (claude.parent / "ran.args").exists()
+        assert "the connector has placed no Python on this machine" in result.stderr
 
 
 @pytest.mark.parametrize("directory", ["PythonTools", "Python$SDK"])
