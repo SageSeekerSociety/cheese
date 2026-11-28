@@ -20,6 +20,7 @@ from sqlalchemy import select
 
 from app.core.sandbox_auth import bind_resource_token, mint_scoped_token
 from app.domain.agent import execution
+from app.domain.agent.device_hub import DeviceOffline
 from app.domain.agent.device_provider import DeviceChannel
 from app.domain.agent.environment import parse as parse_environment
 from app.domain.agent.harness import SessionRef
@@ -768,3 +769,55 @@ async def _unleased_target(client, own):
             return json.loads(prepared.env["CHEESE_EXECUTION_TARGET"])
 
     return client.portal.call(prepare)
+
+
+async def test_a_process_its_machine_could_not_be_told_to_stop_gets_no_input_later(
+    client,
+):
+    """The session moved to a sandbox while its laptop was out of reach, so the
+    process that held the laptop could not be stopped then. Nothing is
+    recorded as stopped: every input after is asked again, and none reaches
+    that process while it runs."""
+    own = await _own_session(client, environment_on="bob")
+    session = SessionRef(
+        own.project_id, own.topic_id, own.handle, harness="claude-code"
+    )
+    screen = SimpleNamespace(
+        sid="whole",
+        device_id=own.bobs_laptop,
+        execution_target={
+            "local": True,
+            "whole_machine": True,
+            "session_id": str(own.session_id),
+        },
+    )
+    tried = []
+
+    async def unreachable(device_id, sid):
+        tried.append(sid)
+        raise DeviceOffline(device_id)
+
+    channel = OwnerChannel(
+        DeviceChannel(
+            hub=SimpleNamespace(
+                screens_for_topic=lambda key: [screen] if key == own.topic_id else [],
+                close_screen=unreachable,
+            ),
+            session_factory=client.test_request_factory,
+        )
+    )
+    async with client.test_factory() as db:
+        await AgentSessionService(db).set_environment(
+            own.topic_id,
+            own.handle,
+            {"kind": "sandbox", "spec": "standard"},
+            chosen_by=None,
+        )
+        await db.commit()
+
+    async def asked() -> bool:
+        return await channel.grant_holds(session)
+
+    assert not client.portal.call(asked)
+    assert not client.portal.call(asked)
+    assert tried == ["whole", "whole"]
