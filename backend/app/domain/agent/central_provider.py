@@ -151,11 +151,7 @@ class CentralChannel(DeviceChannel):
     async def _carry(self, session: SessionRef, move: HostMove) -> str | None:
         """Bring the conversation ``move`` leaves behind to where the session
         starts: None once it is there, else why not (`session_carry`)."""
-        async with (self._session_factory or async_session_factory)() as db:
-            allowed = await session_carry.exposure_allows(
-                db, move.origin[0], move.target[0]
-            )
-        if not allowed:
+        if not session_carry.exposure_allows(move.origin[0], move.target[0]):
             return session_carry.NOT_ALLOWED
         return await session_carry.carry(
             self._hub,
