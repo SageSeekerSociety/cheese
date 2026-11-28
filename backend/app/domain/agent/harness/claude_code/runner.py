@@ -884,6 +884,9 @@ class Runner(runner.Runner[Journal]):
             # no transcript of: that start is fresh whatever was asked for.
             self.launch_start = "fresh"
         self.journal.remember("session_id", self.session_id)
+        # What the platform offered it to go on with: a start offered the same
+        # again has nothing new to try (`ClaudeCodeDriver._offered_another`).
+        self.journal.remember("offered", resume or "")
         self.journal.remember(
             "owner",
             json.dumps({"harness": CLAUDE_CODE, "agent_handle": agent_handle}),
@@ -2381,6 +2384,7 @@ class Runner(runner.Runner[Journal]):
                 "launch": self.launch,
                 "worker_epoch": self.outbox.epoch,
                 "session_id": self.session_id,
+                "offered": self.journal.recall("offered") or None,
                 "working": self.working,
                 "work_id": self.work if self.working else None,
                 "endings": list(self.endings),

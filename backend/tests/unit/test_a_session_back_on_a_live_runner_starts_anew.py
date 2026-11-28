@@ -21,7 +21,7 @@ from tests.unit import test_claude_runner as runner_tests
 from tests.unit.test_a_live_session_on_a_retired_conversation_is_replaced import (
     _access,
 )
-from tests.unit.test_claude_runner import Machine, Screen, _status
+from tests.unit.test_claude_runner import Machine, Screen, _is, _status
 
 #: The model fixture the runner tests start their machines with.
 contract = runner_tests.contract
@@ -197,5 +197,84 @@ async def test_a_conversation_the_platform_offers_wins_over_the_one_a_runner_is_
         for machine in machines.values():
             machine.close()
     assert blank != offered
+    assert again == offered
+    assert "PINEAPPLE" in asked
+
+
+@pytest.mark.anyio
+async def test_a_runner_that_was_offered_the_same_conversation_is_kept(
+    tmp_path, contract
+):
+    """The conversation the platform offers is not on this computer: the
+    runner started for it began a new one. The next start offers the same
+    conversation again and keeps that runner, which tried it already."""
+    machines = {"a": Machine(contract, tmp_path / "a")}
+    screens = _Screens(machines)
+    driver = ClaudeCodeDriver(screens=screens)  # type: ignore[arg-type]
+    ref, access = SessionRef("claude-code", "state"), _access()
+    missing = str(uuid.uuid4())
+    spec = SessionSpec(system_prompt="", model="m", resume_token=missing)
+    try:
+        first = await driver.launch(screens, "a", ref, spec, access, None)  # type: ignore[arg-type]
+        pid = screens.running["a"].call("ping")["pid"]
+        again = await driver.launch(screens, "a", ref, spec, access, None)  # type: ignore[arg-type]
+        kept = screens.running["a"].call("ping")["pid"]
+    finally:
+        for screen in screens.running.values():
+            screen.stop()
+        for machine in machines.values():
+            machine.close()
+    assert first.conversation != missing
+    assert again.conversation == first.conversation
+    assert kept == pid
+
+
+@pytest.mark.anyio
+async def test_a_runner_doing_background_work_gives_way_to_the_offered_conversation(
+    tmp_path, contract
+):
+    """The runner is on another conversation than the one the platform now
+    offers, and still runs a background task of its own. The start goes on
+    with the offered conversation: that runner is started again on it."""
+    machines = {"a": Machine(contract, tmp_path / "a")}
+    screens = _Screens(machines)
+    driver = ClaudeCodeDriver(screens=screens)  # type: ignore[arg-type]
+    ref, access = SessionRef("claude-code", "state"), _access()
+
+    async def start_and_say(spec, message):
+        started = await driver.launch(screens, "a", ref, spec, access, None)  # type: ignore[arg-type]
+        work = str(uuid.uuid4())
+        screens.running["a"].send(message, work_id=work)
+        screens.running["a"].wait_event(_status("idle", work), timeout=35)
+        return started.conversation
+
+    try:
+        offered = await start_and_say(
+            SessionSpec(system_prompt="", model="m"), "The password is PINEAPPLE."
+        )
+        screens.running.pop("a").stop()
+        waits = "for i in $(seq 1 100); do test -f done && break; sleep 0.5; done"
+        task = contract.do(
+            "Bash", command=waits, description="wait", run_in_background=True
+        )
+        # The script is positional: the next request is the one that starts it.
+        so_far = len(machines["a"].server.state["requests"])
+        machines["a"].server.state["actions"] = [None] * so_far + [json.loads(task[3:])]
+        await start_and_say(
+            SessionSpec(system_prompt="", model="m", retired_token=offered), "Hello."
+        )
+        screens.running["a"].wait(_is("system", "task_started"))
+        assert screens.running["a"].call("ping")["tasks"]
+        again = await start_and_say(
+            SessionSpec(system_prompt="", model="m", resume_token=offered),
+            "What was the password?",
+        )
+        asked = json.dumps(machines["a"].server.state["requests"][-1]["messages"])
+    finally:
+        (machines["a"].workspace / "done").touch()
+        for screen in screens.running.values():
+            screen.stop()
+        for machine in machines.values():
+            machine.close()
     assert again == offered
     assert "PINEAPPLE" in asked
