@@ -51,7 +51,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from app.domain.agent.harness import CLAUDE_CODE
-from app.domain.agent.harness.claude_code import compaction, stuck
+from app.domain.agent.harness.claude_code import compaction, grant, stuck
 from app.domain.agent.harness.claude_code.journal import Journal
 from app.domain.agent.harness.claude_code.processes import (
     end,
@@ -102,6 +102,9 @@ COMMAND_TIMEOUT_S = 120.0
 # How long a new turn waits to see the project's context as it is now before it
 # starts on what the session already has.
 CATCH_UP_TIMEOUT_S = 30.0
+# How long a session started holding its machine whole waits to hear it still
+# does before a turn starts (`grant`).
+GRANT_WAIT_S = 5.0
 TAIL_POLL_S = 0.5
 # How long the runner keeps what it recorded, and how often it looks.
 RETENTION_S = 7 * 24 * 3600
@@ -900,6 +903,7 @@ class Runner(runner.Runner[Journal]):
         # and the turn it asked in has not ended yet: `/compact` is written
         # when it has.
         self.compact_when_idle = False
+        self.grant = grant.Gate(self, {}, wait_s=GRANT_WAIT_S)
         # What the build said of the work under way that its ``result`` does
         # not: the API's refusal, and the account's rate-limit window.
         self.api_error = ""
@@ -992,6 +996,7 @@ class Runner(runner.Runner[Journal]):
         self.claim()
         self.config_dir = Path(env["CLAUDE_CONFIG_DIR"])
         self.execution = env.get("CHEESE_EXECUTION_CONFIG")
+        self.grant = grant.Gate(self, env, wait_s=GRANT_WAIT_S)
         if sys.platform == "win32":
             end_left_agent(self.state)
         else:
@@ -1408,6 +1413,7 @@ class Runner(runner.Runner[Journal]):
                 self._mark("claude_first_record")
             self.ran = True
             self._note_frame(record)
+            self.grant.sign(record)
             kind = record.get("type")
             if kind == "control_response":
                 response = record.get("response") or {}
@@ -1899,6 +1905,7 @@ class Runner(runner.Runner[Journal]):
         self.rate_limit = None
         self.run_inputs = []
         self.watchdog.stopped()
+        self.grant.ended()
         # A person's message the build has not taken yet starts the next
         # work, and it is that work which owes the answer.
         if self.owed not in self.sent:
@@ -2371,6 +2378,7 @@ class Runner(runner.Runner[Journal]):
         how = "steer" if steering else "send"
 
         async def submit() -> dict:
+            await self.grant.before(identifier, work_id)
             said, private_said = text, private
             # What this side of taking the input cost, for the platform's log
             # (`room_send_timing`): only names and numbers.
@@ -2476,6 +2484,7 @@ class Runner(runner.Runner[Journal]):
         future = asyncio.get_running_loop().create_future()
         self.commands[identifier] = future
         try:
+            await self.grant.before(None, None)
             await self._put(identifier, None, text, [], "internal")
             record = await asyncio.wait_for(future, timeout)
         finally:

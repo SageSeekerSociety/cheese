@@ -71,7 +71,9 @@ from app.domain.agent_instance.own import (
     owned_instance,
     unusable,
 )
+from app.domain.agent_session.models import AgentSession
 from app.domain.agent_session.services import AgentSessionService
+from app.domain.conversation.services import room_of
 from app.domain.device.login_kind import ConnectionKind
 from app.domain.device.models import DeviceClaudeLoginRow
 from app.domain.project.reads import load_project
@@ -134,66 +136,51 @@ class OwnerChannel(CentralChannel):
             # Said either way: a target that does not say was launched before
             # a member's own could be kept, unconfined (`device_provider`).
             "whole_machine": whole,
+            # The machine it is started on: what a process started holding it
+            # asks about before each of its turns (`claude_code.grant`).
+            "machine": center,
         }
 
     async def _holds_machine(
         self, session: SessionRef, session_id: str, machine: str
     ) -> bool:
-        """Whether the session holds ``machine`` whole: its execution
-        environment is that machine, self-hosted, and the machine is still one
-        the project's tools may run on unconfined, as the executor asks before
-        running them there (`session_work`). Then it is given everything
-        there, and nothing there is kept from its own Claude Code either. A
-        machine unbound since keeps its logins under the same id (a credential
-        host), so the id alone grants nothing."""
+        """Whether the session holds ``machine`` whole (`holds_machine`)."""
         async with (self._session_factory or async_session_factory)() as db:
             row = await AgentSessionService(db).by_id(uuid.UUID(session_id))
-            topic = await TopicService(db).get_or_404(session.topic_id)
-            project = await load_project(db, topic.project_id)
-            task = (
-                await db.get(Task, session.conversation_id)
-                if session.conversation_id != topic.id
-                else None
-            )
-            # Asked first here, its default is written as the session's own,
-            # as its first tool call would.
-            environment = (
-                await environment_of(db, row, topic, task, project) if row else None
-            )
-            whole = (
-                isinstance(environment, SelfHosted)
-                and environment.device_id == machine
-                and project is not None
-                and await self_hosts(db, machine, project.id)
-            )
+            whole = row is not None and await holds_machine(db, row, machine)
             await db.commit()
         return whole
 
     async def grant_holds(self, session: SessionRef) -> bool:
-        """Whether every process of this session's conversation that nothing
-        on its machine is kept from still holds that machine whole; one that
-        does not is stopped here, and False says the input must go to a
-        process started again, kept.
+        """Whether every process of this session that nothing on its machine
+        is kept from still holds that machine whole; one that does not is
+        stopped here, and False says the input must go to a process started
+        again, kept.
 
-        Asked where every input reaches a process (`room.sessions._submit`):
-        a turn's first message and every one after, a message mid-turn, and
-        whatever a process found running after a release or a reconnect is
-        given next. So the grant is withdrawn at the next input whatever took
-        it away — the environment moved off the machine, the machine unbound
-        from the team or given to another, a start that was under way when it
-        changed — and whether or not the machine could be told at the time.
-        The processes are found under the conversation they run for, a task's
-        own and not its room's."""
-        held = True
-        for screen in self._hub.screens_for_topic(session.conversation_id):
-            target = screen.execution_target or {}
-            if not unconfined(target) or not target.get("session_id"):
-                continue
-            if await self._holds_machine(
-                session, str(target["session_id"]), screen.device_id
-            ):
-                continue
-            held = False
+        Asked where every input reaches a process (`room.sessions._submit`),
+        about the processes of the session the input is for and no other: a
+        process of another seat in the same conversation is asked about at
+        that seat's own inputs, and its runner asks before each of its turns
+        (`claude_code.grant`), so a seat neither waits on nor answers for a
+        machine it does not run on. A process the platform holds no record
+        of yet, its machine reconnecting, is held by that same check of its
+        runner's. The processes are found under the conversation they run
+        for, a task's own and not its room's."""
+        revoked = []
+        async with (self._session_factory or async_session_factory)() as db:
+            for screen in self._hub.screens_for_topic(session.conversation_id):
+                target = screen.execution_target or {}
+                if not unconfined(target) or not target.get("session_id"):
+                    continue
+                row = await AgentSessionService(db).by_id(
+                    uuid.UUID(str(target["session_id"]))
+                )
+                if row is not None and row.agent_handle != session.agent_handle:
+                    continue
+                if row is None or not await holds_machine(db, row, screen.device_id):
+                    revoked.append(screen)
+            await db.commit()
+        for screen in revoked:
             logger.info(
                 "unconfined_process_stopped conversation=%s device=%s sid=%s",
                 session.conversation_id,
@@ -208,7 +195,7 @@ class OwnerChannel(CentralChannel):
                 # It cannot be reached, so nothing reaches it either; the
                 # next input after it is back is asked again.
                 pass
-        return held
+        return not revoked
 
     @asynccontextmanager
     async def prepare_session(self, **kwargs):
@@ -339,6 +326,33 @@ class AccountChannel(CentralChannel):
                 f"{prepared.env.get('CHEESE_AGENT_CONFIG', '')}:{identity}".encode()
             ).hexdigest()
             yield prepared
+
+
+async def holds_machine(db, row: AgentSession, machine: str) -> bool:
+    """Whether the session ``row`` holds ``machine`` whole: its execution
+    environment is that machine, self-hosted, and the machine is still one
+    the project's tools may run on unconfined, as the executor asks before
+    running them there (`session_work`). Then it is given everything there,
+    and nothing there is kept from its own Claude Code either. A machine
+    unbound since keeps its logins under the same id (a credential host), so
+    the id alone grants nothing. Asked first here, the environment's default
+    is written as the session's own, as its first tool call would: the caller
+    commits."""
+    room_id = await room_of(db, row.conversation_id)
+    topic = await TopicService(db).get_or_404(room_id)
+    project = await load_project(db, topic.project_id)
+    task = (
+        await db.get(Task, row.conversation_id)
+        if row.conversation_id != room_id
+        else None
+    )
+    environment = await environment_of(db, row, topic, task, project)
+    return (
+        isinstance(environment, SelfHosted)
+        and environment.device_id == machine
+        and project is not None
+        and await self_hosts(db, machine, project.id)
+    )
 
 
 async def owner_is_away(db, instance_id, hub) -> bool:

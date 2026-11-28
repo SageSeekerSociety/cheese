@@ -9,6 +9,7 @@ import pytest
 from app.domain.agent.harness import CLAUDE_CODE, SessionRef
 from app.domain.agent.room.sessions import Live, RoomSessions
 from app.domain.agent.session_host.contract import SessionRef as CoreRef
+from app.domain.delivery.input_identity import InputNotSent
 
 pytestmark = pytest.mark.anyio
 
@@ -125,3 +126,60 @@ async def test_a_message_mid_turn_does_not_reach_a_process_that_lost_its_grant()
     assert host.heard == []
     assert len(inputs.withdrawn) == 1
     assert seat not in runtime.live
+
+
+class _Unacknowledged:
+    """A process whose session no longer holds its machine, on a machine
+    that does not acknowledge being told to stop it."""
+
+    name = "owner"
+
+    async def grant_holds(self, session) -> bool:
+        raise TimeoutError
+
+
+class _NeverGranted:
+    """A process stopped, and the one started in its place stopped too."""
+
+    name = "owner"
+
+    async def grant_holds(self, session) -> bool:
+        return False
+
+
+async def _say(runtime, session, seat, how, inputs):
+    if how == "steer":
+        runtime.work[seat] = uuid.uuid4()
+        return await runtime.steer(
+            session.topic_id, "the message", register_input=inputs, agent_handle="own"
+        )
+    return await runtime.send(
+        session,
+        "the message",
+        system_prompt="",
+        work_id=uuid.uuid4(),
+        on_mark=lambda _: None,
+        register_input=inputs,
+    )
+
+
+@pytest.mark.parametrize("channel", [_Unacknowledged, _NeverGranted])
+@pytest.mark.parametrize("how", ["send", "steer"])
+async def test_a_message_no_process_was_given_is_offered_again(how, channel):
+    """A message that reached no process is not left registered as held: the
+    next turn would read it as already delivered and leave it out. Its
+    registration is withdrawn, so it waits for the next turn, whether the
+    check before it could not finish or no process may be given it."""
+    host = _Host()
+    runtime, session, seat = _room(host, channel())
+    await runtime.ensure(session)
+    inputs = _Inputs()
+
+    try:
+        landed = await _say(runtime, session, seat, how, inputs)
+    except InputNotSent:
+        landed = False
+
+    assert not landed
+    assert host.heard == []
+    assert len(inputs.withdrawn) == 1

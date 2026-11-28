@@ -27,6 +27,8 @@ from app.domain.agent.harness import SessionRef
 from app.domain.agent.harness.channel import ScreenSetupError, mint_session_token
 from app.domain.agent.owner_provider import OWNER_CHANNEL, OwnerChannel
 from app.domain.agent.place import OWN_LOGIN_ID
+from app.domain.agent.room.sessions import Live, RoomSessions
+from app.domain.agent.session_host.contract import SessionRef as CoreRef
 from app.domain.agent.turn_speakers import private_memory_for
 from app.domain.agent_instance.models import AgentInstance, OwnAgent
 from app.domain.agent_session.services import AgentSessionService
@@ -49,6 +51,7 @@ from app.domain.user.tokens import digest_token
 from tests.integration.conftest import post_project, session_auth_headers
 from tests.support.devices import enrollment_team, place_in_project_team
 from tests.support.environments import attach_anew
+from tests.unit.test_input_reaches_only_a_granted_process import _Host, _Inputs
 
 pytestmark = pytest.mark.anyio
 
@@ -821,3 +824,143 @@ async def test_a_process_its_machine_could_not_be_told_to_stop_gets_no_input_lat
     assert not client.portal.call(asked)
     assert not client.portal.call(asked)
     assert tried == ["whole", "whole"]
+
+
+@pytest.mark.parametrize(
+    ("change", "holds"),
+    [
+        (None, True),
+        ("sandbox", False),
+        ("unbound", False),
+        ("given_to_another_team", False),
+    ],
+)
+async def test_a_session_is_told_whether_it_still_holds_its_machine(
+    client, change, holds
+):
+    """Bob's own Claude Code was started holding his laptop whole, and its
+    runner asks before each turn whether it still does. The answer is the
+    database's: no once the session moved to a sandbox, once the laptop was
+    unbound from the team with its login kept, or once it went to another
+    team; yes while none of that happened."""
+    own = await _own_session(client, environment_on="bob")
+    async with client.test_factory() as db:
+        await AgentSessionService(db).set_environment(
+            own.topic_id,
+            own.handle,
+            {"kind": "self_hosted", "device_id": own.bobs_laptop},
+            chosen_by=None,
+        )
+        if change == "sandbox":
+            await AgentSessionService(db).set_environment(
+                own.topic_id,
+                own.handle,
+                {"kind": "sandbox", "spec": "standard"},
+                chosen_by=None,
+            )
+        elif change is not None:
+            await _take_the_laptop_away(db, own, change)
+        await db.commit()
+    token = mint_session_token(own.project_id, own.topic_id, own.handle)
+
+    answer = client.get(
+        f"/topics/{own.topic_id}/sessions/{own.session_id}/machine-grant",
+        params={"machine": own.bobs_laptop},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["data"] == {"holds": holds}
+
+
+async def test_whether_a_session_holds_its_machine_is_told_only_to_its_conversation(
+    client,
+):
+    own = await _own_session(client, environment_on="bob")
+    elsewhere = mint_session_token(own.project_id, uuid.uuid4(), own.handle)
+
+    answer = client.get(
+        f"/topics/{own.topic_id}/sessions/{own.session_id}/machine-grant",
+        params={"machine": own.bobs_laptop},
+        headers={"Authorization": f"Bearer {elsewhere}"},
+    )
+
+    assert answer.status_code == 401
+
+
+@pytest.mark.parametrize("unreachable", [DeviceOffline, TimeoutError])
+async def test_a_seat_hears_its_message_whatever_another_seats_process_holds(
+    client, unreachable
+):
+    """Two seats share the room. Another seat's process was started holding
+    Alice's desk whole, its session has since moved to a sandbox, and the desk
+    cannot be reached to stop it. A message for Bob's own Claude Code, whose
+    process holds nothing it could lose, reaches it all the same, and his seat
+    stays attached: the other seat's process is that seat's to settle."""
+    own = await _own_session(client, environment_on="bob")
+    async with client.test_factory() as db:
+        other = await AgentSessionService(db).ensure(
+            own.topic_id, "other-seat", harness="claude-code"
+        )
+        await AgentSessionService(db).set_environment(
+            own.topic_id,
+            "other-seat",
+            {"kind": "sandbox", "spec": "standard"},
+            chosen_by=None,
+        )
+        await db.commit()
+    screens = [
+        SimpleNamespace(
+            sid="bobs",
+            device_id=own.bobs_laptop,
+            execution_target={
+                "local": True,
+                "whole_machine": False,
+                "session_id": str(own.session_id),
+            },
+        ),
+        SimpleNamespace(
+            sid="other",
+            device_id=own.alices_desk,
+            execution_target={
+                "local": True,
+                "whole_machine": True,
+                "session_id": str(other.id),
+            },
+        ),
+    ]
+
+    async def cannot_stop(device_id, sid):
+        raise unreachable(device_id)
+
+    channel = OwnerChannel(
+        DeviceChannel(
+            hub=SimpleNamespace(
+                screens_for_topic=lambda key: screens if key == own.topic_id else [],
+                close_screen=cannot_stop,
+            ),
+            session_factory=client.test_request_factory,
+        )
+    )
+    session = SessionRef(
+        own.project_id, own.topic_id, own.handle, harness="claude-code"
+    )
+    host, inputs = _Host(), _Inputs()
+    runtime = RoomSessions(channel, "claude-code", host)
+    seat = (own.topic_id, own.handle)
+    live = Live(session, CoreRef("claude-code", "bobs"), own.handle, "conversation")
+    runtime.live[seat] = live
+    runtime.work[seat] = uuid.uuid4()
+
+    async def steer() -> bool:
+        return await runtime.steer(
+            own.topic_id,
+            "one more thing",
+            register_input=inputs,
+            agent_handle=own.handle,
+        )
+
+    assert client.portal.call(steer)
+    assert host.heard == [("bobs", "one more thing")]
+    assert inputs.withdrawn == []
+    assert runtime.live.get(seat) is live

@@ -838,10 +838,10 @@ async def _end_unconfined(conversation_id, session_id, environment) -> None:
     started while its session held the machine whole. It is found under the
     conversation it runs for, a task's own and not its room's.
 
-    Done now rather than left to its next input, which is held to the same
-    (`OwnerChannel.grant_holds`), because a process can be woken without one:
-    a command it put in the background ending. A machine that cannot be told
-    now is told by that check, at the input that next reaches its process."""
+    Done now rather than left to its next turn, whose start is held to the
+    same (`OwnerChannel.grant_holds`, and its runner's own question before
+    each turn, `claude_code.grant`). A process on a machine that cannot be
+    told now ends when its runner next asks."""
     for screen in device_hub.screens_for_topic(conversation_id):
         target = screen.execution_target or {}
         if target.get("session_id") != str(session_id) or not unconfined(target):

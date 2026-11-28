@@ -204,13 +204,19 @@ async def send(
                 # message goes to the one started in its place, as it is now
                 # allowed to run, on the same conversation.
                 live = await ensure()
-                took = await svc._submit(
-                    live,
-                    identity,
-                    prompt,
-                    steer=False,
-                    register_input=register_input,
-                )
+                try:
+                    took = await svc._submit(
+                        live,
+                        identity,
+                        prompt,
+                        steer=False,
+                        register_input=register_input,
+                    )
+                except Ungranted as again:
+                    # Nothing reached either process: the message waits for
+                    # the next turn.
+                    await register_input.withdraw(identity)
+                    raise InputNotSent(identity, str(again)) from again
             mark("submit")
             # The runner's own share of the submit, as it said it
             # (`claude_code.runner.Runner.send`): absent from a runner that
@@ -325,8 +331,16 @@ async def _submit(
     Every input to a session's process comes through here, so here is where
     the process is held to what it was started with: one that no longer holds
     it (`CentralChannel.grant_holds`) is stopped, the seat let go, and
-    ``Ungranted`` raised before anything is written to it."""
-    if not await svc.channel.grant_holds(live.session):
+    ``Ungranted`` raised before anything is written to it. A check that
+    cannot finish — a stop its machine does not acknowledge — has written
+    nothing either: the input's registration is withdrawn, so the message is
+    offered again rather than held as if delivered."""
+    try:
+        held = await svc.channel.grant_holds(live.session)
+    except Exception as exc:
+        await register_input.withdraw(identity)
+        raise InputNotSent(identity, str(exc) or type(exc).__name__) from exc
+    if not held:
         await svc.close(live.session)
         raise Ungranted(identity)
     accepted = False
