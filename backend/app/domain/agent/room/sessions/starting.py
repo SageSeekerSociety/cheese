@@ -117,7 +117,8 @@ async def ensure(
             # The conversation stayed on the computer this session left: the
             # start begins a new one, and never takes that one up.
             resume_token, retired_token = None, prepared.retired
-        restoring = prepared.restoring
+        # Only a channel that restores a conversation hands one over.
+        restoring = getattr(prepared, "restoring", None)
         if restoring is not None:
             # It goes on with the conversation the platform rebuilt, which
             # its runner lays down first.
@@ -181,8 +182,23 @@ async def ensure(
             # Up on another conversation: its runner could not lay the
             # rebuild down, and began a new one.
             restoring.missed = status.conversation != restoring.token
+        # What the platform started it on: the conversation its runner speaks
+        # for from here (`Channel.record_started`). Only a channel that keeps
+        # a place has one to record it in.
+        record = getattr(svc.channel, "record_started", None)
+        if record is not None:
+            await record(
+                session,
+                status.conversation,
+                offered=spec.resume_token,
+                retired=spec.retired_token,
+            )
         if notes is not None:
             notes["cold"] = status.started
+            if status.started:
+                # The launch this turn started, as its runner's launch lines
+                # name it (``session_launch_timing ... launch=``).
+                notes["launch"] = status.launch
     attached = await svc._attach(
         Live(
             session,

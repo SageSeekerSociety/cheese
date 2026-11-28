@@ -36,7 +36,8 @@ from app.domain.agent.announce import announce
 from app.domain.agent.harness import SessionRef
 from app.domain.agent_session.models import (
     CONVERSATION_ON,
-    LEFT_HOST_REPORT,
+    CONVERSATION_ON_SESSION_HOST,
+    ON_SESSION_HOST,
     AgentSession,
 )
 from app.domain.notice_meta import (
@@ -60,6 +61,9 @@ class HostMove:
     target: tuple[str, str]
     #: The teammate whose seat wrote it there.
     agent: str
+    #: The conversation ran on the deployment's session host as it was then
+    #: (``ON_SESSION_HOST``): what it was handed is every member's.
+    from_session_host: bool = False
 
 
 def host_move(row: AgentSession, *, center: str, resource: str) -> HostMove | None:
@@ -79,7 +83,12 @@ def host_move(row: AgentSession, *, center: str, resource: str) -> HostMove | No
     if origin == target:
         return None
     agent = (location.get("runtime") or {}).get("agent_handle") or row.agent_handle
-    return HostMove(row.resume_token, origin, target, agent)
+    from_session_host = bool(
+        location.get(CONVERSATION_ON_SESSION_HOST)
+        if location.get(CONVERSATION_ON)
+        else location.get(ON_SESSION_HOST)
+    )
+    return HostMove(row.resume_token, origin, target, agent, from_session_host)
 
 
 #: What the room is told, by why the conversation did not come along
@@ -97,9 +106,9 @@ async def end_moved(
     (``CONVERSATION_ON``), in the caller's transaction, on the row held locked:
     the line lands with the give-up or not at all.
 
-    Given up only while the row still names that conversation. Nothing a
-    runner reports is recorded while the session is placed away from its
-    conversation (`chat_places`), so a row naming another one was given it on
+    Given up only while the row still names that conversation. No runner's
+    report is recorded but the one the platform started at the session's
+    place (`chat_places`), so a row naming another one was given it on
     purpose since, as by copying a conversation into the room
     (``TopicService.clone_from``), and keeps it. A row already given up on was
     ended by another backend placing the same session at once, and the room
@@ -118,8 +127,8 @@ async def end_moved(
     if row is None:
         return
     location = dict(row.runtime_location or {})
-    pending = [location.pop(key, None) for key in (CONVERSATION_ON, LEFT_HOST_REPORT)]
-    if any(value is not None for value in pending):
+    if location.pop(CONVERSATION_ON, None) is not None:
+        location.pop(CONVERSATION_ON_SESSION_HOST, None)
         row.runtime_location = location
     if row.resume_token != move.token or row.abandoned_at is not None:
         return
@@ -149,9 +158,8 @@ async def end_moved(
 async def restored(db: AsyncSession, session: SessionRef, move: HostMove) -> None:
     """The session started where it was placed, on the conversation ``move``
     named, rebuilt from the platform's record: the place is where the
-    conversation is now. What the computer it left reported meanwhile
-    (``LEFT_HOST_REPORT``) chose nothing: the rebuild read the record by the
-    row's conversation."""
+    conversation is now. The rebuild read the record by the row's
+    conversation, never by which runner reported last."""
     row = await db.scalar(
         select(AgentSession)
         .where(
@@ -165,8 +173,8 @@ async def restored(db: AsyncSession, session: SessionRef, move: HostMove) -> Non
     if row is None:
         return
     location = dict(row.runtime_location or {})
-    pending = [location.pop(key, None) for key in (CONVERSATION_ON, LEFT_HOST_REPORT)]
-    if any(value is not None for value in pending):
+    if location.pop(CONVERSATION_ON, None) is not None:
+        location.pop(CONVERSATION_ON_SESSION_HOST, None)
         row.runtime_location = location
     moved(session, move, "restored")
 
@@ -181,32 +189,3 @@ def moved(session: SessionRef, move: HostMove, outcome: str) -> None:
         "/".join(move.target),
         outcome,
     )
-
-
-async def start_failed(db: AsyncSession, session: SessionRef) -> None:
-    """The session did not start where it was placed, away from its
-    conversation: the conversation is still on the computer it was on, and
-    what that computer's runner reported meanwhile (``LEFT_HOST_REPORT``) is
-    where the conversation got to. Recorded now, as any report would have
-    been; the place keeps naming where the conversation is, so the next start
-    is the same move."""
-    row = await db.scalar(
-        select(AgentSession)
-        .where(
-            AgentSession.conversation_id == session.conversation_id,
-            AgentSession.agent_handle == session.agent_handle,
-            AgentSession.harness == session.harness,
-        )
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    if row is None:
-        return
-    location = dict(row.runtime_location or {})
-    reported = location.pop(LEFT_HOST_REPORT, None)
-    if reported is None:
-        return
-    row.runtime_location = location
-    if reported != row.resume_token:
-        row.resume_token, row.abandoned_at = reported, None
-    row.updated_at = datetime.now(UTC)

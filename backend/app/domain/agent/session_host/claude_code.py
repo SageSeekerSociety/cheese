@@ -29,7 +29,12 @@ from app.domain.agent.harness.claude_code import (
     ended,
 )
 from app.domain.agent.harness.driven import lifecycle
-from app.domain.agent.harness.driven.reporting import Reading, Whose, launch_phases
+from app.domain.agent.harness.driven.reporting import (
+    Reading,
+    Whose,
+    launch_phases,
+    launch_start,
+)
 from app.domain.agent.session_host.contract import (
     Access,
     Image,
@@ -112,19 +117,28 @@ class ClaudeCodeDriver:
             or (self._starts_anew(spec) and status.get("launch") != name)
             or (
                 status.get("launch") != name
-                and self._offered_another(spec, self.conversation(status))
+                and self._offered_another(
+                    spec, self.conversation(status), status.get("offered")
+                )
             )
         )
 
     @staticmethod
-    def _offered_another(spec: SessionSpec, conversation: str) -> bool:
+    def _offered_another(
+        spec: SessionSpec, conversation: str, offered: str | None
+    ) -> bool:
         """Whether ``spec`` offers a conversation to go on with other than the
         one a runner is on, as when one was copied into the room while that
         runner started a new one: the offer wins over a runner an earlier start
         left, which is started again on it (``resume_session_id``). A runner
-        this start began was offered it already, and is on a new conversation
-        only because the offered one is not on this computer."""
-        return bool(spec.resume_token) and conversation != spec.resume_token
+        this start began, or one an earlier start offered the same
+        (``offered``), tried it already, and is on a new conversation only
+        because the offered one is not on this computer."""
+        return (
+            bool(spec.resume_token)
+            and conversation != spec.resume_token
+            and offered != spec.resume_token
+        )
 
     def speaks(self, status: dict) -> bool:
         """Whether the runner that answered ``status`` speaks the lifecycle
@@ -180,7 +194,7 @@ class ClaudeCodeDriver:
             known is not None
             and known.launch == screen.sid
             and not self._runs_retired(spec, known.conversation)
-            and not self._offered_another(spec, known.conversation)
+            and not self._offered_another(spec, known.conversation, known.offered)
             and not self._starts_anew(spec)
         ):
             # The runner that answered the last read is the one this screen
@@ -197,13 +211,23 @@ class ClaudeCodeDriver:
             )
             screen = await screen_for(runner_alive=False)
             status = await self._greet(wire, host, ref, name)
-        elif self._starts_anew(spec) and self._goes_on_elsewhere(spec, status, name):
-            # The session comes from another computer, and this runner is
-            # still on what an earlier stay here left: an older conversation,
-            # or an older copy of the one the platform rebuilt. The start
-            # begins anew or does not complete: one that went on with this
-            # runner's would have the session go on from something the
-            # platform's own record has moved past. Work this runner
+        elif (
+            self._starts_anew(spec)
+            or (
+                status.get("launch") != name
+                and self._offered_another(
+                    spec, self.conversation(status), status.get("offered")
+                )
+            )
+        ) and self._goes_on_elsewhere(spec, status, name):
+            # The session comes from another computer and this runner is still
+            # on what an earlier stay here left (an older conversation, or an
+            # older copy of the one the platform rebuilt), or the platform
+            # offers another conversation than this runner's (one copied into
+            # the room meanwhile). The start begins the one the platform names
+            # or does not complete: one that went on with this runner's would
+            # put the room's next message where the platform's own record has
+            # moved past. Work this runner
             # still does in the background (a task of that older conversation)
             # ends with it; a turn it is in the middle of is a start to try
             # again once it is over.
@@ -223,8 +247,7 @@ class ClaudeCodeDriver:
         ):
             # Still on a conversation the platform no longer continues (given
             # up on, started under rules its kind has replaced, or older than
-            # the one the session left on another computer), or not on the one
-            # it offers. Once it is
+            # the one the session left on another computer). Once it is
             # idle its screen is closed and the runner started again, which
             # does not take that conversation up (``RETIRED_ENV``). While it
             # works it goes on as it is, as a changed launch waits
@@ -249,9 +272,12 @@ class ClaudeCodeDriver:
             # of starting a session, which only its runner sees. The rest
             # follows once Claude Code is ready (``Reading.drain``).
             logger.info(
-                "session_launch_timing topic=%s seat=%s stage=greeted phases_ms=%s",
+                "session_launch_timing topic=%s seat=%s launch=%s stage=greeted "
+                "start=%s phases_ms=%s",
                 owner.place_id,
                 owner.name,
+                status.get("launch") or name,
+                launch_start(status.get("launch_start")),
                 phases,
             )
         return Launched(
@@ -263,6 +289,9 @@ class ClaudeCodeDriver:
             # an earlier runner answers with that one's, not the name chosen
             # for a runner this start would have started.
             status.get("launch") or name,
+            # Only a runner this call started carries the name it chose.
+            spawned=status.get("launch") in (None, name),
+            offered=status.get("offered"),
         )
 
     async def _greet(self, wire: Wire, host: str, ref: SessionRef, name: str) -> dict:

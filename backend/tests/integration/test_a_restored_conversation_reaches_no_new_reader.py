@@ -165,3 +165,23 @@ def test_a_conversation_stays_on_the_computer_it_was_on_in_a_reopened_room(
     """A room reopened in a new generation on the same computer: whoever can
     read that computer read the conversation already."""
     assert _allows(client, alice_machines["team"], alice_machines["team"])
+
+
+def test_a_former_session_hosts_conversation_does_not_reach_its_enrollers_laptop(
+    client, alice_machines, monkeypatch
+):
+    """The deployment moved its session host. A conversation that ran on the
+    old one was handed every member's content, and stays everyone's: it does
+    not land on a laptop of whoever enrolled the old host, which now counts as
+    their own computer."""
+    monkeypatch.setattr(settings, "agent_session_device_id", "new-session-host")
+
+    async def ask(**kwargs):
+        async with client.test_factory() as db:
+            return await session_restore.may_land(
+                db, alice_machines["laptop"], alice_machines["other_laptop"], **kwargs
+            )
+
+    assert not client.portal.call(lambda: ask(from_session_host=True))
+    # The same two laptops, the conversation never on the session host.
+    assert client.portal.call(ask)

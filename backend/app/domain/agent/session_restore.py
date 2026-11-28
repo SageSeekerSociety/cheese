@@ -103,7 +103,9 @@ class Staged:
 # --- where it may land ---------------------------------------------------------
 
 
-async def may_land(db: AsyncSession, origin: str, target: str) -> bool:
+async def may_land(
+    db: AsyncSession, origin: str, target: str, *, from_session_host: bool = False
+) -> bool:
     """Whether the conversation a session had on computer ``origin`` may be
     laid down on ``target``, where it starts now, without anyone new reading
     it.
@@ -114,9 +116,14 @@ async def may_land(db: AsyncSession, origin: str, target: str) -> bool:
     already. Otherwise only between two computers that are both one person's
     own (`_own_computer_of`). Never off the session host or a team's computer
     onto anyone's: what a session there was given is not that person's to
-    read, whoever enrolled the computers."""
+    read, whoever enrolled the computers. A conversation that ran on the
+    session host as it was configured then (``from_session_host``) is
+    everyone's still, after the deployment has moved its session host: it goes
+    nowhere but onto the session host or within one computer."""
     if target == settings.agent_session_device_id or target == origin:
         return True
+    if from_session_host:
+        return False
     owner = await _own_computer_of(db, origin)
     return owner is not None and owner == await _own_computer_of(db, target)
 

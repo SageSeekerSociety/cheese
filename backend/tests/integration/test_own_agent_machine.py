@@ -915,11 +915,12 @@ async def test_a_room_reopened_after_a_failed_move_still_knows_where_its_convers
     assert told[0]["meta"]["i18n"]["content"]["key"] == "conversationNotCarried"
 
 
-async def test_what_the_left_computer_reports_is_kept_when_the_start_fails(client):
+async def test_a_report_from_a_runner_the_platform_did_not_start_names_nothing(client):
     """While the session is placed on Bob's laptop, the computer it left
-    reports the conversation it got to; then the start on the laptop fails.
-    The conversation is still on that computer, at the one it reported: the
-    room records it, and the next start is the same move with it."""
+    reports a conversation of its own, and the start on the laptop fails. The
+    room's conversation is still the one the platform named: a runner the
+    platform did not start at the session's place does not change it, and the
+    next start is the same move with that conversation."""
     own = await _own_session(client, environment_on="alice")
     await _ran_on(client, own, token="before", device="previous-host", channel="owner")
     channel = OwnerChannel(
@@ -929,20 +930,60 @@ async def test_what_the_left_computer_reports_is_kept_when_the_start_fails(clien
         own.project_id, own.topic_id, own.handle, harness="claude-code"
     )
 
+    seats: list[str] = []
+
     async def fails():
         precheck = await channel.precheck(session, needs_place=True)
         token = mint_session_token(own.project_id, own.topic_id, precheck.agent_handle)
         async with channel.prepare_session(
             session=session, token=token, env={}, precheck=precheck
         ) as prepared:
-            await _runner_reports(client, own, prepared.agent_handle, "got-further")
+            seats.append(prepared.agent_handle)
+            await _runner_reports(client, own, prepared.agent_handle, "its-own")
             raise ConnectionError("the laptop went away before the session started")
 
     with pytest.raises(ConnectionError):
         client.portal.call(fails)
+    seat = (await _row(client, own)).runtime_location
+    # Later still, after the failure was handled, it reports again.
+    client.portal.call(_runner_reports, client, own, seats[0], "its-own-later")
 
     row = await _row(client, own)
-    assert row.resume_token == "got-further"
-    assert row.abandoned_at is None
+    assert row.resume_token == "before"
+    assert row.runtime_location.get("conversation_on") == seat.get("conversation_on")
     assert _not_carried(client, own) == []
-    assert _start_owned(client, own, channel).retired == "got-further"
+    assert _start_owned(client, own, channel).retired == "before"
+
+
+async def test_a_runner_left_over_on_the_new_computer_does_not_name_the_conversation(
+    client,
+):
+    """Bob's laptop still runs the seat's runner from an earlier stay, and it
+    replays the conversation it was on while the session is being placed
+    there again. That conversation is not the room's: the move ends the one the
+    platform named, and the room is told."""
+    own = await _own_session(client, environment_on="alice")
+    await _ran_on(client, own, token="named", device="previous-host", channel="owner")
+    channel = OwnerChannel(
+        DeviceChannel(hub=_hub(), session_factory=client.test_request_factory)
+    )
+    session = SessionRef(
+        own.project_id, own.topic_id, own.handle, harness="claude-code"
+    )
+
+    async def start():
+        precheck = await channel.precheck(session, needs_place=True)
+        token = mint_session_token(own.project_id, own.topic_id, precheck.agent_handle)
+        async with channel.prepare_session(
+            session=session, token=token, env={}, precheck=precheck
+        ) as prepared:
+            await _runner_reports(
+                client, own, prepared.agent_handle, "from-an-earlier-stay"
+            )
+            return prepared
+
+    assert client.portal.call(start).retired == "named"
+    row = await _row(client, own)
+    assert row.resume_token == "named"
+    assert row.abandoned_at is not None
+    assert len(_not_carried(client, own)) == 1
