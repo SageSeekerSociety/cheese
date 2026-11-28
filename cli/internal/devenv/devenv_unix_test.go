@@ -481,8 +481,8 @@ func TestOnLinuxTheOldestTmuxAndGitTheConnectorTakesAreTheSystems(t *testing.T) 
 
 // On Linux a machine whose system directories hold no tmux gets the
 // platform's, and the connector then runs that one: not an older tmux on the
-// PATH it inherited, nor one $CHEESE_TMUX names in a project's package store,
-// which a room can write.
+// PATH it inherited, nor one a link in the system's directories leads to in a
+// project's package store, which a room can write.
 func TestTheTmuxDevenvPlacesIsTheOneTheConnectorRuns(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("tmux is placed on Linux only")
@@ -494,7 +494,10 @@ func TestTheTmuxDevenvPlacesIsTheOneTheConnectorRuns(t *testing.T) {
 	store := filepath.Join(home, ".cheese", "store", "project", "bin")
 	os.MkdirAll(store, 0o700)
 	os.WriteFile(filepath.Join(store, "tmux"), []byte("#!/bin/sh\necho 'room tmux'\n"), 0o755)
-	t.Setenv("CHEESE_TMUX", filepath.Join(store, "tmux"))
+	linked := t.TempDir()
+	os.Symlink(filepath.Join(store, "tmux"), filepath.Join(linked, "tmux"))
+	system := runtimepath.System
+	runtimepath.System = func() []string { return append([]string{linked}, system()...) }
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("TMPDIR", t.TempDir())
 	var asked atomic.Int32
