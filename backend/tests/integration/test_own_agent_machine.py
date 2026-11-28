@@ -726,6 +726,7 @@ async def test_a_process_that_held_its_machine_is_stopped_before_its_next_input(
     channel = OwnerChannel(
         DeviceChannel(hub=hub, session_factory=client.test_request_factory)
     )
+
     async def asked() -> bool:
         return await channel.grant_holds(session)
 
