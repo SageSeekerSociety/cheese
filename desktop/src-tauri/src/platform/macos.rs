@@ -1,7 +1,7 @@
 //! On a Mac cheesehost runs natively, installed by the server's install.sh like
-//! on any other Mac. What a Mac without Homebrew lacks is tmux, which cheesehost
-//! will not start without, and git and python3, which come with Apple's command
-//! line tools.
+//! on any other Mac. What it needs from this app is tmux, which it will not
+//! start without and takes from this app's copy rather than Homebrew's, and git
+//! and python3, which come with Apple's command line tools.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -117,16 +117,19 @@ pub async fn prepare(resources: &Path, events: &Events<'_>, running: &Running) -
         }
     }
 
-    // cheesehost prefers a private tmux over the one on PATH, so a Mac that has
-    // none gets the one shipped inside this app. Copied out of a downloaded app
-    // it keeps the quarantine flag, and macOS will not exec a quarantined binary
-    // for a background service.
+    // cheesehost takes its tmux only from where it trusts one (its own placed
+    // copy, this one, the system's directories), never Homebrew's or whatever
+    // else is on PATH: a session runs it as the Mac's owner. So the copy shipped
+    // inside this app is always placed, whatever tmux the Mac already has, as a
+    // file of its own: a link left there would run whatever it points at. It is
+    // replaced only when it differs from the shipped one. Copied out of a
+    // downloaded app it keeps the quarantine flag, and macOS will not exec a
+    // quarantined binary for a background service.
     let bundled = resources.join("tmux");
     sh(&format!(
-        r#"command -v tmux >/dev/null && exit 0
-dir="$HOME/Library/Application Support/cheese/bin"
-[ -x "$dir/tmux" ] && exit 0
-mkdir -p "$dir" && cp '{}' "$dir/tmux" && chmod 755 "$dir/tmux"
+        r#"dir="$HOME/Library/Application Support/cheese/bin"
+if [ -f "$dir/tmux" ] && [ ! -L "$dir/tmux" ] && cmp -s '{0}' "$dir/tmux"; then exit 0; fi
+mkdir -p "$dir" && rm -f "$dir/tmux" && cp '{0}' "$dir/tmux" && chmod 755 "$dir/tmux"
 xattr -d com.apple.quarantine "$dir/tmux" 2>/dev/null || true"#,
         bundled.display()
     ))

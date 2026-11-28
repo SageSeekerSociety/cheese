@@ -38,8 +38,8 @@ func TestTheDesktopAppsTmuxReachesPathAloneNotWithItsDirectory(t *testing.T) {
 	if got := os.Getenv(runtimepath.Var); got != dir {
 		t.Fatalf("%s = %q, want only %q", runtimepath.Var, got, dir)
 	}
-	if m.bin != bin {
-		t.Fatalf("the connector runs %q, want %q", m.bin, bin)
+	if m.bin != realPath(bin) {
+		t.Fatalf("the connector runs %q, want %q", m.bin, realPath(bin))
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 1 || entries[0].Name() != "tmux" {

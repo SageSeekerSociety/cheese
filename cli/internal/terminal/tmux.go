@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,23 +42,31 @@ type Manager struct {
 // and every session it starts, which find that same tmux by name. So nothing
 // is taken from the PATH it inherited, Homebrew's or any other directory the
 // owner (or a room's sandbox) may have put a program in; on Linux, where the
-// system has no tmux new enough, `devenv` places one before this looks.
+// system has no tmux new enough, `devenv` places one before this looks. Only
+// absolute directories: without a home there is no placed or shipped copy to
+// look for, rather than one looked for relative to the working directory.
 //
 // PATH is not what is searched: a macOS LaunchAgent and a systemd unit start
 // the connector with the service manager's PATH, not a login shell's, and the
 // connector must find the same tmux either way.
 func tmuxDirs() []string {
-	dirs := []string{filepath.Join(runtimepath.Root(), "tmux", "bin")}
+	var dirs []string
+	if root := runtimepath.Root(); filepath.IsAbs(root) {
+		dirs = append(dirs, filepath.Join(root, "tmux", "bin"))
+	}
 	if runtime.GOOS == "darwin" {
-		if base, err := os.UserConfigDir(); err == nil {
+		if base, err := os.UserConfigDir(); err == nil && filepath.IsAbs(base) {
 			dirs = append(dirs, filepath.Join(base, "cheese", "bin"))
 		}
 	}
 	return append(dirs, runtimepath.System()...)
 }
 
-// findTmux is the first tmux in `tmuxDirs`. `$CHEESE_TMUX` names one of them
-// outright, and is taken only when it is in one of those directories.
+// findTmux is the first tmux in `tmuxDirs` whose file, links followed, is in
+// one of those directories too, or in a store no one writes once it is built
+// (`/nix/store`, where a NixOS or nix-darwin system profile's links lead). A
+// link there to anywhere else would run whatever is at the other end. It
+// answers the file itself, which is what the connector runs and hands on.
 //
 // The error names every place that was searched: the previous message stated
 // one remedy and no evidence, which turned "which tmux is it not seeing?" into
@@ -67,24 +74,39 @@ func tmuxDirs() []string {
 func findTmux() (string, error) {
 	dirs := tmuxDirs()
 	var searched []string
-	if p := os.Getenv("CHEESE_TMUX"); p != "" {
-		p = filepath.Clean(p)
-		if slices.Contains(dirs, filepath.Dir(p)) && isProgram(p) {
-			return p, nil
-		}
-		searched = append(searched, p+" ($CHEESE_TMUX; only taken in one of the directories below)")
-	}
 	for _, dir := range dirs {
 		p := filepath.Join(dir, "tmux")
-		if isProgram(p) {
-			return p, nil
+		if !isProgram(p) {
+			searched = append(searched, p)
+			continue
 		}
-		searched = append(searched, p)
+		real, err := filepath.EvalSymlinks(p)
+		if err == nil && fromTrustedPlace(real, dirs) {
+			return real, nil
+		}
+		searched = append(searched, p+" (leads to "+real+", which is not one of these)")
 	}
 	return "", fmt.Errorf(
 		"terminal: no tmux found (on Linux the connector places one; on a Mac, "+
 			"install the desktop app, which ships one). Looked in: %s",
 		strings.Join(searched, ", "))
+}
+
+// immutableStores hold programs that nothing changes once they are built.
+var immutableStores = []string{"/nix/store"}
+
+func fromTrustedPlace(real string, dirs []string) bool {
+	for _, store := range immutableStores {
+		if runtimepath.Within(real, store) {
+			return true
+		}
+	}
+	for _, dir := range dirs {
+		if filepath.Dir(real) == dir || filepath.Dir(real) == resolved(dir) {
+			return true
+		}
+	}
+	return false
 }
 
 func isProgram(p string) bool {
@@ -138,22 +160,27 @@ func NewManager() (*Manager, error) {
 	return &Manager{bin: bin, sock: filepath.Join(dir, "t.sock"), conf: conf}, nil
 }
 
-// exposeTmux makes bin, the tmux the connector found and runs, the `tmux` the
-// commands it runs and the sessions it starts find. One in a system directory
-// is already on the connector's search path, and one it placed is put there
-// with its directory, under its own `runtime`. The desktop app's copy is
-// linked alone into `runtime/found-tmux`, which is put there instead, so no
-// other program of that directory reaches a PATH.
+// exposeTmux makes bin, the tmux file the connector found and runs, the very
+// `tmux` the commands it runs and the sessions it starts find by name. One it
+// placed is put there with its directory, under its own `runtime`. Any other
+// is linked alone into `runtime/found-tmux`, which is put first there: a
+// system directory earlier on the path may hold another tmux, and the desktop
+// app's directory holds more than tmux.
 func exposeTmux(bin string) error {
-	dir := filepath.Dir(bin)
-	if slices.Contains(runtimepath.System(), dir) {
+	root := runtimepath.Root()
+	if !filepath.IsAbs(root) {
+		// No home, so no directory of the connector's own to hand it on from:
+		// only a tmux the sessions already find first by name will do.
+		if found, err := exec.LookPath("tmux"); err == nil && resolved(found) == bin {
+			return nil
+		}
+		return fmt.Errorf("terminal: no home to hand %s on from, and sessions would find another tmux", bin)
+	}
+	if dir := filepath.Dir(bin); dir == filepath.Join(root, "tmux", "bin") || dir == resolved(filepath.Join(root, "tmux", "bin")) {
+		runtimepath.Put(filepath.Join(root, "tmux", "bin"))
 		return nil
 	}
-	if runtimepath.Within(bin, runtimepath.Root()) {
-		runtimepath.Put(dir)
-		return nil
-	}
-	found := filepath.Join(runtimepath.Root(), "found-tmux")
+	found := filepath.Join(root, "found-tmux")
 	if err := os.MkdirAll(found, 0o700); err != nil {
 		return fmt.Errorf("terminal: %w", err)
 	}
@@ -166,6 +193,13 @@ func exposeTmux(bin string) error {
 	}
 	runtimepath.Put(found)
 	return nil
+}
+
+func resolved(path string) string {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		return real
+	}
+	return path
 }
 
 func (m *Manager) tmux(args ...string) *exec.Cmd {

@@ -774,5 +774,5 @@ func confirm(q string) bool {
 // screens in.
 func noScreens(err error) error {
 	return fmt.Errorf("this machine cannot run the connector yet: %w\n"+
-		"Install tmux (on a Mac: brew install tmux), or connect a Mac with the desktop app, which brings its own", err)
+		"On Linux the connector places its own tmux when it starts; on a Mac, connect with the desktop app, which brings its own", err)
 }
