@@ -278,13 +278,11 @@ async def _from_room_archive(
     if stored is None:
         return None
     url = await bucket.presign(archive, "get_object", URL_TTL_S)
+    sent_to = await bucket.presign(key, "put_object", URL_TTL_S)
     with tempfile.TemporaryDirectory() as scratch:
-        repacked = await asyncio.to_thread(_repack, url, stored, token, Path(scratch))
-        if "path" not in repacked:
-            return repacked
-        with Path(repacked.pop("path")).open("rb") as made:
-            await bucket.put(key, made)
-    return repacked
+        return await asyncio.to_thread(
+            _repack, url, stored, token, Path(scratch), sent_to
+        )
 
 
 class _Read:
@@ -306,10 +304,14 @@ class _Read:
             pass
 
 
-def _repack(url: str, stored: tuple[int, str], token: str, scratch: Path) -> dict:
-    """`_from_room_archive`'s reading, off the event loop: the room archive
-    at ``url``, checked to be the object the bucket holds (``stored``, its
-    size and ETag) the way `device_storage.transcripts_kept` checks one."""
+def _repack(
+    url: str, stored: tuple[int, str], token: str, scratch: Path, sent_to: str
+) -> dict:
+    """`_from_room_archive`'s reading and sending, off the event loop: the
+    room archive at ``url``, checked to be the object the bucket holds
+    (``stored``, its size and ETag) the way `device_storage.transcripts_kept`
+    checks one; this conversation's archive made from it is sent by one PUT
+    to ``sent_to``, as a computer sends its own (`carry_files.send`)."""
     # Not through a proxy the environment names: the bucket client does not
     # use one either.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -329,10 +331,19 @@ def _repack(url: str, stored: tuple[int, str], token: str, scratch: Path) -> dic
     with bundle.path.open("rb") as made:
         for block in iter(lambda: made.read(carry_files.CHUNK), b""):
             digest.update(block)
+    size = bundle.path.stat().st_size
+    with bundle.path.open("rb") as made:
+        request = urllib.request.Request(
+            sent_to,
+            data=made,
+            method="PUT",
+            headers={"Content-Length": str(size), "Content-Type": "application/gzip"},
+        )
+        with opener.open(request, timeout=600):
+            pass
     return {
         "manifest": bundle.manifest,
-        "sent": {"size": bundle.path.stat().st_size, "md5": digest.hexdigest()},
-        "path": str(bundle.path),
+        "sent": {"size": size, "md5": digest.hexdigest()},
     }
 
 
