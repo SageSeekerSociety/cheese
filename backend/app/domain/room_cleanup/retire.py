@@ -155,11 +155,19 @@ async def _destroyed(session, entry: dict) -> bool:
     back, and is waited for."""
     if entry["kind"] != "device":
         return False
-    if await sql_device_service(session).get_device(entry["device_id"]) is None:
-        # A machine holding only Claude Code logins has no device record and
-        # still connects as itself, its rooms' homes and transcripts on it.
-        return await session.get(ModelCredentialHost, entry["device_id"]) is None
+    if await _machine_gone(session, entry["device_id"]):
+        return True
     return await HostPool(session).destroyed(entry["device_id"], entry["resource_id"])
+
+
+async def _machine_gone(session, device_id: str) -> bool:
+    """Whether nothing can connect as this machine again: it has no device
+    record, and no record of Claude Code logins either, a machine holding only
+    those having no device record and still connecting as itself, its rooms'
+    homes and transcripts on it."""
+    if await sql_device_service(session).get_device(device_id) is not None:
+        return False
+    return await session.get(ModelCredentialHost, device_id) is None
 
 
 async def _device_action(
@@ -799,14 +807,17 @@ async def _expire_transcripts(session, operation: RoomCleanup) -> None:
             if deadline > datetime.now(UTC):
                 waiting.append(deadline)
                 continue
-        await _device_action(
-            entry["device_id"],
-            operation.project_id,
-            entry["resource_id"],
-            "expire",
-            operation.id,
-            operation.topic_id,
-        )
+        if not await _machine_gone(session, entry["device_id"]):
+            # A machine whose record is gone is never connected to again, and
+            # its copy went with it; the bucket holds the one it sent.
+            await _device_action(
+                entry["device_id"],
+                operation.project_id,
+                entry["resource_id"],
+                "expire",
+                operation.id,
+                operation.topic_id,
+            )
         operation.resources = [
             {**item, "expired": True} if item == entry else item
             for item in operation.resources

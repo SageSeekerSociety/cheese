@@ -202,21 +202,31 @@ each machine its sessions ran on: the central session host, and the machine
 holding a member's own subscription. There each seat keeps its own in its config
 directory, and the room's directory holds those written before seats kept their
 own. A seat takes up the conversation it goes on
-with from there, claimed for it where no session's sandbox can write, or copies
-it from a seat the same agent was launched under before, and brings in only what
-it lacks: lines its transcript already holds and files it already has are left
-out (`runner.adopt_room_transcripts`). Codex's and pi's session files are under the
+with from there, claimed for its agent where no session's sandbox can write, as
+a copy that leaves the room's directory every file it had: the release before
+archives the room's directory alone, and still finds them after a rollback.
+Once a conversation is taken up, nothing written to the room's directory of it
+afterwards reaches a seat. Another agent under the same seat takes nothing of
+it, and a runner resumes the conversation its journal names only for the agent
+it last ran for.
+A seat also brings in the conversation from a seat the same agent was launched
+under before, when that one holds it further on, whole or not at all. Only what
+a seat lacks comes in: lines its transcript already holds and files it already
+has are left out (`runner.adopt_room_transcripts`). Codex's and pi's session files are under the
 resource's harness state (`~/.cheese/harness/<project>/<resource>/`). Removing the
 resource on each machine, whether or not the room has a home there, first
-compresses them into `~/.cheese/transcripts/<project>/<room>/<resource>.tar.gz` on
-that machine, which is then sent to
+compresses them into `~/.cheese/home/.transcripts/<project>/<room>/<resource>.tar.gz`
+on that machine, beside the rooms' homes and in none of them, where no room's
+session can open it (each is left only its own room's home there). It is then
+sent to
 `transcripts/rooms/<project>/<room>/<resource>/<machine>.tar.gz` in the private
 bucket, one object per machine. Every machine a session of the generation was
 placed on counts, the ones it moved away from included (`agent_session_machines`):
 the cleanup waits for one that is offline, and passes over one whose record is
-gone. The machine's archive is deleted 30 days later
+gone; the migration that added the table recorded where each session was then.
+The machine's archive is deleted 30 days later
 (`TRANSCRIPT_RETENTION` in `room_cleanup/retire.py`), and only once the bucket is
-found to hold it as sent.
+found to hold it as sent; a machine whose record is gone by then is not asked.
 
 Before cleanup takes ownership of deletion, unarchive cancels it and reuses the
 room's resources. If a stop or worktree move has an unresolved outcome, unarchive reports

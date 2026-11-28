@@ -85,6 +85,67 @@ async def test_a_launch_on_a_connection_that_has_not_said_hello_waits_for_it():
     assert not [frame for frame in again.sent if frame["t"] == "session.create"]
 
 
+class _BlockedTransport(FakeDeviceTransport):
+    """A link whose peer stops reading in the middle of one frame (``"busy"``)
+    until it is let go: every later frame to the machine queues behind it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.writing = asyncio.Event()
+        self.let_go = asyncio.Event()
+
+    async def send_json(self, msg: dict) -> None:
+        if msg["t"] == "busy":
+            self.writing.set()
+            await self.let_go.wait()
+        await super().send_json(msg)
+
+
+@pytest.mark.parametrize("request_kind", ["open", "reassert", "exec"])
+async def test_a_request_held_behind_another_frame_goes_to_no_connector_it_did_not_ask(
+    request_kind,
+):
+    """A request only a connector that runs the platform's Python can serve is
+    let through on the connection that said so, then waits behind a frame the
+    machine is slow to take. The machine dials in again meanwhile, on a
+    connector from before the platform's Python: the request is refused, and
+    nothing of it reaches that connector."""
+    from app.domain.agent import device_link
+
+    hub = DeviceHub()
+    first = _BlockedTransport()
+    await hub.attach_device("dev", first)
+    await hub.on_device_message("dev", CONNECTOR_HELLO)
+    screen = await hub.open_screen(
+        "dev", ["bash", "-lc", "launch"], agent_user_id=1, agent_handle="a"
+    )
+    busy = asyncio.create_task(hub._device("dev").send({"t": "busy"}))
+    await first.writing.wait()
+    request = asyncio.create_task(
+        {
+            "open": lambda: hub.open_screen(
+                "dev", ["bash", "-lc", "launch"], agent_user_id=1, agent_handle="a"
+            ),
+            "reassert": lambda: hub.reassert_screen(
+                screen, command=["bash", "-lc", "launch"]
+            ),
+            "exec": lambda: hub.exec("dev", [device_link.PYTHON, "-"], stdin=""),
+        }[request_kind]()
+    )
+    await asyncio.sleep(0)
+    older = FakeDeviceTransport()
+    reconnect = asyncio.create_task(hub.attach_device("dev", older))
+    await asyncio.sleep(0)
+    first.let_go.set()
+    await asyncio.gather(busy, reconnect, return_exceptions=True)
+    await asyncio.sleep(0.05)
+    await hub.on_device_message("dev", {"t": "hello", "v": 1, "executor": True})
+
+    with pytest.raises(DeviceNotReady):
+        await asyncio.wait_for(request, timeout=5)
+    assert [frame["t"] for frame in older.sent] == ["welcome"]
+
+
 async def test_a_screen_is_not_started_again_by_a_connector_without_the_platforms_python():
     """A screen the hub knows of is asserted again after its machine
     reconnected, and the connector on the new connection is a build from

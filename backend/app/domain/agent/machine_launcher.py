@@ -191,7 +191,8 @@ echo "$PORT $NEWPID"
 # blocked on the tunnel being up. The one caller that needs it up — `cheese serve`
 # declaring the preview — waits on the BACKEND side, where the helper's arrival is
 # actually observable.
-CHEESE_PREVIEW_UP = """#!/bin/sh
+CHEESE_PREVIEW_UP = (
+    """#!/bin/sh
 # $1, optional: the port.
 # `cheese serve`
 # passes it and nothing else does, which is what keeps the file layout of the
@@ -213,7 +214,12 @@ if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
   fi
   kill "$PID" 2>/dev/null || true
 fi
-"${CHEESE_PYTHON:-python3}" "$HOME/.cheese/cheese-preview.py" \\
+# The helper is the platform's, on its Python, checked here before it is
+# started in the background, where a missing one would go unsaid.
+: """
+    + PLATFORM_PYTHON
+    + """
+"$CHEESE_PYTHON" "$HOME/.cheese/cheese-preview.py" \\
   --url "$CHEESE_PREVIEW_URL" \\
   --token-file "$HOME/.cheese/cheese-preview.token" \\
   --port-file "$PORTF" \\
@@ -221,6 +227,7 @@ fi
 echo $! > "$PIDF"
 printf '%s\\n' "$WANT" > "$STAMPF"
 """
+)
 
 
 def toolchain_fetcher() -> str:

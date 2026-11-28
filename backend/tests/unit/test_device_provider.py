@@ -392,6 +392,68 @@ async def test_second_turn_reasserts_the_screen_instead_of_trusting_the_registry
     assert hub.closed == []
 
 
+class _MachineThatLostItsPython(FakeHub):
+    """A machine whose connector, once ``no_python`` is set, has no Python of
+    the platform's: the shell commands it is sent then run in a real shell
+    there, with no ``CHEESE_PYTHON`` and the connector's reason, if it gave
+    one, in ``CHEESE_NO_PYTHON``."""
+
+    def __init__(self, home: Path) -> None:
+        super().__init__()
+        self.home = home
+        self.no_python: str | None = None
+
+    async def exec(self, device_id, argv, *, cwd=None, env=None, **kw) -> dict:
+        tunnel_probe = env and "CHEESE_TUNNEL_PROBE_DIR" in env
+        if self.no_python is None or argv[:2] != ["sh", "-c"] or tunnel_probe:
+            return await super().exec(device_id, argv, cwd=cwd, env=env, **kw)
+        self.execs.append((argv, kw.get("stdin")))
+        done = subprocess.run(
+            argv,
+            env={
+                "PATH": os.defpath,
+                "HOME": str(self.home),
+                **({"CHEESE_NO_PYTHON": self.no_python} if self.no_python else {}),
+                **(env or {}),
+            },
+            input=kw.get("stdin"),
+            capture_output=True,
+            text=True,
+        )
+        return {"stdout": done.stdout, "stderr": done.stderr, "exit": done.returncode}
+
+
+@pytest.mark.parametrize(
+    "why",
+    [
+        "the connector could not place its Python on this machine (download: HTTP"
+        " 503); it tries again when the connector restarts",
+        "",
+    ],
+    ids=["could not place one", "connector from before"],
+)
+async def test_a_live_screen_is_not_asserted_again_on_a_connector_without_the_platforms_python(
+    tmp_path, why
+):
+    """A room's screen is reused on its next turn, and the connector it runs on
+    has no Python of the platform's now: it could not place one, or it is a
+    build from before it placed any. Asserting the screen would have that
+    connector start its launch again if it lost the screen, and the launch
+    stops at once there. So the turn is refused, saying why where the
+    connector did, and the screen is not asserted."""
+    hub = _MachineThatLostItsPython(tmp_path)
+    room = _room(hub)
+    await room.ensure()
+    hub.no_python = why
+
+    with pytest.raises((ScreenSetupError, DeviceCallError)) as refused:
+        await room.ensure()
+
+    assert hub.reasserted == []
+    if why:
+        assert "HTTP 503" in str(refused.value)
+
+
 async def test_reuse_checks_and_launcher_transfer_do_not_wait_for_each_other(
     monkeypatch,
 ):
