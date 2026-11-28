@@ -215,6 +215,32 @@ async def environment_of(
     own = await sessions.environment(row.conversation_id, row.agent_handle)
     if own is not None:
         return stored(own.environment) or default_environment()
+    chosen = await _chosen(db, row, topic, task, project)
+    written = await sessions.set_environment(
+        row.conversation_id,
+        row.agent_handle,
+        chosen.environment.model_dump(),
+        chosen_by=None,
+        only_if_unset=True,
+    )
+    return stored(written.environment) or default_environment()
+
+
+async def environment_now(
+    db: AsyncSession, row, topic, task, project
+) -> Sandbox | SelfHosted:
+    """`environment_of` without writing anything: the agent's own, else what
+    its first tool call would make its own now."""
+    own = await AgentSessionService(db).environment(
+        row.conversation_id, row.agent_handle
+    )
+    if own is not None:
+        return stored(own.environment) or default_environment()
+    return (await _chosen(db, row, topic, task, project)).environment
+
+
+async def _chosen(db: AsyncSession, row, topic, task, project) -> Default:
+    """The default an agent without an environment of its own gets."""
     instance = await db.scalar(
         select(AgentInstance).where(
             AgentInstance.project_id == topic.project_id,
@@ -226,16 +252,7 @@ async def environment_of(
     )
     spec = (instance.configuration or {}).get("execution_spec") if instance else None
     if device:
-        chosen = Default(Sandbox(spec=TEAM_DEVICES), "agent")
-    elif spec:
-        chosen = Default(Sandbox(spec=spec), "agent")
-    else:
-        chosen = default_for(topic, task, project.settings if project else None)
-    written = await sessions.set_environment(
-        row.conversation_id,
-        row.agent_handle,
-        chosen.environment.model_dump(),
-        chosen_by=None,
-        only_if_unset=True,
-    )
-    return stored(written.environment) or default_environment()
+        return Default(Sandbox(spec=TEAM_DEVICES), "agent")
+    if spec:
+        return Default(Sandbox(spec=spec), "agent")
+    return default_for(topic, task, project.settings if project else None)

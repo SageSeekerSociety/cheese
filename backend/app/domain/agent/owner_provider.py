@@ -53,7 +53,7 @@ from app.core.sentences import say
 from app.domain.agent.central_provider import CentralChannel
 from app.domain.agent.device_hub import DeviceOffline
 from app.domain.agent.device_provider import unconfined
-from app.domain.agent.environment import SelfHosted, environment_of, self_hosts
+from app.domain.agent.environment import SelfHosted, environment_now, self_hosts
 from app.domain.agent.harness import SessionRef
 from app.domain.agent.harness.channel import Placement, ScreenSetupError
 from app.domain.agent.place import (
@@ -162,20 +162,32 @@ class OwnerChannel(CentralChannel):
         process of another seat in the same conversation is asked about at
         that seat's own inputs, and its runner asks before each of its turns
         (`claude_code.grant`), so a seat neither waits on nor answers for a
-        machine it does not run on. A process the platform holds no record
-        of yet, its machine reconnecting, is held by that same check of its
-        runner's. The processes are found under the conversation they run
-        for, a task's own and not its room's."""
+        machine it does not run on. A screen whose session row is gone is
+        that row's seat's (``agent_handle``). The processes are found under
+        the conversation they run for, a task's own and not its room's.
+
+        A process the platform holds no record of — none of this seat's
+        screens is known, its machine reconnecting, or its screen's target
+        names no session — may be one started before its runner asked
+        before each turn, and nothing here can tell whether it holds its
+        machine: it is given no input (False) until it is started again."""
         revoked = []
+        known = False
         async with (self._session_factory or async_session_factory)() as db:
             for screen in self._hub.screens_for_topic(session.conversation_id):
                 target = screen.execution_target or {}
-                if not unconfined(target) or not target.get("session_id"):
+                if not target.get("session_id"):
+                    if screen.agent_handle == session.agent_handle:
+                        revoked.append(screen)
                     continue
                 row = await AgentSessionService(db).by_id(
                     uuid.UUID(str(target["session_id"]))
                 )
-                if row is not None and row.agent_handle != session.agent_handle:
+                handle = row.agent_handle if row is not None else screen.agent_handle
+                if handle != session.agent_handle:
+                    continue
+                known = True
+                if not unconfined(target):
                     continue
                 if row is None or not await holds_machine(db, row, screen.device_id):
                     revoked.append(screen)
@@ -195,7 +207,7 @@ class OwnerChannel(CentralChannel):
                 # It cannot be reached, so nothing reaches it either; the
                 # next input after it is back is asked again.
                 pass
-        return not revoked
+        return known and not revoked
 
     @asynccontextmanager
     async def prepare_session(self, **kwargs):
@@ -335,9 +347,9 @@ async def holds_machine(db, row: AgentSession, machine: str) -> bool:
     running them there (`session_work`). Then it is given everything there,
     and nothing there is kept from its own Claude Code either. A machine
     unbound since keeps its logins under the same id (a credential host), so
-    the id alone grants nothing. Asked first here, the environment's default
-    is written as the session's own, as its first tool call would: the caller
-    commits."""
+    the id alone grants nothing. Asking writes nothing: a session with no
+    environment of its own yet is answered by the default its first tool call
+    would take, and keeps following that default until then."""
     room_id = await room_of(db, row.conversation_id)
     topic = await TopicService(db).get_or_404(room_id)
     project = await load_project(db, topic.project_id)
@@ -346,7 +358,7 @@ async def holds_machine(db, row: AgentSession, machine: str) -> bool:
         if row.conversation_id != room_id
         else None
     )
-    environment = await environment_of(db, row, topic, task, project)
+    environment = await environment_now(db, row, topic, task, project)
     return (
         isinstance(environment, SelfHosted)
         and environment.device_id == machine

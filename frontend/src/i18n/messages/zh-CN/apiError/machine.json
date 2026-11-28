@@ -43,6 +43,7 @@
   "unarchiveBeforeEnvironmentChange": "请先取消归档，再修改频道环境",
   "warmMachineLinkExpired": "环境的连接已失效，请稍后重试",
   "workComputerJustSwitched": "环境刚被更换过，刷新后重试",
+  "environmentOldProcessNotStopped": "这台机器没有确认停下这个 agent 正在运行的进程，环境没有更换，请稍后再试",
   "workComputerPreparing": "环境仍在准备，对话和平台工具仍可用",
   "specTeamDevices": "团队设备",
   "specTeamDevicesAbout": "环境放在团队接入的设备上，不收费；设备由团队管理员在团队设置的「设备」里接入。",

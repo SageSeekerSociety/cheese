@@ -301,20 +301,21 @@ async def session_machine_grant(
     """Whether the session still holds ``machine`` whole (`holds_machine`),
     asked by its runner there before each turn of a process started holding
     it (`claude_code.grant`). The caller is that session, with the credential
-    it was started with: it names this conversation, and the session is one
-    of this conversation's."""
+    it was started with: it names this conversation and this session, and the
+    session is one of this conversation's. Asking changes nothing
+    (`holds_machine`)."""
     claims = scoped_token_claims(credentials.presented(request.headers))
-    if claims is None or claims.get("t") != str(topic_id):
+    if (
+        claims is None
+        or claims.get("t") != str(topic_id)
+        or claims.get("session") != str(session_id)
+    ):
         # i18n-exempt: the caller is a session's runner, not a person's screen
-        raise AuthenticationRequiredError(
-            "A credential for this conversation is required"
-        )
+        raise AuthenticationRequiredError("A credential for this session is required")
     row = await AgentSessionService(db).by_id(session_id)
     if row is None or row.conversation_id != topic_id:
         raise NotFoundError.for_resource("session", str(session_id))
-    holds = await holds_machine(db, row, machine)
-    await db.commit()
-    return ok({"holds": holds})
+    return ok({"holds": await holds_machine(db, row, machine)})
 
 
 class WorkLeaseRequest(BaseModel):

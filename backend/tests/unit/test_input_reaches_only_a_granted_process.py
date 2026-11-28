@@ -183,3 +183,35 @@ async def test_a_message_no_process_was_given_is_offered_again(how, channel):
     assert not landed
     assert host.heard == []
     assert len(inputs.withdrawn) == 1
+
+
+async def test_a_message_whose_replacement_process_cannot_start_is_offered_again():
+    """The process a message was for is stopped before anything reaches it,
+    and the one that would take its place cannot be started: its machine
+    went away meanwhile. No process was given the message, so its
+    registration is withdrawn and the next turn offers it again."""
+    host, channel = _Host(), _Channel()
+    runtime, session, seat = _room(host, channel)
+    await runtime.ensure(session)
+    started = runtime.ensure
+
+    async def machine_gone(_session, **kwargs):
+        if seat not in runtime.live:
+            raise ConnectionError("the machine went away")
+        return await started(_session, **kwargs)
+
+    runtime.ensure = machine_gone  # type: ignore[method-assign]
+    inputs = _Inputs()
+
+    with pytest.raises(ConnectionError):
+        await runtime.send(
+            session,
+            "the message",
+            system_prompt="",
+            work_id=uuid.uuid4(),
+            on_mark=lambda _: None,
+            register_input=inputs,
+        )
+
+    assert host.heard == []
+    assert len(inputs.withdrawn) == 1

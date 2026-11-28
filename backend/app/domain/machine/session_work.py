@@ -19,7 +19,12 @@ from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.errors import ConflictError, ForbiddenError, NotFoundError
+from app.core.errors import (
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+    UpstreamUnavailableError,
+)
 from app.core.sandbox_auth import (
     bind_resource_token,
     for_a_machine,
@@ -810,6 +815,11 @@ async def switch_environment(
     # A person's machine keeps the session's directories; the room's cleanup
     # finds them there by this lease.
     kept = [] if old is None or on_platform else [old]
+    # Only a member's own Claude Code runs unconfined (`owner_provider`). Its
+    # process is ended before the move is written: one its machine does not
+    # confirm stopped leaves the session where it was, to be moved again.
+    if (row.runtime_location or {}).get("channel") == OWNER_CHANNEL:
+        await _end_unconfined(row.conversation_id, session_id, environment)
     await sessions.set_environment(
         row.conversation_id,
         row.agent_handle,
@@ -827,9 +837,6 @@ async def switch_environment(
         another=current is not None and current.environment == environment.model_dump(),
     )
     await db.commit()
-    # Only a member's own Claude Code runs unconfined (`owner_provider`).
-    if (row.runtime_location or {}).get("channel") == OWNER_CHANNEL:
-        await _end_unconfined(row.conversation_id, session_id, environment)
 
 
 async def _end_unconfined(conversation_id, session_id, environment) -> None:
@@ -841,7 +848,8 @@ async def _end_unconfined(conversation_id, session_id, environment) -> None:
     Done now rather than left to its next turn, whose start is held to the
     same (`OwnerChannel.grant_holds`, and its runner's own question before
     each turn, `claude_code.grant`). A process on a machine that cannot be
-    told now ends when its runner next asks."""
+    told now ends when its runner next asks; one on a machine that is
+    reached but does not confirm the stop raises, and nothing has moved."""
     for screen in device_hub.screens_for_topic(conversation_id):
         target = screen.execution_target or {}
         if target.get("session_id") != str(session_id) or not unconfined(target):
@@ -861,6 +869,10 @@ async def _end_unconfined(conversation_id, session_id, environment) -> None:
             await device_hub.close_screen(screen.device_id, screen.sid)
         except DeviceOffline:
             continue
+        except Exception as error:
+            raise UpstreamUnavailableError(
+                say("environmentOldProcessNotStopped")
+            ) from error
 
 
 # A tool that arrives while its session's machine is still being prepared

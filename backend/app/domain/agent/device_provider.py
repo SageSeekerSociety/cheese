@@ -1037,6 +1037,9 @@ class DeviceChannel(Channel):
         # (``screen_ledger``). A relaunch or a release put off for running work
         # leaves it behind.
         settled = True
+        # What the screen is recorded as started with: this launch's target,
+        # unless the process kept running is not this launch's.
+        recorded = execution_target
         if existing is not None and existing.agent_configuration != configuration:
             # Asked only now: what a session was started with is not fully
             # known until the harness has been asked. Closing the session ends
@@ -1067,8 +1070,13 @@ class DeviceChannel(Channel):
                     bool(status.get("working")),
                     sorted((status.get("tasks") or {}).values()),
                 )
-                # Still what the running process was started with.
+                # Still what the running process was started with: its
+                # configuration, and what it may reach on the machine, which
+                # the launch recorded for it says (`unconfined`).
                 screen_env["CHEESE_AGENT_CONFIG"] = existing.agent_configuration
+                recorded = existing.execution_target
+                if recorded is not None:
+                    screen_env["CHEESE_EXECUTION_TARGET"] = json.dumps(recorded)
                 settled = False
             else:
                 await self._retire_screen(
@@ -1179,11 +1187,11 @@ class DeviceChannel(Channel):
             # reaches the running process). It stays as the reuse gate's truth.
             await self._hub.reassert_screen(existing, command=command, env=screen_env)
             mark("screen_reasserted")
-            existing.execution_target = execution_target
+            existing.execution_target = recorded
             updated = self._hub.update_screen(
                 existing.sid,
                 resource_id=existing.resource_id,
-                execution_target=execution_target,
+                execution_target=recorded,
             )
             if inspect.isawaitable(updated):
                 existing = await updated

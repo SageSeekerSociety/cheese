@@ -202,8 +202,13 @@ async def send(
             except Ungranted:
                 # The process this was for was stopped (`_submit`): the
                 # message goes to the one started in its place, as it is now
-                # allowed to run, on the same conversation.
-                live = await ensure()
+                # allowed to run, on the same conversation. One that cannot
+                # be started has been given nothing either.
+                try:
+                    live = await ensure()
+                except BaseException:
+                    await register_input.withdraw(identity)
+                    raise
                 try:
                     took = await svc._submit(
                         live,

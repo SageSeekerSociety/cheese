@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock
 import pytest
 from sqlalchemy import select
 
+from app.core.errors import UpstreamUnavailableError
 from app.core.sandbox_auth import bind_resource_token, mint_scoped_token
 from app.domain.agent import execution
 from app.domain.agent.device_hub import DeviceOffline
@@ -861,31 +862,83 @@ async def test_a_session_is_told_whether_it_still_holds_its_machine(
         elif change is not None:
             await _take_the_laptop_away(db, own, change)
         await db.commit()
-    token = mint_session_token(own.project_id, own.topic_id, own.handle)
 
-    answer = client.get(
-        f"/topics/{own.topic_id}/sessions/{own.session_id}/machine-grant",
-        params={"machine": own.bobs_laptop},
-        headers={"Authorization": f"Bearer {token}"},
-    )
+    answer = _asked_whether_it_holds(client, own, own.session_id)
 
     assert answer.status_code == 200, answer.text
     assert answer.json()["data"] == {"holds": holds}
 
 
-async def test_whether_a_session_holds_its_machine_is_told_only_to_its_conversation(
-    client,
-):
-    own = await _own_session(client, environment_on="bob")
-    elsewhere = mint_session_token(own.project_id, uuid.uuid4(), own.handle)
+def _credential(own, topic_id, session_id=None) -> str:
+    """A session's credential as it is started with (`CentralChannel`): its
+    conversation, and the session it was bound to."""
+    token = mint_session_token(own.project_id, topic_id, own.handle)
+    if session_id is None:
+        return token
+    return bind_resource_token(token, str(topic_id), session_id=str(session_id))
 
-    answer = client.get(
-        f"/topics/{own.topic_id}/sessions/{own.session_id}/machine-grant",
+
+def _asked_whether_it_holds(client, own, session_id, credential=None):
+    token = credential or _credential(own, own.topic_id, own.session_id)
+    return client.get(
+        f"/topics/{own.topic_id}/sessions/{session_id}/machine-grant",
         params={"machine": own.bobs_laptop},
-        headers={"Authorization": f"Bearer {elsewhere}"},
+        headers={"Authorization": f"Bearer {token}"},
     )
 
+
+@pytest.mark.parametrize("credential", ["another_conversation", "no_session"])
+async def test_whether_a_session_holds_its_machine_is_told_only_to_that_session(
+    client, credential
+):
+    own = await _own_session(client, environment_on="bob")
+    token = (
+        _credential(own, uuid.uuid4(), own.session_id)
+        if credential == "another_conversation"
+        else _credential(own, own.topic_id)
+    )
+
+    answer = _asked_whether_it_holds(client, own, own.session_id, token)
+
     assert answer.status_code == 401
+
+
+async def test_one_seat_is_not_told_whether_another_seat_holds_its_machine(client):
+    """Two seats share the room. Bob's session asks, with its own credential,
+    about the other seat's session: it is told nothing about it, and asking
+    leaves that session's environment as it was, following the room's
+    default."""
+    own = await _own_session(client, environment_on="bob")
+    async with client.test_factory() as db:
+        other = await AgentSessionService(db).ensure(
+            own.topic_id, "other-seat", harness="claude-code"
+        )
+        await db.commit()
+
+    answer = _asked_whether_it_holds(client, own, other.id)
+
+    assert answer.status_code == 401
+    async with client.test_factory() as db:
+        assert (
+            await AgentSessionService(db).environment(own.topic_id, "other-seat")
+        ) is None
+
+
+async def test_asking_whether_a_session_holds_its_machine_changes_nothing(client):
+    """Bob's session has no environment of its own yet: it follows the room's
+    default, his laptop. Its runner asks whether it holds the laptop and is
+    told yes, and the session still has no environment of its own: a change
+    of the room's default before its first tool call still reaches it."""
+    own = await _own_session(client, environment_on="bob")
+
+    answer = _asked_whether_it_holds(client, own, own.session_id)
+
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["data"] == {"holds": True}
+    async with client.test_factory() as db:
+        assert (
+            await AgentSessionService(db).environment(own.topic_id, own.handle)
+        ) is None
 
 
 @pytest.mark.parametrize("unreachable", [DeviceOffline, TimeoutError])
@@ -964,3 +1017,178 @@ async def test_a_seat_hears_its_message_whatever_another_seats_process_holds(
     assert host.heard == [("bobs", "one more thing")]
     assert inputs.withdrawn == []
     assert runtime.live.get(seat) is live
+
+
+async def test_a_seat_hears_its_message_beside_a_screen_whose_session_is_gone(client):
+    """Another seat's process was started holding Alice's desk whole, and its
+    session row has since gone (the conversation was archived and taken up
+    again) while the desk, offline, still lists its screen. A message for
+    Bob's own Claude Code, whose process holds nothing it could lose, reaches
+    it, and nothing tries to stop the other seat's screen for it."""
+    own = await _own_session(client, environment_on="bob")
+    screens = [
+        SimpleNamespace(
+            sid="bobs",
+            device_id=own.bobs_laptop,
+            agent_handle=own.handle,
+            execution_target={
+                "local": True,
+                "whole_machine": False,
+                "session_id": str(own.session_id),
+            },
+        ),
+        SimpleNamespace(
+            sid="gone",
+            device_id=own.alices_desk,
+            agent_handle="other-seat",
+            execution_target={
+                "local": True,
+                "whole_machine": True,
+                "session_id": str(uuid.uuid4()),
+            },
+        ),
+    ]
+    tried = []
+
+    async def offline(device_id, sid):
+        tried.append(sid)
+        raise DeviceOffline(device_id)
+
+    channel = OwnerChannel(
+        DeviceChannel(
+            hub=SimpleNamespace(
+                screens_for_topic=lambda key: screens if key == own.topic_id else [],
+                close_screen=offline,
+            ),
+            session_factory=client.test_request_factory,
+        )
+    )
+    host, inputs, runtime, seat, live = _bobs_room(own, channel)
+
+    assert client.portal.call(_steered(runtime, own, inputs))
+    assert host.heard == [("bobs", "one more thing")]
+    assert tried == []
+    assert runtime.live.get(seat) is live
+
+
+@pytest.mark.parametrize("record", ["none", "names_no_session"])
+async def test_a_process_the_platform_holds_no_record_of_takes_no_words(client, record):
+    """Bob's own Claude Code is mid-turn on his laptop, but the platform holds
+    no record of what its process was started with: its laptop is
+    reconnecting and lists no screen for it, or its screen was started by a
+    release whose target named no session, before its runner asked before
+    each turn. Words said to it now are not given to it: they wait for the
+    next turn, which starts a process the platform knows."""
+    own = await _own_session(client, environment_on="bob")
+    screens = (
+        []
+        if record == "none"
+        else [
+            SimpleNamespace(
+                sid="bobs",
+                device_id=own.bobs_laptop,
+                agent_handle=own.handle,
+                execution_target={"local": True},
+            )
+        ]
+    )
+    closed = []
+
+    async def close_screen(device_id, sid):
+        closed.append(sid)
+        return True
+
+    channel = OwnerChannel(
+        DeviceChannel(
+            hub=SimpleNamespace(
+                screens_for_topic=lambda key: screens if key == own.topic_id else [],
+                close_screen=close_screen,
+            ),
+            session_factory=client.test_request_factory,
+        )
+    )
+    host, inputs, runtime, seat, _live = _bobs_room(own, channel)
+
+    assert not client.portal.call(_steered(runtime, own, inputs))
+    assert host.heard == []
+    assert len(inputs.withdrawn) == 1
+    assert seat not in runtime.live
+    assert closed == ([] if record == "none" else ["bobs"])
+
+
+def _bobs_room(own, channel):
+    """Bob's seat in the room, its process mid-turn."""
+    session = SessionRef(
+        own.project_id, own.topic_id, own.handle, harness="claude-code"
+    )
+    host, inputs = _Host(), _Inputs()
+    runtime = RoomSessions(channel, "claude-code", host)
+    seat = (own.topic_id, own.handle)
+    live = Live(session, CoreRef("claude-code", "bobs"), own.handle, "conversation")
+    runtime.live[seat] = live
+    runtime.work[seat] = uuid.uuid4()
+    return host, inputs, runtime, seat, live
+
+
+def _steered(runtime, own, inputs):
+    async def steer() -> bool:
+        return await runtime.steer(
+            own.topic_id,
+            "one more thing",
+            register_input=inputs,
+            agent_handle=own.handle,
+        )
+
+    return steer
+
+
+async def test_a_move_its_old_process_was_not_confirmed_off_leaves_the_session_put(
+    client, monkeypatch
+):
+    """Bob's own Claude Code holds his laptop whole when an administrator moves
+    his session to a sandbox, and the laptop, reached, does not confirm that
+    the process stopped. The administrator is told the move did not happen,
+    and it did not: the session is still on the laptop, to be moved again."""
+    own = await _own_session(client, environment_on="bob")
+    laptop = {"kind": "self_hosted", "device_id": own.bobs_laptop}
+    async with client.test_factory() as db:
+        await AgentSessionService(db).set_environment(
+            own.topic_id, own.handle, laptop, chosen_by=None
+        )
+        await db.commit()
+    screen = SimpleNamespace(
+        sid="whole",
+        device_id=own.bobs_laptop,
+        agent_handle=own.handle,
+        execution_target={
+            "local": True,
+            "whole_machine": True,
+            "session_id": str(own.session_id),
+        },
+    )
+
+    async def unconfirmed(device_id, sid):
+        raise TimeoutError
+
+    monkeypatch.setattr(
+        work_lease,
+        "device_hub",
+        SimpleNamespace(
+            screens_for_topic=lambda key: [screen] if key == own.topic_id else [],
+            close_screen=unconfirmed,
+        ),
+    )
+
+    with pytest.raises(UpstreamUnavailableError):
+        async with client.test_factory() as db:
+            await work_lease.switch_environment(
+                db,
+                topic_id=own.topic_id,
+                session_id=own.session_id,
+                actor=Actor(handle="bob", user_id=None, via="token"),
+                environment=parse_environment({"kind": "sandbox", "spec": "standard"}),
+            )
+
+    async with client.test_factory() as db:
+        stored = await AgentSessionService(db).environment(own.topic_id, own.handle)
+    assert stored is not None and stored.environment == laptop
