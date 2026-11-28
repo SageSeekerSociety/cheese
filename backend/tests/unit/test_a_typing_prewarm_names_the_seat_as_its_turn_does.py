@@ -44,6 +44,7 @@ async def test_a_typing_prewarm_is_logged_under_the_seat_a_turn_names(caplog):
         acting=ACTING,
         needs_place=True,
         keeps_nothing=False,
+        on_session_host=True,
     )
 
     async def launch_inputs(conversation_id, agent_handle, **_):
