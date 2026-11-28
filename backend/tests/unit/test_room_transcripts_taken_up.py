@@ -1,18 +1,34 @@
 """A seat takes a conversation it goes on with out of the room's transcript
 directory into its own (`runner.adopt_room_transcripts`): the room's holds
 what every seat wrote before each kept its own, and what a handover brings.
-Each conversation is taken whole by one seat, once, and nothing is followed
-through a link, here or when the room's home is archived before it goes."""
+Each conversation is taken by one agent's seats, a seat brings in only what
+it lacks, and nothing is followed through a link, here or when the room's home
+is archived before it goes."""
 
+import asyncio
 import json
 import os
+import shlex
+import sys
 import tarfile
+import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from app.domain.agent.harness.claude_code.runner import adopt_room_transcripts
+from app.domain.agent.harness.claude_code.remote_execution import release
+from app.domain.agent.harness.claude_code.remote_execution.launch import (
+    transfer_history,
+)
+from app.domain.agent.harness.claude_code.runner import (
+    Runner,
+    adopt_room_transcripts,
+    transcript,
+)
 from app.domain.agent.resource_cleanup import retain_transcripts
+from tests.unit.test_resume_across_screens import STAND_IN
+from tests.unit.test_session_transfer import _machines
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="links are made with symlink")
 
@@ -202,3 +218,155 @@ def test_a_link_above_either_side_moves_and_drops_nothing(tmp_path):
     assert _held(alice) == []
     assert (elsewhere / "projects/-work/c1.jsonl").exists()
     assert (room / "-work/c2.jsonl").exists()
+
+
+def test_a_claim_the_room_could_write_neither_denies_nor_redirects_a_seat(tmp_path):
+    """The room's sandbox can write anywhere in the room's transcript
+    directory, and nothing beside the seats. A claim found there, naming
+    another seat or linked to elsewhere, is not one the runner made: the seat
+    that goes on with the conversation takes it up."""
+    room, alice, bob = _room(tmp_path)
+    _conversation(room, "c1")
+    _conversation(room, "c2")
+    forged = room / ".claimed"
+    forged.mkdir()
+    (forged / "c1").write_text(str((bob / "projects").resolve()))
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "c2").write_text(str((bob / "projects").resolve()))
+    (forged / "c2").symlink_to(elsewhere / "c2")
+
+    adopt_room_transcripts(alice, str(room), ["c1", "c2"])
+
+    assert _held(alice) == sorted(
+        [*WHOLE, "-work/c2.jsonl", "-work/c2/subagents/agent-a.jsonl"]
+    )
+    assert _held(bob) == []
+
+
+def test_no_claim_is_written_or_read_through_a_link(tmp_path):
+    room, alice, _bob = _room(tmp_path)
+    _conversation(room, "c1")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (alice.parent.parent / ".claimed").symlink_to(elsewhere, target_is_directory=True)
+
+    adopt_room_transcripts(alice, str(room), ["c1"])
+
+    assert not list(elsewhere.iterdir())
+    assert _held(alice) == []
+
+
+@pytest.mark.anyio
+async def test_a_handover_repeated_after_the_conversation_grew_brings_only_what_is_new(
+    tmp_path,
+):
+    """The conversation ran in two checkouts on the machine it came from, so
+    its transcript is in two pieces there, with a subagent beside the first.
+    Handed over, taken up and gathered into one checkout, it goes on: a line
+    more, and a line more in the subagent's transcript, while the machine it
+    came from gained another subagent's file. Handed over again, the seat
+    keeps what it wrote and gains only the new subagent: no piece is joined
+    twice, and no file it has is replaced by an older one."""
+    machines = {name: tmp_path / name for name in ("source", "center")}
+    project, resource, sid = uuid.uuid4(), uuid.uuid4(), str(uuid.uuid4())
+    homes = {
+        name: home / ".cheese/home" / str(project) / str(resource)
+        for name, home in machines.items()
+    }
+    source = homes["source"] / ".cheese/seats/a/.claude/projects"
+    for at, piece in enumerate(["A", "B"]):
+        (source / f"-{piece}").mkdir(parents=True)
+        written = source / f"-{piece}" / f"{sid}.jsonl"
+        written.write_text(json.dumps({"said": piece}) + "\n")
+        os.utime(written, (100 + at, 100 + at))
+    subagents = source / "-A" / sid / "subagents"
+    subagents.mkdir(parents=True)
+    (subagents / "agent-x.jsonl").write_text('{"said": "x"}\n')
+    seat = homes["center"] / ".cheese/seats/a/.claude"
+    (seat / "projects").mkdir(parents=True)
+    room = homes["center"] / ".claude/projects"
+    hub = SimpleNamespace(exec=_machines(machines))
+    here = release.project_dir(seat, "/checkout")
+
+    async def hand_over():
+        await transfer_history(hub, "source", "center", project, resource, sid)
+        adopt_room_transcripts(seat, str(room), [sid])
+        release.carry_conversation(seat, ["--resume", sid], "/checkout")
+
+    def said(path):
+        return [json.loads(line)["said"] for line in path.read_text().splitlines()]
+
+    await hand_over()
+    with (here / f"{sid}.jsonl").open("a") as main:
+        main.write(json.dumps({"said": "C"}) + "\n")
+    with (here / sid / "subagents/agent-x.jsonl").open("a") as child:
+        child.write('{"said": "x later"}\n')
+    (subagents / "agent-y.jsonl").write_text('{"said": "y"}\n')
+
+    await hand_over()
+
+    assert said(here / f"{sid}.jsonl") == ["A", "B", "C"]
+    assert said(here / sid / "subagents/agent-x.jsonl") == ["x", "x later"]
+    assert said(here / sid / "subagents/agent-y.jsonl") == ["y"]
+
+
+async def _start(state: Path, config: Path, room: Path, agent: str, resume: str):
+    """One start of the real runner on this seat, with a stand-in `claude`
+    that records how it was started; its argv."""
+    stand_in = state.parent / "claude.py"
+    stand_in.write_text(STAND_IN)
+    args = state.parent / f"{state.name}.args"
+    runner = Runner(state)
+    await runner.start(
+        command=f"{shlex.quote(sys.executable)} {shlex.quote(str(stand_in))}",
+        env={
+            "PATH": "/usr/bin:/bin",
+            "CLAUDE_CONFIG_DIR": str(config),
+            "CHEESE_ROOM_TRANSCRIPTS": str(room),
+            "CHEESE_AGENT_INSTANCE": agent,
+            "STAND_IN_ARGS": str(args),
+            "STAND_IN_MODE": "init",
+        },
+        resume=resume,
+        agent_handle="agent",
+    )
+    try:
+        async with asyncio.timeout(10):
+            while not runner.proven:
+                await asyncio.sleep(0.02)
+    finally:
+        await runner.close()
+    return json.loads(args.read_text().splitlines()[-1])
+
+
+@pytest.mark.anyio
+async def test_an_agent_given_its_own_seat_goes_on_with_its_conversation(tmp_path):
+    """An agent that acted under the room's seat took its conversation up
+    there. Given a seat of its own, the same agent goes on with it; a seat of
+    another agent's gives nothing of its own conversations to it."""
+    room, legacy, own = _room(tmp_path)
+    other = legacy.parent.parent / "carol/.claude"
+    (other / "projects").mkdir(parents=True)
+    mine, theirs = str(uuid.uuid4()), str(uuid.uuid4())
+    agent, another = str(uuid.uuid4()), str(uuid.uuid4())
+    _conversation(room, mine)
+    _conversation(room, theirs)
+    states = tmp_path / "states"
+    states.mkdir()
+
+    assert await _start(states / "legacy", legacy, room, agent, mine) == [
+        "--resume",
+        mine,
+    ]
+    assert await _start(states / "carol", other, room, another, theirs) == [
+        "--resume",
+        theirs,
+    ]
+
+    assert await _start(states / "own", own, room, agent, mine) == ["--resume", mine]
+    assert (await _start(states / "own2", own, room, agent, theirs))[0] == (
+        "--session-id"
+    )
+    assert transcript(own, theirs) is None
+    assert transcript(other, theirs) is not None

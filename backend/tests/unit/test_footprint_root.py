@@ -29,6 +29,7 @@ from app.domain.agent import (
     place,
     resource_cleanup,
 )
+from app.domain.agent.harness.claude_code import runner
 from app.domain.agent.harness.claude_code.remote_execution import (
     bootstrap,
     confinement,
@@ -113,6 +114,9 @@ def test_a_rooms_sandbox_hides_the_seats_where_the_launch_puts_them():
     by its own copy of the name. Drift is silent: the sandbox would hide a
     directory nothing is in, and leave every seat's private memory readable."""
     assert confinement.SEATS == f"{footprint_root()}/{place.SEATS_DIR}"
+    # The runner keeps its claims beside the seats, which only a seats
+    # directory hides from every session (`runner.adopt_room_transcripts`).
+    assert runner.SEATS_DIR == place.SEATS_DIR
 
 
 @pytest.mark.parametrize("total_mb", [2048, 4096, 8192, 16384, 65536])

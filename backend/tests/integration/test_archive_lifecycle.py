@@ -1103,6 +1103,118 @@ async def test_every_machine_a_rooms_sessions_ran_on_keeps_its_own_transcripts(
     assert not [m for m, home in homes.items() if home.exists()]
 
 
+async def _moved_seat(client, monkeypatch, tmp_path, machines):
+    """An archived room whose one seat was placed on each of ``machines`` in
+    turn, each holding a transcript of it in the room's home there."""
+    room_id, cleanup_id = await archived_room(client, monkeypatch)
+    homes = {}
+    async with client.test_factory() as db:
+        operation = await db.get(RoomCleanup, cleanup_id)
+        project, resource = operation.project_id, operation.resource_id
+        sessions = AgentSessionService(db)
+        await sessions.ensure(room_id, "own", harness="claude-code")
+        for machine in machines:
+            await sessions.remember_place(
+                conversation_id=room_id,
+                agent_handle="own",
+                harness="claude-code",
+                runtime_location={
+                    "device_id": machine,
+                    "resource_id": str(resource),
+                    "channel": "owner",
+                },
+            )
+            home = tmp_path / machine / ".cheese/home" / str(project) / str(resource)
+            said = home / ".cheese/seats/a/.claude/projects/-work" / f"{machine}.jsonl"
+            said.parent.mkdir(parents=True)
+            said.write_text(f'{{"on": "{machine}"}}\n')
+            homes[machine] = home
+        await db.commit()
+    return cleanup_id, (str(project), str(resource)), homes
+
+
+async def test_a_machine_a_session_moved_away_from_is_waited_for_and_keeps_its_own(
+    client, monkeypatch, tmp_path, private_bucket
+):
+    """A seat's session ran on the laptop, then moved to the center. The room
+    is removed while the laptop is away: the cleanup waits for it, as for a
+    machine a session is on now, instead of finishing with the center's
+    transcripts alone, and once the laptop is back each machine's are kept
+    under a key of its own."""
+    cleanup_id, (project, resource), homes = await _moved_seat(
+        client, monkeypatch, tmp_path, ["laptop", "center"]
+    )
+    async with client.test_factory() as db:
+        await enrolled(db, "laptop")
+        await db.commit()
+    inventory = {"center": [("home", project, resource)]}
+    monkeypatch.setattr(settings, "agent_session_device_id", "elsewhere")
+    monkeypatch.setattr(retire.device_hub, "is_online", lambda d: d in inventory)
+    monkeypatch.setattr(
+        retire,
+        "_inventory",
+        lambda session, operation, _found: _real_inventory(
+            session, operation, inventory
+        ),
+    )
+
+    async def on(device, argv, **kwargs):
+        return await LocalDevice(tmp_path / device).exec(device, argv, **kwargs)
+
+    monkeypatch.setattr(retire.device_hub, "exec", on)
+
+    _sweep(client)
+
+    async with client.test_factory() as db:
+        assert (await db.get(RoomCleanup, cleanup_id)).state == "pending"
+    assert homes["laptop"].exists() and homes["center"].exists()
+    assert not private_bucket.transcripts()
+
+    inventory["laptop"] = [("home", project, resource)]
+    _sweep(client)
+    await _make_due(client, cleanup_id)
+    _sweep(client)
+
+    async with client.test_factory() as db:
+        assert (await db.get(RoomCleanup, cleanup_id)).state == "complete"
+    kept = sorted(
+        name
+        for body in private_bucket.transcripts().values()
+        for name in _bundled(body, tmp_path)
+        if name.endswith(".jsonl")
+    )
+    assert kept == [
+        "seats/a/projects/-work/center.jsonl",
+        "seats/a/projects/-work/laptop.jsonl",
+    ]
+    assert not [m for m, home in homes.items() if home.exists()]
+
+
+async def test_a_machine_a_session_left_is_passed_over_once_its_record_is_gone(
+    client, monkeypatch, tmp_path
+):
+    """Nothing can connect as a machine whose record was removed, so nothing
+    of the room is left there to keep; one that still has its record, or
+    holds Claude Code logins only, may come back."""
+    cleanup_id, (project, resource), _homes = await _moved_seat(
+        client, monkeypatch, tmp_path, ["gone", "logins", "center"]
+    )
+    inventory = {"center": [("home", project, resource)]}
+    monkeypatch.setattr(retire.device_hub, "is_online", lambda d: d in inventory)
+    async with client.test_factory() as db:
+        operation = await db.get(RoomCleanup, cleanup_id)
+        entries = await retire._inventory(db, operation, inventory)
+        assert {entry["device_id"] for entry in entries} == {"center"}
+        db.add(
+            ModelCredentialHost(
+                id="logins", token_digest=digest_token("logins"), name="logins"
+            )
+        )
+        await db.flush()
+        with pytest.raises(RuntimeError, match="offline"):
+            await retire._inventory(db, operation, inventory)
+
+
 async def test_a_machine_whose_home_held_no_transcripts_keeps_none(
     client, session_host_room, monkeypatch
 ):

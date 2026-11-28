@@ -24,6 +24,7 @@ from app.domain.agent_session.models import (
     AgentEnvironment,
     AgentRead,
     AgentSession,
+    AgentSessionMachine,
     SessionPlace,
 )
 from app.domain.conversation.services import of_room, room_column
@@ -335,6 +336,41 @@ class AgentSessionRepository:
                 "runtime_location": runtime_location,
                 "placed_at": datetime.now(UTC),
             },
+        )
+
+    async def record_machine(
+        self, *, conversation_id: uuid.UUID, runtime_location: dict
+    ) -> None:
+        """Add the machine of this place to those the conversation's sessions
+        were placed on in its room's generation (``AgentSessionMachine``)."""
+        device_id = runtime_location.get("device_id")
+        resource_id = runtime_location.get("resource_id")
+        if not device_id or not resource_id:
+            return
+        await self._session.execute(
+            insert(AgentSessionMachine)
+            .values(
+                conversation_id=conversation_id,
+                resource_id=str(resource_id),
+                device_id=str(device_id),
+                placed_at=datetime.now(UTC),
+            )
+            .on_conflict_do_nothing()
+        )
+
+    async def machines_in_room(self, room_id: uuid.UUID, resource_id: str) -> list[str]:
+        """Every machine a session of this room or its tasks was placed on in
+        the room's generation ``resource_id``."""
+        return list(
+            await self._session.scalars(
+                select(AgentSessionMachine.device_id)
+                .where(
+                    of_room(AgentSessionMachine.conversation_id, room_id),
+                    AgentSessionMachine.resource_id == resource_id,
+                )
+                .distinct()
+                .order_by(AgentSessionMachine.device_id)
+            )
         )
 
     async def let_go(

@@ -201,13 +201,20 @@ beside what the runner journaled (`session_records`, see
 each machine its sessions ran on: the central session host, and the machine
 holding a member's own subscription. There each seat keeps its own in its config
 directory, and the room's directory holds those written before seats kept their
-own and those a handover brought. Codex's and pi's session files are under the
+own and those a handover brought. A seat takes up the conversation it goes on
+with from there, claimed for it where no session's sandbox can write, or copies
+it from a seat the same agent was launched under before, and brings in only what
+it lacks: lines its transcript already holds and files it already has are left
+out (`runner.adopt_room_transcripts`). Codex's and pi's session files are under the
 resource's harness state (`~/.cheese/harness/<project>/<resource>/`). Removing the
 resource on each machine, whether or not the room has a home there, first
 compresses them into `~/.cheese/transcripts/<project>/<room>/<resource>.tar.gz` on
 that machine, which is then sent to
 `transcripts/rooms/<project>/<room>/<resource>/<machine>.tar.gz` in the private
-bucket, one object per machine. The machine's archive is deleted 30 days later
+bucket, one object per machine. Every machine a session of the generation was
+placed on counts, the ones it moved away from included (`agent_session_machines`):
+the cleanup waits for one that is offline, and passes over one whose record is
+gone. The machine's archive is deleted 30 days later
 (`TRANSCRIPT_RETENTION` in `room_cleanup/retire.py`), and only once the bucket is
 found to hold it as sent.
 

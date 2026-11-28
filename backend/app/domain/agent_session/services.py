@@ -234,13 +234,24 @@ class AgentSessionService:
         harness: str,
         runtime_location: dict,
     ) -> None:
-        """Record the machine this session's process took."""
+        """Record the machine this session's process took, as its place and
+        among the machines the room's sessions were placed on
+        (``machines_in_room``)."""
         await self._repo.save_place(
             conversation_id=conversation_id,
             agent_handle=agent_handle,
             harness=harness,
             runtime_location=runtime_location,
         )
+        await self._repo.record_machine(
+            conversation_id=conversation_id, runtime_location=runtime_location
+        )
+
+    async def machines_in_room(self, room_id: uuid.UUID, resource_id: str) -> list[str]:
+        """Every machine a session in this room was placed on in the room's
+        generation ``resource_id``, the ones it has since moved away from
+        included."""
+        return await self._repo.machines_in_room(room_id, resource_id)
 
     async def places_in_room(self, room_id: uuid.UUID) -> list[SessionPlace]:
         """Every place a session in this room is sitting on."""

@@ -259,6 +259,28 @@ async def _inventory(session, operation: RoomCleanup, inventory: dict) -> list[d
             "device_id": center,
             "resource_id": str(operation.resource_id),
         }
+    # A session that moved between machines left the room's home on the one it
+    # left, with what its seats wrote there, the transcripts among it, which
+    # may be their only copy (`resource_cleanup.retain_transcripts`). Every
+    # machine a session of this generation was placed on is treated as one it
+    # is on now: waited for while it is away, passed over once its record is
+    # gone.
+    for former in await AgentSessionService(session).machines_in_room(
+        operation.topic_id, str(operation.resource_id)
+    ):
+        entry = {
+            "kind": "device",
+            "device_id": former,
+            "resource_id": str(operation.resource_id),
+        }
+        if (former, entry["resource_id"]) in entries or await _destroyed(
+            session, entry
+        ):
+            continue
+        if not device_hub.is_online(former) or former not in inventory:
+            # i18n-exempt: the cleanup's pending reason, read by operators
+            raise RuntimeError("a former session machine is offline or not inventoried")
+        entries[(former, entry["resource_id"])] = entry
     for device_id, paths in inventory.items():
         for _kind, project, resource in paths:
             if project == str(operation.project_id) and resource in resource_ids:
