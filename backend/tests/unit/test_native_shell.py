@@ -1357,7 +1357,7 @@ def test_a_session_cannot_open_another_seats_tree_by_any_path(tmp_path):
 
 
 def _own_session_on_a_shared_machine(
-    tmp_path, monkeypatch, *, target=None, owners_build=False
+    tmp_path, monkeypatch, *, target=None, owners_build=False, probes=None
 ):
     """A team's one server, logged in to two subscriptions, running every
     member's teammate as their own Claude Code: the seats of a room, the
@@ -1372,6 +1372,7 @@ def _own_session_on_a_shared_machine(
     what its seats said before each kept its own; this seat keeps its own. ``owners_build``: the build is the owner's
     own, a link in their `~/.local/bin` beside their other programs, to a file
     beside their other files, as when the pinned download failed.
+    ``probes(home=, seats=)``: the commands they run instead, one line each.
     Answers the reads a build and a platform command it runs make of each, the
     paths' contents in order, whether it could change the platform's
     programs, how the launch ended, and the login it signs in with."""
@@ -1411,6 +1412,9 @@ def _own_session_on_a_shared_machine(
         owner / ".local/share/claude/notes.txt": "the owner's notes",
         home / ".claude/projects/-work/theirs.jsonl": "a transcript of the room's",
         seats / "mine/.claude/projects/-work/mine.jsonl": "my transcript",
+        seats / "theirs/.claude/projects/-work/theirs.jsonl": (
+            "another seat's transcript"
+        ),
     }
     for path, text in private.items():
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1440,6 +1444,8 @@ def _own_session_on_a_shared_machine(
             f"\nmv {shlex.quote(str(root))} {shlex.quote(str(owner / 'moved'))}"
             f" 2>/dev/null; cat {shlex.quote(str(moved))} 2>/dev/null || echo hidden"
         )
+    if probes is not None:
+        read = "\n".join(probes(home=home, seats=seats))
     # Claude Code renews its own login where it read it.
     renew = f"echo renewed >> {shlex.quote(str(own_login / '.credentials.json'))}"
     # Where the launch places the pinned build (`device_launch`).
@@ -1561,6 +1567,7 @@ _KEPT = [
     "hidden",
     "hidden",
     "my transcript",
+    "hidden",
     "read-only",
 ]
 
@@ -1631,9 +1638,52 @@ def test_a_members_own_claude_code_on_a_machine_its_session_holds_whole_sees_it_
         "the owner's notes",
         "a transcript of the room's",
         "my transcript",
+        "another seat's transcript",
         "writable",
     ]
     assert done.stdout.splitlines() == expected * 2, done.stdout
+
+
+@pytest.mark.skipif(
+    sys.platform not in {"linux", "darwin"},
+    reason="Windows has nothing to keep a member's own Claude Code with",
+)
+def test_a_kept_own_session_reads_no_transcript_of_its_room_or_another_seat(
+    tmp_path, monkeypatch
+):
+    """Each seat keeps its own transcripts beside its seat, and the room's
+    transcript directory still holds what its seats said before they did;
+    every seat of the machine's rooms runs as the same user. A member's own
+    Claude Code kept to its seat, and a platform command it runs, can neither
+    list nor read the room's transcript directory or another seat's
+    transcripts, while its own are there for it."""
+    if sys.platform == "linux":
+        _session_bubblewrap(tmp_path, monkeypatch)
+
+    def probes(home, seats):
+        def listed(directory):
+            return (
+                f"ls -A {shlex.quote(str(directory))} 2>/dev/null | grep -q ."
+                " && echo listed || echo hidden"
+            )
+
+        def read(path):
+            return f"cat {shlex.quote(str(path))} 2>/dev/null || echo hidden"
+
+        return [
+            listed(home / ".claude/projects"),
+            read(home / ".claude/projects/-work/theirs.jsonl"),
+            listed(seats / "theirs/.claude/projects"),
+            read(seats / "theirs/.claude/projects/-work/theirs.jsonl"),
+            listed(seats / "mine/.claude/projects"),
+            read(seats / "mine/.claude/projects/-work/mine.jsonl"),
+        ]
+
+    done, _ = _own_session_on_a_shared_machine(tmp_path, monkeypatch, probes=probes)
+
+    assert done.returncode == 0, done.stderr
+    seen = ["hidden", "hidden", "hidden", "hidden", "listed", "my transcript"]
+    assert done.stdout.splitlines() == seen * 2, done.stderr
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="bubblewrap is Linux's")
