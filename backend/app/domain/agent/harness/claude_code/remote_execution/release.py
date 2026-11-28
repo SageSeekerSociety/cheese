@@ -524,9 +524,11 @@ def stage(home, sources, seat="", session_id="", background=False):
     (``place.seat_dir``), where its execution target and everything the client
     prepared beside it live; empty is a caller with no seat to name, which
     resolves to the room-level directory files sat in before seats existed.
-    The transcript config dir is the room's. A named seat owns its helpers and
-    hook settings, so releasing it cannot replace another seat's tool code or
-    redirect its hooks. The busy check still reads room transcripts.
+    A named seat owns its helpers, hook settings and transcripts, so releasing
+    it cannot replace another seat's tool code or redirect its hooks, and it
+    waits only for its own session's turn. The busy check reads the seat's own
+    transcripts (`device_launch`) and the room's, which hold those from before
+    each seat kept its own.
     ``background``: the session has a command running in the background. The
     release leaves the process and its commands running, so that only matters
     where the release would unmount the forwarded view the command may be
@@ -551,11 +553,14 @@ def stage(home, sources, seat="", session_id="", background=False):
     ready = directory / "release-ready"
     if ready.exists() and ready.read_text() == version:
         return {"changed": False, "version": version}
-    transcripts = list(
-        (config / "projects").glob(
+    configs = [Path(expanded_path(seat)) / ".claude"] if seat else []
+    transcripts = [
+        path
+        for where in [*configs, config]
+        for path in (where / "projects").glob(
             f"*/{session_id}.jsonl" if session_id else "*/*.jsonl"
         )
-    )
+    ]
     if transcripts:
         busy = False
         latest = max(transcripts, key=lambda path: path.stat().st_mtime_ns)

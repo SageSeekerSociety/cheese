@@ -1071,7 +1071,11 @@ def retain_transcripts(home: Path, archive: Path, harnesses=()) -> None:
     if not claude.is_symlink() and claude.is_dir():
         sources.append((claude, "projects"))
     for seat in sorted((home / ".cheese/seats").glob("*/.claude/projects")):
-        if not seat.is_symlink() and seat.is_dir():
+        # A link anywhere from the home down is not followed: the room's
+        # sandbox could have pointed it anywhere on the machine.
+        inside = seat.relative_to(home).parts
+        chain = [home / Path(*inside[:n]) for n in range(1, len(inside) + 1)]
+        if not any(part.is_symlink() for part in chain) and seat.is_dir():
             sources.append((seat, f"seats/{seat.parent.parent.name}/projects"))
     sources += list(harnesses)
     if not sources:

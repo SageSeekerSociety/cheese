@@ -292,9 +292,15 @@ def adopt_room_transcripts(
     nothing of the room's directory (`client._seat_only`), where the seats'
     transcripts were all kept before, and where a handover puts the ones it
     brings (`session_transfer`). Only the conversations this seat goes on
-    with are taken; each piece keeps the directory its cwd named, or one
-    beside it when the seat has a piece there of its own, and the launch joins
-    the pieces (`release.carry_conversation`)."""
+    with are taken, and each wholly by one seat: it is claimed for this seat
+    before anything of it moves (`_claim`), so a second seat offered the same
+    one leaves it, and this seat's next start finishes a move that stopped.
+    Each piece keeps the directory its cwd named, or one beside it when the
+    seat has a different piece there of its own, and the launch joins the
+    pieces (`release.carry_conversation`). A piece the seat already holds (a
+    handover repeated after the seat took the conversation up) is dropped
+    rather than joined a second time. Nothing is followed through a link, at
+    any level, on either side."""
     projects = config_dir / "projects"
     if not room or not Path(room).is_dir() or not projects.is_dir():
         return
@@ -302,20 +308,109 @@ def adopt_room_transcripts(
     if room_dir.resolve() == projects.resolve():
         # A seat still linked to the room's directory (`device_launch`).
         return
+    if not _plain_below(room_dir, room_dir) or not _plain_below(projects, config_dir):
+        return
     for session_id in dict.fromkeys(filter(None, session_ids)):
-        for piece in [
-            *room_dir.glob(f"*/{session_id}.jsonl"),
-            *room_dir.glob(f"*/{session_id}"),
-        ]:
-            if piece.is_symlink():
-                continue
-            destination = projects / piece.parent.name / piece.name
-            if destination.exists():
-                destination = projects / f"{piece.parent.name}-room" / piece.name
-            if destination.exists():
-                continue
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            os.replace(piece, destination)
+        pieces = [
+            piece
+            for piece in [
+                *room_dir.glob(f"*/{session_id}.jsonl"),
+                *room_dir.glob(f"*/{session_id}"),
+            ]
+            if piece.parent.name != CLAIMS_DIR and _plain_below(piece, room_dir)
+        ]
+        if not pieces or not _claim(room_dir, session_id, projects):
+            continue
+        for piece in pieces:
+            _adopt(piece, projects / piece.parent.name, config_dir)
+
+
+def _plain_below(path: Path, root: Path) -> bool:
+    """Whether ``path`` is ``root`` or below it with no link at any level from
+    ``root`` down, ``root`` included: a link anywhere on the way would put a
+    file somewhere other than where its path says."""
+    try:
+        relative = path.relative_to(root)
+    except ValueError:
+        return False
+    current = root
+    for part in ("", *relative.parts):
+        current = current / part if part else current
+        if current.is_symlink():
+            return False
+    return True
+
+
+#: Where a room's directory records which seat took up which conversation.
+CLAIMS_DIR = ".claimed"
+
+
+def _claim(room_dir: Path, session_id: str, projects: Path) -> bool:
+    """Claim the conversation for the seat whose transcripts are ``projects``;
+    whether it is this seat's. The claim is made whole or not at all (a hard
+    link of a file already written), and one already made for another seat
+    stands."""
+    claims = room_dir / CLAIMS_DIR
+    claims.mkdir(exist_ok=True)
+    claim = claims / session_id
+    mine = str(projects.resolve())
+    if not claim.exists():
+        written = claims / f".{session_id}.{os.getpid()}"
+        written.write_text(mine)
+        try:
+            os.link(written, claim)
+        except FileExistsError:
+            pass
+        finally:
+            written.unlink(missing_ok=True)
+    try:
+        return claim.read_text() == mine
+    except OSError:
+        return False
+
+
+def _adopt(piece: Path, into: Path, config_dir: Path) -> None:
+    """Move one piece of a conversation (its transcript, or the directory of
+    its subagents and saved results) from the room's directory into ``into``."""
+    destination = into / piece.name
+    if destination.exists() and _holds(destination, piece):
+        _drop(piece)
+        return
+    if destination.exists():
+        destination = into.with_name(f"{into.name}-room") / piece.name
+        if destination.exists() and _holds(destination, piece):
+            _drop(piece)
+            return
+    if destination.exists() or not _plain_below(destination.parent, config_dir):
+        return
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if not _plain_below(destination.parent, config_dir):
+        return
+    os.replace(piece, destination)
+
+
+def _holds(kept: Path, piece: Path) -> bool:
+    """Whether ``kept`` already holds everything ``piece`` does: the same
+    bytes, or for a transcript the bytes it began with (the session went on
+    writing after it took the conversation up)."""
+    if piece.is_dir():
+        return kept.is_dir() and all(
+            _holds(kept / child.relative_to(piece), child)
+            for child in piece.rglob("*")
+            if child.is_file() and not child.is_symlink()
+        )
+    if not kept.is_file():
+        return False
+    there = piece.read_bytes()
+    with kept.open("rb") as held:
+        return held.read(len(there)) == there
+
+
+def _drop(piece: Path) -> None:
+    if piece.is_dir():
+        shutil.rmtree(piece)
+    else:
+        piece.unlink()
 
 
 def transcript(config_dir: Path, session_id: str) -> Path | None:

@@ -21,10 +21,18 @@ def transcript_roots(home):
     """Where a room's transcripts are, as `device_launch` lays them out: each
     seat's own, and the room's, which holds those written before seats kept
     their own and those a handover brought. A seat still linked to the room's
-    is the room's."""
+    is the room's, and one reached through any other link is no seat's."""
     room = home / ".claude/projects"
     seats = sorted((home / ".cheese/seats").glob("*/.claude/projects"))
-    return [room, *(seat for seat in seats if not seat.is_symlink())]
+
+    def plain(path):
+        # No link at any level from the home down.
+        inside = path.relative_to(home).parts
+        return not any(
+            (home / Path(*inside[:n])).is_symlink() for n in range(1, len(inside) + 1)
+        )
+
+    return [room, *(seat for seat in seats if plain(seat))]
 
 
 def transcript_at(home, relative):
