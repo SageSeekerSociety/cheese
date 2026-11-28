@@ -1571,12 +1571,13 @@ def main() -> None:
             helper["release"](found[0])
         # Whether or not the room has a home here: a Codex or pi room's seats
         # leave only their harness state on the session host.
+        retained = False
         if room != "-":
+            archive = retained_transcripts(Path.home(), project, room, resource)
             retain_transcripts(
-                home,
-                retained_transcripts(Path.home(), project, room, resource),
-                harness_sessions(Path.home(), project, resource),
+                home, archive, harness_sessions(Path.home(), project, resource)
             )
+            retained = archive.is_file()
         for path in (work, home, resource_tmp(resource)):
             if path is not None and path.exists():
                 remove_tree(path)
@@ -1584,7 +1585,7 @@ def main() -> None:
         # room's to have written.
         sandbox_marker(home).unlink(missing_ok=True)
         sandbox_marker(home).with_suffix(".cloud").unlink(missing_ok=True)
-        print(json.dumps({"removed": True, "kept": kept}))
+        print(json.dumps({"removed": True, "kept": kept, "retained": retained}))
     elif action == "tasks":
         # `tasks` are closed tasks of this room; `cleanup` and `room` are unused.
         print(json.dumps(remove_task_checkouts(home, tasks)))
