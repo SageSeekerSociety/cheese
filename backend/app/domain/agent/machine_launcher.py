@@ -583,11 +583,29 @@ REAL_HOME="$HOME"
 # the tmux it found): this script runs in a login shell, and macOS's login
 # profile (path_helper) puts /usr/bin back in front, where python3 is 3.9.
 [ -z "${{CHEESE_RUNTIME_PATH:-}}" ] || export PATH="$CHEESE_RUNTIME_PATH:$PATH"
+# Only absolute directories, before this script changes directory: an empty or
+# relative entry (`.venv/bin`, a trailing `:`) is looked up from the working
+# directory, and the launch and the session it starts run in the room's
+# checkout, which the room can write.
+PATH="$(
+  IFS=:
+  set -f
+  _kept=""
+  for _dir in $PATH; do
+    case "$_dir" in /*) _kept="${{_kept:+$_kept:}}$_dir" ;; esac
+  done
+  printf '%s' "$_kept"
+)"
+export PATH
 # The platform's own programs here (the runner, the executor's client, the
 # hooks, the helpers below) run on the Python the connector placed, by path:
 # the `python3` PATH finds is the owner's, may sit in a home this session is
 # kept from, or in the room's home. A machine with none placed starts nothing.
 : {PLATFORM_PYTHON}
+# The commands that start on it name the variable, not its value: they are
+# read as shell again (the supervisor's `eval`, the runner's `sh -c`), and a
+# path holding a `$` or a quote would otherwise be read as more than a path.
+export CHEESE_PYTHON
 # The machine's own search path, before anything is put in front of it: the
 # Keychain lookup (`device_launch._OWN_LOGIN_CREDENTIALS`) runs on it alone.
 REAL_PATH="$PATH"
@@ -833,7 +851,7 @@ if [ -n "${{TMUX:-}}" ]; then
 fi
 ENVIRONMENT_CMD=""
 if [ -n "${{CHEESE_ENVIRONMENT:-}}" ]; then
-  ENVIRONMENT_CMD="\\"$CHEESE_PYTHON\\" \\"$HOME/.cheese/cheese-environment.py\\" "
+  ENVIRONMENT_CMD="\\"\\$CHEESE_PYTHON\\" \\"$HOME/.cheese/cheese-environment.py\\" "
 fi
 AGENT_PID=""
 TUNNEL_PID=""
