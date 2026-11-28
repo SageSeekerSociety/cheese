@@ -152,12 +152,3 @@ func TestNothingRunsOnTheDirectoryTmuxWasFoundInOnTheInheritedPath(t *testing.T)
 		t.Fatalf("the connector runs %q, want %q", m.bin, realPath(bin))
 	}
 }
-
-// realPath is p with every link in it followed, as the connector names the
-// tmux it runs.
-func realPath(p string) string {
-	if real, err := filepath.EvalSymlinks(p); err == nil {
-		return real
-	}
-	return p
-}

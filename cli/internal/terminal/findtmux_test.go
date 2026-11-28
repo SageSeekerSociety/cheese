@@ -170,3 +170,12 @@ func TestTheTmuxTheConnectorUsesIsTheOneItsCommandsFind(t *testing.T) {
 		t.Fatalf("a command finds tmux at %q (%v), the connector uses %q", got, err, want)
 	}
 }
+
+// realPath is p with every link in it followed, as the connector names the
+// tmux it runs.
+func realPath(p string) string {
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		return real
+	}
+	return p
+}
