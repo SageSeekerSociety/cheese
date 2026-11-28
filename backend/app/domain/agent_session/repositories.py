@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.agent_session.attachment import environment_column, place
 from app.domain.agent_session.models import (
+    CONVERSATION_ON,
     AgentEnvironment,
     AgentRead,
     AgentSession,
@@ -696,6 +697,14 @@ class AgentSessionRepository:
                 "resource_id": location["resource_id"],
                 "channel": location["channel"],
                 **({"runtime": runtime} if runtime else {}),
+                # Placed away from its conversation by a start that failed:
+                # the conversation is still where this names, not where it
+                # was placed.
+                **(
+                    {CONVERSATION_ON: location[CONVERSATION_ON]}
+                    if location.get(CONVERSATION_ON)
+                    else {}
+                ),
             }
         await self._session.execute(
             delete(Environment).where(of_room(Environment.topic_id, topic_id))

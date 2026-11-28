@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.sentences import say
 from app.domain.agent.announce import announce
 from app.domain.agent.harness import SessionRef
-from app.domain.agent_session.models import AgentSession
+from app.domain.agent_session.models import CONVERSATION_ON, AgentSession
 from app.domain.notice_meta import (
     EVENT_CONVERSATION_NOT_CARRIED,
     SEVERITY_INFO,
@@ -48,12 +48,6 @@ class HostMove:
     token: str
     origin: tuple[str, str]
     target: tuple[str, str]
-
-
-#: The key of a recorded place naming where the session's conversation is,
-#: while the session has been placed away from it and has not yet started there
-#: (``host_move``): a [session host, room generation] pair.
-CONVERSATION_ON = "conversation_on"
 
 
 def host_move(row: AgentSession, *, center: str, resource: str) -> HostMove | None:
@@ -81,8 +75,11 @@ async def end_moved(db: AsyncSession, session: SessionRef, move: HostMove) -> No
     (``CONVERSATION_ON``), in the caller's transaction, on the row held locked:
     the line lands with the give-up or not at all.
 
-    Given up only while the row still names that conversation: another backend
-    placing the same session at once ended it already, and the room hears it
+    What is given up is whatever conversation the row names and has not
+    given up on: the one ``move`` names, or one the computer it left recorded
+    since, while the session started here. The new conversation records itself
+    only once its turn runs, after this. A row already given up on was ended by
+    another backend placing the same session at once, and the room hears it
     once. What the conversation was told stays recorded: this turn tells the
     new one everything, and records that over it."""
     row = await db.scalar(
@@ -100,7 +97,7 @@ async def end_moved(db: AsyncSession, session: SessionRef, move: HostMove) -> No
     location = dict(row.runtime_location or {})
     if location.pop(CONVERSATION_ON, None) is not None:
         row.runtime_location = location
-    if row.resume_token != move.token or row.abandoned_at is not None:
+    if row.resume_token is None or row.abandoned_at is not None:
         return
     row.abandoned_at = row.updated_at = datetime.now(UTC)
     logger.info(
