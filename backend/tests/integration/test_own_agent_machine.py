@@ -816,3 +816,78 @@ async def test_a_reopened_rooms_session_does_not_wait_for_the_computer_it_ran_on
     placement = client.portal.call(lambda: channel.precheck(session, needs_place=False))
 
     assert placement.machine == "new-session-host"
+
+
+async def test_a_conversation_recorded_while_the_session_starts_is_the_one_left(client):
+    """The new place is recorded, and while the session starts on Bob's laptop
+    the computer it left records the conversation it got to. That one stays
+    behind too: it is given up once the session has started, and the room is
+    told once."""
+    own = await _own_session(client, environment_on="alice")
+    await _ran_on(client, own, token="before", device="previous-host", channel="owner")
+    channel = OwnerChannel(
+        DeviceChannel(hub=_hub(), session_factory=client.test_request_factory)
+    )
+    session = SessionRef(
+        own.project_id, own.topic_id, own.handle, harness="claude-code"
+    )
+
+    async def start():
+        precheck = await channel.precheck(session, needs_place=True)
+        token = mint_session_token(own.project_id, own.topic_id, precheck.agent_handle)
+        async with channel.prepare_session(
+            session=session, token=token, env={}, precheck=precheck
+        ) as prepared:
+            async with client.test_request_factory() as db:
+                await AgentSessionService(db).remember(
+                    conversation_id=own.topic_id,
+                    agent_handle=own.handle,
+                    resume_token="reported-while-starting",
+                    harness="claude-code",
+                    generation=0,
+                )
+                await db.commit()
+            return prepared
+
+    client.portal.call(start)
+
+    row = await _row(client, own)
+    assert row.resume_token == "reported-while-starting"
+    assert row.abandoned_at is not None
+    assert len(_not_carried(client, own)) == 1
+
+
+async def test_a_room_reopened_after_a_failed_move_still_knows_where_its_conversation_is(
+    client, monkeypatch
+):
+    """A start on Bob's laptop failed while the conversation was on another
+    computer; then the room was archived, cleaned up and reopened. The next
+    start on the laptop is still a move from that other computer, and the room
+    is told so, not that it was reopened on the same one."""
+    own = await _own_session(client, environment_on="alice")
+    await _ran_on(
+        client, own, token="original", device="previous-host", channel="owner"
+    )
+    channel = OwnerChannel(
+        DeviceChannel(hub=_hub(), session_factory=client.test_request_factory)
+    )
+    session = SessionRef(
+        own.project_id, own.topic_id, own.handle, harness="claude-code"
+    )
+
+    async def fails():
+        precheck = await channel.precheck(session, needs_place=True)
+        token = mint_session_token(own.project_id, own.topic_id, precheck.agent_handle)
+        async with channel.prepare_session(
+            session=session, token=token, env={}, precheck=precheck
+        ):
+            raise ConnectionError("the laptop went away before the session started")
+
+    with pytest.raises(ConnectionError):
+        client.portal.call(fails)
+    await _reopened(client, own, monkeypatch)
+
+    assert _start_owned(client, own, channel).retired == "original"
+    told = _not_carried(client, own)
+    assert len(told) == 1, told
+    assert told[0]["meta"]["i18n"]["content"]["key"] == "conversationNotCarried"
