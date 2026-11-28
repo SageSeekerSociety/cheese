@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import subprocess
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -12,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from app.domain.agent import device_link
 from app.domain.agent.harness.channel import ScreenSetupError
 from app.domain.agent.harness.claude_code.remote_execution.launch import (
     transfer_history,
@@ -158,6 +160,9 @@ async def test_history_transfer_preserves_large_transcripts_and_subagents(tmp_pa
     child.write_bytes(b'{"message":"child"}\n')
 
     async def execute(device, command, *, stdin, timeout):
+        # The platform's Python, as the connector runs it: this interpreter.
+        if command[0] == device_link.PYTHON:
+            command = [sys.executable, *command[1:]]
         process = await asyncio.create_subprocess_exec(
             *command,
             env={**os.environ, "HOME": str(owners[device])},

@@ -14,11 +14,17 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import uuid
 from typing import TYPE_CHECKING, Any
 
 from app.domain.agent import device_link
-from app.domain.agent.device_contract import DeviceOffline, HubScreen
+from app.domain.agent.device_contract import (
+    RECONNECT_GRACE_S,
+    DeviceOffline,
+    HubScreen,
+    still_updating,
+)
 from app.domain.agent.device_hub.link import _read_a_failure_nobody_awaited
 
 if TYPE_CHECKING:
@@ -43,6 +49,19 @@ async def open_screen(
     process. The token becomes ``CHEESE_SCREEN`` inside the screen so a call from
     within it proves which screen it belongs to."""
     device = hub._device(device_id)
+    if device.transport is not None and not device.announced.is_set():
+        # Dialled in, and not yet said what it can run: on a reconnect, the
+        # connector on this new connection may be one built before the last.
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(RECONNECT_GRACE_S):
+                await device.announced.wait()
+    if device.transport is not None and not device.python:
+        # Every launch runs the platform's programs on its Python
+        # (`place.PLATFORM_PYTHON`), and the command's script travels on stdin,
+        # where `calls.exec` cannot see it. A connector whose `hello` on this
+        # connection did not say it has one would start a launch that ends at
+        # once, and the room would wait for a runner that never comes up.
+        raise still_updating()
     sid = "s" + uuid.uuid4().hex[:8]
     screen = HubScreen(
         sid=sid,

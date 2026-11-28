@@ -311,9 +311,9 @@ export BUN_OPTIONS="\\"--preload=$WEBFETCH_PRELOAD\\"${{BUN_OPTIONS:+ $BUN_OPTIO
     # the platform skills are the same for every project and room on the
     # machine, so a per-session cache would only refetch them per new room.
     #
-    # Fetched with python3 (already required below) rather than curl, which
-    # not every machine has. A fetch that still fails starts the session
-    # without the skills and says so loudly in the launch log — the same
+    # Fetched with the platform's Python (already required below) rather than
+    # curl, which not every machine has. A fetch that still fails starts the
+    # session without the skills and says so loudly in the launch log — the same
     # policy as the pinned claude download above: a machine that cannot reach
     # the platform for a moment must not become one where nothing starts.
     # A screen with no CHEESE_API (a probe, a fixture) has no platform to ask.

@@ -5,6 +5,7 @@ import hashlib
 import http.server
 import os
 import subprocess
+import sys
 import tarfile
 import threading
 import uuid
@@ -19,7 +20,7 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.core.device_failures import DeviceOffline
 from app.core.errors import ConflictError
-from app.domain.agent import device_storage
+from app.domain.agent import device_link, device_storage
 from app.domain.agent.models import AgentTurn
 from app.domain.agent_session import attachment as attachments
 from app.domain.agent_session.services import AgentSessionService
@@ -655,6 +656,9 @@ class LocalDevice:
     async def exec(
         self, device_id, argv, *, cwd=None, env=None, timeout=60, stdin=None
     ):
+        if argv[0] == device_link.PYTHON:
+            # As the connector runs it: on the Python it placed.
+            argv = [sys.executable, *argv[1:]]
         result = await asyncio.to_thread(
             subprocess.run,
             argv,

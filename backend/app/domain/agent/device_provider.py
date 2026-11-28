@@ -26,7 +26,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core.config import settings
 from app.core.sentences import NoticeText, say
-from app.domain.agent import machine_launcher, screen_identity
+from app.domain.agent import device_link, machine_launcher, screen_identity
 from app.domain.agent.device_hub import (
     RECONNECT_GRACE_S,
     DeviceCallError,
@@ -50,6 +50,7 @@ from app.domain.agent.machine_address import device_api_base
 from app.domain.agent.place import (
     CHECKOUT_DIR,
     OWN_KEY,
+    PLATFORM_PYTHON,
     SANDBOXES_DIR,
     launcher_path,
     machine_root,
@@ -198,7 +199,7 @@ async def environment_status(
             f'else set -- {candidates}; fi; for candidate in "$@"; do '
             'if [ -f "$candidate" ]; then '
             f"CHEESE_STATUS_WAIT={int(wait_ready)} CHEESE_SANDBOXED=${{release:+1}} "
-            f'python3 "$candidate" {action} || exit $?; '
+            f'{PLATFORM_PYTHON} "$candidate" {action} || exit $?; '
             "CHEESE_ENVIRONMENT_RAN=1; break; fi; done; "
             'if [ -z "$CHEESE_ENVIRONMENT_RAN" ]; then '
             "printf '%s' '{\"state\":\"pending\"}'; fi; " + reset_marker,
@@ -497,7 +498,16 @@ class DeviceChannel(Channel):
             execution_token=execution_token,
             seat=seat,
         )
-        transfer = f'mkdir -p "{DEVICE_ROOT}/launch" && cat > "{path}" && ' + transfer
+        # The launch it ships runs the platform's programs on the connector's
+        # Python (`place.PLATFORM_PYTHON`): named first, so a connector with
+        # none is not sent a launch that would end at once. The hub holds the
+        # command back from one that has not said it has one
+        # (`device_hub.calls.exec`); one reached through an older connection
+        # owner says so in the shell's own words (`device_hub_rpc`).
+        transfer = (
+            f": {PLATFORM_PYTHON} && "
+            f'mkdir -p "{DEVICE_ROOT}/launch" && cat > "{path}" && ' + transfer
+        )
         started = time.monotonic()
         try:
             result = await self._hub.exec(
@@ -670,7 +680,7 @@ class DeviceChannel(Channel):
         async def execute(function, *args):
             result = await self._hub.exec(
                 screen.device_id,
-                ["python3", "-"],
+                [device_link.PYTHON, "-"],
                 stdin=resident_release.script(function, *args),
                 timeout=40,
             )

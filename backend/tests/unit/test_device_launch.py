@@ -923,13 +923,60 @@ def test_the_launch_starts_the_runner_and_the_runner_starts_claude(tmp_path):
     assert (state / "records.sqlite").is_file()
 
 
+def test_the_launch_runs_the_platforms_programs_on_its_own_python_not_the_owners(
+    tmp_path,
+):
+    """A machine owner keeps a `python3` of their own in their home (nix, uv,
+    pyenv), first on PATH. Every program the launch runs of the platform's —
+    the skills fetch, the model agents, the runner, the executor client — runs
+    on the Python the connector placed, and none on the owner's: a session
+    kept from that home could not run it, and it is not the platform's to
+    choose."""
+    owner, _session, _work, claude, env = _machine(tmp_path)
+    owners = owner / ".nix-profile/bin/python3"
+    owners.parent.mkdir(parents=True)
+    owners.write_text(
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$*" >> {shlex.quote(str(owner / ".nix-profile/ran"))}\n'
+        f'exec {shlex.quote(env["CHEESE_PYTHON"])} "$@"\n'
+    )
+    owners.chmod(0o755)
+    env["PATH"] = f"{owners.parent}:{env['PATH']}"
+
+    result = _launch(tmp_path, env, system_prompt="be kind")
+
+    assert result.returncode == 0, result.stderr
+    assert (claude.parent / "ran.args").exists()
+    assert not (owner / ".nix-profile/ran").exists(), (
+        owner / ".nix-profile/ran"
+    ).read_text()
+    ran = (owner / ".cheese/runtime/python/ran").read_text().splitlines()
+    assert any(line.startswith("-I -S ") and "/runner-" in line for line in ran), ran
+    assert any("/remote-execution/client.py bootstrap " in line for line in ran), ran
+
+
+def test_a_machine_with_no_python_of_the_platforms_starts_nothing_and_says_so(
+    tmp_path,
+):
+    """Where the connector could not place its Python, the launch does not
+    fall back to whatever `python3` PATH finds: it starts nothing, and its log
+    says what is missing."""
+    _owner, _session, _work, claude, env = _machine(tmp_path)
+    del env["CHEESE_PYTHON"]
+
+    result = _launch(tmp_path, env)
+
+    assert result.returncode != 0
+    assert not (claude.parent / "ran.args").exists()
+    assert "the connector has placed no Python on this machine" in result.stderr
+
+
 @pytest.mark.parametrize("shell", SHELLS)
 def test_a_launch_runs_nothing_the_room_put_in_its_home(tmp_path, shell):
     """Everything outside the room's sandbox runs as the machine's owner: the
     launch (bringing the tunnel and the preview up, asking tmux for its
     session, checking `claude`, starting the environment runner, the runner and
-    the executor's client on the Python it finds when the connector names
-    none) and Claude Code with whatever it runs by name on the host (`git`,
+    the executor's client on the Python the connector names) and Claude Code with whatever it runs by name on the host (`git`,
     `python`, the platform's `cheese`). None of it searches the PATH it
     inherits, which here leads every way into places the room can write: the
     room's `.cheese`, the checkout by a relative and an empty entry, by its
@@ -944,7 +991,7 @@ def test_a_launch_runs_nothing_the_room_put_in_its_home(tmp_path, shell):
     room = session / ".cheese"
     later = work / ".later/bin"
     planted = tmp_path / "planted-ran"
-    platform = Path(env.pop("CHEESE_PYTHON"))
+    platform = Path(env["CHEESE_PYTHON"])
     machine_path = f"{platform.parent}:{env['PATH']}"
     # Claude Code runs programs of its own by name on the host, outside the
     # sandbox; this one, as a room's tool might, first makes a directory in
@@ -1016,27 +1063,6 @@ def test_a_launch_runs_nothing_the_room_put_in_its_home(tmp_path, shell):
 
 
 @pytest.mark.parametrize("shell", SHELLS)
-def test_a_python_too_old_ahead_of_one_new_enough_is_passed_over(tmp_path, shell):
-    """Where the connector names no Python, the launch takes the first one on
-    its search path that the runner runs on, not merely the first one: an
-    older `python3` ahead of the connector's placed one is passed over."""
-    owner, _session, _work, claude, env = _machine(tmp_path)
-    placed = Path(env.pop("CHEESE_PYTHON"))
-    old = owner / ".cheese/runtime/old-python/bin"
-    old.mkdir(parents=True)
-    (old / "python3").write_text("#!/bin/sh\nexit 1\n")
-    (old / "python3").chmod(0o755)
-    env["CHEESE_RUNTIME_PATH"] = f"{old}:{env['CHEESE_RUNTIME_PATH']}"
-
-    result = _launch(tmp_path, env, shell, system_prompt="be kind")
-
-    assert result.returncode == 0, result.stderr
-    assert (claude.parent / "ran.args").exists()
-    ran = (placed.parent.parent / "ran").read_text().splitlines()
-    assert any(line.startswith("-I -S ") and "/runner-" in line for line in ran), ran
-
-
-@pytest.mark.parametrize("shell", SHELLS)
 def test_a_launch_that_inherits_no_path_searches_no_directory_of_the_rooms(
     tmp_path, shell
 ):
@@ -1059,9 +1085,10 @@ def test_a_launch_that_inherits_no_path_searches_no_directory_of_the_rooms(
 def test_a_python_found_only_where_rooms_live_is_never_run(tmp_path, shell):
     """A machine whose only Python new enough for the runner is in a directory
     of the rooms', on the PATH it inherits, and that the connector names no
-    Python on: the launch runs neither that one nor an older one. It starts
-    the session on a Python the system has that is new enough, or starts
-    nothing and says the connector has placed none."""
+    Python on: the launch runs neither that one nor the system's, whatever its
+    version. The platform's programs run on the connector's Python alone
+    (`place.PLATFORM_PYTHON`), so it starts nothing and says the connector has
+    placed none."""
     owner, _session, _work, claude, env = _machine(tmp_path)
     # Nothing placed and nothing named.
     Path(env.pop("CHEESE_PYTHON")).unlink()
@@ -1077,24 +1104,13 @@ def test_a_python_found_only_where_rooms_live_is_never_run(tmp_path, shell):
     if not sys.platform.startswith("linux"):
         system = "/usr/bin:/bin:/usr/sbin:/sbin"
     env["PATH"] = f"{tools}:{system}"
-    python = shutil.which("python3", path=system)
-    recent = bool(python) and (
-        subprocess.run(
-            [python, "-c", "import sys; sys.exit(sys.version_info < (3, 11))"],
-            check=False,
-        ).returncode
-        == 0
-    )
 
     result = _launch(tmp_path, env, shell, system_prompt="be kind")
 
     assert not planted.exists(), planted.read_text()
-    if recent:
-        assert result.returncode == 0, result.stderr
-    else:
-        assert result.returncode != 0
-        assert not (claude.parent / "ran.args").exists()
-        assert "the connector has placed no Python on this machine" in result.stderr
+    assert result.returncode != 0
+    assert not (claude.parent / "ran.args").exists()
+    assert "the connector has placed no Python on this machine" in result.stderr
 
 
 @pytest.mark.parametrize("directory", ["PythonTools", "Python$SDK"])
@@ -1106,11 +1122,12 @@ def test_a_python_kept_under_any_name_starts_the_session(tmp_path, directory):
     from app.domain.project.environment import EnvironmentConfig
 
     owner, _session, work, claude, env = _machine(tmp_path)
-    placed = Path(env.pop("CHEESE_PYTHON"))
-    alias = owner / ".cheese/runtime" / directory / "bin/python3"
+    placed = Path(env["CHEESE_PYTHON"])
+    alias = tmp_path / directory / "bin/python3"
     alias.parent.mkdir(parents=True)
     alias.symlink_to(placed)
-    env["CHEESE_RUNTIME_PATH"] = f"{alias.parent}:{env['CHEESE_RUNTIME_PATH']}"
+    # Named by the connector (`place.PLATFORM_PYTHON`), wherever it is.
+    env["CHEESE_PYTHON"] = str(alias)
     env.pop("SDK", None)
     env["CHEESE_ENVIRONMENT"] = json.dumps(
         EnvironmentConfig(setup_script="echo set up > setup").snapshot()

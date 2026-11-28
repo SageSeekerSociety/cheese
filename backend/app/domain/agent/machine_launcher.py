@@ -48,7 +48,7 @@ from app.domain.agent import (
     toolchain,
 )
 from app.domain.agent.launch import MachineLaunch, MachinePlace
-from app.domain.agent.place import machine_root, seat_name
+from app.domain.agent.place import PLATFORM_PYTHON, machine_root, seat_name
 from app.domain.agent.resource_cleanup import SESSION_TMP
 
 # The launcher below spells the platform's own directory literally, because the
@@ -94,7 +94,8 @@ from app.domain.agent.resource_cleanup import SESSION_TMP
 # last launch, so this script HAD started a helper; it simply did not outlive
 # the tmux window that ran the script, whose process group is torn down —
 # SIGHUP — the moment the script returns.
-CHEESE_TUNNEL_UP = """#!/bin/sh
+CHEESE_TUNNEL_UP = (
+    """#!/bin/sh
 # $1: this seat's directory, as the launcher builds it. Everything that says
 # WHICH teammate the traffic is (--token-file below) or which process is this
 # seat's is per seat, because a room may seat more than one agent. One shared
@@ -103,15 +104,18 @@ CHEESE_TUNNEL_UP = """#!/bin/sh
 # file last — the other one's model silently replaced by that teammate's.
 # The helper's CODE stays one file in the room's `.cheese`: it holds nothing.
 SEATD="${1:-$HOME/.cheese}"
+: """
+    + PLATFORM_PYTHON
+    + """
 PIDF="$SEATD/cheese-tunnel.pid"
 PORTF="$SEATD/cheese-tunnel.port"
 LOG="$SEATD/cheese-tunnel.log"
 NEWF="$PORTF.new.$$"
 # Start a helper on port $1 and wait for it. Exit 0: it is alive and wrote its
 # port file. 3: it exited, which is how a failed bind looks. 1: timed out.
-# The wait runs in python3, NOT with bash's /dev/tcp: this script is invoked as
-# `sh`, and dash has no /dev/tcp. python3 is not an extra dependency here; the
-# helper itself is written in it.
+# The wait runs in Python, NOT with bash's /dev/tcp: this script is invoked as
+# `sh`, and dash has no /dev/tcp. Python is not an extra dependency here; the
+# helper itself is written in it. Both run on the platform's (above).
 start_helper() {
   rm -f "$NEWF"
   nohup "$CHEESE_PYTHON" "$HOME/.cheese/cheese-tunnel.py" \\
@@ -169,6 +173,7 @@ mv "$NEWF" "$PORTF"
 echo "$NEWPID" > "$PIDF"
 echo "$PORT $NEWPID"
 """
+)
 
 
 # Brings 运行环境预览's helper up, and does nothing at all until an agent has asked
@@ -618,31 +623,12 @@ REAL_HOME="$HOME"
 # The search path built above, before anything is put in front of it: the
 # Keychain lookup (`device_launch._OWN_LOGIN_CREDENTIALS`) runs on it alone.
 REAL_PATH="$PATH"
-# The Python the launch starts the session's own programs on (its runner, the
-# executor's client, the environment runner), named by path: the connector's
-# own, when it names one, or else the first `python3` on the search path built
-# above that the runner runs on (3.11, for StrEnum). A Mac's own
-# /usr/bin/python3 is 3.9: a machine with nothing newer there starts nothing.
-if [ -z "${{CHEESE_PYTHON:-}}" ]; then
-  _cheese_ifs="$IFS"
-  IFS=:
-  set -f
-  for _cheese_dir in $PATH; do
-    [ -z "${{CHEESE_PYTHON:-}}" ] && [ -x "$_cheese_dir/python3" ] || continue
-    if "$_cheese_dir/python3" -c \\
-        'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
-      CHEESE_PYTHON="$_cheese_dir/python3"
-    fi
-  done
-  set +f
-  IFS="$_cheese_ifs"
-  unset _cheese_ifs _cheese_dir
-  if [ -z "${{CHEESE_PYTHON:-}}" ]; then
-    echo "cheese-launch: the connector has placed no Python on this machine;" \\
-      "restart the connector to place it" >&2
-    exit 1
-  fi
-fi
+# The platform's own programs here (the runner, the executor's client, the
+# hooks, the helpers below) run on the Python the connector placed, by path:
+# the `python3` a search path finds is the owner's, may sit in a home this
+# session is kept from, or in the room's home. A machine with none placed
+# starts nothing.
+: {PLATFORM_PYTHON}
 # The commands that start on it name the variable, not its value: they are
 # read as shell again (the supervisor's `eval`, the runner's `sh -c`), and a
 # path holding a `$` or a quote would otherwise be read as more than a path.
