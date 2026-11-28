@@ -29,6 +29,7 @@ from app.domain.agent.harness.claude_code.remote_execution import (
 from app.domain.agent.harness.claude_code.remote_execution.private import (
     target as private_execution_target,
 )
+from app.domain.agent.harness.claude_code.restore import Restore
 from app.domain.agent.harness.claude_code.runner import NEVER_STARTED, ended
 
 __all__ = [
@@ -38,6 +39,7 @@ __all__ = [
     "NEVER_STARTED",
     "Assembler",
     "ClaudeLaunch",
+    "Restore",
     "declaration",
     "ended",
     "executor_launch",

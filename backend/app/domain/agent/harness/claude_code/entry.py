@@ -18,9 +18,13 @@ import signal
 import sys
 from pathlib import Path
 
+from app.domain.agent.harness.claude_code.restore import Restore
 from app.domain.agent.harness.claude_code.runner import (
     LAUNCH,
     LAUNCH_MARKS,
+    RESTORE_SHA256_ENV,
+    RESTORE_SIZE_ENV,
+    RESTORE_URL_ENV,
     RETIRED_ENV,
     Runner,
     ended,
@@ -35,6 +39,12 @@ async def serve(state: Path) -> None:
     # The launch's marks are the runner's to report, not the session's to
     # inherit.
     runner = Runner(state, launch=env.pop(LAUNCH, ""), marks=env.pop(LAUNCH_MARKS, ""))
+    # The runner's to lay down before the session starts, and none of the
+    # session's to read: the URL fetches the conversation while it is good.
+    url, sha256, size = (
+        env.pop(name, "")
+        for name in (RESTORE_URL_ENV, RESTORE_SHA256_ENV, RESTORE_SIZE_ENV)
+    )
     stopped = asyncio.Event()
     loop = asyncio.get_running_loop()
     if sys.platform == "win32":
@@ -52,6 +62,9 @@ async def serve(state: Path) -> None:
             resume=env.get("CHEESE_RESUME_SESSION") or None,
             agent_handle=env.get("CHEESE_AUTHOR") or None,
             retired=env.get(RETIRED_ENV) or None,
+            restored=Restore(url, sha256, int(size))
+            if url and size.isdigit()
+            else None,
         )
         assert runner.process is not None
         process = asyncio.create_task(runner.process.wait())

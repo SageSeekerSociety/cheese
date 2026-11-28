@@ -117,6 +117,11 @@ async def ensure(
             # The conversation stayed on the computer this session left: the
             # start begins a new one, and never takes that one up.
             resume_token, retired_token = None, prepared.retired
+        restoring = prepared.restoring
+        if restoring is not None:
+            # It goes on with the conversation the platform rebuilt, which
+            # its runner lays down first.
+            resume_token = restoring.token
         launched_env = dict(prepared.env)
         # The teammate's thinking effort, said to the harness as a setting.
         effort = launched_env.pop(EFFORT_ENV, None)
@@ -129,6 +134,7 @@ async def ensure(
             # Its conversation stayed on the computer it left: a runner still
             # here from an earlier stay is on an older one.
             fresh=prepared.retired is not None,
+            restore=restoring.restore if restoring is not None else None,
             model_settings=ModelSettings(effort=effort),
             env={
                 **launched_env,
@@ -171,6 +177,10 @@ async def ensure(
         mark("ensure_prepare")
         status = await svc.host.start(ref, spec, access)
         mark("ensure_start")
+        if restoring is not None:
+            # Up on another conversation: its runner could not lay the
+            # rebuild down, and began a new one.
+            restoring.missed = status.conversation != restoring.token
         if notes is not None:
             notes["cold"] = status.started
     attached = await svc._attach(

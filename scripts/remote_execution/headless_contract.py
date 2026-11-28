@@ -34,7 +34,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import tarfile
 import tempfile
 import threading
 import time
@@ -69,7 +68,6 @@ def _execution_client():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
 
 STREAM = [
     "-p",
@@ -196,7 +194,6 @@ def remotemonitor(binary, root):
         )
         if not offered:
             return
-
         # Each line reaches the model as an event of its own, inside a later
         # request; it is not echoed on stdout.
         def reached(marker, timeout=60):
@@ -1392,182 +1389,6 @@ def projectdirs(binary, root):
         )
 
 
-class Relaying(Directives):
-    """`Directives`, and a tool result that begins `SAY:` answered with the
-    words after it: a subagent whose command prints `SAY:<word>` ends its turn
-    saying that word, which none of the prompts held."""
-
-    def __getitem__(self, _):
-        return self.answer
-
-    @staticmethod
-    def answer(body):
-        messages = body.get("messages", [])
-        content = messages[-1]["content"] if messages else ""
-        for block in content if isinstance(content, list) else []:
-            if block.get("type") != "tool_result":
-                continue
-            said = block.get("content")
-            if isinstance(said, list):
-                said = "".join(b.get("text", "") for b in said if isinstance(b, dict))
-            if isinstance(said, str) and said.startswith("SAY:"):
-                return {"text": said[4:].strip()}
-        return directive(body)
-
-
-def carried(binary, root):
-    """A conversation carried to another computer goes on there
-    (`agent/session_carry.py`): its pieces, gathered as `carry_files` gathers
-    them, land under another config dir, `release.carry_conversation` gathers
-    them for a session that resumes at another working directory, and the
-    resumed session has what was said before the move and what its subagent
-    found. The subagent finds a word of its own making, which no prompt held,
-    so only its own work can bring that word to the resumed session."""
-    spec = importlib.util.spec_from_file_location(
-        "carry_files",
-        HERE.parents[1] / "backend/app/domain/agent/carry_files.py",
-    )
-    carry_files = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(carry_files)
-    spec = importlib.util.spec_from_file_location(
-        "execution_release",
-        HERE.parents[1]
-        / "backend/app/domain/agent/harness/claude_code/remote_execution/release.py",
-    )
-    release = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(release)
-    sid = str(uuid.uuid4())
-    before, after = root / "carried-before", root / "carried-after"
-    cwd_before, cwd_after = root / "carried-cwd-before", root / "carried-cwd-after"
-    for path in (before / ".claude", after / ".claude", cwd_before, cwd_after):
-        path.mkdir(parents=True)
-    workspace(cwd_before)
-    workspace(cwd_after)
-    session = Session(
-        binary,
-        root,
-        "carried-origin",
-        [*DRIVER, "--session-id", sid],
-        home=before,
-        launch={
-            "command": [binary, *isolated_flags()],
-            "env": {},
-            "cwd": str(cwd_before),
-        },
-    )
-    session.server.state["actions"] = Relaying()
-    # The subagent makes the word up, keeps it where this check can read it,
-    # and says it.
-    found = cwd_before / "child-word"
-    invent = (
-        "python3 -c 'import uuid; w = uuid.uuid4().hex; "
-        f'open("{found}", "w").write(w); print("SAY:" + w)\''
-    )
-    try:
-        session.user(
-            do(
-                "Agent",
-                description="child",
-                subagent_type="general-purpose",
-                prompt=do("Bash", command=invent, description="invent a word"),
-            )
-        )
-        _, started = session.wait(
-            is_("system", "task_started", task_type="local_agent"), 60
-        )
-        if started:
-            session.wait(
-                is_("system", "task_notification", task_id=started["task_id"]), 60
-            )
-        mark = session.user("CARRIED_MARKER said before the move")
-        session.wait(is_("result"), 60, mark)
-        session.close_stdin()
-        session.process.wait(30)
-    finally:
-        session.stop()
-    word = found.read_text().strip() if found.is_file() else ""
-    prompts = json.dumps([r.get("messages", [])[:1] for r in session.requests()])
-    bundle = carry_files.Bundle(root / "carried-bundle", sid, 1 << 30)
-    carry_files.gather(before / ".claude" / "projects", bundle)
-    bundle.close()
-    with tarfile.open(bundle.path) as archive:
-        archive.extractall(after / ".claude" / "projects", filter="data")
-    pieces = {item["path"] for item in bundle.manifest}
-    subagent_files = [p for p in pieces if "/subagents/" in p]
-    yield (
-        "a carry takes the transcript and its subagents' transcripts, the "
-        "subagent's own word in them",
-        bool(word)
-        and word not in prompts
-        and any(p.endswith(f"{sid}.jsonl") for p in pieces)
-        and any(
-            word in (before / ".claude" / "projects" / p).read_text()
-            for p in subagent_files
-        ),
-        f"word {word!r}, in a prompt: {bool(word) and word in prompts}, "
-        f"pieces: {sorted(pieces)}",
-    )
-    release.carry_conversation(
-        after / ".claude", [*DRIVER, "--resume", sid], str(cwd_after.resolve())
-    )
-    session = Session(
-        binary,
-        root,
-        "carried-target",
-        [*DRIVER, "--resume", sid],
-        home=after,
-        launch={
-            "command": [binary, *isolated_flags()],
-            "env": {},
-            "cwd": str(cwd_after),
-        },
-    )
-    try:
-        mark = session.user("AFTER_THE_MOVE")
-        _, init = session.wait(is_("system", "init"), 30, mark)
-        _, result = session.wait(is_("result"), 60, mark)
-        request = next(
-            (
-                r
-                for r in session.requests()
-                if "AFTER_THE_MOVE" in json.dumps(r.get("messages"))
-            ),
-            None,
-        )
-        history = json.dumps(request.get("messages")) if request else ""
-        yield (
-            "the carried conversation resumes under another config dir and cwd, "
-            "with what was said before the move and what its subagent found",
-            bool(result)
-            and init.get("session_id") == sid
-            and "CARRIED_MARKER" in history
-            and bool(word)
-            and word in history,
-            f"init {init and init.get('session_id')}, before-move turn in history: "
-            f"{'CARRIED_MARKER' in history}, the subagent's word: "
-            f"{bool(word) and word in history}",
-        )
-        destination = release.project_dir(after / ".claude", str(cwd_after.resolve()))
-        kept = (
-            {
-                p.relative_to(destination).as_posix(): p.read_text()
-                for p in (destination / sid).rglob("*.jsonl")
-            }
-            if (destination / sid).is_dir()
-            else {}
-        )
-        yield (
-            "the subagent's transcript, with its word, sits beside the resumed "
-            "transcript",
-            bool(word) and any(word in text for text in kept.values()),
-            f"kept: {sorted(kept)}",
-        )
-        session.close_stdin()
-        session.process.wait(30)
-    finally:
-        session.stop()
-
-
 def probe(session, mark):
     """The kinds of event on stdout since `mark`, for a receipt."""
     return [
@@ -2224,7 +2045,6 @@ SCENARIOS = {
     "refused": refused,
     "resuming": resuming,
     "projectdirs": projectdirs,
-    "carried": carried,
     "reloading": reloading,
     "nesting": nesting,
     "unattended": unattended,

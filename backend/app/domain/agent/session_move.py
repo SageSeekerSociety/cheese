@@ -1,22 +1,24 @@
-"""A session whose conversation stays behind when it starts somewhere else.
+"""A session that starts away from where its conversation last ran.
 
-A seat's conversation lives on the computer its session runs on: the harness
-keeps it in the room's home there (`device_launch`). A session placed on
-another computer than the one its row last recorded, or in another generation
-of its room's home, finds nothing of that conversation where it starts. Left
-alone, the start would still be offered the old conversation, find nothing to
-resume, and quietly begin a new one that the platform believes is the old one.
+The harness keeps a seat's conversation on the computer its session runs on
+(`device_launch`). A session placed on another computer than the one its row
+last recorded, or in another generation of its room's home, finds there
+nothing of that conversation, or an older copy of it from an earlier stay.
+Left alone, the start would resume nothing, or something the conversation has
+moved past, while the platform believed it went on.
 
-So the channel asks here before it records the new place (``host_move``) and
-carries the conversation to where the session starts (`session_carry`). It
-asks again when it records the place, on the row it holds locked: the carry
-counts only for the conversation the row still names. When the conversation did
-not come along, the start continues nothing (`PreparedSession.retired`), and
-the new place keeps where the conversation is (``CONVERSATION_ON``) until the
-session has started there: only then is the conversation ended and the room told
-why its teammate no longer remembers what was said (``end_moved``). A start
-that fails leaves both undone, and the next start sees the same move again; one
-that goes back to where the conversation is continues it.
+So the channel asks here before it records the new place (``host_move``),
+and where the conversation may land, has it rebuilt from the platform's own
+record and laid down where the session starts (`session_restore`). It asks
+again when it records the place, on the row it holds locked: the rebuild
+counts only for the conversation the row still names. Either way the new
+place keeps where the conversation was (``CONVERSATION_ON``) until the
+session has started there. Restored, it then goes on (``restored``); not, the
+start continues nothing (`PreparedSession.retired`), and once the session has
+started the conversation is ended and the room told why its teammate no
+longer remembers what was said (``end_moved``). A start that fails leaves both
+undone, and the next start sees the same move again; one that goes back to
+where the conversation is continues it.
 """
 
 from __future__ import annotations
@@ -29,7 +31,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.sentences import say
-from app.domain.agent import session_carry
+from app.domain.agent import session_restore
 from app.domain.agent.announce import announce
 from app.domain.agent.harness import SessionRef
 from app.domain.agent_session.models import (
@@ -81,19 +83,16 @@ def host_move(row: AgentSession, *, center: str, resource: str) -> HostMove | No
 
 
 #: What the room is told, by why the conversation did not come along
-#: (`session_carry`): the computer it was on is away, it is over the size a
-#: carry takes, or anything else stopped it.
-_SAID = {
-    session_carry.OFFLINE: "conversationNotCarriedOffline",
-    session_carry.TOO_LARGE: "conversationNotCarriedTooLarge",
-}
+#: (`session_restore`): it is over the size a restore takes, or anything else
+#: stopped it.
+_SAID = {session_restore.TOO_LARGE: "conversationNotCarriedTooLarge"}
 
 
 async def end_moved(
     db: AsyncSession, session: SessionRef, move: HostMove, reason: str
 ) -> None:
     """The session started away from the conversation ``move`` leaves behind,
-    which did not come along (``reason``, `session_carry`): give that
+    which did not come along (``reason``, `session_restore`): give that
     conversation up, tell the room why, and stop recording where it was
     (``CONVERSATION_ON``), in the caller's transaction, on the row held locked:
     the line lands with the give-up or not at all.
@@ -147,8 +146,33 @@ async def end_moved(
     )
 
 
+async def restored(db: AsyncSession, session: SessionRef, move: HostMove) -> None:
+    """The session started where it was placed, on the conversation ``move``
+    named, rebuilt from the platform's record: the place is where the
+    conversation is now. What the computer it left reported meanwhile
+    (``LEFT_HOST_REPORT``) chose nothing: the rebuild read the record by the
+    row's conversation."""
+    row = await db.scalar(
+        select(AgentSession)
+        .where(
+            AgentSession.conversation_id == session.conversation_id,
+            AgentSession.agent_handle == session.agent_handle,
+            AgentSession.harness == session.harness,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if row is None:
+        return
+    location = dict(row.runtime_location or {})
+    pending = [location.pop(key, None) for key in (CONVERSATION_ON, LEFT_HOST_REPORT)]
+    if any(value is not None for value in pending):
+        row.runtime_location = location
+    moved(session, move, "restored")
+
+
 def moved(session: SessionRef, move: HostMove, outcome: str) -> None:
-    """The one log line of a move: ``outcome`` is ``carried`` or why not."""
+    """The one log line of a move: ``outcome`` is ``restored`` or why not."""
     logger.info(
         "session_host_moved topic=%s seat=%s from=%s to=%s outcome=%s",
         session.conversation_id,

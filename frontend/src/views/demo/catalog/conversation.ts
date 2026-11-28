@@ -73,10 +73,6 @@ function notCarried(key: string, content: string): Block {
   }
 }
 
-const NOT_CARRIED_OFFLINE = notCarried(
-  'conversationNotCarriedOffline',
-  '<@cheese>换到另一台电脑上运行，原来那台电脑不在线，之前的对话没能带过去，这次从新对话开始。之前的消息都还在，它会自己查看'
-)
 const NOT_CARRIED_REOPENED = notCarried(
   'conversationNotCarriedReopened',
   '重新打开后，<@cheese>之前的对话没能接上，这次从新对话开始。之前的消息都还在，它会自己查看'
@@ -436,12 +432,6 @@ export const CONVERSATION_ENTRIES: CatalogEntry[] = [
         note: '运行队友的电脑换了一台，之前的对话留在原来那台上：居中一行说清它从新对话开始、之前的消息都在。',
         props: upgradeNotice(CONVERSATION_NOT_CARRIED),
         expect: '这次从新对话开始',
-      },
-      {
-        name: '换到另一台电脑：原来那台不在线',
-        note: '对话要从原来那台电脑带过去，那台不在线时不等它，直接从新对话开始，并说出原因。',
-        props: upgradeNotice(NOT_CARRIED_OFFLINE),
-        expect: '原来那台电脑不在线',
       },
       {
         name: '重新打开后接不上之前的对话',
