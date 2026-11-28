@@ -516,17 +516,6 @@ def _shipped_sources() -> tuple[str, str, str, str, str]:
     )
 
 
-# The places a room's sandbox can write, as the launch's environment names
-# them: the room's home (its `.cheese`, its `/tmp` and, where the executor
-# keeps it, its checkout are inside), the checkout the session runs in, the
-# project's package store, and the directory every room of the machine is in,
-# each writable by its own room. They are the writable mounts of
-# `confinement.sandbox_argv` (`home`, `store`), which the launch, a shell
-# script, cannot import. No program the launch or its session runs is looked
-# up in one of them (`cheese_trusted_path` below).
-ROOM_WRITABLE = ("CHEESE_HOME", "CHEESE_WORK", "CHEESE_STORE", "CHEESE_HOMES")
-
-
 def launch_script(
     *,
     configure: str = "",
@@ -557,38 +546,40 @@ def launch_script(
     mirror_env = package_mirrors.shell(
         package_mirrors.configuration(settings), '"${CSLIVE:+$CS}"'
     )
-    room_writable = " ".join(ROOM_WRITABLE)
     return f"""set -e
-# The PATH entries this script and the session it starts may look a program up
-# in: absolute ones only, and none inside a place a room's sandbox can write
-# (`ROOM_WRITABLE`), whichever way it is reached, by its own name or through a
-# link. A relative entry (`.venv/bin`) is read from the working directory,
-# which is the room's checkout. Only built-ins here: nothing is looked up yet.
-cheese_trusted_path() {{
-  _kept=""
+# The search path this script and the session it starts run on, built here
+# and never inherited: the PATH a connector is started with is its owner's
+# (Homebrew, nix, pyenv, a `.venv/bin`, entries relative to the working
+# directory), and any of it may lead into a place a room's sandbox can write,
+# while all of this runs outside that sandbox as the machine's owner. First the
+# directories the connector names (`CHEESE_RUNTIME_PATH`) and those it places
+# its programs in (Python, git, tmux, bubblewrap under `runtime/`), then the
+# system's own. On Linux the system's are `/usr/local` (root's, by the FHS)
+# and, on NixOS, its system profile; on macOS only those the OS ships, nothing
+# of Homebrew's. Windows has no sandbox for a room, so nothing there is kept
+# apart and its launch keeps the connector's PATH, where the connector put the
+# Python and the Git Bash it placed.
+if [ "${{OS:-}}" != Windows_NT ]; then
+  _cheese_runtime="$HOME/${{CHEESE_PROFILE_ROOT:-.cheese}}/runtime"
+  PATH=/usr/bin:/bin:/usr/sbin:/sbin
+  if [ "$(uname -s)" = Linux ]; then
+    PATH="/usr/local/sbin:/usr/local/bin:$PATH"
+    [ ! -d /run/current-system/sw/bin ] || PATH="/run/current-system/sw/bin:$PATH"
+  fi
+  PATH="$_cheese_runtime/python/bin:$_cheese_runtime/git/bin:$_cheese_runtime/tmux/bin:$_cheese_runtime/bubblewrap:$PATH"
+  _cheese_front=""
+  _cheese_ifs="$IFS"
   IFS=:
   set -f
-  for _dir in $1; do
-    case "$_dir" in /*) ;; *) continue ;; esac
-    _real="$(cd -P "$_dir" 2>/dev/null && pwd -P)" || _real=""
-    _out=""
-    for _name in {room_writable}; do
-      eval "_root=\\${{$_name:-}}"
-      case "$_root" in "\\$HOME"*) _root="$HOME${{_root#\\$HOME}}" ;; esac
-      case "$_root" in /*) ;; *) continue ;; esac
-      _root_real="$(cd -P "$_root" 2>/dev/null && pwd -P)" || _root_real="$_root"
-      for _path in "$_dir" "$_real"; do
-        for _top in "$_root" "$_root_real"; do
-          case "$_path" in "$_top" | "$_top"/*) _out=1 ;; esac
-        done
-      done
-    done
-    [ -n "$_out" ] || _kept="${{_kept:+$_kept:}}$_dir"
+  for _cheese_dir in ${{CHEESE_RUNTIME_PATH:-}}; do
+    case "$_cheese_dir" in /*) _cheese_front="${{_cheese_front:+$_cheese_front:}}$_cheese_dir" ;; esac
   done
-  printf '%s' "$_kept"
-}}
-PATH="$(cheese_trusted_path "$PATH")"
-export PATH
+  set +f
+  IFS="$_cheese_ifs"
+  PATH="${{_cheese_front:+$_cheese_front:}}$PATH"
+  export PATH
+  unset _cheese_runtime _cheese_front _cheese_ifs _cheese_dir
+fi
 # A session the platform capped runs in a systemd scope of its own, under that
 # cap (#1544). tmux puts each pane in a scope under the user manager, outside
 # the connector's unit, so a limit on the connector reaches no session; without
@@ -616,24 +607,22 @@ fi
 # POSIX-only from here: the connector's tmux joins argv with spaces and
 # re-parses through /bin/sh (dash on Debian/Ubuntu) — bashisms die silently.
 REAL_HOME="$HOME"
-# The connector's own programs first, as on its own PATH (the Python it placed,
-# the tmux it found): this script runs in a login shell, and macOS's login
-# profile (path_helper) puts /usr/bin back in front, where python3 is 3.9.
-[ -z "${{CHEESE_RUNTIME_PATH:-}}" ] || export PATH="$CHEESE_RUNTIME_PATH:$PATH"
-# The connector's directories are held to the same rule as the PATH above.
-PATH="$(cheese_trusted_path "$PATH")"
-export PATH
-# The machine's own search path, before anything is put in front of it: the
+# The search path built above, before anything is put in front of it: the
 # Keychain lookup (`device_launch._OWN_LOGIN_CREDENTIALS`) runs on it alone.
 REAL_PATH="$PATH"
 # The Python the launch starts the session's own programs on (its runner, the
 # executor's client, the environment runner), named by path: the connector's
-# own, when it names one, or else the one on the machine's own search path.
+# own, when it names one, or else the first `python3` on the search path built
+# above, which must be one the runner runs on (3.11, for StrEnum). A Mac's own
+# /usr/bin/python3 is 3.9: a machine with nothing newer there starts nothing.
 if [ -z "${{CHEESE_PYTHON:-}}" ]; then
-  CHEESE_PYTHON="$(command -v python3)" || {{
-    echo "cheese-launch: no python3 on this machine's PATH" >&2
+  CHEESE_PYTHON="$(command -v python3 || :)"
+  if [ -z "$CHEESE_PYTHON" ] || ! "$CHEESE_PYTHON" -c \
+      'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
+    echo "cheese-launch: the connector has placed no Python on this machine;" \
+      "restart the connector to place it" >&2
     exit 1
-  }}
+  fi
 fi
 # The commands that start on it name the variable, not its value: they are
 # read as shell again (the supervisor's `eval`, the runner's `sh -c`), and a

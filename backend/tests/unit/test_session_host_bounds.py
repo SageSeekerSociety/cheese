@@ -43,7 +43,8 @@ def _room(tmp_path, *, cap: str | None = None, path: str | None = None):
     if cap is not None:
         env["CHEESE_SESSION_MEMORY_MAX"] = cap
     if path is not None:
-        env["PATH"] = f"{path}:{env['PATH']}"
+        # A directory the connector names: the launch builds its own PATH.
+        env["CHEESE_RUNTIME_PATH"] = str(path)
     return machine, project, resource, env
 
 

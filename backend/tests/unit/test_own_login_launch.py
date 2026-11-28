@@ -88,7 +88,8 @@ def _launch_on_machine(
     ``tmp_path`` is another seat's of the same room on the same machine.
 
     ``machine_dir`` is where, under ``tmp_path``, the machine keeps its
-    programs (``mac``'s `uname` and `security`), first on its PATH.
+    programs (``mac``'s `uname` and `security`), a directory the connector
+    names (`CHEESE_RUNTIME_PATH`), first on the launch's PATH.
 
     ``planted`` names programs the room's own commands put in the room's
     ``$HOME/.cheese``, which its sandbox can write: each one, run, says so in
@@ -160,6 +161,8 @@ def _launch_on_machine(
         )
         for tool in machine.iterdir():
             tool.chmod(0o755)
+        # A directory the connector names: the launch builds its own PATH.
+        env["CHEESE_RUNTIME_PATH"] = str(machine)
         env["PATH"] = f"{machine}:{env['PATH']}"
     ran = tmp_path / "planted-ran"
     for name in planted:
@@ -303,8 +306,8 @@ def test_a_seats_keychain_stays_its_logins_when_another_seat_of_the_room_starts(
 
 @pytest.mark.parametrize("moved", [False, True], ids=["login", "moved-login"])
 def test_the_keychain_lookup_runs_nothing_the_room_put_in_its_home(tmp_path, moved):
-    """A room's sandbox can write the room's `$HOME/.cheese`, and the session's
-    PATH starts with it. The `security` the session runs to read its owner's
+    """A room's sandbox can write the room's `$HOME/.cheese`. The `security`
+    the session runs to read its owner's
     Keychain, the programs a moved login's own `security` runs, and those the
     launch runs to set it up are the machine's: nothing the room put there runs
     as the machine's owner."""
@@ -321,7 +324,7 @@ def test_the_keychain_lookup_runs_nothing_the_room_put_in_its_home(tmp_path, mov
 
 
 def test_a_mac_whose_paths_hold_a_quote_still_reads_its_owners_keychain(tmp_path):
-    """A directory on the machine's PATH may be named with any character, a
+    """A directory the machine keeps programs in may be named with any character, a
     quote among them (`Developer's Tools/bin`), and so may the `security` found
     there: the seat's wrapper, which is read as shell, still runs it."""
     seen = _launch_on_machine(tmp_path, mac=True, machine_dir="Developer's Tools/bin")

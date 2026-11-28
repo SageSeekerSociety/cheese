@@ -196,18 +196,23 @@ def test_the_connectors_own_python_wins_over_the_systems(tmp_path):
     assert seen.read_text().strip() == str(runtime / "python3")
 
 
-@pytest.mark.parametrize("machine_cli", [None, "Developer's Tools/bin"])
+@pytest.mark.parametrize("machine_cli", [None, "inherited", "connector"])
 def test_each_hole_runs_where_the_platform_says_it_does(tmp_path, machine_cli):
     """The holes are a contract about ORDER — the one thing a harness cannot
-    arrange for itself. ``machine_cli``: where the machine keeps a `cheese` of
-    its own, first on its PATH."""
+    arrange for itself. ``machine_cli``: whether the machine has a `cheese` of
+    its own under `Developer's Tools/bin`, and in which list of directories:
+    the PATH the launch inherits, which it does not search, or one the
+    connector names (`CHEESE_RUNTIME_PATH`), which it does."""
     _home, work, env = _machine(tmp_path)
     if machine_cli:
-        own = tmp_path / machine_cli / "cheese"
+        own = tmp_path / "Developer's Tools/bin/cheese"
         own.parent.mkdir(parents=True)
         own.write_text("#!/bin/sh\n")
         own.chmod(0o755)
-        env["PATH"] = f"{own.parent}:{env['PATH']}"
+        if machine_cli == "inherited":
+            env["PATH"] = f"{own.parent}:{env['PATH']}"
+        else:
+            env["CHEESE_RUNTIME_PATH"] = str(own.parent)
     order = tmp_path / "order"
     result = _run(
         tmp_path,
@@ -236,12 +241,10 @@ def test_each_hole_runs_where_the_platform_says_it_does(tmp_path, machine_cli):
     assert stages[0] == f"configure:{os.path.realpath(env['CHEESE_HOME'])}"
     room_cli = os.path.join(os.path.realpath(env["CHEESE_HOME"]), ".cheese/cheese")
     assert stages[1] != f"credentials:{room_cli}"
-    if machine_cli:
+    if machine_cli == "connector":
         assert stages[1] == f"credentials:{own}"
     else:
-        assert stages[1] == "credentials:none" or os.path.realpath(
-            stages[1].removeprefix("credentials:")
-        ) == os.path.realpath(shutil.which("cheese", path=env["PATH"]) or "")
+        assert stages[1] == "credentials:none"
     assert stages[2] == f"prepare:{work.resolve()}"
 
 
@@ -460,7 +463,10 @@ def _agent_waiting_for(tmp_path, target, report, variable):
 def _machine_with_upstream(tmp_path):
     home, work, env = _machine(tmp_path)
     bin_dir, log = _fake_upstream(tmp_path)
-    env["PATH"] = f"{bin_dir}:{env['PATH']}"
+    # The launch's search path is its own, never the one it inherits: what
+    # stands in for the machine's programs is in a directory the connector
+    # names.
+    env["CHEESE_RUNTIME_PATH"] = str(bin_dir)
     env["CHEESE_API"] = "http://cheese.test/api"
     return home, env, log
 
@@ -511,8 +517,9 @@ def test_a_raw_artifact_is_placed_without_unpacking(tmp_path):
 
 def test_a_machine_without_node_gets_one_behind_its_own(tmp_path):
     """A project's local MCP servers start with `npx` or `uvx`. A machine with
-    neither gets ours; a member's computer that has its own node keeps using
-    it, because ours sits after the machine's PATH."""
+    neither gets ours; a node the machine keeps where the launch searches (a
+    directory the connector names, or the system's own) is used first, because
+    ours sits after them."""
     home, env, _log = _machine_with_upstream(tmp_path)
     chain = home / ".cheese" / "toolchain"
     node_bin = chain / "node" / machine_launcher.toolchain.NODE_VERSION / "bin"
@@ -520,20 +527,11 @@ def test_a_machine_without_node_gets_one_behind_its_own(tmp_path):
     own.mkdir()
     (own / "node").write_text("#!/bin/sh\necho own node\n")
     (own / "node").chmod(0o755)
-    # Whatever node this test runs beside is not the machine under test: the
-    # directories that hold one are replaced by links to everything else in them.
-    hidden = {"node", "npm", "npx", "uv", "uvx"}
-    shim = tmp_path / "shim"
-    shim.mkdir()
-    kept = []
-    for d in env["PATH"].split(":"):
-        if not any(os.path.exists(os.path.join(d, name)) for name in hidden):
-            kept.append(d)
-            continue
-        for entry in os.listdir(d) if os.path.isdir(d) else []:
-            if entry not in hidden and not (shim / entry).exists():
-                (shim / entry).symlink_to(os.path.join(d, entry))
-    env["PATH"] = ":".join([*kept, str(shim), str(own)])
+    env["CHEESE_RUNTIME_PATH"] = f"{own}:{env['CHEESE_RUNTIME_PATH']}"
+    # The system's directories the launch searches may hold an `npx` of their
+    # own (a CI runner's), which then comes before ours, as it should.
+    system = "/usr/local/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    npx = shutil.which("npx", path=system)
 
     report = tmp_path / "which"
     agent = tmp_path / "agent-node.sh"
@@ -542,13 +540,15 @@ def test_a_machine_without_node_gets_one_behind_its_own(tmp_path):
         "i=0\n"
         f'while [ $i -lt 150 ] && {{ [ ! -e "{node_bin / "npx"}" ] '
         f'|| [ ! -e "{chain / "bin" / "uvx"}" ]; }}; do i=$((i+1)); sleep 0.1; done\n'
-        f'{{ npx; uvx; node; }} > "{report}"\n'
+        f'{{ command -v npx; uvx; node; }} > "{report}"\n'
     )
     agent.chmod(0o755)
     result = _run(tmp_path, env, prepare=f'AGENT="{agent}"\n', command='"$AGENT"')
 
     assert result.returncode == 0, result.stderr
-    assert report.read_text().splitlines() == ["npx", "uvx", "own node"]
+    found_npx, uvx, node = report.read_text().splitlines()
+    assert found_npx == (npx or str(node_bin / "npx"))
+    assert (uvx, node) == ("uvx", "own node")
 
 
 def test_a_toolchain_that_cannot_be_fetched_never_fails_the_launch(tmp_path):
