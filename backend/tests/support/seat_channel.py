@@ -307,10 +307,6 @@ class SeatChannel:
             self.device, 0, session.agent_handle or "cheese", False, needs_place
         )
 
-    async def record_started(self, session, conversation, *, offered, retired):
-        """The test's machines keep no place to record it in."""
-        del session, conversation, offered, retired
-
     @asynccontextmanager
     async def prepare_session(
         self, *, session, token, env, precheck, runtime_factory, scratch=False

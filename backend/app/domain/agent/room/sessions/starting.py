@@ -172,13 +172,16 @@ async def ensure(
         status = await svc.host.start(ref, spec, access)
         mark("ensure_start")
         # What the platform started it on: the conversation its runner speaks
-        # for from here (`Channel.record_started`).
-        await svc.channel.record_started(
-            session,
-            status.conversation,
-            offered=spec.resume_token,
-            retired=spec.retired_token,
-        )
+        # for from here (`Channel.record_started`). Only a channel that keeps
+        # a place has one to record it in.
+        record = getattr(svc.channel, "record_started", None)
+        if record is not None:
+            await record(
+                session,
+                status.conversation,
+                offered=spec.resume_token,
+                retired=spec.retired_token,
+            )
         if notes is not None:
             notes["cold"] = status.started
             if status.started:
