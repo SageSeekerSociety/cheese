@@ -40,17 +40,13 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
 from app.core.storage import private_storage
-from app.domain.agent import carry_files
+from app.domain.agent import carry_files, device_link
 from app.domain.agent.device_storage import transcripts_key
 from app.domain.agent.harness import SessionRef
 from app.domain.agent.machine_launcher import state_dir
 from app.domain.agent.place import seat_key, seat_name
-from app.domain.topic.models import RoomCleanup
 
 logger = logging.getLogger(__name__)
 
@@ -95,26 +91,6 @@ def exposure_allows(origin: str, target: str) -> bool:
     return target == settings.agent_session_device_id or target == origin
 
 
-async def archived_on(
-    db: AsyncSession, room_id: uuid.UUID, resource: str
-) -> str | None:
-    """The computer whose transcripts of room generation ``resource`` the
-    private bucket holds (`room_cleanup.retire`, ``sent``), or None when it
-    holds none: the one that wrote that archive, which is whose conversations
-    are in it."""
-    operations = await db.scalars(
-        select(RoomCleanup).where(
-            RoomCleanup.topic_id == room_id,
-            RoomCleanup.resource_id == uuid.UUID(resource),
-        )
-    )
-    for operation in operations:
-        for entry in operation.resources or ():
-            if entry.get("resource_id") == resource and entry.get("sent"):
-                return entry.get("device_id")
-    return None
-
-
 async def carry(
     hub,
     session: SessionRef,
@@ -123,14 +99,10 @@ async def carry(
     origin: Where,
     target: Where,
     agent: str,
-    archived_by: str | None = None,
 ) -> str | None:
     """Bring conversation ``token`` from ``origin`` to ``target``: None once
     it is there, else why it is not (``OFFLINE``, ``TOO_LARGE``, ``FAILED``).
-    ``agent`` is whose seat wrote it: a process still running there refuses.
-    ``archived_by`` is the computer whose archive of the origin's generation
-    the bucket holds (``archived_on``): taken from only when that is the
-    origin, so the conversation carried is the one the origin held."""
+    ``agent`` is whose seat wrote it: a process still running there refuses."""
     if not hub.is_online(origin.device):
         return OFFLINE
     deadline = time.monotonic() + CARRY_TIMEOUT_S
@@ -143,7 +115,6 @@ async def carry(
                 origin=origin,
                 target=target,
                 agent=agent,
-                archived_by=archived_by,
                 deadline=deadline,
             ),
             CARRY_TIMEOUT_S,
@@ -177,7 +148,6 @@ async def _carry(
     origin: Where,
     target: Where,
     agent: str,
-    archived_by: str | None,
     deadline: float,
 ) -> str | None:
     """The carry itself. What the computer it was on sends goes to ``sent``,
@@ -213,10 +183,10 @@ async def _carry(
         },
         deadline,
     )
-    if packed.get("missing") and archived_by == origin.device:
+    if packed.get("missing"):
         packed = (
             await _from_room_archive(
-                bucket, session, origin.resource, token, sent_key, deadline
+                bucket, session, origin, seat_name(seat), token, sent_key, deadline
             )
             or packed
         )
@@ -283,18 +253,29 @@ async def _carry(
 
 
 async def _from_room_archive(
-    bucket, session: SessionRef, resource: str, token: str, key: str, deadline: float
+    bucket,
+    session: SessionRef,
+    origin: Where,
+    seat: str,
+    token: str,
+    key: str,
+    deadline: float,
 ) -> dict | None:
-    """Conversation ``token``, from the archive the bucket keeps of room
-    generation ``resource`` (`room_cleanup.retire`), sent to ``key`` as `pack`
-    would have sent it: what `pack` answers, or None when the bucket holds no
-    archive of that generation. Only this conversation's files are taken out
-    of it, read as a stream, and no more than a carry may hold.
+    """Conversation ``token``, from the archive the bucket keeps of what the
+    computer ``origin`` held of its room generation (`room_cleanup.retire`,
+    one object per generation and computer), sent to ``key`` as `pack` would
+    have sent it: what `pack` answers, or None when the bucket holds no such
+    archive. Only seat ``seat``'s files of this conversation are taken out of
+    it (`carry_files.from_archive`), read as a stream, and no more than a
+    carry may hold: another computer's archive, or another seat's files,
+    hold conversations that are not this one.
 
     The reading runs in a thread, which stops between one read and the next
     once its caller is gone, the carry having run out of time or been
     cancelled, or once ``deadline`` passes."""
-    archive = transcripts_key(session.project_id, session.topic_id, resource)
+    archive = transcripts_key(
+        session.project_id, session.topic_id, origin.resource, origin.device
+    )
     stored = await bucket.stat(archive)
     if stored is None:
         return None
@@ -303,7 +284,7 @@ async def _from_room_archive(
     stop = threading.Event()
     try:
         return await asyncio.to_thread(
-            _repack, url, stored, token, sent_to, stop, deadline
+            _repack, url, stored, token, seat, sent_to, stop, deadline
         )
     finally:
         stop.set()
@@ -340,6 +321,7 @@ def _repack(
     url: str,
     stored: tuple[int, str],
     token: str,
+    seat: str,
     sent_to: str,
     stop: threading.Event,
     deadline: float,
@@ -358,7 +340,9 @@ def _repack(
         with opener.open(url, timeout=_left(deadline)) as response:
             read = _Read(response, stop, deadline)
             try:
-                bundle = carry_files.repack(read, token, CARRY_MAX_BYTES, Path(scratch))
+                bundle = carry_files.repack(
+                    read, token, seat, CARRY_MAX_BYTES, Path(scratch)
+                )
             except carry_files.TooLarge as too_large:
                 return {"too_large": too_large.size}
             read.rest()
@@ -402,7 +386,7 @@ async def _run(hub, device: str, payload: dict, deadline: float) -> dict:
     program = Path(carry_files.__file__).read_text()
     result = await hub.exec(
         device,
-        ["python3", "-"],
+        [device_link.PYTHON, "-"],
         stdin=f"{program}\nmain(json.loads({json.dumps(payload)!r}))\n",
         timeout=remaining,
     )
