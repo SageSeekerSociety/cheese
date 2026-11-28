@@ -28,6 +28,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
+from sqlalchemy import exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -35,7 +36,13 @@ from app.core.storage import private_storage
 from app.domain.agent import carry_files
 from app.domain.agent.harness import SessionRef
 from app.domain.agent.place import seat_key, seat_name
-from app.domain.device.models import DeviceRow
+from app.domain.agent_session.models import AgentEnvironment
+from app.domain.device.models import DeviceRow, HostedDeviceRow
+from app.domain.device.supply import Supply
+from app.domain.project.models import Project
+from app.domain.room_task.models import Task
+from app.domain.team.models import Team
+from app.domain.topic.models import Topic
 
 logger = logging.getLogger(__name__)
 
@@ -71,14 +78,73 @@ async def exposure_allows(db: AsyncSession, origin: str, target: str) -> bool:
     anyone new reading it.
 
     The deployment's session host is trusted with every member's content, kept
-    to its own seat: anything may be carried onto it. A member's own computer
-    is read by its owner: a conversation may move between two computers of the
-    same owner."""
+    to its own seat: anything may be carried onto it. Otherwise only between
+    two computers that are both one person's own (`_own_computer_of`): its
+    owner reads such a computer, and nobody else does. Never off the session
+    host or a team's computer onto a person's, whoever enrolled them: what a
+    session there was given is not that person's to read."""
     if target == settings.agent_session_device_id:
         return True
-    rows = {device: await db.get(DeviceRow, device) for device in {origin, target}}
-    owners = {row.owner_user_id if row is not None else None for row in rows.values()}
-    return len(owners) == 1 and None not in owners
+    owner = await _own_computer_of(db, origin)
+    return owner is not None and owner == await _own_computer_of(db, target)
+
+
+def _self_hosted_on(device: str):
+    """Where an environment names ``device`` to run on without isolation
+    (`agent.environment.SelfHosted`): an agent's own, or the default a task,
+    room or project gives its new agents."""
+    return or_(
+        exists().where(
+            AgentEnvironment.environment["kind"].astext == "self_hosted",
+            AgentEnvironment.environment["device_id"].astext == device,
+        ),
+        exists().where(
+            Task.default_environment["kind"].astext == "self_hosted",
+            Task.default_environment["device_id"].astext == device,
+        ),
+        exists().where(
+            Topic.default_environment["kind"].astext == "self_hosted",
+            Topic.default_environment["device_id"].astext == device,
+        ),
+        exists().where(
+            Project.settings["execution_environment"]["kind"].as_string()
+            == "self_hosted",
+            Project.settings["execution_environment"]["device_id"].as_string()
+            == device,
+        ),
+    )
+
+
+async def _own_computer_of(db: AsyncSession, device: str) -> int | None:
+    """The person ``device`` is the own computer of, or None when it is
+    anyone else's to read too.
+
+    One's own: a computer a person enrolled into their personal team, which
+    holds nobody else (`Team.personal_owner_user_id`), and that no environment
+    hands to agents to run on without isolation (`_self_hosted_on`), which
+    could read what a session leaves on its disk. Not the session host, a
+    team's computer, a machine the platform provisioned, or a machine that
+    only holds a model login (`ModelCredentialHost`, which is no device)."""
+    if device == settings.agent_session_device_id:
+        return None
+    row = (
+        await db.execute(
+            select(DeviceRow.owner_user_id, Team.personal_owner_user_id)
+            .join(HostedDeviceRow, HostedDeviceRow.device_id == DeviceRow.device_id)
+            .join(Team, Team.id == DeviceRow.team_id)
+            .where(
+                DeviceRow.device_id == device,
+                DeviceRow.supply == Supply.self_hosted,
+                Team.deleted_at.is_(None),
+                Team.personal_owner_user_id.is_not(None),
+                DeviceRow.owner_user_id == Team.personal_owner_user_id,
+                HostedDeviceRow.owner_user_id == Team.personal_owner_user_id,
+            )
+        )
+    ).first()
+    if row is None or await db.scalar(select(_self_hosted_on(device))):
+        return None
+    return row.owner_user_id
 
 
 async def carry(
