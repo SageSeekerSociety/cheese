@@ -99,12 +99,16 @@ async def _remove_deleted_room(session, operation: RoomCleanup) -> None:
 def _keeps_transcripts(entry: dict) -> bool:
     """Whether this resource's transcripts are kept when its home is removed.
 
-    Every Claude Code session runs on the central session host, so a room's
-    transcripts are in its home there and in no other device's."""
-    return (
-        entry["kind"] == "device"
-        and settings.agent_session_device_id is not None
-        and entry["device_id"] == settings.agent_session_device_id
+    A room's Claude Code sessions run on the central session host, and a
+    member's own on the machine holding its subscription (`owner_provider`):
+    the room's transcripts are in its home on whichever of those its sessions
+    sat on (``session_host``, `_inventory`), and in no other device's."""
+    return entry["kind"] == "device" and (
+        bool(entry.get("session_host"))
+        or (
+            settings.agent_session_device_id is not None
+            and entry["device_id"] == settings.agent_session_device_id
+        )
     )
 
 
@@ -265,15 +269,16 @@ async def _inventory(session, operation: RoomCleanup, inventory: dict) -> list[d
             "kind": "device",
             "device_id": center,
             "resource_id": str(operation.resource_id),
+            # Where a session of the room ran: its transcripts are here.
+            "session_host": True,
         }
     for device_id, paths in inventory.items():
         for _kind, project, resource in paths:
             if project == str(operation.project_id) and resource in resource_ids:
-                entries[(device_id, resource)] = {
-                    "kind": "device",
-                    "device_id": device_id,
-                    "resource_id": resource,
-                }
+                entries.setdefault(
+                    (device_id, resource),
+                    {"kind": "device", "device_id": device_id, "resource_id": resource},
+                )
     result = list(entries.values())
     trees = await TaskService(session).list_in_project(operation.project_id)
     own = {

@@ -39,6 +39,8 @@ from tests.integration.conftest import project_service, registered
 from tests.support.devices import enrollment_team
 from tests.support.environments import give_environment
 
+_real_inventory = retire._inventory
+
 pytestmark = pytest.mark.anyio
 
 
@@ -1025,6 +1027,43 @@ async def test_a_device_other_than_the_session_host_keeps_no_transcripts(
     assert not room.archive.exists()
     async with client.test_factory() as session:
         assert (await session.get(RoomCleanup, room.cleanup_id)).state == "complete"
+
+
+async def test_a_rooms_session_host_keeps_its_transcripts_though_it_is_not_central(
+    client, session_host_room, monkeypatch
+):
+    """A member's own Claude Code runs on the machine holding its subscription,
+    which is not the deployment's session host. Its seats' transcripts are in
+    the room's home there, so removing that home keeps them as on the central
+    host."""
+    from app.domain.agent_session.services import AgentSessionService
+
+    room = session_host_room
+    monkeypatch.setattr(settings, "agent_session_device_id", "some-other-host")
+    async with client.test_factory() as session:
+        operation = await session.get(RoomCleanup, room.cleanup_id)
+        own = await AgentSessionService(session).ensure(
+            operation.topic_id, "own", harness="claude-code"
+        )
+        own.runtime_location = {
+            "device_id": "center",
+            "resource_id": str(operation.resource_id),
+            "channel": "owner",
+        }
+        await session.commit()
+    real = _real_inventory
+    monkeypatch.setattr(
+        retire,
+        "_inventory",
+        lambda session, operation, _inventory: real(session, operation, {"center": []}),
+    )
+    monkeypatch.setattr(retire.device_hub, "is_online", lambda device: True)
+
+    assert _sweep(client) == {"completed": 1, "pending": 0}
+
+    assert not room.home.exists()
+    assert room.archive.exists()
+    assert "seats/0a1b2c3d4e5f/projects/-room/s4.jsonl" in _archived_files(room.archive)
 
 
 async def test_a_process_still_in_a_claimed_room_is_waited_out_and_named(
