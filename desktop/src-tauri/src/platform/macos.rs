@@ -121,16 +121,27 @@ pub async fn prepare(resources: &Path, events: &Events<'_>, running: &Running) -
     // copy, this one, the system's directories), never Homebrew's or whatever
     // else is on PATH: a session runs it as the Mac's owner. So the copy shipped
     // inside this app is always placed, whatever tmux the Mac already has, as a
-    // file of its own: a link left there would run whatever it points at. It is
-    // replaced only when it differs from the shipped one. Copied out of a
+    // file of its own: a link left there would run whatever it points at. A copy
+    // that already matches the shipped one is only made executable again. A new
+    // one is staged beside the old and renamed over it, so a copy that fails
+    // leaves the working tmux in place and fails the install. Copied out of a
     // downloaded app it keeps the quarantine flag, and macOS will not exec a
     // quarantined binary for a background service.
     let bundled = resources.join("tmux");
     sh(&format!(
         r#"dir="$HOME/Library/Application Support/cheese/bin"
-if [ -f "$dir/tmux" ] && [ ! -L "$dir/tmux" ] && cmp -s '{0}' "$dir/tmux"; then exit 0; fi
-mkdir -p "$dir" && rm -f "$dir/tmux" && cp '{0}' "$dir/tmux" && chmod 755 "$dir/tmux"
-xattr -d com.apple.quarantine "$dir/tmux" 2>/dev/null || true"#,
+if [ -f "$dir/tmux" ] && [ ! -L "$dir/tmux" ] && cmp -s '{0}' "$dir/tmux"; then
+  chmod 755 "$dir/tmux"
+  exit $?
+fi
+mkdir -p "$dir" || exit 1
+staged="$dir/.tmux.$$"
+if ! {{ cp '{0}' "$staged" && chmod 755 "$staged"; }}; then
+  rm -f "$staged"
+  exit 1
+fi
+xattr -d com.apple.quarantine "$staged" 2>/dev/null || :
+mv -f "$staged" "$dir/tmux" || {{ rm -f "$staged"; exit 1; }}"#,
         bundled.display()
     ))
     .await

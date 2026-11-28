@@ -513,3 +513,37 @@ func TestTheTmuxDevenvPlacesIsTheOneTheConnectorRuns(t *testing.T) {
 		t.Fatalf("the tmux the connector and its commands run says %q, want the placed one", got)
 	}
 }
+
+// The tmux devenv asks the version of is the one the connector would run: a
+// link in the system's directories to a tmux installed elsewhere is one it
+// refuses, so however new that tmux says it is, the machine gets the
+// platform's, and the connector runs that.
+func TestALinkToATmuxOutsideTheTrustedPlacesGetsThePlatformsCopy(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("tmux is placed on Linux only")
+	}
+	machineWith(t, true, map[string]string{"git": "git version 2.47.3"})
+	prefix := t.TempDir()
+	os.WriteFile(filepath.Join(prefix, "tmux"), []byte("#!/bin/sh\necho 'tmux 3.4'\n"), 0o755)
+	linked := t.TempDir()
+	os.Symlink(filepath.Join(prefix, "tmux"), filepath.Join(linked, "tmux"))
+	system := runtimepath.System
+	runtimepath.System = func() []string { return append([]string{linked}, system()...) }
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("TMPDIR", t.TempDir())
+	var asked atomic.Int32
+	base, counts := toolchainServerCounting(t, nil, "", &asked)
+	if err := Ensure(context.Background(), base, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+
+	if askedFor(counts, "tmux") != 1 {
+		t.Fatalf("the platform's tmux was asked for %d times, want once", askedFor(counts, "tmux"))
+	}
+	if _, err := terminal.NewManager(); err != nil {
+		t.Fatal(err)
+	}
+	if got := onPath(t, "tmux"); got != "placed tmux" {
+		t.Fatalf("the tmux the connector and its commands run says %q, want the placed one", got)
+	}
+}
