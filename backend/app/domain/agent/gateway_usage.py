@@ -46,7 +46,7 @@ from app.core.errors import GatewayUnavailableError, NotFoundError, ValidationEr
 from app.domain.agent import gateway_catalog
 from app.domain.agent.gateway import LlmGateway
 from app.domain.agent.gateway_spend import Charge, charge_new_spend, settle
-from app.domain.agent.harness.claude_code.runner import AGENT_ENV
+from app.domain.agent.harness.claude_code import AGENT_ENV
 from app.domain.agent.model_catalog import (
     Scene,
     catalog,
