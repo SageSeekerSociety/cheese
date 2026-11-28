@@ -27,6 +27,7 @@ from app.domain.agent.harness.claude_code.remote_execution import (
     sandbox_host,
 )
 from app.domain.agent.machine_launcher import CHEESE_PREVIEW_UP, toolchain_fetcher
+from app.domain.agent.place import PLATFORM_PYTHON
 from app.domain.project_skill.service import project_skill_names, session_skill_files
 from app.domain.skill_library import (
     SKILLS_SHIPPED_BEFORE_THE_LIST,
@@ -38,6 +39,14 @@ from app.domain.skill_library import (
 CHEESE_SYNC_SCRIPT = """#!/bin/sh
 exec cheese sync --all
 """
+
+#: The platform's CLI as a room runs it by name (`cheese …`), the end-of-turn
+#: checkpoint (`cheese-sync`) included: its client, shipped beside it, runs on
+#: the platform's Python (`place.PLATFORM_PYTHON`), never on the `python3` a
+#: room's PATH finds, which is the project's and may be broken or missing.
+CHEESE_CLI_SCRIPT = (
+    f'#!/bin/sh\nexec {PLATFORM_PYTHON} "$(dirname -- "$0")/../cli_client.py" "$@"\n'
+)
 
 
 class SandboxRefused(RuntimeError):
@@ -98,7 +107,8 @@ def file_sources():
 def _file_sources():
     return {
         "remote-execution/bootstrap.py": Path(bootstrap.__file__).read_text(),
-        "remote-execution/bin/cheese": Path(cli_client.__file__).read_text(),
+        "remote-execution/bin/cheese": CHEESE_CLI_SCRIPT,
+        "remote-execution/cli_client.py": Path(cli_client.__file__).read_text(),
         "remote-execution/bin/gh": Path(forge_cli.__file__).read_text(),
         "remote-execution/bin/fj": Path(forge_cli.__file__).read_text(),
         "cheese-environment.py": Path(environment_runner.__file__).read_text(),

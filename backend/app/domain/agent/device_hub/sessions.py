@@ -21,12 +21,14 @@ from typing import TYPE_CHECKING, Any
 from app.domain.agent import device_link
 from app.domain.agent.device_contract import (
     RECONNECT_GRACE_S,
+    DeviceNotReady,
     DeviceOffline,
     HubScreen,
     still_updating,
 )
 from app.domain.agent.device_hub.link import (
     HubDevice,
+    Reconnected,
     _read_a_failure_nobody_awaited,
 )
 
@@ -67,16 +69,25 @@ async def open_screen(
     device.screens[sid] = screen
     hub._screens[sid] = screen
     hub._by_screen_token[screen.token] = screen
-    sent = await device.send(
-        device_link.session_create(
-            sid=sid,
-            command=command,
-            screen_token=screen.token,
-            cols=cols,
-            rows=rows,
-            env={k: device.spelled(v) for k, v in env.items()} if env else env,
+    try:
+        sent = await _send_launch(
+            device,
+            device_link.session_create(
+                sid=sid,
+                command=command,
+                screen_token=screen.token,
+                cols=cols,
+                rows=rows,
+                env={k: device.spelled(v) for k, v in env.items()} if env else env,
+            ),
         )
-    )
+    except DeviceNotReady:
+        # The connection that replaced the one looked at cannot run it: as
+        # refused before anything was registered.
+        device.screens.pop(sid, None)
+        hub._screens.pop(sid, None)
+        hub._by_screen_token.pop(screen.token, None)
+        raise
     if not sent:
         # No link: nothing reached the machine. Say so instead of returning a
         # success the room would trust — its turn waited on a runner that was
@@ -104,6 +115,18 @@ async def _runs_the_launch(device: HubDevice) -> None:
         raise still_updating()
 
 
+async def _send_launch(device: HubDevice, frame: dict[str, Any]) -> bool:
+    """Send a screen's launch on the connection `_runs_the_launch` looked at
+    just before. A connection that replaced it while the frame waited behind
+    another is looked at in turn: the frame is held to what the connector it
+    goes to said it can run."""
+    while True:
+        try:
+            return await device.send(frame, connection=device.connection_generation)
+        except Reconnected:
+            await _runs_the_launch(device)
+
+
 async def reassert_screen(
     hub: pkg.DeviceHub,
     screen: HubScreen,
@@ -128,7 +151,8 @@ async def reassert_screen(
     device = hub._device(screen.device_id)
     # A connector that lost the screen starts it again from this command.
     await _runs_the_launch(device)
-    sent = await device.send(
+    sent = await _send_launch(
+        device,
         device_link.session_create(
             sid=screen.sid,
             command=command,
@@ -137,7 +161,7 @@ async def reassert_screen(
             rows=rows,
             env={k: device.spelled(v) for k, v in env.items()} if env else env,
             adopt=True,
-        )
+        ),
     )
     if not sent:
         # Same as open_screen: no link, nothing adopted. The caller re-asserts

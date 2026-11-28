@@ -42,8 +42,7 @@ func TestSessionCredentialsNeverOnACommandLine(t *testing.T) {
 	argvLog := filepath.Join(t.TempDir(), "argv.log")
 	wrapper := filepath.Join(bin, "tmux")
 	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" + argvLog + "'\nexec '" + tmuxBin + "' \"$@\"\n"
-	// `isolate` links the machine's tmux here: written through, the link
-	// would replace that tmux itself.
+	// `isolate` put a copy of the machine's tmux here; the wrapper replaces it.
 	if err := os.Remove(wrapper); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
