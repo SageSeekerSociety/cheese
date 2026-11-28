@@ -360,16 +360,21 @@ export PATH="$CHEESE_TOOLCHAIN/bin:$PATH"
 # keeps using it, and ours is only there for a machine that has none.
 export PATH="$PATH:{toolchain.node_path()}"
 export TYPST_FONT_PATHS="$CHEESE_TOOLCHAIN/fonts/{fonts_pin}"
-if [ -n "${{CHEESE_API:-}}" ]; then
-  cat > "$HOME/.cheese/cheese-toolchain" <<'TOOLCHAIN'
+# The fetch runs as the machine's owner, so it is written to, and run from, the
+# machine's toolchain directory, which no room's sandbox can write (it is shown
+# read-only there), never the room's `$HOME/.cheese`. Written aside and moved
+# into place, so a launch beside this one runs the whole of one or the other.
+if [ -n "${{CHEESE_API:-}}" ] && mkdir -p "$CHEESE_TOOLCHAIN" 2>/dev/null; then
+  cat > "$CHEESE_TOOLCHAIN/.fetch.$$" <<'TOOLCHAIN'
 {fetcher}TOOLCHAIN
-  chmod +x "$HOME/.cheese/cheese-toolchain"
+  chmod +x "$CHEESE_TOOLCHAIN/.fetch.$$"
+  mv -f "$CHEESE_TOOLCHAIN/.fetch.$$" "$CHEESE_TOOLCHAIN/.fetch"
   # `( cmd & )` — a double fork, and the parentheses are the whole point.
   # The fetch belongs to the machine rather than the session that first needed it.
   # The inner `&` runs it beyond the short-lived subshell, and `nohup` keeps it
   # independent of the terminal. It can finish or stop with the machine without
   # sending either outcome to a room.
-  ( nohup "$HOME/.cheese/cheese-toolchain" </dev/null >/dev/null 2>&1 & )
+  ( nohup "$CHEESE_TOOLCHAIN/.fetch" </dev/null >/dev/null 2>&1 & )
 fi
 """
 

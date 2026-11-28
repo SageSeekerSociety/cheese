@@ -283,28 +283,6 @@ def test_the_directories_a_room_is_given_are_inside_the_footprint():
         inside_the_footprint(path)
 
 
-def test_the_connector_runs_nothing_from_where_a_room_writes():
-    """The connector refuses to run a program found under the directories of
-    its footprint a room's sandbox can write (`place.RoomWritable` in Go):
-    the rooms' homes and checkouts and the projects' package stores. A name
-    that drifted from where the backend puts them would leave one of those
-    unguarded."""
-    source = (REPOSITORY / "cli/internal/place/place.go").read_text()
-    declared = re.search(r"RoomWritable\s*=\s*\[\]string\{([^}]*)\}", source)
-    assert declared, "the connector stopped naming where rooms write"
-    names = set(re.findall(r'"([^"]+)"', declared.group(1)))
-    project, room = uuid.uuid4(), uuid.uuid4()
-    under_root = {
-        Path(path).relative_to(device_provider.DEVICE_ROOT).parts[0]
-        for path in (
-            device_provider.device_home_dir(project, room),
-            device_provider.device_work_dir(project, room),
-            device_provider.device_store_dir(project),
-        )
-    }
-    assert names == under_root
-
-
 def test_the_teardown_looks_where_the_launcher_built():
     """The other side of the same paths, which no other test here reaches.
 

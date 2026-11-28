@@ -5,6 +5,7 @@ import "testing"
 func TestDisconnectingOneEnrollmentKeepsTheOthersScreen(t *testing.T) {
 	isolate(t)
 	t.Setenv("CHEESE_PROFILE_ROOT", ".cheese")
+	placeTmux(t)
 	first, err := NewManager()
 	if err != nil {
 		t.Fatal(err)
@@ -14,6 +15,7 @@ func TestDisconnectingOneEnrollmentKeepsTheOthersScreen(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("CHEESE_PROFILE_ROOT", ".cheese/profiles/research")
+	placeTmux(t)
 	second, err := NewManager()
 	if err != nil {
 		t.Fatal(err)

@@ -9,7 +9,8 @@
 // First the directories the connector put there itself (`Put`), then those it
 // places its programs in, then the system's own. The launch builds the same
 // path from the same parts (`machine_launcher`), and takes the directories it
-// is handed in CHEESE_RUNTIME_PATH only under the connector's `runtime`.
+// is handed in CHEESE_RUNTIME_PATH only under the connector's `runtime`. The
+// connector takes its tmux from these directories alone (`terminal.findTmux`).
 //
 // Windows has no sandbox for a room: there the connector's PATH is its own,
 // and `Put` puts a directory first on it as it is.
@@ -27,19 +28,6 @@ import (
 // Var names the directories, in order, for the launcher.
 const Var = "CHEESE_RUNTIME_PATH"
 
-// inherited is the PATH this process had before `Use` replaced it, and ours
-// the one `Use` set: a place to look for a program the connector checks before
-// it runs it (`terminal.findTmux`), never one anything runs on.
-var inherited, ours string
-
-// Inherited is the PATH this process had before the connector set its own.
-func Inherited() string {
-	if current := os.Getenv("PATH"); current != ours {
-		return current
-	}
-	return inherited
-}
-
 // Put makes dir, one of the connector's own under its `runtime`, the first of
 // the directories the connector hands its sessions, and rebuilds PATH.
 func Put(dir string) {
@@ -54,14 +42,9 @@ func Put(dir string) {
 // Use sets this process's PATH to `Path`, which every command it starts
 // inherits. Nothing on Windows.
 func Use() {
-	if runtime.GOOS == "windows" {
-		return
+	if runtime.GOOS != "windows" {
+		os.Setenv("PATH", Path())
 	}
-	if current := os.Getenv("PATH"); current != ours {
-		inherited = current
-	}
-	ours = Path()
-	os.Setenv("PATH", ours)
 }
 
 // Path is the search path the connector runs everything on: the directories
