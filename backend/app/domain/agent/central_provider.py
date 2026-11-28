@@ -153,10 +153,6 @@ class CentralChannel(DeviceChannel):
         starts: None once it is there, else why not (`session_carry`)."""
         if not session_carry.exposure_allows(move.origin[0], move.target[0]):
             return session_carry.NOT_ALLOWED
-        async with (self._session_factory or async_session_factory)() as db:
-            archived_by = await session_carry.archived_on(
-                db, session.topic_id, move.origin[1]
-            )
         return await session_carry.carry(
             self._hub,
             session,
@@ -164,7 +160,6 @@ class CentralChannel(DeviceChannel):
             origin=session_carry.Where(*move.origin),
             target=session_carry.Where(*move.target),
             agent=move.agent,
-            archived_by=archived_by,
         )
 
     def _deferred_target(self, target: dict, *, apart: bool) -> dict:

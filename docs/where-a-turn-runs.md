@@ -196,15 +196,27 @@ separate backup of dirty working trees or unpushed commits.
 
 The CLI's own transcript files are kept permanently in the private bucket,
 beside what the runner journaled (`session_records`, see
-[原始记录](manual/dev/session-records.md)). Every session runs on the central
-session host: a room's raw `.claude/projects/**/*.jsonl` files, subagent files
-included, are in its home there, and Codex's and pi's session files are under the
+[原始记录](manual/dev/session-records.md)). A room's raw
+`.claude/projects/**/*.jsonl` files, subagent files included, are in its home on
+each machine its sessions ran on: the central session host, and the machine
+holding a member's own subscription. There each seat keeps its own in its config
+directory, and the room's directory holds those written before seats kept their
+own. A seat takes up the conversation it goes on
+with from there, claimed for it where no session's sandbox can write, or copies
+it from a seat the same agent was launched under before, and brings in only what
+it lacks: lines its transcript already holds and files it already has are left
+out (`runner.adopt_room_transcripts`). Codex's and pi's session files are under the
 resource's harness state (`~/.cheese/harness/<project>/<resource>/`). Removing the
-resource there, whether or not the room has a home on that host, first compresses
-them into `~/.cheese/transcripts/<project>/<room>/<resource>.tar.gz` on the same host, which
-is then sent to `transcripts/rooms/<project>/<room>/<resource>.tar.gz` in the
-private bucket. The host's archive is deleted 30 days later (`TRANSCRIPT_RETENTION`
-in `room_cleanup/retire.py`), and only once the bucket is found to hold it as sent.
+resource on each machine, whether or not the room has a home there, first
+compresses them into `~/.cheese/transcripts/<project>/<room>/<resource>.tar.gz` on
+that machine, which is then sent to
+`transcripts/rooms/<project>/<room>/<resource>/<machine>.tar.gz` in the private
+bucket, one object per machine. Every machine a session of the generation was
+placed on counts, the ones it moved away from included (`agent_session_machines`):
+the cleanup waits for one that is offline, and passes over one whose record is
+gone. The machine's archive is deleted 30 days later
+(`TRANSCRIPT_RETENTION` in `room_cleanup/retire.py`), and only once the bucket is
+found to hold it as sent.
 
 Before cleanup takes ownership of deletion, unarchive cancels it and reuses the
 room's resources. If a stop or worktree move has an unresolved outcome, unarchive reports

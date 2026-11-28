@@ -49,8 +49,11 @@ home = pathlib.Path(sys.argv[1])
 # hand: without it this check would leave a session directory behind in
 # ``/var/tmp`` on every machine that ran the suite.
 machine_launcher.SESSION_TMP = str(home.parent / "var-tmp")
+# The Python the connector names for the platform's programs, which the
+# suite's `_platform_python` fixture names for every test: this interpreter.
+os.environ["CHEESE_PYTHON"] = sys.executable
 
-test_machine_launcher.test_the_platform_cli_is_on_path_for_whatever_runs(home)
+test_machine_launcher.test_the_session_looks_nothing_up_in_the_rooms_home(home)
 """
 
 

@@ -5,11 +5,15 @@
 // and checksummed there, and live under the footprint root, so uninstall takes
 // them with everything else. The connector puts them first on its own PATH,
 // which every command it runs inherits — so the argv the server already sends
-// (`python3 -`, `sh -c …`, `git …`) resolves here unchanged.
+// (`sh -c …`, `git …`) resolves here unchanged. The Python is also named by
+// path in CHEESE_PYTHON (`runtimepath.Python`), which the platform's own
+// programs run on, as on every other system; spelled with forward slashes,
+// which both Windows and Git Bash's shell read as the same file.
 package devenv
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -39,8 +43,17 @@ func Ensure(ctx context.Context, base string, log io.Writer) error {
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return err
 	}
-	for _, t := range tools {
-		if err := ensureTool(ctx, strings.TrimRight(base, "/"), root, platform, t, log); err != nil {
+	base = strings.TrimRight(base, "/")
+	python := filepath.Join(root, "python", "python3.exe")
+	// Named only once it has started: a Windows machine runs nothing of the
+	// platform's without it, so one that does not start fails the start here.
+	fetched, runs := placePython(ctx, base, root, platform, tools[0], python, pinPythonPath, log)
+	name(filepath.ToSlash(python), runs)
+	if runs != nil {
+		return errors.Join(fetched, fmt.Errorf("python: the placed %s does not start: %w", python, runs))
+	}
+	for _, t := range tools[1:] {
+		if err := ensureTool(ctx, base, root, platform, t, log); err != nil {
 			return fmt.Errorf("%s: %w", t.name, err)
 		}
 	}
@@ -56,7 +69,7 @@ func Ensure(ctx context.Context, base string, log io.Writer) error {
 		os.Setenv("PATH", strings.Join(append(path, current), ";"))
 	}
 	os.Setenv("CLAUDE_CODE_GIT_BASH_PATH", filepath.Join(git, "bin", "bash.exe"))
-	return pinPythonPath(filepath.Join(root, "python"))
+	return nil
 }
 
 func suffix(name string) string {

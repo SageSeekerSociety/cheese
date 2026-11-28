@@ -398,23 +398,21 @@ def _tree(projects: int, parent: int, name: str, path: str, real_root: str, bund
 def seat_projects_parts(seat: str) -> list[str]:
     """Where, under a room home, seat ``seat``'s Claude Code keeps its
     conversations (`$CLAUDE_CONFIG_DIR/projects`, `device_launch`): a directory
-    of the seat's own, or, from a launch that shares the room's transcripts
-    between its seats, a link to the room's (``ROOM_PROJECTS``)."""
+    of the seat's own, which no other seat of the room reads."""
     return [FOOTPRINT_ROOT, SEATS_DIR, seat, ".claude", "projects"]
 
 
-#: The room's own conversation directory under its home: every seat's, where a
-#: launch links each seat's to it, and what such seats wrote before each kept
-#: its own (the runner takes a conversation it goes on with out of it).
+#: The room's own conversation directory under its home: what its seats wrote
+#: before each kept its own. The runner takes a conversation it goes on with
+#: out of it (`runner.adopt_room_transcripts`); nothing is laid down there.
 ROOM_PROJECTS = [".claude", "projects"]
 
 
 def _live(home: Path, project: str, resource: str, seat: str, bundle) -> bool:
     """The conversation's pieces in a room home that is still there, into
     ``bundle``; whether the home has any of it. Read from the seat's own
-    conversation directory when it is a directory of its own, else from the
-    room's: a seat linked to the room's, or one whose conversation is still
-    where every seat's were kept."""
+    conversation directory, else from the room's, where a conversation from
+    before seats kept their own still is until its seat goes on with it."""
     room = _room_parts(project, resource)
     for parts in (seat_projects_parts(seat), ROOM_PROJECTS):
         try:
@@ -466,17 +464,25 @@ def _gather(projects: int, real_root: str, bundle) -> bool:
     return len(bundle.manifest) > before
 
 
-def from_archive(source, bundle) -> None:
+def from_archive(source, bundle, seat: str) -> None:
     """The conversation's pieces in a room's archive of its transcripts
-    (`resource_cleanup.retain_transcripts`, under `projects/`), read as a
-    stream from ``source`` into ``bundle``. A link there is not followed: the
-    file it named is in the archive under its own name."""
+    (`resource_cleanup.retain_transcripts`), read as a stream from ``source``
+    into ``bundle``: seat ``seat``'s own (under `seats/<seat>/projects/`), and
+    the room's from before seats kept their own (under `projects/`); never
+    another seat's. A link there is not followed: the file it named is in the
+    archive under its own name."""
+    own = f"seats/{seat}/projects/"
     with tarfile.open(fileobj=source, mode="r|gz") as archive:
         for member in archive:
             name = member.name.removeprefix("./")
-            if not name.startswith("projects/") or not member.isfile():
+            if not member.isfile():
                 continue
-            path = name.removeprefix("projects/")
+            if name.startswith(own):
+                path = name.removeprefix(own)
+            elif name.startswith("projects/"):
+                path = name.removeprefix("projects/")
+            else:
+                continue
             if not belongs(path, bundle.sid):
                 continue
             if bundle.total + member.size > bundle.limit:
@@ -592,7 +598,7 @@ def pack(payload: dict) -> dict:
                 )
                 if archive.is_file():
                     with archive.open("rb") as source:
-                        from_archive(source, bundle)
+                        from_archive(source, bundle, payload["seat"])
         except TooLarge as too_large:
             return {"too_large": too_large.size}
         bundle.close()
@@ -609,14 +615,14 @@ def pack(payload: dict) -> dict:
         bundle.discard()
 
 
-def repack(source, sid: str, limit: int, directory: Path) -> Bundle:
+def repack(source, sid: str, seat: str, limit: int, directory: Path) -> Bundle:
     """The archive a carry sends, of conversation ``sid``'s files in the room
     archive read from ``source`` (`from_archive`): the backend's own way to
     bring a conversation back from the bucket. The caller sends and discards
     it; it raises `TooLarge` past ``limit``."""
     bundle = Bundle(directory, _session(sid), limit)
     try:
-        from_archive(source, bundle)
+        from_archive(source, bundle, seat)
         bundle.close()
     except BaseException:
         bundle.discard()
@@ -723,32 +729,21 @@ def _stage(staging: int, archive: int, payload: dict, sid: str) -> list[dict]:
 
 
 def _seat_projects(home: int, home_path: Path, seat: str, made: _Made) -> int:
-    """The conversation directory the seat's Claude Code reads
-    (`seat_projects_parts`), open: a directory of the seat's own, or the
-    room's through the link a launch sharing it makes. A seat that has not
-    started on this computer yet gets that link, as such a launch would make
-    it; a launch that keeps each seat's own takes the conversation out of the
-    room's when it goes on with it. Refused unless it is a directory inside
-    the room home."""
-    room_projects = _descend(home, ROOM_PROJECTS, create=True, made=made)
-    os.close(room_projects)
+    """The seat's own conversation directory (`seat_projects_parts`), open,
+    made when it is not there yet. A link in its place, which a launch from
+    when seats shared the room's directory left, is removed as a launch now
+    removes it: what it names is not the seat's own."""
     config = _descend(home, seat_projects_parts(seat)[:-1], create=True, made=made)
     try:
         try:
-            os.stat("projects", dir_fd=config, follow_symlinks=False)
+            found = os.stat("projects", dir_fd=config, follow_symlinks=False)
         except FileNotFoundError:
-            os.symlink(home_path.joinpath(*ROOM_PROJECTS), "projects", dir_fd=config)
-            made.add(config, "projects", link=True)
+            found = None
+        if found is not None and stat.S_ISLNK(found.st_mode):
+            os.unlink("projects", dir_fd=config)
+        return _open_dir(config, "projects", create=True, made=made)
     finally:
         os.close(config)
-    seat_path = home_path.joinpath(*seat_projects_parts(seat))
-    real_home = os.path.realpath(home_path)
-    try:
-        inside = Path(os.path.realpath(seat_path)).relative_to(real_home)
-    except ValueError:
-        # i18n-exempt: runs on the machine; a carry's reason, for the backend's log
-        raise RuntimeError("the seat's conversations lead out of its room") from None
-    return _descend(home, inside.parts)
 
 
 def _identity(found: os.stat_result) -> tuple[int, int, int]:

@@ -42,7 +42,7 @@ from pathlib import Path
 import pytest
 
 from app.core.config import settings
-from app.domain.agent import carry_files, resource_cleanup, session_carry
+from app.domain.agent import carry_files, device_link, resource_cleanup, session_carry
 from app.domain.agent.carry_files import FOOTPRINT_ROOT
 from app.domain.agent.central_provider import CentralChannel
 from app.domain.agent.device_provider import DeviceChannel
@@ -93,7 +93,7 @@ class Computers:
         return []
 
     async def exec(self, device_id, argv, *, stdin=None, timeout=60, env=None, **_):
-        assert argv[:2] == ["python3", "-"], argv
+        assert argv[:2] == [device_link.PYTHON, "-"], argv
         if stdin is not None:
             self.asked.append((device_id, _payload(stdin)["action"]))
         return await asyncio.to_thread(
@@ -117,17 +117,23 @@ class Computers:
         )
         return {"exit": done.returncode, "stdout": done.stdout, "stderr": done.stderr}
 
-    def projects(self, device, project, resource) -> Path:
-        """A room home's shared conversation directory on ``device``."""
+    def home(self, device, project, resource) -> Path:
+        """A room home on ``device``."""
         return (
-            self.homes[device]
-            / FOOTPRINT_ROOT
-            / "home"
-            / str(project)
-            / str(resource)
-            / ".claude"
-            / "projects"
+            self.homes[device] / FOOTPRINT_ROOT / "home" / str(project) / str(resource)
         )
+
+    def projects(self, device, project, resource) -> Path:
+        """The seat's own conversation directory in a room home on ``device``
+        (`device_launch`)."""
+        return self.home(device, project, resource).joinpath(
+            *carry_files.seat_projects_parts(seat_name(seat_key(AGENT)))
+        )
+
+    def room_projects(self, device, project, resource) -> Path:
+        """The room's conversation directory, which holds what its seats wrote
+        before each kept its own."""
+        return self.home(device, project, resource) / ".claude" / "projects"
 
 
 def _payload(stdin: str) -> dict:
@@ -191,7 +197,12 @@ def _ref(project=None):
     )
 
 
-async def _carry(computers, session, origin, target, archived_by=None):
+def _room_of(projects: Path) -> Path:
+    """The room home a seat's conversation directory is in."""
+    return projects.parents[4]
+
+
+async def _carry(computers, session, origin, target):
     return await session_carry.carry(
         computers,
         session,
@@ -199,7 +210,6 @@ async def _carry(computers, session, origin, target, archived_by=None):
         origin=session_carry.Where(*origin),
         target=session_carry.Where(*target),
         agent=AGENT,
-        archived_by=archived_by,
     )
 
 
@@ -363,7 +373,7 @@ async def test_a_file_that_did_not_arrive_as_it_left_is_not_laid_down(tmp_path, 
 
 
 def _home(computers, device, project, resource) -> Path:
-    return computers.projects(device, project, resource).parent.parent
+    return computers.home(device, project, resource)
 
 
 def _seat(computers, device, project, resource) -> Path:
@@ -462,8 +472,8 @@ async def test_pieces_kept_when_the_room_was_archived_keep_their_order_too(
     archive = resource_cleanup.retained_transcripts(
         computers.homes["old"], str(session.project_id), str(session.topic_id), before
     )
-    resource_cleanup.retain_transcripts(projects.parent.parent, archive)
-    shutil.rmtree(projects.parent.parent)
+    resource_cleanup.retain_transcripts(_room_of(projects), archive)
+    shutil.rmtree(_room_of(projects))
 
     assert await _carry(computers, session, ("old", before), ("new", after)) is None
 
@@ -516,14 +526,12 @@ async def test_a_room_archive_kept_in_the_bucket_brings_the_conversation_back(
     sent = _conversation(projects)
     (projects / f"-work-a/{OTHER}.jsonl").write_bytes(b"another conversation\n")
     archive = tmp_path / "kept.tar.gz"
-    resource_cleanup.retain_transcripts(projects.parent.parent, archive)
-    key = transcripts_key(session.project_id, session.topic_id, before)
+    resource_cleanup.retain_transcripts(_room_of(projects), archive)
+    key = transcripts_key(session.project_id, session.topic_id, before, CENTER)
     bucket.objects[key] = archive.read_bytes()
-    shutil.rmtree(projects.parent.parent)
+    shutil.rmtree(_room_of(projects))
 
-    answer = await _carry(
-        computers, session, (CENTER, before), (CENTER, after), archived_by=CENTER
-    )
+    answer = await _carry(computers, session, (CENTER, before), (CENTER, after))
 
     assert answer is None
     # The archive keeps a link as a link; the file it named arrives itself.
@@ -542,14 +550,12 @@ async def test_a_room_archive_another_computer_wrote_is_not_taken(tmp_path, buck
     projects = computers.projects(CENTER, session.project_id, before)
     _conversation(projects)
     archive = tmp_path / "kept.tar.gz"
-    resource_cleanup.retain_transcripts(projects.parent.parent, archive)
-    bucket.objects[transcripts_key(session.project_id, session.topic_id, before)] = (
-        archive.read_bytes()
-    )
+    resource_cleanup.retain_transcripts(_room_of(projects), archive)
+    bucket.objects[
+        transcripts_key(session.project_id, session.topic_id, before, CENTER)
+    ] = archive.read_bytes()
 
-    answer = await _carry(
-        computers, session, ("laptop", before), ("laptop", after), archived_by=CENTER
-    )
+    answer = await _carry(computers, session, ("laptop", before), ("laptop", after))
 
     assert answer == session_carry.FAILED
     assert not computers.projects("laptop", session.project_id, after).exists()
@@ -578,24 +584,28 @@ async def test_a_carried_conversation_is_readable_by_its_computers_account_alone
     } == {}
 
 
-async def test_a_seat_whose_conversations_lead_out_of_its_room_receives_nothing(
+async def test_a_link_in_place_of_the_seats_conversations_leads_nowhere(
     tmp_path, bucket
 ):
+    """The new computer's seat has a link where its conversation directory
+    goes, as a launch from when seats shared the room's left, or as anything in
+    the room could have made it. It is replaced by the seat's own directory, as
+    a launch now replaces it; nothing reaches where it pointed."""
     computers = Computers(tmp_path, "old", "new")
     session = _ref()
     before, after = str(uuid.uuid4()), str(uuid.uuid4())
-    _conversation(computers.projects("old", session.project_id, before))
+    sent = _conversation(computers.projects("old", session.project_id, before))
     seat = _seat(computers, "new", session.project_id, after)
     seat.mkdir(parents=True)
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     (seat / "projects").symlink_to(elsewhere)
 
-    answer = await _carry(computers, session, ("old", before), ("new", after))
+    assert await _carry(computers, session, ("old", before), ("new", after)) is None
 
-    assert answer == session_carry.FAILED
     assert list(elsewhere.iterdir()) == []
-    assert _held(computers.projects("new", session.project_id, after)) == {}
+    assert not (seat / "projects").is_symlink()
+    assert _held(computers.projects("new", session.project_id, after)) == sent
 
 
 async def test_a_link_to_another_conversation_in_the_room_is_not_carried(
@@ -1230,16 +1240,14 @@ async def test_reading_a_room_archive_stops_once_the_carry_gives_up(
     # Random bytes: the archive stays as large as they are.
     (projects / f"-work/{TOKEN}.jsonl").write_bytes(os.urandom(1 << 20))
     archive = tmp_path / "kept.tar.gz"
-    resource_cleanup.retain_transcripts(projects.parent.parent, archive)
-    key = transcripts_key(session.project_id, session.topic_id, before)
+    resource_cleanup.retain_transcripts(_room_of(projects), archive)
+    key = transcripts_key(session.project_id, session.topic_id, before, CENTER)
     bucket.objects[key] = archive.read_bytes()
-    shutil.rmtree(projects.parent.parent)
+    shutil.rmtree(_room_of(projects))
     # About five seconds to read whole.
     bucket.trickle = 0.02
 
-    answer = await _carry(
-        computers, session, (CENTER, before), (CENTER, after), archived_by=CENTER
-    )
+    answer = await _carry(computers, session, (CENTER, before), (CENTER, after))
     assert await asyncio.to_thread(bucket.answered.wait, 20)
 
     assert answer == session_carry.FAILED
@@ -1423,24 +1431,61 @@ async def test_a_conversation_on_a_computer_that_is_away_starts_anew_at_once(
     ]
 
 
-async def test_a_seat_that_keeps_its_own_conversations_is_carried_from_and_into_them(
+async def test_a_conversation_arrives_in_the_seats_own_directory_not_the_rooms(
     tmp_path, bucket
 ):
-    """A launch can give each seat a conversation directory of its own rather
-    than the room's: the carry reads the seat's conversation there, and lays it
-    into the seat's own directory where the new computer's seat has one."""
+    """On a computer where the seat has not run yet, the conversation goes
+    into the seat's own directory, which no other seat of the room reads, and
+    nothing of it into the room's."""
     computers = Computers(tmp_path, "old", "new")
     session = _ref()
     before, after = str(uuid.uuid4()), str(uuid.uuid4())
-    sent = _conversation(
-        _seat(computers, "old", session.project_id, before) / "projects"
-    )
-    computers.projects("old", session.project_id, before).mkdir(parents=True)
-    own = _seat(computers, "new", session.project_id, after) / "projects"
-    own.mkdir(parents=True)
+    sent = _conversation(computers.projects("old", session.project_id, before))
 
     assert await _carry(computers, session, ("old", before), ("new", after)) is None
 
+    own = computers.projects("new", session.project_id, after)
+    assert not own.is_symlink()
     assert _held(own) == sent
-    room = computers.projects("new", session.project_id, after)
+    room = computers.room_projects("new", session.project_id, after)
     assert not room.exists() or _held(room) == {}
+
+
+async def test_a_conversation_still_in_the_rooms_directory_is_carried_too(
+    tmp_path, bucket
+):
+    """A conversation written before seats kept their own is still in the
+    room's directory until its seat goes on with it: it is carried from
+    there, into the seat's own directory."""
+    computers = Computers(tmp_path, "old", "new")
+    session = _ref()
+    before, after = str(uuid.uuid4()), str(uuid.uuid4())
+    sent = _conversation(computers.room_projects("old", session.project_id, before))
+
+    assert await _carry(computers, session, ("old", before), ("new", after)) is None
+
+    assert _held(computers.projects("new", session.project_id, after)) == sent
+
+
+async def test_a_room_archive_gives_only_this_seats_conversation(tmp_path, bucket):
+    """The room's archive in the bucket holds every seat's conversations: only
+    this seat's are taken out of it, never another seat's with the same id."""
+    computers = Computers(tmp_path, CENTER)
+    session = _ref()
+    before, after = str(uuid.uuid4()), str(uuid.uuid4())
+    projects = computers.projects(CENTER, session.project_id, before)
+    sent = _conversation(projects)
+    other = _room_of(projects) / ".cheese/seats/someone-else/.claude/projects"
+    (other / "-work-z").mkdir(parents=True)
+    (other / f"-work-z/{TOKEN}.jsonl").write_bytes(b'{"type":"user","seat":"other"}\n')
+    archive = tmp_path / "kept.tar.gz"
+    resource_cleanup.retain_transcripts(_room_of(projects), archive)
+    bucket.objects[
+        transcripts_key(session.project_id, session.topic_id, before, CENTER)
+    ] = archive.read_bytes()
+    shutil.rmtree(_room_of(projects))
+
+    assert await _carry(computers, session, (CENTER, before), (CENTER, after)) is None
+
+    del sent[f"-work-b/{TOKEN}/subagents/agent-1.jsonl"]
+    assert _held(computers.projects(CENTER, session.project_id, after)) == sent

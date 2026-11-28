@@ -20,6 +20,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/SageSeekerSociety/cheese/cli/internal/runtimepath"
+	"github.com/SageSeekerSociety/cheese/cli/internal/terminal"
 )
 
 // A python-build-standalone-shaped archive: everything under `python/`.
@@ -42,7 +45,8 @@ func pythonArchive(t *testing.T, entries map[string]string) []byte {
 const placedBwrap = "#!/bin/sh\necho placed bwrap\n"
 
 // The server's toolchain route, serving body as Python with the digest it
-// claims, a bwrap, the host tools, and a tmux and a git that say they are the
+// claims (with no body, a Python that says it is the placed one, and its
+// digest), a bwrap, the host tools, and a tmux and a git that say they are the
 // placed ones; asked counts the requests for each tool.
 func toolchainServer(t *testing.T, body []byte, claimed string, asked *atomic.Int32) string {
 	base, _ := toolchainServerCounting(t, body, claimed, asked)
@@ -51,6 +55,10 @@ func toolchainServer(t *testing.T, body []byte, claimed string, asked *atomic.In
 
 func toolchainServerCounting(t *testing.T, body []byte, claimed string, asked *atomic.Int32) (string, *sync.Map) {
 	t.Helper()
+	if body == nil {
+		body = pythonArchive(t, map[string]string{"python/bin/python3": placedPython})
+		claimed = digest(body)
+	}
 	served := map[string][]byte{
 		"bubblewrap":   pythonArchive(t, map[string]string{"bubblewrap-0.13.0-cheese.1/bwrap": placedBwrap}),
 		"host-tools":   pythonArchive(t, map[string]string{"host-tools-1/bin/ip": "#!/bin/sh\necho placed ip\n"}),
@@ -120,20 +128,47 @@ func machineWith(t *testing.T, systemPythonOK bool, programs map[string]string) 
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", bin)
 	t.Setenv("CHEESE_RUNTIME_PATH", "")
+	// The connector looks programs up on its own search path, which ends with
+	// the system's directories: here, this machine's one.
+	system := runtimepath.System
+	runtimepath.System = func() []string { return []string{bin} }
+	t.Cleanup(func() { runtimepath.System = system })
 	return home
 }
 
 const placedPython = "#!/bin/sh\necho placed\n"
 
-func TestAMachineWithARecentPythonIsLeftAlone(t *testing.T) {
-	machine(t, true)
+// The platform's programs run on its own Python, named by path, even where
+// the machine's own is new enough: that one is the owner's, and may live in a
+// home a session is kept from. The machine's own stays the room's `python3`.
+func TestAMachineWithARecentPythonStillRunsThePlatformsOnItsOwn(t *testing.T) {
+	home := machine(t, true)
 	var asked atomic.Int32
-	base := toolchainServer(t, nil, "", &asked)
-	if err := Ensure(context.Background(), base, io.Discard); err != nil {
+	if err := Ensure(context.Background(), toolchainServer(t, nil, "", &asked), io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	if asked.Load() != 0 {
-		t.Fatal("the server was asked for a Python this machine does not need")
+	placed := filepath.Join(home, ".cheese", "runtime", "python", "bin", "python3")
+	if got := os.Getenv("CHEESE_PYTHON"); got != placed {
+		t.Fatalf("CHEESE_PYTHON: %q, want %q", got, placed)
+	}
+	if out, err := exec.Command(placed).Output(); err != nil || strings.TrimSpace(string(out)) != "placed" {
+		t.Fatalf("the Python named is not the placed one: %q, %v", out, err)
+	}
+	if exec.Command("python3").Run() != nil {
+		t.Fatal("python3 on PATH is no longer the machine's own")
+	}
+}
+
+// A machine that has never been able to place the platform's Python names
+// none, and no `python3` of the owner's stands in for it.
+func TestAPythonThatCouldNotBePlacedIsNamedNowhere(t *testing.T) {
+	machine(t, true)
+	t.Setenv("CHEESE_PYTHON", "/somewhere/else/python3")
+	if err := Ensure(context.Background(), "http://127.0.0.1:1/connector", io.Discard); err == nil {
+		t.Fatal("an unreachable server was not reported")
+	}
+	if got, set := os.LookupEnv("CHEESE_PYTHON"); set {
+		t.Fatalf("CHEESE_PYTHON names %q with nothing placed", got)
 	}
 }
 
@@ -149,6 +184,9 @@ func TestAnOldPythonIsReplacedOnPathByTheServersBuild(t *testing.T) {
 		t.Fatalf("python3 on PATH is not the placed one: %q, %v", out, err)
 	}
 	placed := filepath.Join(home, ".cheese", "runtime", "python", "bin")
+	if got := os.Getenv("CHEESE_PYTHON"); got != filepath.Join(placed, "python3") {
+		t.Fatalf("CHEESE_PYTHON: %q", got)
+	}
 	if !strings.HasPrefix(os.Getenv("PATH"), placed+":") {
 		t.Fatalf("PATH: %s", os.Getenv("PATH"))
 	}
@@ -156,6 +194,36 @@ func TestAnOldPythonIsReplacedOnPathByTheServersBuild(t *testing.T) {
 	// directory apart, to put back in front.
 	if !strings.HasPrefix(os.Getenv("CHEESE_RUNTIME_PATH"), placed) {
 		t.Fatalf("CHEESE_RUNTIME_PATH: %s", os.Getenv("CHEESE_RUNTIME_PATH"))
+	}
+}
+
+// The platform's programs run on the Python the connector placed, by path; a
+// project's own `python3`, run by name, stays the machine's wherever that one
+// is new enough: placed, and placed already when the connector starts again.
+func TestAMachinesOwnPython3NewEnoughStaysTheOneFoundByName(t *testing.T) {
+	home := machine(t, true)
+	before, err := exec.LookPath("python3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := pythonArchive(t, map[string]string{"python/bin/python3": placedPython})
+	var asked atomic.Int32
+	server := toolchainServer(t, body, digest(body), &asked)
+	placed := filepath.Join(home, ".cheese", "runtime", "python", "bin")
+	for _, start := range []string{"first start", "started again"} {
+		if err := Ensure(context.Background(), server, io.Discard); err != nil {
+			t.Fatal(start, err)
+		}
+		if got := os.Getenv("CHEESE_PYTHON"); got != filepath.Join(placed, "python3") {
+			t.Fatalf("%s: CHEESE_PYTHON: %q", start, got)
+		}
+		found, err := exec.LookPath("python3")
+		if err != nil || found != before {
+			t.Fatalf("%s: python3 by name is %q (%v), not the machine's %q", start, found, err, before)
+		}
+		if strings.Contains(os.Getenv("CHEESE_RUNTIME_PATH"), placed) {
+			t.Fatalf("%s: a session is handed the placed Python's directory: %s", start, os.Getenv("CHEESE_RUNTIME_PATH"))
+		}
 	}
 }
 
@@ -352,6 +420,7 @@ func TestOnLinuxAMissingFuseRuntimeDoesNotFailTheConnect(t *testing.T) {
 func toolchainServerWithout(t *testing.T, absent string) string {
 	t.Helper()
 	served := map[string][]byte{
+		"python":     pythonArchive(t, map[string]string{"python/bin/python3": placedPython}),
 		"bubblewrap": pythonArchive(t, map[string]string{"bubblewrap-0.13.0-cheese.1/bwrap": placedBwrap}),
 		"host-tools": pythonArchive(t, map[string]string{"host-tools-1/bin/ip": "#!/bin/sh\necho placed ip\n"}),
 		"tmux":       pythonArchive(t, map[string]string{"tmux-1/bin/tmux": "#!/bin/sh\necho placed tmux\n"}),
@@ -407,5 +476,37 @@ func TestOnLinuxTheOldestTmuxAndGitTheConnectorTakesAreTheSystems(t *testing.T) 
 		if askedFor(counts, name) != 0 {
 			t.Errorf("the server was asked for a %s this machine does not need", name)
 		}
+	}
+}
+
+// On Linux a machine whose system directories hold no tmux gets the
+// platform's, and the connector then runs that one: not an older tmux on the
+// PATH it inherited, nor one $CHEESE_TMUX names in a project's package store,
+// which a room can write.
+func TestTheTmuxDevenvPlacesIsTheOneTheConnectorRuns(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("tmux is placed on Linux only")
+	}
+	home := machineWith(t, true, map[string]string{"git": "git version 2.47.3"})
+	owner := t.TempDir()
+	os.WriteFile(filepath.Join(owner, "tmux"), []byte("#!/bin/sh\necho 'tmux 3.1'\n"), 0o755)
+	t.Setenv("PATH", owner+":"+os.Getenv("PATH"))
+	store := filepath.Join(home, ".cheese", "store", "project", "bin")
+	os.MkdirAll(store, 0o700)
+	os.WriteFile(filepath.Join(store, "tmux"), []byte("#!/bin/sh\necho 'room tmux'\n"), 0o755)
+	t.Setenv("CHEESE_TMUX", filepath.Join(store, "tmux"))
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("TMPDIR", t.TempDir())
+	var asked atomic.Int32
+	if err := Ensure(context.Background(), toolchainServer(t, nil, "", &asked), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := terminal.NewManager(); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := onPath(t, "tmux"); got != "placed tmux" {
+		t.Fatalf("the tmux the connector and its commands run says %q, want the placed one", got)
 	}
 }
