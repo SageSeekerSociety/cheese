@@ -415,7 +415,7 @@ export const CONVERSATION_ENTRIES: CatalogEntry[] = [
       },
       {
         name: '换到另一台电脑：从新对话开始',
-        note: '队友改在另一台电脑上运行（比如换成某位成员电脑上的 Claude 订阅），之前的对话留在原来那台上：居中一行说清它从新对话开始、之前的消息都在。',
+        note: '运行队友的电脑换了一台，之前的对话留在原来那台上：居中一行说清它从新对话开始、之前的消息都在。',
         props: upgradeNotice(CONVERSATION_NOT_CARRIED),
         expect: '这次从新对话开始',
       },
