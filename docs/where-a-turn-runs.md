@@ -201,7 +201,7 @@ beside what the runner journaled (`session_records`, see
 each machine its sessions ran on: the central session host, and the machine
 holding a member's own subscription. There each seat keeps its own in its config
 directory, and the room's directory holds those written before seats kept their
-own and those a handover brought. A seat takes up the conversation it goes on
+own. A seat takes up the conversation it goes on
 with from there, claimed for it where no session's sandbox can write, or copies
 it from a seat the same agent was launched under before, and brings in only what
 it lacks: lines its transcript already holds and files it already has are left

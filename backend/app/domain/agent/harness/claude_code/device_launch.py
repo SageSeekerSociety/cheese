@@ -242,9 +242,9 @@ def launch_holes(
     the execution target and the config the client derives from it, and the
     system prompt, which differs per teammate. Two seats of one room writing
     one path is what put a room's second teammate's turn on the first one's
-    credential. Each seat has its own Claude config and skills. Only the
-    transcript directory is shared with the room, so resume, transfer and the
-    release's busy scan can still find each conversation.
+    credential. Each seat has its own Claude config and skills. The room's
+    seats share the transcript directory used by the runner to resume and
+    by ``release.stage`` to check for active sessions.
 
     ``system_prompt`` (the platform's assembled system prompt) is embedded in the
     script itself — written to the seat's ``cheese-system-prompt.md`` on the
@@ -457,10 +457,9 @@ mkdir -p "$ROOM_CONFIG_DIR/projects" "$CLAUDE_CONFIG_DIR"
 # directory, where its namespace keeps it (`client._seat_only`): a raw
 # transcript holds what the session was given as it was sent, a person's
 # private input among it, and the seats of a room work for different people.
-# The room's directory holds what was written before seats kept their own,
-# and what a handover brings (`session_transfer`); the runner moves a
-# conversation it takes up again from there into the seat's
-# (`runner.adopt_room_transcripts`). A seat set up when the room's directory
+# The room's directory holds what was written before seats kept their own;
+# the runner moves a conversation it takes up again from there into the
+# seat's (`runner.adopt_room_transcripts`). A seat set up when the room's directory
 # was shared has a link to it in place of its own, which goes.
 export CHEESE_ROOM_TRANSCRIPTS="$ROOM_CONFIG_DIR/projects"
 if [ -L "$CLAUDE_CONFIG_DIR/projects" ]; then

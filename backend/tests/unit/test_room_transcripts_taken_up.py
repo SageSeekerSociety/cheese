@@ -1,6 +1,6 @@
 """A seat takes a conversation it goes on with out of the room's transcript
 directory into its own (`runner.adopt_room_transcripts`): the room's holds
-what every seat wrote before each kept its own, and what a handover brings.
+what every seat wrote before each kept its own.
 Each conversation is taken by one agent's seats, a seat brings in only what
 it lacks, and nothing is followed through a link, here or when the room's home
 is archived before it goes."""
@@ -13,14 +13,9 @@ import sys
 import tarfile
 import uuid
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
-from app.domain.agent.harness.claude_code.remote_execution import release
-from app.domain.agent.harness.claude_code.remote_execution.launch import (
-    transfer_history,
-)
 from app.domain.agent.harness.claude_code.runner import (
     Runner,
     adopt_room_transcripts,
@@ -28,7 +23,6 @@ from app.domain.agent.harness.claude_code.runner import (
 )
 from app.domain.agent.resource_cleanup import retain_transcripts
 from tests.unit.test_resume_across_screens import STAND_IN
-from tests.unit.test_session_transfer import _machines
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="links are made with symlink")
 
@@ -95,28 +89,6 @@ def test_a_move_that_stopped_is_finished_by_its_seat_not_taken_by_another(tmp_pa
     assert _held(alice) == WHOLE
 
 
-def test_a_handover_repeated_after_the_seat_took_it_up_adds_nothing(tmp_path):
-    """The seat took the conversation up and went on with it. The same
-    handover lands the same transcript in the room's directory again: the
-    seat's transcript is not given its beginning a second time."""
-    room, alice, _bob = _room(tmp_path)
-    _conversation(room, "c1")
-    adopt_room_transcripts(alice, str(room), ["c1"])
-    kept = alice / "projects/-work/c1.jsonl"
-    with kept.open("a") as transcript:
-        transcript.write(json.dumps({"said": "later"}) + "\n")
-    _conversation(room, "c1")
-
-    adopt_room_transcripts(alice, str(room), ["c1"])
-
-    assert _held(alice) == WHOLE
-    assert [json.loads(line)["said"] for line in kept.read_text().splitlines()] == [
-        "main",
-        "later",
-    ]
-    assert not list(room.rglob("*.jsonl"))
-
-
 def test_nothing_is_taken_through_a_link(tmp_path):
     """A link on either side, at any level, points somewhere other than the
     room's directory or the seat's: nothing is moved through it."""
@@ -161,39 +133,6 @@ def test_the_archive_of_a_room_follows_no_link_into_a_seat(tmp_path):
     assert "seats/alice/projects/-work/c2.jsonl" in names
     assert "projects/-work/c1.jsonl" in names
     assert not [name for name in names if "secret" in name]
-
-
-def test_a_handover_repeated_after_the_seat_moved_on_adds_nothing(tmp_path):
-    """The seat took the conversation up and went on with it in another
-    checkout, where the launch gathered it (`release.carry_conversation`). The
-    same handover, repeated, lands the old transcript and subagents under the
-    old checkout's directory: they are already held, and neither the
-    transcript's order nor a later subagent file is changed by them."""
-    room, alice, _bob = _room(tmp_path)
-    _conversation(room, "c1")
-    adopt_room_transcripts(alice, str(room), ["c1"])
-    work, moved = alice / "projects/-work", alice / "projects/-elsewhere"
-    work.rename(moved)
-    with (moved / "c1.jsonl").open("a") as transcript:
-        transcript.write(json.dumps({"said": "later"}) + "\n")
-    with (moved / "c1/subagents/agent-a.jsonl").open("a") as sub:
-        sub.write('{"said": "sub later"}\n')
-    _conversation(room, "c1")
-
-    adopt_room_transcripts(alice, str(room), ["c1"])
-
-    assert _held(alice) == [
-        "-elsewhere/c1.jsonl",
-        "-elsewhere/c1/subagents/agent-a.jsonl",
-    ]
-    assert [json.loads(line)["said"] for line in (moved / "c1.jsonl").open()] == [
-        "main",
-        "later",
-    ]
-    assert (moved / "c1/subagents/agent-a.jsonl").read_text().splitlines()[-1] == (
-        '{"said": "sub later"}'
-    )
-    assert not list(room.rglob("*.jsonl"))
 
 
 def test_a_link_above_either_side_moves_and_drops_nothing(tmp_path):
@@ -255,60 +194,6 @@ def test_no_claim_is_written_or_read_through_a_link(tmp_path):
 
     assert not list(elsewhere.iterdir())
     assert _held(alice) == []
-
-
-@pytest.mark.anyio
-async def test_a_handover_repeated_after_the_conversation_grew_brings_only_what_is_new(
-    tmp_path,
-):
-    """The conversation ran in two checkouts on the machine it came from, so
-    its transcript is in two pieces there, with a subagent beside the first.
-    Handed over, taken up and gathered into one checkout, it goes on: a line
-    more, and a line more in the subagent's transcript, while the machine it
-    came from gained another subagent's file. Handed over again, the seat
-    keeps what it wrote and gains only the new subagent: no piece is joined
-    twice, and no file it has is replaced by an older one."""
-    machines = {name: tmp_path / name for name in ("source", "center")}
-    project, resource, sid = uuid.uuid4(), uuid.uuid4(), str(uuid.uuid4())
-    homes = {
-        name: home / ".cheese/home" / str(project) / str(resource)
-        for name, home in machines.items()
-    }
-    source = homes["source"] / ".cheese/seats/a/.claude/projects"
-    for at, piece in enumerate(["A", "B"]):
-        (source / f"-{piece}").mkdir(parents=True)
-        written = source / f"-{piece}" / f"{sid}.jsonl"
-        written.write_text(json.dumps({"said": piece}) + "\n")
-        os.utime(written, (100 + at, 100 + at))
-    subagents = source / "-A" / sid / "subagents"
-    subagents.mkdir(parents=True)
-    (subagents / "agent-x.jsonl").write_text('{"said": "x"}\n')
-    seat = homes["center"] / ".cheese/seats/a/.claude"
-    (seat / "projects").mkdir(parents=True)
-    room = homes["center"] / ".claude/projects"
-    hub = SimpleNamespace(exec=_machines(machines))
-    here = release.project_dir(seat, "/checkout")
-
-    async def hand_over():
-        await transfer_history(hub, "source", "center", project, resource, sid)
-        adopt_room_transcripts(seat, str(room), [sid])
-        release.carry_conversation(seat, ["--resume", sid], "/checkout")
-
-    def said(path):
-        return [json.loads(line)["said"] for line in path.read_text().splitlines()]
-
-    await hand_over()
-    with (here / f"{sid}.jsonl").open("a") as main:
-        main.write(json.dumps({"said": "C"}) + "\n")
-    with (here / sid / "subagents/agent-x.jsonl").open("a") as child:
-        child.write('{"said": "x later"}\n')
-    (subagents / "agent-y.jsonl").write_text('{"said": "y"}\n')
-
-    await hand_over()
-
-    assert said(here / f"{sid}.jsonl") == ["A", "B", "C"]
-    assert said(here / sid / "subagents/agent-x.jsonl") == ["x", "x later"]
-    assert said(here / sid / "subagents/agent-y.jsonl") == ["y"]
 
 
 async def _start(state: Path, config: Path, room: Path, agent: str, resume: str):
