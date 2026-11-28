@@ -54,7 +54,7 @@ from orchestrator_sweep import API, REPO, get, login
 REASONS = {
     "ci_red": "CI required 在卡上的版本红了，先修绿再推。",
     "review_missing": "卡上的版本没有独立审查覆盖，跑 pr-review.sh 把结论写进卡。",
-    "review_major": "审查还有 blocker/major，修完跑增量审（--since 上一轮），结论写进卡。",
+    "review_major": "审查还有 blocker/major：只审过一轮的，修完跑增量审（--since 上一轮），结论写进卡。增量审过的不再审第三轮，由 PR 负责人决定合并还是再审。",
     "head_mismatch": "卡上的版本不是 PR 现在的 head，push-fix 刷新卡。",
     "conflicting": "PR 和主干冲突，合 main（不要 rebase）解冲突后 push-fix。",
     "high_risk": "碰了高风险文件（迁移、鉴权、部署链、用户可见文案），等总调度采纳前核对。",

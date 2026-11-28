@@ -49,6 +49,10 @@ first line (`独立 review：head <sha8> 结论 ...｜档位 A..G`) is what the 
   whether the last round's blocker and major findings are fixed. When `prepare`
   was given `--since`, it appends a delta section to this file; that section
   replaces step 2's range as it says.
+- Two rounds at most: the whole PR, then one delta review. Blockers or majors
+  the delta review still finds stay on the card with the conclusion, and the
+  PR's human owner decides whether it merges or is reviewed again; no third
+  round starts on its own.
 - An increment that only merges the base branch, or only changes tests or copy
   (docs, comments, user-visible text), needs no further review. Say so in the
   card body instead of reviewing again.
@@ -161,9 +165,15 @@ definition), and the numbers the PR body states, recomputed. Read it before
 judging. An orphan is the shape of a contract broken across files, and a number
 in the PR body that does not recompute is a claim candidate for step 5.
 
-For each finding, decide whether it is a `blocker` or a `major` here — what
-must be fixed before this merges — and drop the rest. A `medium` from OCR is
-usually not one: 88% of the minors this method used to file were never acted on
+A finding is filed only if it is one of these, and only with the concrete
+inputs or events that make it happen: money miscounted; data lost or leaked;
+an action beyond someone's authority; a message sent to the wrong party or
+under the wrong identity; a failed release, or a live service going down or
+serving wrong results; a change that a rule in AGENTS.md or the nearest
+directory AGENTS.md says is not merged. Mark it `blocker` when an ordinary use
+after merge hits it, `major` when it needs a rarer path; both block. Drop
+everything else, however worth fixing. A `medium` from OCR is usually not one:
+88% of the minors this method used to file were never acted on
 (#1936), and a review that files noise costs the reader more than it gives.
 
 Hold them to the same rules as before:
@@ -173,8 +183,10 @@ Hold them to the same rules as before:
   own checks. Drop a finding those already catch, and aim at what no script or
   suite can decide, and at the suites that run only after merge (e2e, the
   remote-execution and MCP suites).
-- Rules in AGENTS.md and the nearest directory AGENTS.md that the change
-  violates — including the rules injected into this review — are findings.
+- A rule in AGENTS.md or the nearest directory AGENTS.md that the change
+  violates — including the rules injected into this review — is a finding when
+  the rule says such a change is not merged; a rule that describes good
+  practice without that is not grounds to block.
 - Style, naming and "could be cleaner" are out of scope: the result takes only
   `blocker` and `major`, and `render.py` refuses a result that names a `minor`.
 - A finding OCR reports about a file it never selected, or about code the
