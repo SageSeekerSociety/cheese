@@ -20,8 +20,8 @@ and off), and the `.gitignore`, `.ignore` and `.fdignore` files pi honours
 inside a skill directory.
 
 The project is on the room's machine and pi on the session host, so this runs
-on the machine as a script (`python3 - <checkout>`, its source on stdin,
-`machine.py`) and prints the skills with their files; the runner keeps a copy of
+on the machine as a script on the platform's Python (`- <checkout>`, its
+source on stdin, `machine.py`) and prints the skills with their files; the runner keeps a copy of
 them where pi can load them. Standard library only, importing nothing of ours.
 """
 

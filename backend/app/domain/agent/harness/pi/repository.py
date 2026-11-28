@@ -10,8 +10,8 @@ to change in order to be hosted, and its CLAUDE.md is how it says what it needs
 — the other harness reads one, and a pi room that did not would be the same
 repository being told different things by two teammates.
 
-Run on the machine as a script (`python3 - <checkout>`, its source on stdin,
-`machine.py`), so it is standard library only and imports nothing of ours. It
+Run on the machine as a script on the platform's Python (`- <checkout>`, its
+source on stdin, `machine.py`), so it is standard library only and imports nothing of ours. It
 prints one JSON object: ``{"context": <text>}``, empty when the repository says
 nothing.
 """
