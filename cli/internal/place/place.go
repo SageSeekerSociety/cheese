@@ -70,13 +70,6 @@ const FirstClaudeLogin = "default"
 // Keychain item shared with sessions started before the files moved.
 const ClaudeKeychain = "keychain"
 
-// RoomWritable names the directories under CurrentRoot that a room's sandbox
-// can write: the rooms' homes and checkouts (`resource_cleanup.resource_paths`)
-// and the projects' package stores (`bootstrap.start_sandbox`'s `store` mount).
-// Nothing the connector runs as the machine's owner may be taken from under
-// them. `backend/tests/unit/test_footprint_root.py` holds them to the backend's.
-var RoomWritable = []string{"home", "work", "store"}
-
 // Runtime is the directory under CurrentRoot the connector places its own
 // programs in (`devenv`), which no room's sandbox can write.
 const Runtime = "runtime"

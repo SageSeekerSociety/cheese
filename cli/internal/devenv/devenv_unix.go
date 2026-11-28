@@ -151,9 +151,8 @@ func Ensure(ctx context.Context, base string, log io.Writer) error {
 		pythonPlatform += "-musl"
 	}
 	python := filepath.Join(root, "python", "bin", "python3")
-	// Asked before placing: once placed, the connector's own search path
-	// (`runtimepath.Path`) finds the placed one, which would answer for the
-	// machine's.
+	// Whether the machine's own python3 will do for what a room runs by name,
+	// asked before this process puts the placed one on its search path.
 	systemsWillDo := pythonRecentEnough()
 	fetched, runs := placePython(ctx, base, root, pythonPlatform, tool{"python", ".tar.gz", extractTarGz}, python, nil, log)
 	if fetched != nil {
@@ -161,11 +160,10 @@ func Ensure(ctx context.Context, base string, log io.Writer) error {
 	}
 	// A Python that is not there or does not run is named nowhere, so a
 	// launch refuses for want of one rather than failing inside the session.
+	name(python, runs)
 	if runs != nil {
-		os.Unsetenv(runtimepath.Python)
 		return errors.Join(failed, fmt.Errorf("python: the placed %s does not start: %w", python, runs))
 	}
-	os.Setenv(runtimepath.Python, python)
 	if !systemsWillDo {
 		runtimepath.Put(filepath.Dir(python))
 	}

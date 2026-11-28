@@ -91,6 +91,7 @@ func TestOnAMuslMachineThePlatformsPythonIsTheMuslBuild(t *testing.T) {
 func TestAPlacedPythonThatCannotStartIsNamedNowhere(t *testing.T) {
 	home := machine(t, true)
 	t.Setenv("CHEESE_PYTHON", "/somewhere/else/python3")
+	t.Setenv("CHEESE_NO_PYTHON", "")
 	body := pythonArchive(t, map[string]string{"python/bin/python3": "#!/nonexistent/loader\n"})
 	var asked atomic.Int32
 	err := Ensure(context.Background(), toolchainServer(t, body, digest(body), &asked), &bytes.Buffer{})
@@ -103,6 +104,23 @@ func TestAPlacedPythonThatCannotStartIsNamedNowhere(t *testing.T) {
 	}
 	if err == nil || !strings.Contains(err.Error(), placed) {
 		t.Errorf("Ensure did not say that %s does not start: %v", placed, err)
+	}
+	// What a command of the server's that needs it stops with, so that this
+	// connector is not taken for one from before it placed a Python.
+	if why := os.Getenv("CHEESE_NO_PYTHON"); !strings.Contains(why, "could not place its Python") {
+		t.Errorf("CHEESE_NO_PYTHON does not say why there is none: %q", why)
+	}
+	// Placed and running at the next start, it is named again and nothing
+	// says it is missing.
+	good := pythonArchive(t, map[string]string{"python/bin/python3": placedPython})
+	if err := Ensure(context.Background(), toolchainServer(t, good, digest(good), &asked), &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if os.Getenv("CHEESE_PYTHON") != placed {
+		t.Errorf("CHEESE_PYTHON: %q", os.Getenv("CHEESE_PYTHON"))
+	}
+	if why, set := os.LookupEnv("CHEESE_NO_PYTHON"); set {
+		t.Errorf("CHEESE_NO_PYTHON still says %q", why)
 	}
 }
 

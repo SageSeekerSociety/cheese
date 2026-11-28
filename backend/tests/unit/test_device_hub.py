@@ -85,6 +85,36 @@ async def test_a_launch_on_a_connection_that_has_not_said_hello_waits_for_it():
     assert not [frame for frame in again.sent if frame["t"] == "session.create"]
 
 
+async def test_a_screen_is_not_started_again_by_a_connector_without_the_platforms_python():
+    """A screen the hub knows of is asserted again after its machine
+    reconnected, and the connector on the new connection is a build from
+    before the platform's Python: the launch it would run again stops at once
+    there, so it is not sent. The assertion waits for that connection's
+    `hello`, and is refused when it does not say the connector has one."""
+    hub = DeviceHub()
+    first = FakeDeviceTransport()
+    await hub.attach_device("dev", first)
+    await hub.on_device_message("dev", CONNECTOR_HELLO)
+    screen = await hub.open_screen(
+        "dev", ["bash", "-lc", "launch"], agent_user_id=1, agent_handle="a"
+    )
+    await hub.detach_device("dev", first)
+    again = FakeDeviceTransport()
+    await hub.attach_device("dev", again)
+
+    asserting = asyncio.create_task(
+        hub.reassert_screen(screen, command=["bash", "-lc", "launch"])
+    )
+    await asyncio.sleep(0.05)
+    assert not asserting.done()
+    await hub.on_device_message("dev", {"t": "hello", "v": 1, "executor": True})
+
+    with pytest.raises(DeviceNotReady) as refused:
+        await asserting
+    assert refused.value.failure_code == "connector_updating"
+    assert not [frame for frame in again.sent if frame["t"] == "session.create"]
+
+
 @pytest.mark.parametrize("arrived", ["raised_here", "relayed_as_words"])
 async def test_a_page_is_told_a_connector_is_updating_in_its_readers_language(arrived):
     """A page asking about a room whose machine's connector is still updating

@@ -175,6 +175,35 @@ class AgentSession(UuidPk, Timestamps, Base):
     )
 
 
+class AgentSessionMachine(Base):
+    """A machine a session of this conversation was placed on, in one
+    generation of its room (``resource_id``): every one, not only the one it
+    is on now.
+
+    A session row holds its current place only (``runtime_location``), and a
+    session that moved between machines leaves what it wrote in the room's
+    home on the machine it left: Claude Code's transcripts among it, which
+    hold what the session was given and may be their only copy. Removing the
+    room's generation keeps those on every machine named here
+    (``room_cleanup.retire._inventory``). Written where a place is remembered
+    (``AgentSessionService.remember_place``); gone with the conversation.
+    """
+
+    __tablename__ = "agent_session_machines"
+
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey(
+            "conversations.id",
+            ondelete="CASCADE",
+            name="fk_agent_session_machines_conversation_id_conversations",
+        ),
+        primary_key=True,
+    )
+    resource_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    device_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    placed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class AgentEnvironment(Base):
     """The execution environment one agent works in, in one conversation
     (``agent.environment``): which sandbox spec, or which self-hosted machine.

@@ -348,14 +348,23 @@ async def test_an_owner_from_before_the_platforms_python_still_says_updating(
 
 class _ConnectorRunningShells(_Machine):
     """A connector built before it placed a Python of the platform's, which
-    runs what it is sent in a shell of its own with no such Python named."""
+    runs what it is sent in a shell of its own with no such Python named; or,
+    given ``why``, one of this release that could not place it and says why."""
+
+    def __init__(self, why: str | None = None) -> None:
+        super().__init__()
+        self.why = why
 
     async def _answer(self, msg: dict) -> None:
         import subprocess
 
         env = {
-            key: value for key, value in os.environ.items() if key != "CHEESE_PYTHON"
+            key: value
+            for key, value in os.environ.items()
+            if key not in {"CHEESE_PYTHON", "CHEESE_NO_PYTHON"}
         }
+        if self.why is not None:
+            env["CHEESE_NO_PYTHON"] = self.why
         ran = await asyncio.to_thread(
             subprocess.run, msg["command"], env=env, capture_output=True, text=True
         )
@@ -398,4 +407,34 @@ async def test_a_launch_sent_through_an_older_owner_says_updating_and_runs_nothi
         await owner_hub.detach_device(machine.device_id, machine)
 
     assert refused.value.failure_code == CONNECTOR_UPDATING
+    assert not ran.exists()
+
+
+@pytest.mark.anyio
+async def test_a_connector_that_could_not_place_its_python_is_not_said_to_be_updating(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    """A connector of this release that could not place the platform's Python
+    has been updated already: a command of the platform's stops at the
+    Python's name there too and runs nothing after it, but what it says is why
+    the Python is missing, not that the connector is still updating, which
+    would have its owner wait for an update that already happened."""
+    from app.domain.agent.place import PLATFORM_PYTHON
+
+    monkeypatch.setattr(calls, "_runs_platform_python", lambda argv: False)
+    why = "the connector could not place its Python here (the download failed)"
+    machine = _ConnectorRunningShells(why=why)
+    ran = tmp_path / "ran"
+    await owner_hub.attach_device(machine.device_id, machine)
+    try:
+        result = await _backend().exec(
+            machine.device_id,
+            ["sh", "-c", f': {PLATFORM_PYTHON} && touch "{ran}"'],
+            timeout=5,
+        )
+    finally:
+        await owner_hub.detach_device(machine.device_id, machine)
+
+    assert result["exit"] != 0
+    assert why in result["stderr"]
     assert not ran.exists()

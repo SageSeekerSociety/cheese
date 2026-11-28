@@ -506,6 +506,27 @@ def test_the_toolchain_belongs_to_the_machine_not_to_the_room(tmp_path):
     assert not (session / ".cheese" / "toolchain").exists()
 
 
+def test_the_toolchain_fetch_runs_from_where_no_room_can_write_it(tmp_path):
+    """The fetch runs as the machine's owner, in the background, after the
+    launch. It runs from the machine's toolchain directory, which every room's
+    sandbox sees read-only, and nothing of it is put in the room's
+    `$HOME/.cheese`, where the room could change it before it runs."""
+    home, env, _log = _machine_with_upstream(tmp_path)
+    session = home / "rooms" / "one"
+    session.mkdir(parents=True)
+    env = {**env, "CHEESE_HOME": str(session)}
+    chain = home / ".cheese" / "toolchain"
+    prepare = _agent_waiting_for(
+        tmp_path, chain / "bin" / "typst", tmp_path / "chain", "CHEESE_TOOLCHAIN"
+    )
+
+    result = _run(tmp_path, env, prepare=prepare, command='"$AGENT"')
+
+    assert result.returncode == 0, result.stderr
+    assert (chain / ".fetch").is_file()
+    assert not (session / ".cheese" / "cheese-toolchain").exists()
+
+
 def test_a_raw_artifact_is_placed_without_unpacking(tmp_path):
     """agent-browser ships a bare binary per platform, not an archive: the raw
     kind must land it in bin/ directly, where the unpack-and-find path would
