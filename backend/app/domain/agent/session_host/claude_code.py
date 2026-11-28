@@ -94,6 +94,15 @@ class ClaudeCodeDriver:
         """Whether a runner on ``conversation`` is on the one ``spec`` retires."""
         return bool(spec.retired_token) and conversation == spec.retired_token
 
+    def _goes_on_elsewhere(self, spec: SessionSpec, status: dict, name: str) -> bool:
+        """Whether the runner that answered ``status`` is on a conversation
+        ``spec`` does not go on with: the one it retires, or, for a start that
+        begins a new conversation (``fresh``), any it did not start itself
+        (``name``, this start's launch)."""
+        return self._runs_retired(spec, self.conversation(status)) or (
+            spec.fresh and status.get("launch") != name
+        )
+
     def speaks(self, status: dict) -> bool:
         """Whether the runner that answered ``status`` speaks the lifecycle
         protocol this release reads; one the previous release started does
@@ -147,6 +156,7 @@ class ClaudeCodeDriver:
             known is not None
             and known.launch == screen.sid
             and not self._runs_retired(spec, known.conversation)
+            and not spec.fresh
         ):
             # The runner that answered the last read is the one this screen
             # still runs, so greeting it would say what is already known.
@@ -162,11 +172,12 @@ class ClaudeCodeDriver:
             )
             screen = await screen_for(runner_alive=False)
             status = await self._greet(wire, host, ref, name)
-        elif self._runs_retired(spec, self.conversation(status)) and not (
+        elif self._goes_on_elsewhere(spec, status, name) and not (
             self.working(status) or status.get("tasks")
         ):
-            # Still on the conversation the platform no longer continues (given
-            # up on, or started under rules its kind has replaced). Once it is
+            # Still on a conversation the platform no longer continues (given
+            # up on, started under rules its kind has replaced, or older than
+            # the one the session left on another computer). Once it is
             # idle its screen is closed and the runner started again, which
             # does not take that conversation up (``RETIRED_ENV``). While it
             # works it goes on as it is, as a changed launch waits

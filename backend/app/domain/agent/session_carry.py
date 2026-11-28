@@ -36,7 +36,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from sqlalchemy import exists, or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -46,13 +46,7 @@ from app.domain.agent.device_storage import transcripts_key
 from app.domain.agent.harness import SessionRef
 from app.domain.agent.machine_launcher import state_dir
 from app.domain.agent.place import seat_key, seat_name
-from app.domain.agent_session.models import AgentEnvironment
-from app.domain.device.models import DeviceRow, HostedDeviceRow
-from app.domain.device.supply import Supply
-from app.domain.project.models import Project
-from app.domain.room_task.models import Task
-from app.domain.team.models import Team
-from app.domain.topic.models import Topic
+from app.domain.topic.models import RoomCleanup
 
 logger = logging.getLogger(__name__)
 
@@ -83,79 +77,35 @@ class Where:
     resource: str
 
 
-async def exposure_allows(db: AsyncSession, origin: str, target: str) -> bool:
+def exposure_allows(origin: str, target: str) -> bool:
     """Whether a conversation on ``origin`` may be read on ``target`` without
-    anyone new reading it.
-
-    The deployment's session host is trusted with every member's content, kept
-    to its own seat: anything may be carried onto it. Otherwise only between
-    two computers that are both one person's own (`_own_computer_of`): its
-    owner reads such a computer, and nobody else does. Never off the session
-    host or a team's computer onto a person's, whoever enrolled them: what a
-    session there was given is not that person's to read. Within one computer
-    (a room reopened in a new generation) nobody new reads it either."""
-    if target == settings.agent_session_device_id or target == origin:
-        return True
-    owner = await _own_computer_of(db, origin)
-    return owner is not None and owner == await _own_computer_of(db, target)
+    anyone new reading it: onto the deployment's session host, which is
+    trusted with every member's content kept to its own seat, from anywhere;
+    and within one computer, as when a room is reopened in a new generation.
+    Never onto anyone's own computer from another: what a session was given on
+    a computer is not whoever reads the next one's to read, and who enrolled
+    which computer says nothing about who reads its disk."""
+    return target == settings.agent_session_device_id or target == origin
 
 
-def _self_hosted_on(device: str):
-    """Where an environment names ``device`` to run on without isolation
-    (`agent.environment.SelfHosted`): an agent's own, or the default a task,
-    room or project gives its new agents."""
-    return or_(
-        exists().where(
-            AgentEnvironment.environment["kind"].astext == "self_hosted",
-            AgentEnvironment.environment["device_id"].astext == device,
-        ),
-        exists().where(
-            Task.default_environment["kind"].astext == "self_hosted",
-            Task.default_environment["device_id"].astext == device,
-        ),
-        exists().where(
-            Topic.default_environment["kind"].astext == "self_hosted",
-            Topic.default_environment["device_id"].astext == device,
-        ),
-        exists().where(
-            Project.settings["execution_environment"]["kind"].as_string()
-            == "self_hosted",
-            Project.settings["execution_environment"]["device_id"].as_string()
-            == device,
-        ),
-    )
-
-
-async def _own_computer_of(db: AsyncSession, device: str) -> int | None:
-    """The person ``device`` is the own computer of, or None when it is
-    anyone else's to read too.
-
-    One's own: a computer a person enrolled into their personal team, which
-    holds nobody else (`Team.personal_owner_user_id`), and that no environment
-    hands to agents to run on without isolation (`_self_hosted_on`), which
-    could read what a session leaves on its disk. Not the session host, a
-    team's computer, a machine the platform provisioned, or a machine that
-    only holds a model login (`ModelCredentialHost`, which is no device)."""
-    if device == settings.agent_session_device_id:
-        return None
-    row = (
-        await db.execute(
-            select(DeviceRow.owner_user_id, Team.personal_owner_user_id)
-            .join(HostedDeviceRow, HostedDeviceRow.device_id == DeviceRow.device_id)
-            .join(Team, Team.id == DeviceRow.team_id)
-            .where(
-                DeviceRow.device_id == device,
-                DeviceRow.supply == Supply.self_hosted,
-                Team.deleted_at.is_(None),
-                Team.personal_owner_user_id.is_not(None),
-                DeviceRow.owner_user_id == Team.personal_owner_user_id,
-                HostedDeviceRow.owner_user_id == Team.personal_owner_user_id,
-            )
+async def archived_on(
+    db: AsyncSession, room_id: uuid.UUID, resource: str
+) -> str | None:
+    """The computer whose transcripts of room generation ``resource`` the
+    private bucket holds (`room_cleanup.retire`, ``sent``), or None when it
+    holds none: the one that wrote that archive, which is whose conversations
+    are in it."""
+    operations = await db.scalars(
+        select(RoomCleanup).where(
+            RoomCleanup.topic_id == room_id,
+            RoomCleanup.resource_id == uuid.UUID(resource),
         )
-    ).first()
-    if row is None or await db.scalar(select(_self_hosted_on(device))):
-        return None
-    return row.owner_user_id
+    )
+    for operation in operations:
+        for entry in operation.resources or ():
+            if entry.get("resource_id") == resource and entry.get("sent"):
+                return entry.get("device_id")
+    return None
 
 
 async def carry(
@@ -166,15 +116,27 @@ async def carry(
     origin: Where,
     target: Where,
     agent: str,
+    archived_by: str | None = None,
 ) -> str | None:
     """Bring conversation ``token`` from ``origin`` to ``target``: None once
     it is there, else why it is not (``OFFLINE``, ``TOO_LARGE``, ``FAILED``).
-    ``agent`` is whose seat wrote it: a process still running there refuses."""
+    ``agent`` is whose seat wrote it: a process still running there refuses.
+    ``archived_by`` is the computer whose archive of the origin's generation
+    the bucket holds (``archived_on``): taken from only when that is the
+    origin, so the conversation carried is the one the origin held."""
     if not hub.is_online(origin.device):
         return OFFLINE
     try:
         return await asyncio.wait_for(
-            _carry(hub, session, token, origin=origin, target=target, agent=agent),
+            _carry(
+                hub,
+                session,
+                token,
+                origin=origin,
+                target=target,
+                agent=agent,
+                archived_by=archived_by,
+            ),
             CARRY_TIMEOUT_S,
         )
     except Exception:  # every failure is the same new conversation, and logged
@@ -185,7 +147,14 @@ async def carry(
 
 
 async def _carry(
-    hub, session: SessionRef, token: str, *, origin: Where, target: Where, agent: str
+    hub,
+    session: SessionRef,
+    token: str,
+    *,
+    origin: Where,
+    target: Where,
+    agent: str,
+    archived_by: str | None,
 ) -> str | None:
     bucket = private_storage()
     key = (
@@ -211,7 +180,7 @@ async def _carry(
             "url": await bucket.presign(key, "put_object", URL_TTL_S),
         },
     )
-    if packed.get("missing"):
+    if packed.get("missing") and archived_by == origin.device:
         packed = (
             await _from_room_archive(bucket, session, origin.resource, token, key)
             or packed

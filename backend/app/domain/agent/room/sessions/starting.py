@@ -126,6 +126,9 @@ async def ensure(
             gone_after_s=pkg.RUNNER_GONE_S,
             resume_token=resume_token,
             retired_token=retired_token,
+            # Its conversation stayed on the computer it left: a runner still
+            # here from an earlier stay is on an older one.
+            fresh=prepared.retired is not None,
             model_settings=ModelSettings(effort=effort),
             env={
                 **launched_env,

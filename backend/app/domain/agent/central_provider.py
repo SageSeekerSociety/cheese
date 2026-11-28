@@ -23,15 +23,10 @@ from app.domain.agent.device_provider import (
 from app.domain.agent.executor_transport import DEFERRED_WORKSPACE
 from app.domain.agent.harness import SessionRef
 from app.domain.agent.harness.channel import Placement, ScreenSetupError
-from app.domain.agent.session_move import (
-    CONVERSATION_ON,
-    HostMove,
-    end_moved,
-    host_move,
-    moved,
-)
+from app.domain.agent.session_move import HostMove, end_moved, host_move, moved
 from app.domain.agent_instance.services import agent_stdio_servers, type_of_seat
 from app.domain.agent_session import attachment as attachments
+from app.domain.agent_session.models import CONVERSATION_ON
 from app.domain.agent_session.services import AgentSessionService
 from app.domain.remote_mcp import local as mcp_local
 from app.domain.remote_mcp import service as remote_mcp
@@ -156,12 +151,12 @@ class CentralChannel(DeviceChannel):
     async def _carry(self, session: SessionRef, move: HostMove) -> str | None:
         """Bring the conversation ``move`` leaves behind to where the session
         starts: None once it is there, else why not (`session_carry`)."""
-        async with (self._session_factory or async_session_factory)() as db:
-            allowed = await session_carry.exposure_allows(
-                db, move.origin[0], move.target[0]
-            )
-        if not allowed:
+        if not session_carry.exposure_allows(move.origin[0], move.target[0]):
             return session_carry.NOT_ALLOWED
+        async with (self._session_factory or async_session_factory)() as db:
+            archived_by = await session_carry.archived_on(
+                db, session.topic_id, move.origin[1]
+            )
         return await session_carry.carry(
             self._hub,
             session,
@@ -169,6 +164,7 @@ class CentralChannel(DeviceChannel):
             origin=session_carry.Where(*move.origin),
             target=session_carry.Where(*move.target),
             agent=move.agent,
+            archived_by=archived_by,
         )
 
     def _deferred_target(self, target: dict, *, apart: bool) -> dict:

@@ -163,7 +163,7 @@ def _ref(project=None):
     )
 
 
-async def _carry(computers, session, origin, target):
+async def _carry(computers, session, origin, target, archived_by=None):
     return await session_carry.carry(
         computers,
         session,
@@ -171,6 +171,7 @@ async def _carry(computers, session, origin, target):
         origin=session_carry.Where(*origin),
         target=session_carry.Where(*target),
         agent=AGENT,
+        archived_by=archived_by,
     )
 
 
@@ -490,12 +491,38 @@ async def test_a_room_archive_kept_in_the_bucket_brings_the_conversation_back(
     bucket.objects[key] = archive.read_bytes()
     shutil.rmtree(projects.parent.parent)
 
-    answer = await _carry(computers, session, (CENTER, before), (CENTER, after))
+    answer = await _carry(
+        computers, session, (CENTER, before), (CENTER, after), archived_by=CENTER
+    )
 
     assert answer is None
     # The archive keeps a link as a link; the file it named arrives itself.
     del sent[f"-work-b/{TOKEN}/subagents/agent-1.jsonl"]
     assert _held(computers.projects(CENTER, session.project_id, after)) == sent
+
+
+async def test_a_room_archive_another_computer_wrote_is_not_taken(tmp_path, bucket):
+    """A room reopened on a laptop whose home is gone: the bucket's archive of
+    that generation was written by the session host, so what it holds is the
+    session host's conversations, not the laptop's. Nothing is taken from it,
+    and the laptop's session starts a new conversation."""
+    computers = Computers(tmp_path, CENTER, "laptop")
+    session = _ref()
+    before, after = str(uuid.uuid4()), str(uuid.uuid4())
+    projects = computers.projects(CENTER, session.project_id, before)
+    _conversation(projects)
+    archive = tmp_path / "kept.tar.gz"
+    resource_cleanup.retain_transcripts(projects.parent.parent, archive)
+    bucket.objects[transcripts_key(session.project_id, session.topic_id, before)] = (
+        archive.read_bytes()
+    )
+
+    answer = await _carry(
+        computers, session, ("laptop", before), ("laptop", after), archived_by=CENTER
+    )
+
+    assert answer == session_carry.FAILED
+    assert not computers.projects("laptop", session.project_id, after).exists()
 
 
 async def test_a_carried_conversation_is_readable_by_its_computers_account_alone(
