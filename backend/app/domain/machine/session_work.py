@@ -829,17 +829,20 @@ async def switch_environment(
     await db.commit()
     # Only a member's own Claude Code runs unconfined (`owner_provider`).
     if (row.runtime_location or {}).get("channel") == OWNER_CHANNEL:
-        await _end_unconfined(topic_id, session_id, environment)
+        await _end_unconfined(row.conversation_id, session_id, environment)
 
 
-async def _end_unconfined(topic_id, session_id, environment) -> None:
+async def _end_unconfined(conversation_id, session_id, environment) -> None:
     """End this session's process that nothing on its machine is kept from,
     unless it is still to hold that machine: a member's own Claude Code
-    started while its session held the machine whole. A message sent to the
-    session mid-turn goes straight to its running process, so the revocation
-    cannot wait for the next turn to start (`DeviceChannel._ensure_screen`);
-    the next turn starts a process that is kept."""
-    for screen in device_hub.screens_for_topic(topic_id):
+    started while its session held the machine whole. It is found under the
+    conversation it runs for, a task's own and not its room's.
+
+    Done now rather than left to its next input, which is held to the same
+    (`OwnerChannel.grant_holds`), because a process can be woken without one:
+    a command it put in the background ending. A machine that cannot be told
+    now is told by that check, at the input that next reaches its process."""
+    for screen in device_hub.screens_for_topic(conversation_id):
         target = screen.execution_target or {}
         if target.get("session_id") != str(session_id) or not unconfined(target):
             continue
@@ -849,12 +852,15 @@ async def _end_unconfined(topic_id, session_id, environment) -> None:
         ):
             continue
         logger.info(
-            "unconfined_session_ended topic=%s device=%s sid=%s",
-            topic_id,
+            "unconfined_session_ended conversation=%s device=%s sid=%s",
+            conversation_id,
             screen.device_id,
             screen.sid,
         )
-        await device_hub.close_screen(screen.device_id, screen.sid)
+        try:
+            await device_hub.close_screen(screen.device_id, screen.sid)
+        except DeviceOffline:
+            continue
 
 
 # A tool that arrives while its session's machine is still being prepared

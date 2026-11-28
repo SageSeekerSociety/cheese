@@ -1,0 +1,127 @@
+"""Every input to a session's process is held to what the process was started
+with: one whose session no longer holds it is stopped before anything reaches
+it (`room.sessions._submit`, `OwnerChannel.grant_holds`)."""
+
+import uuid
+
+import pytest
+
+from app.domain.agent.harness import CLAUDE_CODE, SessionRef
+from app.domain.agent.room.sessions import Live, RoomSessions
+from app.domain.agent.session_host.contract import SessionRef as CoreRef
+
+pytestmark = pytest.mark.anyio
+
+
+class _Channel:
+    """A member's own Claude Code whose first process was started holding its
+    machine whole, which the session holds no longer: that process is stopped
+    the first time it is asked about; the one started after it is kept."""
+
+    name = "owner"
+
+    def __init__(self) -> None:
+        self.stopped: list[str] = []
+
+    async def grant_holds(self, session) -> bool:
+        if not self.stopped:
+            self.stopped.append("first")
+            return False
+        return True
+
+
+class _Host:
+    """Runners that note what reaches them."""
+
+    def __init__(self) -> None:
+        self.heard: list[tuple[str, str]] = []
+
+    async def send(self, ref, prompt, *, work_id):
+        self.heard.append((ref.home, prompt.text))
+
+    async def steer(self, ref, prompt, *, work_id):
+        self.heard.append((ref.home, prompt.text))
+
+    async def status(self, ref):
+        return type("Status", (), {"working": True})()
+
+    def reads_on_accept(self, ref):
+        return False
+
+    def takes(self, ref, feature):
+        return False
+
+    async def stop_listening(self, refs):
+        pass
+
+    def release(self, ref):
+        pass
+
+
+class _Inputs:
+    def __init__(self) -> None:
+        self.withdrawn = []
+
+    async def __call__(self, identity):
+        pass
+
+    async def withdraw(self, identity):
+        self.withdrawn.append(identity)
+
+
+def _room(host, channel):
+    session = SessionRef(uuid.uuid4(), uuid.uuid4(), "own", harness=CLAUDE_CODE)
+    runtime = RoomSessions(channel, CLAUDE_CODE, host)
+    seat = (session.topic_id, session.agent_handle)
+    processes = iter(["first", "kept"])
+
+    async def ensure(_session, **_):
+        live = runtime.live.get(seat)
+        if live is None:
+            live = Live(session, CoreRef(CLAUDE_CODE, next(processes)), "own", "c")
+            runtime.live[seat] = live
+        return live
+
+    async def nothing(*_args, **_kwargs):
+        return None
+
+    runtime.ensure = ensure  # type: ignore[method-assign]
+    runtime.reconcile_memory = nothing  # type: ignore[method-assign]
+    runtime._consume = nothing  # type: ignore[method-assign]
+    runtime._listen = lambda _seat: None  # type: ignore[method-assign]
+    return runtime, session, seat
+
+
+async def test_a_turns_message_goes_to_a_process_started_as_it_may_run_now():
+    host, channel = _Host(), _Channel()
+    runtime, session, _seat = _room(host, channel)
+    await runtime.ensure(session)
+
+    assert await runtime.send(
+        session,
+        "do the work",
+        system_prompt="",
+        work_id=uuid.uuid4(),
+        on_mark=lambda _: None,
+        register_input=_Inputs(),
+    )
+
+    assert channel.stopped == ["first"]
+    assert host.heard == [("kept", "do the work")]
+
+
+async def test_a_message_mid_turn_does_not_reach_a_process_that_lost_its_grant():
+    host, channel = _Host(), _Channel()
+    runtime, session, seat = _room(host, channel)
+    await runtime.ensure(session)
+    runtime.work[seat] = uuid.uuid4()
+    inputs = _Inputs()
+
+    landed = await runtime.steer(
+        session.topic_id, "one more thing", register_input=inputs, agent_handle="own"
+    )
+
+    assert not landed
+    assert host.heard == []
+    assert len(inputs.withdrawn) == 1
+    assert seat not in runtime.live

@@ -391,6 +391,13 @@ class DeviceChannel(Channel):
 
     # --- device / screen resolution ----------------------------------------
 
+    async def grant_holds(self, session: SessionRef) -> bool:
+        """Whether the processes this session runs still hold what they were
+        started with, asked before each input reaches one (`room.sessions`).
+        A session the platform runs is kept as every one is, so nothing it was
+        started with can be taken back; a member's own can (`OwnerChannel`)."""
+        return True
+
     async def _retire_screen(
         self, screen: HubScreen, *, topic_id: uuid.UUID, reason: str
     ) -> None:

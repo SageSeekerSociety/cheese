@@ -51,6 +51,8 @@ from app.core.db import async_session_factory
 from app.core.errors import BaseError
 from app.core.sentences import say
 from app.domain.agent.central_provider import CentralChannel
+from app.domain.agent.device_hub import DeviceOffline
+from app.domain.agent.device_provider import unconfined
 from app.domain.agent.environment import SelfHosted, environment_of, self_hosts
 from app.domain.agent.harness import SessionRef
 from app.domain.agent.harness.channel import Placement, ScreenSetupError
@@ -166,6 +168,47 @@ class OwnerChannel(CentralChannel):
             )
             await db.commit()
         return whole
+
+    async def grant_holds(self, session: SessionRef) -> bool:
+        """Whether every process of this session's conversation that nothing
+        on its machine is kept from still holds that machine whole; one that
+        does not is stopped here, and False says the input must go to a
+        process started again, kept.
+
+        Asked where every input reaches a process (`room.sessions._submit`):
+        a turn's first message and every one after, a message mid-turn, and
+        whatever a process found running after a release or a reconnect is
+        given next. So the grant is withdrawn at the next input whatever took
+        it away — the environment moved off the machine, the machine unbound
+        from the team or given to another, a start that was under way when it
+        changed — and whether or not the machine could be told at the time.
+        The processes are found under the conversation they run for, a task's
+        own and not its room's."""
+        held = True
+        for screen in self._hub.screens_for_topic(session.conversation_id):
+            target = screen.execution_target or {}
+            if not unconfined(target) or not target.get("session_id"):
+                continue
+            if await self._holds_machine(
+                session, str(target["session_id"]), screen.device_id
+            ):
+                continue
+            held = False
+            logger.info(
+                "unconfined_process_stopped conversation=%s device=%s sid=%s",
+                session.conversation_id,
+                screen.device_id,
+                screen.sid,
+            )
+            try:
+                await self._retire_screen(
+                    screen, topic_id=session.conversation_id, reason="grant_revoked"
+                )
+            except DeviceOffline:
+                # It cannot be reached, so nothing reaches it either; the
+                # next input after it is back is asked again.
+                pass
+        return held
 
     @asynccontextmanager
     async def prepare_session(self, **kwargs):

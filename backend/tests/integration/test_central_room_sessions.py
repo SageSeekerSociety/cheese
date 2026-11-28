@@ -986,7 +986,7 @@ async def test_a_room_with_two_live_teammates_lists_them_and_reads_the_one_named
             asked.append((ref.home, request))
             return {"subtype": "success", "response": {"from": ref.home}}
 
-    sessions = RoomSessions(SimpleNamespace(name="device"), CLAUDE_CODE, Host())
+    sessions = RoomSessions(_platform_channel(), CLAUDE_CODE, Host())
     for handle, conversation in (("cheese-a", "conv-a"), ("cheese-b", "conv-b")):
         ref = RoomRef(uuid.uuid4(), topic, handle, harness=CLAUDE_CODE)
         sessions.live[(topic, handle)] = Live(
@@ -1514,3 +1514,13 @@ async def test_a_room_session_is_the_runner_its_screen_started(
             runner.wait(timeout=30)
         model.shutdown()
         model.server_close()
+
+
+def _platform_channel() -> SimpleNamespace:
+    """A channel whose sessions the platform runs, kept as every one is:
+    nothing they were started with is taken back."""
+
+    async def grant_holds(_session) -> bool:
+        return True
+
+    return SimpleNamespace(name="device", grant_holds=grant_holds)

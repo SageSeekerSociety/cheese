@@ -574,30 +574,7 @@ async def test_an_own_session_whose_machine_left_the_project_holds_it_no_longer(
             {"kind": "self_hosted", "device_id": own.bobs_laptop},
             chosen_by=None,
         )
-        if change == "unbound":
-            # The login stays on the machine, now a bare credential host.
-            db.add(
-                ModelCredentialHost(
-                    id=own.bobs_laptop,
-                    token_digest=digest_token("bobs-laptop"),
-                    name="bobs-laptop",
-                )
-            )
-            await db.flush()
-            login = await db.scalar(
-                select(DeviceClaudeLoginRow).where(
-                    DeviceClaudeLoginRow.device_id == own.bobs_laptop
-                )
-            )
-            login.host_id = own.bobs_laptop
-            await db.flush()
-            await sql_device_service(db)._repo.delete_device(own.bobs_laptop)
-        else:
-            elsewhere = await _user(db, "carol")
-            device = await db.get(DeviceRow, own.bobs_laptop)
-            device.team_id = (
-                await team_service(db).ensure_personal_team(elsewhere.id)
-            ).id
+        await _take_the_laptop_away(db, own, change)
         await db.commit()
     monkeypatch.setattr(execution, "call", AsyncMock(return_value={}))
 
@@ -648,7 +625,7 @@ async def test_a_session_moved_off_the_machine_it_held_is_ended_at_once(
         work_lease,
         "device_hub",
         SimpleNamespace(
-            screens_for_topic=lambda topic_id: screens,
+            screens_for_topic=lambda key: screens if key == own.topic_id else [],
             close_screen=close_screen,
         ),
     )
@@ -667,6 +644,108 @@ async def test_a_session_moved_off_the_machine_it_held_is_ended_at_once(
         )
 
     assert closed == (["whole"] if ended else [])
+
+
+async def _take_the_laptop_away(db, own, change):
+    """Bob's laptop stops being his session's to hold: ``unbound`` from the
+    team with its Claude Code login kept (a bare credential host under the
+    same id), or ``given_to_another_team``."""
+    if change == "unbound":
+        # The login stays on the machine, now a bare credential host.
+        db.add(
+            ModelCredentialHost(
+                id=own.bobs_laptop,
+                token_digest=digest_token("bobs-laptop"),
+                name="bobs-laptop",
+            )
+        )
+        await db.flush()
+        login = await db.scalar(
+            select(DeviceClaudeLoginRow).where(
+                DeviceClaudeLoginRow.device_id == own.bobs_laptop
+            )
+        )
+        login.host_id = own.bobs_laptop
+        await db.flush()
+        await sql_device_service(db)._repo.delete_device(own.bobs_laptop)
+    else:
+        elsewhere = await _user(db, "carol")
+        device = await db.get(DeviceRow, own.bobs_laptop)
+        device.team_id = (await team_service(db).ensure_personal_team(elsewhere.id)).id
+
+
+@pytest.mark.parametrize("change", ["unbound", "given_to_another_team", "sandbox"])
+@pytest.mark.parametrize("place", ["room", "task"])
+@pytest.mark.parametrize("started", ["holding_it", "before_targets_said"])
+async def test_a_process_that_held_its_machine_is_stopped_before_its_next_input(
+    client, change, place, started
+):
+    """Bob's own Claude Code was started holding his laptop whole, and nothing
+    there is kept from it. Whatever takes the laptop from its session — the
+    laptop unbound with its login kept, given to another team, or the
+    session moved to a sandbox — the next input to it, whether a turn or a
+    message mid-turn, finds that process stopped and is not delivered to it.
+    It is found under the conversation it runs for, a task's own when it
+    works a task. A process started before targets said whether it held the
+    machine (``local`` alone) ran with nothing kept from it, and is held to
+    the same."""
+    own = await _own_session(client, environment_on="bob")
+    async with client.test_factory() as db:
+        await AgentSessionService(db).set_environment(
+            own.topic_id,
+            own.handle,
+            {"kind": "self_hosted", "device_id": own.bobs_laptop},
+            chosen_by=None,
+        )
+        await db.commit()
+    inner = uuid.uuid4() if place == "task" else None
+    session = SessionRef(
+        own.project_id, own.topic_id, own.handle, harness="claude-code", inner_id=inner
+    )
+    screen = SimpleNamespace(
+        sid="whole",
+        device_id=own.bobs_laptop,
+        execution_target={
+            "local": True,
+            **({"whole_machine": True} if started == "holding_it" else {}),
+            "session_id": str(own.session_id),
+        },
+    )
+    closed = []
+
+    async def close_screen(device_id, sid):
+        closed.append(sid)
+        return True
+
+    hub = SimpleNamespace(
+        screens_for_topic=lambda key: (
+            [screen] if key == session.conversation_id else []
+        ),
+        close_screen=close_screen,
+    )
+    channel = OwnerChannel(
+        DeviceChannel(hub=hub, session_factory=client.test_request_factory)
+    )
+    async def asked() -> bool:
+        return await channel.grant_holds(session)
+
+    assert client.portal.call(asked)
+    assert closed == []
+
+    async with client.test_factory() as db:
+        if change == "sandbox":
+            await AgentSessionService(db).set_environment(
+                own.topic_id,
+                own.handle,
+                {"kind": "sandbox", "spec": "standard"},
+                chosen_by=None,
+            )
+        else:
+            await _take_the_laptop_away(db, own, change)
+        await db.commit()
+
+    assert not client.portal.call(asked)
+    assert closed == ["whole"]
 
 
 async def _unleased_target(client, own):
