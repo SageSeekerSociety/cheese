@@ -827,7 +827,9 @@ async def switch_environment(
         another=current is not None and current.environment == environment.model_dump(),
     )
     await db.commit()
-    await _end_unconfined(topic_id, session_id, environment)
+    # Only a member's own Claude Code runs unconfined (`owner_provider`).
+    if (row.runtime_location or {}).get("channel") == OWNER_CHANNEL:
+        await _end_unconfined(topic_id, session_id, environment)
 
 
 async def _end_unconfined(topic_id, session_id, environment) -> None:
