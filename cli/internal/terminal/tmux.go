@@ -133,7 +133,9 @@ func NewManager() (*Manager, error) {
 	// screen, the cleanup ending a room's — and the copy the desktop app ships
 	// on a Mac (`~/Library/Application Support/cheese/bin`) is on no PATH a
 	// launchd service has.
-	runtimepath.Put(filepath.Dir(bin))
+	if err := exposeTmux(bin); err != nil {
+		return nil, err
+	}
 	// A STABLE per-user runtime dir — NOT a fresh MkdirTemp each start. The tmux
 	// server daemonizes and outlives the cheese process; a restarted or self-updated
 	// (syscall.Exec) cheese must reconnect to the SAME socket to find and re-adopt the
@@ -151,6 +153,46 @@ func NewManager() (*Manager, error) {
 		return nil, fmt.Errorf("terminal: write config: %w", err)
 	}
 	return &Manager{bin: bin, sock: filepath.Join(dir, "t.sock"), conf: conf}, nil
+}
+
+// exposeTmux puts the tmux the connector found first on its PATH and in what
+// it hands its sessions (`runtimepath`), and nothing else of where it found
+// it. A directory the connector placed itself, under its root's `runtime`, is
+// put there as it is. Any other (Homebrew's, the desktop app's, one a
+// `$CHEESE_TMUX` names) can hold more programs, and may be one a room's
+// sandbox can write: the launch and every command the connector runs would
+// then find those first, as the machine's owner. So only this one program is
+// linked into a directory of the connector's own, `runtime/found-tmux`, and
+// that directory is put there instead. The tmux itself is the one the
+// connector runs for every screen either way.
+func exposeTmux(bin string) error {
+	bin, err := filepath.Abs(bin)
+	if err != nil {
+		return fmt.Errorf("terminal: tmux path: %w", err)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("terminal: home: %w", err)
+	}
+	runtimeRoot := filepath.Join(home, place.CurrentRoot(), "runtime")
+	if rel, err := filepath.Rel(runtimeRoot, filepath.Dir(bin)); err == nil &&
+		rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		runtimepath.Put(filepath.Dir(bin))
+		return nil
+	}
+	dir := filepath.Join(runtimeRoot, "found-tmux")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("terminal: %w", err)
+	}
+	link := filepath.Join(dir, "tmux")
+	if current, err := os.Readlink(link); err != nil || current != bin {
+		_ = os.Remove(link)
+		if err := os.Symlink(bin, link); err != nil {
+			return fmt.Errorf("terminal: link tmux: %w", err)
+		}
+	}
+	runtimepath.Put(dir)
+	return nil
 }
 
 func (m *Manager) tmux(args ...string) *exec.Cmd {

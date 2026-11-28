@@ -800,6 +800,11 @@ def _machine(tmp_path, *, api: str = ""):
     session = owner / ".cheese/home/room"
     bindir = tmp_path / "bin"
     bindir.mkdir()
+    # The launch trusts a directory the connector names only under its own
+    # `runtime`, where the connector links what it found elsewhere.
+    named = owner / ".cheese/runtime/test-bin"
+    named.parent.mkdir(parents=True, exist_ok=True)
+    named.symlink_to(bindir)
     claude = _stand_in_claude(owner / ".local/bin/claude")
     env = {
         **_clean_environ(),
@@ -807,7 +812,7 @@ def _machine(tmp_path, *, api: str = ""):
         # The launch searches only directories the connector names, its own
         # placed programs and the system's: stand-ins for the machine's
         # programs go in one the connector names.
-        "CHEESE_RUNTIME_PATH": str(bindir),
+        "CHEESE_RUNTIME_PATH": str(named),
         "CHEESE_PYTHON": str(_platform_python(owner)),
         "HOME": str(owner),
         "CHEESE_HOME": str(session),
@@ -930,7 +935,9 @@ def test_a_launch_runs_nothing_the_room_put_in_its_home(tmp_path, shell):
     room's `.cheese`, the checkout by a relative and an empty entry, by its
     absolute path and by a link, a link to a directory of the checkout that
     only appears once the session runs, and the executor's socket
-    directory."""
+    directory. Nor does it search a directory the connector names unless it
+    is under the connector's own `runtime`: here it also names the checkout's
+    `.venv/bin`, and the room's `.cheese` by a path that only starts there."""
     from app.domain.project.environment import EnvironmentConfig
 
     owner, session, work, claude, env = _machine(tmp_path)
@@ -959,7 +966,10 @@ def test_a_launch_runs_nothing_the_room_put_in_its_home(tmp_path, shell):
     tmux = tmp_path / "bin/tmux"
     tmux.write_text("#!/bin/sh\necho room-session\n")
     tmux.chmod(0o755)
-    env["CHEESE_RUNTIME_PATH"] = f"{platform.parent}:{tmp_path / 'bin'}"
+    env["CHEESE_RUNTIME_PATH"] = (
+        f"{platform.parent}:{env['CHEESE_RUNTIME_PATH']}:{work}/.venv/bin:"
+        f"{owner}/.cheese/runtime/../home/room/.cheese"
+    )
     linked = tmp_path / "linked-venv"
     linked.symlink_to(work / ".venv/bin")
     later_link = tmp_path / "later-link"
@@ -1003,6 +1013,27 @@ def test_a_launch_runs_nothing_the_room_put_in_its_home(tmp_path, shell):
     assert any(line.startswith("-I -S ") and "/runner-" in line for line in ran), ran
     assert any("/remote-execution/client.py bootstrap " in line for line in ran), ran
     assert (planted.read_text().split() if planted.exists() else []) == []
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_python_too_old_ahead_of_one_new_enough_is_passed_over(tmp_path, shell):
+    """Where the connector names no Python, the launch takes the first one on
+    its search path that the runner runs on, not merely the first one: an
+    older `python3` ahead of the connector's placed one is passed over."""
+    owner, _session, _work, claude, env = _machine(tmp_path)
+    placed = Path(env.pop("CHEESE_PYTHON"))
+    old = owner / ".cheese/runtime/old-python/bin"
+    old.mkdir(parents=True)
+    (old / "python3").write_text("#!/bin/sh\nexit 1\n")
+    (old / "python3").chmod(0o755)
+    env["CHEESE_RUNTIME_PATH"] = f"{old}:{env['CHEESE_RUNTIME_PATH']}"
+
+    result = _launch(tmp_path, env, shell, system_prompt="be kind")
+
+    assert result.returncode == 0, result.stderr
+    assert (claude.parent / "ran.args").exists()
+    ran = (placed.parent.parent / "ran").read_text().splitlines()
+    assert any(line.startswith("-I -S ") and "/runner-" in line for line in ran), ran
 
 
 @pytest.mark.parametrize("shell", SHELLS)
@@ -1076,7 +1107,7 @@ def test_a_python_kept_under_any_name_starts_the_session(tmp_path, directory):
 
     owner, _session, work, claude, env = _machine(tmp_path)
     placed = Path(env.pop("CHEESE_PYTHON"))
-    alias = tmp_path / directory / "bin/python3"
+    alias = owner / ".cheese/runtime" / directory / "bin/python3"
     alias.parent.mkdir(parents=True)
     alias.symlink_to(placed)
     env["CHEESE_RUNTIME_PATH"] = f"{alias.parent}:{env['CHEESE_RUNTIME_PATH']}"

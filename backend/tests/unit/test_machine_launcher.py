@@ -173,13 +173,13 @@ def test_the_connectors_own_python_wins_over_the_systems(tmp_path):
     it first on PATH; the launcher's login shell then put /usr/bin back in
     front (macOS's path_helper). What the session runs is still the
     connector's."""
-    _home, _work, env = _machine(tmp_path)
+    home, _work, env = _machine(tmp_path)
     system = tmp_path / "system-bin"
     system.mkdir()
     (system / "python3").write_text("#!/bin/sh\nexit 1\n")
     (system / "python3").chmod(0o755)
-    runtime = tmp_path / "runtime-bin"
-    runtime.mkdir()
+    runtime = home / ".cheese/runtime/python/bin"
+    runtime.mkdir(parents=True)
     (runtime / "python3").symlink_to(shutil.which("python3"))
     env["PATH"] = f"{system}:{env['PATH']}"
     env["CHEESE_RUNTIME_PATH"] = str(runtime)
@@ -205,7 +205,8 @@ def test_each_hole_runs_where_the_platform_says_it_does(tmp_path, machine_cli):
     connector names (`CHEESE_RUNTIME_PATH`), which it does."""
     _home, work, env = _machine(tmp_path)
     if machine_cli:
-        own = tmp_path / "Developer's Tools/bin/cheese"
+        where = "runtime" if machine_cli == "connector" else "elsewhere"
+        own = tmp_path / "home/.cheese" / where / "Developer's Tools/bin/cheese"
         own.parent.mkdir(parents=True)
         own.write_text("#!/bin/sh\n")
         own.chmod(0o755)
@@ -463,10 +464,15 @@ def _agent_waiting_for(tmp_path, target, report, variable):
 def _machine_with_upstream(tmp_path):
     home, work, env = _machine(tmp_path)
     bin_dir, log = _fake_upstream(tmp_path)
+    # Named the way the connector names what it found elsewhere: a link under
+    # its own `runtime`, the one place the launch takes a named directory from.
+    named = home / ".cheese/runtime/upstream"
+    named.parent.mkdir(parents=True, exist_ok=True)
+    named.symlink_to(bin_dir)
     # The launch's search path is its own, never the one it inherits: what
     # stands in for the machine's programs is in a directory the connector
     # names.
-    env["CHEESE_RUNTIME_PATH"] = str(bin_dir)
+    env["CHEESE_RUNTIME_PATH"] = str(named)
     env["CHEESE_API"] = "http://cheese.test/api"
     return home, env, log
 
@@ -523,8 +529,8 @@ def test_a_machine_without_node_gets_one_behind_its_own(tmp_path):
     home, env, _log = _machine_with_upstream(tmp_path)
     chain = home / ".cheese" / "toolchain"
     node_bin = chain / "node" / machine_launcher.toolchain.NODE_VERSION / "bin"
-    own = tmp_path / "own-node"
-    own.mkdir()
+    own = home / ".cheese/runtime/own-node"
+    own.mkdir(parents=True)
     (own / "node").write_text("#!/bin/sh\necho own node\n")
     (own / "node").chmod(0o755)
     env["CHEESE_RUNTIME_PATH"] = f"{own}:{env['CHEESE_RUNTIME_PATH']}"

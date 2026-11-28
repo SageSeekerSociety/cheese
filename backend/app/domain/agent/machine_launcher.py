@@ -114,12 +114,12 @@ NEWF="$PORTF.new.$$"
 # helper itself is written in it.
 start_helper() {
   rm -f "$NEWF"
-  nohup python3 "$HOME/.cheese/cheese-tunnel.py" \\
+  nohup "$CHEESE_PYTHON" "$HOME/.cheese/cheese-tunnel.py" \\
     --port "$1" --port-file "$NEWF" --url "$CHEESE_TUNNEL_URL" \\
     --token-file "$SEATD/cheese-tunnel.token" \\
     >>"$LOG" 2>&1 &
   NEWPID=$!
-  python3 - "$NEWPID" "$NEWF" <<'WAITPY'
+  "$CHEESE_PYTHON" - "$NEWPID" "$NEWF" <<'WAITPY'
 import os, sys, time
 
 pid, path = int(sys.argv[1]), sys.argv[2]
@@ -208,7 +208,7 @@ if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
   fi
   kill "$PID" 2>/dev/null || true
 fi
-python3 "$HOME/.cheese/cheese-preview.py" \\
+"${CHEESE_PYTHON:-python3}" "$HOME/.cheese/cheese-preview.py" \\
   --url "$CHEESE_PREVIEW_URL" \\
   --token-file "$HOME/.cheese/cheese-preview.token" \\
   --port-file "$PORTF" \\
@@ -552,27 +552,33 @@ def launch_script(
 # (Homebrew, nix, pyenv, a `.venv/bin`, entries relative to the working
 # directory), and any of it may lead into a place a room's sandbox can write,
 # while all of this runs outside that sandbox as the machine's owner. First the
-# directories the connector names (`CHEESE_RUNTIME_PATH`) and those it places
-# its programs in (Python, git, tmux, bubblewrap under `runtime/`), then the
-# system's own. On Linux the system's are `/usr/local` (root's, by the FHS)
-# and, on NixOS, its system profile; on macOS only those the OS ships, nothing
-# of Homebrew's. Windows has no sandbox for a room, so nothing there is kept
+# directories the connector names (`CHEESE_RUNTIME_PATH`), kept only where they
+# are under its own `runtime` (it links a tmux it found elsewhere into one of
+# those, `terminal.exposeTmux`), and those it places its programs in (Python,
+# git, tmux, bubblewrap); then the system's own. Those are NixOS's system
+# profile where there is one, `/usr/local` on Linux (root's, by the FHS), and
+# `/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`; on macOS nothing of Homebrew's.
+# Nothing is looked up until this path is whole: the system is asked for its
+# name by path. Windows has no sandbox for a room, so nothing there is kept
 # apart and its launch keeps the connector's PATH, where the connector put the
 # Python and the Git Bash it placed.
 if [ "${{OS:-}}" != Windows_NT ]; then
   _cheese_runtime="$HOME/${{CHEESE_PROFILE_ROOT:-.cheese}}/runtime"
   PATH=/usr/bin:/bin:/usr/sbin:/sbin
-  if [ "$(uname -s)" = Linux ]; then
+  if [ -x /usr/bin/uname ] && [ "$(/usr/bin/uname -s)" = Linux ]; then
     PATH="/usr/local/sbin:/usr/local/bin:$PATH"
-    [ ! -d /run/current-system/sw/bin ] || PATH="/run/current-system/sw/bin:$PATH"
   fi
+  [ ! -d /run/current-system/sw/bin ] || PATH="/run/current-system/sw/bin:$PATH"
   PATH="$_cheese_runtime/python/bin:$_cheese_runtime/git/bin:$_cheese_runtime/tmux/bin:$_cheese_runtime/bubblewrap:$PATH"
   _cheese_front=""
   _cheese_ifs="$IFS"
   IFS=:
   set -f
   for _cheese_dir in ${{CHEESE_RUNTIME_PATH:-}}; do
-    case "$_cheese_dir" in /*) _cheese_front="${{_cheese_front:+$_cheese_front:}}$_cheese_dir" ;; esac
+    case "$_cheese_dir" in
+      */../* | */..) ;;
+      "$_cheese_runtime"/*) _cheese_front="${{_cheese_front:+$_cheese_front:}}$_cheese_dir" ;;
+    esac
   done
   set +f
   IFS="$_cheese_ifs"
@@ -613,13 +619,24 @@ REAL_PATH="$PATH"
 # The Python the launch starts the session's own programs on (its runner, the
 # executor's client, the environment runner), named by path: the connector's
 # own, when it names one, or else the first `python3` on the search path built
-# above, which must be one the runner runs on (3.11, for StrEnum). A Mac's own
+# above that the runner runs on (3.11, for StrEnum). A Mac's own
 # /usr/bin/python3 is 3.9: a machine with nothing newer there starts nothing.
 if [ -z "${{CHEESE_PYTHON:-}}" ]; then
-  CHEESE_PYTHON="$(command -v python3 || :)"
-  if [ -z "$CHEESE_PYTHON" ] || ! "$CHEESE_PYTHON" -c \
-      'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
-    echo "cheese-launch: the connector has placed no Python on this machine;" \
+  _cheese_ifs="$IFS"
+  IFS=:
+  set -f
+  for _cheese_dir in $PATH; do
+    [ -z "${{CHEESE_PYTHON:-}}" ] && [ -x "$_cheese_dir/python3" ] || continue
+    if "$_cheese_dir/python3" -c \\
+        'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
+      CHEESE_PYTHON="$_cheese_dir/python3"
+    fi
+  done
+  set +f
+  IFS="$_cheese_ifs"
+  unset _cheese_ifs _cheese_dir
+  if [ -z "${{CHEESE_PYTHON:-}}" ]; then
+    echo "cheese-launch: the connector has placed no Python on this machine;" \\
       "restart the connector to place it" >&2
     exit 1
   fi
@@ -862,7 +879,7 @@ cd "$CHEESE_WORK"
 if [ -n "${{TMUX:-}}" ]; then
   CHEESE_TMUX_SOCK="${{TMUX%%,*}}"
   SESSION="$(tmux -S "$CHEESE_TMUX_SOCK" display-message -p -t "$TMUX_PANE" '#S')"
-  python3 -c 'import json,sys; json.dump(sys.argv[1:], open(sys.argv[3], "w"))' \\
+  "$CHEESE_PYTHON" -c 'import json,sys; json.dump(sys.argv[1:], open(sys.argv[3], "w"))' \\
     "$CHEESE_TMUX_SOCK" "$SESSION" "$HOME/.cheese/environment-session.json"
 fi
 ENVIRONMENT_CMD=""

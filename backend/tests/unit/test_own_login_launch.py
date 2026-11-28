@@ -87,7 +87,7 @@ def _launch_on_machine(
     ``seat`` is the room's seat it takes; a second launch into the same
     ``tmp_path`` is another seat's of the same room on the same machine.
 
-    ``machine_dir`` is where, under ``tmp_path``, the machine keeps its
+    ``machine_dir`` is where, under the connector's own `runtime`, the machine keeps its
     programs (``mac``'s `uname` and `security`), a directory the connector
     names (`CHEESE_RUNTIME_PATH`), first on the launch's PATH.
 
@@ -153,7 +153,7 @@ def _launch_on_machine(
         **({OWN_LOGIN_ID: login_id} if login_id is not None else {}),
     }
     if mac:
-        machine = tmp_path / machine_dir
+        machine = home / profile / "runtime" / machine_dir
         machine.mkdir(parents=True, exist_ok=True)
         (machine / "uname").write_text("#!/bin/sh\necho Darwin\n")
         (machine / "security").write_text(
