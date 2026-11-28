@@ -5,31 +5,32 @@ package terminal
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/SageSeekerSociety/cheese/cli/internal/place"
 	"github.com/SageSeekerSociety/cheese/cli/internal/runtimepath"
 )
 
-// A tmux found outside the connector's own `runtime` (here, beside a
-// `python3`, as in a room's checkout) reaches PATH and what sessions are
-// handed only as itself: the directory put there is the connector's, and
-// holds that one program.
-func TestATmuxFoundElsewhereReachesPathAloneNotWithItsDirectory(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("PATH", "/usr/bin:/bin")
-	t.Setenv(runtimepath.Var, "")
-	found := t.TempDir()
-	bin := fakeTmuxIn(t, found)
-	if err := os.WriteFile(filepath.Join(found, "python3"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+// The copy of tmux the desktop app ships on a Mac sits in a directory of the
+// app's: it reaches PATH and what sessions are handed only as itself, linked
+// into a directory of the connector's own.
+func TestTheDesktopAppsTmuxReachesPathAloneNotWithItsDirectory(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("the desktop app ships tmux on macOS")
+	}
+	home := machine(t, t.TempDir())
+	shipped, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := fakeTmuxIn(t, filepath.Join(shipped, "cheese", "bin"))
+	if err := os.WriteFile(filepath.Join(filepath.Dir(bin), "python3"), []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	t.Setenv("CHEESE_TMUX", bin)
-	t.Setenv("TMPDIR", t.TempDir())
-	withWellKnown(t)
-	if _, err := NewManager(); err != nil {
+	m, err := NewManager()
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -37,21 +38,15 @@ func TestATmuxFoundElsewhereReachesPathAloneNotWithItsDirectory(t *testing.T) {
 	if got := os.Getenv(runtimepath.Var); got != dir {
 		t.Fatalf("%s = %q, want only %q", runtimepath.Var, got, dir)
 	}
-	if got := filepath.SplitList(os.Getenv("PATH"))[0]; got != dir {
-		t.Fatalf("PATH starts with %q, want %q", got, dir)
+	if m.bin != bin {
+		t.Fatalf("the connector runs %q, want %q", m.bin, bin)
 	}
 	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 1 || entries[0].Name() != "tmux" {
-		t.Fatalf("%s holds %v, want tmux alone", dir, entries)
-	}
-	if target, err := os.Readlink(filepath.Join(dir, "tmux")); err != nil || target != realPath(bin) {
-		t.Fatalf("tmux links to %q (%v), want %q", target, err, bin)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "tmux" {
+		t.Fatalf("%s holds %v (%v), want tmux alone", dir, entries, err)
 	}
 	for _, entry := range filepath.SplitList(os.Getenv("PATH")) {
-		if entry == found {
+		if entry == filepath.Dir(bin) {
 			t.Fatalf("PATH holds the directory tmux was found in: %s", os.Getenv("PATH"))
 		}
 	}
@@ -60,18 +55,9 @@ func TestATmuxFoundElsewhereReachesPathAloneNotWithItsDirectory(t *testing.T) {
 // One the connector placed itself, under its root's `runtime`, is put there
 // as it is.
 func TestATmuxTheConnectorPlacedIsPutThereAsItIs(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("PATH", "/usr/bin:/bin")
-	t.Setenv(runtimepath.Var, "")
+	home := machine(t, t.TempDir())
 	placed := filepath.Join(home, place.CurrentRoot(), "runtime", "tmux", "bin")
-	if err := os.MkdirAll(placed, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	bin := fakeTmuxIn(t, placed)
-	t.Setenv("CHEESE_TMUX", bin)
-	t.Setenv("TMPDIR", t.TempDir())
-	withWellKnown(t)
+	fakeTmuxIn(t, placed)
 
 	if _, err := NewManager(); err != nil {
 		t.Fatal(err)
@@ -85,71 +71,27 @@ func TestATmuxTheConnectorPlacedIsPutThereAsItIs(t *testing.T) {
 	}
 }
 
-// A tmux in a place a room's sandbox can write (a project's package store
-// here) is never the one the connector runs, even when it is named outright:
-// the room could replace it. One elsewhere on the machine is taken instead,
-// by the path it resolves to.
-func TestATmuxInAPlaceARoomCanWriteIsPassedOver(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	// No tmux on the inherited PATH (a CI runner has /usr/bin/tmux).
-	t.Setenv("PATH", filepath.Join(t.TempDir(), "empty-bin"))
-	t.Setenv(runtimepath.Var, "")
-	t.Setenv("TMPDIR", t.TempDir())
-	store := filepath.Join(home, place.CurrentRoot(), "store", "project", "bin")
-	if err := os.MkdirAll(store, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("CHEESE_TMUX", fakeTmuxIn(t, store))
-	elsewhere := t.TempDir()
-	good := fakeTmuxIn(t, elsewhere)
-	withWellKnown(t, elsewhere)
-
-	m, err := NewManager()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if m.bin != realPath(good) {
-		t.Fatalf("the connector runs %q, want %q", m.bin, realPath(good))
-	}
-	link := filepath.Join(home, place.CurrentRoot(), "runtime", "found-tmux", "tmux")
-	if target, err := os.Readlink(link); err != nil || target != realPath(good) {
-		t.Fatalf("sessions find tmux at %q (%v), want %q", target, err, realPath(good))
-	}
-}
-
 // What the connector runs after it has found its tmux (the commands the
-// server sends, a session's launch) runs on its own search path: the
-// directory of the PATH it inherited where it found tmux, which holds other
-// programs too, is not on it.
-func TestNothingRunsOnTheDirectoryTmuxWasFoundInOnTheInheritedPath(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv(runtimepath.Var, "")
-	t.Setenv("TMPDIR", t.TempDir())
-	t.Setenv("CHEESE_TMUX", "")
-	withWellKnown(t)
-	found := t.TempDir()
-	bin := fakeTmuxIn(t, found)
-	if err := os.WriteFile(filepath.Join(found, "python3"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+// server sends, a session's launch) runs on its own search path: a directory
+// of the PATH it inherited, holding a tmux and other programs, is not on it.
+func TestNothingRunsOnTheInheritedPath(t *testing.T) {
+	system := t.TempDir()
+	machine(t, system)
+	fakeTmuxIn(t, system)
+	inherited := t.TempDir()
+	fakeTmuxIn(t, inherited)
+	if err := os.WriteFile(filepath.Join(inherited, "python3"), []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", found+":/usr/bin:/bin")
+	t.Setenv("PATH", inherited+":/usr/bin:/bin")
 
-	m, err := NewManager()
-	if err != nil {
+	if _, err := NewManager(); err != nil {
 		t.Fatal(err)
 	}
 
 	for _, entry := range filepath.SplitList(os.Getenv("PATH")) {
-		if entry == found || realPath(entry) == realPath(found) {
-			t.Fatalf("PATH holds the inherited directory tmux was found in: %s", os.Getenv("PATH"))
+		if entry == inherited {
+			t.Fatalf("PATH holds an inherited directory: %s", os.Getenv("PATH"))
 		}
-	}
-	if m.bin != realPath(bin) {
-		t.Fatalf("the connector runs %q, want %q", m.bin, realPath(bin))
 	}
 }

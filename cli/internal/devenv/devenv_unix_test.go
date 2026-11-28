@@ -9,7 +9,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"github.com/SageSeekerSociety/cheese/cli/internal/runtimepath"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +20,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/SageSeekerSociety/cheese/cli/internal/runtimepath"
+	"github.com/SageSeekerSociety/cheese/cli/internal/terminal"
 )
 
 // A python-build-standalone-shaped archive: everything under `python/`.
@@ -474,5 +476,37 @@ func TestOnLinuxTheOldestTmuxAndGitTheConnectorTakesAreTheSystems(t *testing.T) 
 		if askedFor(counts, name) != 0 {
 			t.Errorf("the server was asked for a %s this machine does not need", name)
 		}
+	}
+}
+
+// On Linux a machine whose system directories hold no tmux gets the
+// platform's, and the connector then runs that one: not an older tmux on the
+// PATH it inherited, nor one $CHEESE_TMUX names in a project's package store,
+// which a room can write.
+func TestTheTmuxDevenvPlacesIsTheOneTheConnectorRuns(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("tmux is placed on Linux only")
+	}
+	home := machineWith(t, true, map[string]string{"git": "git version 2.47.3"})
+	owner := t.TempDir()
+	os.WriteFile(filepath.Join(owner, "tmux"), []byte("#!/bin/sh\necho 'tmux 3.1'\n"), 0o755)
+	t.Setenv("PATH", owner+":"+os.Getenv("PATH"))
+	store := filepath.Join(home, ".cheese", "store", "project", "bin")
+	os.MkdirAll(store, 0o700)
+	os.WriteFile(filepath.Join(store, "tmux"), []byte("#!/bin/sh\necho 'room tmux'\n"), 0o755)
+	t.Setenv("CHEESE_TMUX", filepath.Join(store, "tmux"))
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("TMPDIR", t.TempDir())
+	var asked atomic.Int32
+	if err := Ensure(context.Background(), toolchainServer(t, nil, "", &asked), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := terminal.NewManager(); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := onPath(t, "tmux"); got != "placed tmux" {
+		t.Fatalf("the tmux the connector and its commands run says %q, want the placed one", got)
 	}
 }
