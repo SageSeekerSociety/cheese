@@ -15,27 +15,33 @@ from app.core.db import async_session_factory
 from app.core.device_failures import DeviceCallError
 from app.core.sandbox_auth import bind_resource_token, token_agent_handle
 from app.core.sentences import say
-from app.domain.agent import execution, private_chat, session_carry
+from app.domain.agent import execution, private_chat, session_restore
 from app.domain.agent.admission import SESSION_MEMORY_ENV, session_memory_max
 from app.domain.agent.device_provider import (
     DeviceChannel,
 )
 from app.domain.agent.executor_transport import DEFERRED_WORKSPACE
-from app.domain.agent.harness import SessionRef
+from app.domain.agent.harness import CLAUDE_CODE, SessionRef
 from app.domain.agent.harness.channel import Placement, ScreenSetupError
+from app.domain.agent.harness.claude_code import Restore
 from app.domain.agent.session_move import (
     HostMove,
     end_moved,
     host_move,
-    moved,
-    start_failed,
+    restored,
 )
 from app.domain.agent_instance.services import agent_stdio_servers, type_of_seat
 from app.domain.agent_session import attachment as attachments
-from app.domain.agent_session.models import CONVERSATION_ON
+from app.domain.agent_session.models import (
+    CONVERSATION_ON,
+    CONVERSATION_ON_SESSION_HOST,
+    ON_SESSION_HOST,
+    STARTED_CONVERSATION,
+)
 from app.domain.agent_session.services import AgentSessionService
 from app.domain.remote_mcp import local as mcp_local
 from app.domain.remote_mcp import service as remote_mcp
+from app.domain.session_record.service import bucket as record_bucket
 from app.domain.topic.services import TopicService
 from app.domain.user.services import user_by_handle
 
@@ -45,6 +51,20 @@ logger = logging.getLogger(__name__)
 # starting the session on it: a turn waits this long at most, and only when a
 # relaunch onto the machine is due or no session is running.
 MACHINE_PROBE_TIMEOUT_S = 15
+
+
+@dataclass(slots=True)
+class Restoring:
+    """A start that resumes its conversation as the platform rebuilt it
+    (`session_restore`)."""
+
+    #: The conversation, and where its runner fetches the rebuild.
+    token: str
+    restore: Restore
+    #: The session came up on another conversation: its runner could not lay
+    #: the rebuild down and began a new one. Said by the start once the
+    #: session is up (`room.sessions.starting`).
+    missed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +79,9 @@ class PreparedSession:
     #: The conversation this start must not take up: it stayed on the
     #: computer the session left (`session_move`).
     retired: str | None = None
+    #: The conversation this start resumes as the platform rebuilt it, when
+    #: it starts away from where it last ran (`session_move`).
+    restoring: Restoring | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,19 +177,92 @@ class CentralChannel(DeviceChannel):
             else settings.agent_session_device_id
         )
 
-    async def _carry(self, session: SessionRef, move: HostMove) -> str | None:
-        """Bring the conversation ``move`` leaves behind to where the session
-        starts: None once it is there, else why not (`session_carry`)."""
-        if not session_carry.exposure_allows(move.origin[0], move.target[0]):
-            return session_carry.NOT_ALLOWED
-        return await session_carry.carry(
-            self._hub,
-            session,
-            move.token,
-            origin=session_carry.Where(*move.origin),
-            target=session_carry.Where(*move.target),
-            agent=move.agent,
-        )
+    async def _restore(
+        self, session: SessionRef, move: HostMove
+    ) -> session_restore.Staged | str:
+        """The conversation ``move`` names, rebuilt from the platform's record
+        and put where the session's runner fetches it, or why not
+        (`session_restore`)."""
+        if session.harness != CLAUDE_CODE:
+            # Only Claude Code's transcript is rebuilt from the record.
+            return session_restore.FAILED
+        storage = record_bucket()
+        try:
+            async with (self._session_factory or async_session_factory)() as db:
+                if not await session_restore.may_land(
+                    db,
+                    move.origin[0],
+                    move.target[0],
+                    from_session_host=move.from_session_host,
+                ):
+                    return session_restore.NOT_ALLOWED
+                # The record is the seat's, by its name in the conversation.
+                body = await session_restore.rebuild(
+                    db,
+                    storage,
+                    session.conversation_id,
+                    session.agent_handle,
+                    move.token,
+                )
+            if body is None:
+                return session_restore.NO_RECORDS
+            if storage is None:
+                return session_restore.FAILED
+            return await session_restore.stage(storage, session, body)
+        except session_restore.TooLarge:
+            return session_restore.TOO_LARGE
+        except Exception:  # every failure is the same new conversation, and logged
+            logger.exception(
+                "session_restore_failed topic=%s seat=%s",
+                session.conversation_id,
+                session.agent_handle,
+            )
+            return session_restore.FAILED
+
+    async def _forget(self, staged: session_restore.Staged) -> None:
+        """The start is over: its runner has laid the rebuild down, or will
+        not. The record keeps the conversation."""
+        storage = record_bucket()
+        if storage is None:
+            return
+        try:
+            await session_restore.forget(storage, staged.key)
+        except Exception:  # a kept object holds the turn up for nothing
+            logger.exception("session_restore_not_forgotten key=%s", staged.key)
+
+    async def record_started(
+        self,
+        session: SessionRef,
+        conversation: str,
+        *,
+        offered: str | None,
+        retired: str | None,
+    ) -> None:
+        """Record the conversation the platform started this session on where
+        it is placed (``STARTED_CONVERSATION``): only that runner's reports
+        are the room's from now on (`chat_places`). Unless the room was given
+        another conversation on purpose while it started, as by copying one
+        into it: that one stays the room's, and its runner is the one started
+        next (`ClaudeCodeDriver._offered_another`)."""
+        async with (self._session_factory or async_session_factory)() as db:
+            row = await AgentSessionService(db).ensure(
+                session.conversation_id, session.agent_handle, harness=session.harness
+            )
+            row = await AgentSessionService(db).by_id(row.id, lock=True)
+            if row is None or not row.runtime_location:
+                return
+            given = row.runtime_location.get(STARTED_CONVERSATION)
+            if (
+                row.resume_token is not None
+                and given == row.resume_token
+                and row.resume_token not in (offered, retired, conversation)
+            ):
+                return
+            row.runtime_location = {
+                **row.runtime_location,
+                STARTED_CONVERSATION: conversation,
+            }
+            await db.commit()
 
     def _deferred_target(self, target: dict, *, apart: bool) -> dict:
         """The execution target a session starts with, as this channel hands
@@ -322,9 +418,10 @@ class CentralChannel(DeviceChannel):
         if not center:
             raise ScreenSetupError(say("screenCentralMachineOffline"))
         prior = host_move(session_row, center=center, resource=str(resource))
-        # Brought along before the new place is recorded, and outside the
-        # room's lock: a carry can take minutes. None once it is here.
-        not_carried = await self._carry(session, prior) if prior is not None else None
+        # Rebuilt before the new place is recorded, and outside the room's
+        # lock: reading a long record takes a while.
+        rebuilt = await self._restore(session, prior) if prior is not None else None
+        staged = rebuilt if isinstance(rebuilt, session_restore.Staged) else None
         await self._wait_for_session_host(center, session)
         values = {**(env or {}), "CHEESE_RESOURCE_ID": str(resource)}
         # Every room's session shares this machine's kernel: each runs under a
@@ -436,6 +533,8 @@ class CentralChannel(DeviceChannel):
             "resource_id": str(resource),
             "channel": self.name,
             "session_id": str(session_id),
+            # What this computer is now, kept with what runs there.
+            ON_SESSION_HOST: center == settings.agent_session_device_id,
         }
         if runtime_factory is not None:
             location["runtime"] = runtime_factory(resource)
@@ -465,22 +564,41 @@ class CentralChannel(DeviceChannel):
             # Decided on the row as it stands now, held until the place is
             # recorded: a turn still on the old computer may have recorded
             # another conversation while this one waited for its host or
-            # carried the one it read. A carry counts only for the conversation
-            # it brought.
+            # rebuilt the one it read. A rebuild counts only for the
+            # conversation it was read for.
             row = await AgentSessionService(db).by_id(session_id, lock=True)
             move = (
                 host_move(row, center=center, resource=str(resource))
                 if row is not None
                 else None
             )
-            if move is not None and (move != prior or not_carried is not None):
-                # Where the conversation stays until the session has started
+            restoring = None
+            not_restored = None
+            if move is not None:
+                # Where the conversation was until the session has started
                 # here (`session_move`).
                 location[CONVERSATION_ON] = list(move.origin)
-                not_carried = not_carried if move == prior else session_carry.FAILED
-            elif move is not None:
-                moved(session, move, "carried")
-                move = None
+                location[CONVERSATION_ON_SESSION_HOST] = move.from_session_host
+                if move == prior and staged is not None:
+                    restoring = Restoring(
+                        move.token, Restore(staged.url, staged.sha256, staged.size)
+                    )
+                else:
+                    not_restored = (
+                        rebuilt
+                        if move == prior and isinstance(rebuilt, str)
+                        else session_restore.FAILED
+                    )
+            elif (
+                row is not None
+                and (row.runtime_location or {}).get("device_id") == center
+                and (row.runtime_location or {}).get("resource_id") == str(resource)
+            ):
+                # The same place as before: the conversation the platform
+                # started there is still the one its runner speaks for.
+                started = (row.runtime_location or {}).get(STARTED_CONVERSATION)
+                if started is not None:
+                    location[STARTED_CONVERSATION] = started
             await AgentSessionService(db).remember_place(
                 conversation_id=session.conversation_id,
                 agent_handle=session.agent_handle,
@@ -500,21 +618,24 @@ class CentralChannel(DeviceChannel):
                 topic_id=topic_id,
                 token=token,
                 env=values,
-                retired=move.token if move is not None else None,
+                retired=move.token if move is not None and not_restored else None,
+                restoring=restoring,
             )
-        except BaseException:
-            if move is not None:
-                # Not started where it was placed: the conversation is still
-                # where it was, and what its runner there said meanwhile is
-                # where it got to (`session_move.start_failed`).
-                async with factory() as db:
-                    await start_failed(db, session)
-                    await db.commit()
-            raise
+        finally:
+            if staged is not None:
+                await self._forget(staged)
         mark("screen_ready")
-        if move is not None:
-            # Started here: the conversation it left is given up, and the room
-            # is told. A start that failed raised out of the yield above.
-            async with factory() as db:
-                await end_moved(db, session, move, not_carried or session_carry.FAILED)
-                await db.commit()
+        if move is None:
+            return
+        async with factory() as db:
+            if restoring is not None and not restoring.missed:
+                # Started here on the conversation it had: it goes on.
+                await restored(db, session, move)
+            else:
+                # Started here on a new one: the conversation it left is
+                # given up, and the room is told. A start that failed raised
+                # out of the yield above.
+                await end_moved(
+                    db, session, move, not_restored or session_restore.FAILED
+                )
+            await db.commit()

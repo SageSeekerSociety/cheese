@@ -379,11 +379,9 @@ class S3StorageBackend(StorageBackend):
             finally:
                 body.close()
 
-    async def copy(self, source: str, key: str, *, etag: str | None = None) -> bool:
+    async def copy(self, source: str, key: str) -> bool:
         """Copy ``source`` to ``key`` inside the bucket, whatever its size;
-        False when there is no ``source``. With ``etag``, only while
-        ``source`` is still the object with that ETag: the bucket refuses the
-        copy (an error) once it is another.
+        False when there is no ``source``.
 
         One CopyObject copies at most 5 GiB, so a larger object is copied part
         by part (UploadPartCopy) by the SDK's managed copy, still without its
@@ -401,7 +399,6 @@ class S3StorageBackend(StorageBackend):
                     {"Bucket": self._bucket, "Key": source},
                     self._bucket,
                     key,
-                    ExtraArgs={"CopySourceIfMatch": etag} if etag else None,
                     Config=config,
                 )
             except Exception as exc:

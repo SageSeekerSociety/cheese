@@ -271,3 +271,182 @@ def test_a_conversation_copied_in_after_a_failed_move_is_not_given_up(
 
     assert client.portal.call(start, False).retired is None
     assert _read_session(client, dst) == copied_sid
+
+
+def test_a_conversation_copied_in_while_a_session_starts_is_not_overwritten_by_it(
+    client, monkeypatch, tmp_path
+):
+    """A session is starting on another computer (a new conversation there)
+    when someone copies a conversation into the room. The runner that start
+    began then reports its conversation: the copy stays the room's, and the
+    next start goes on with it."""
+    from app.core.config import settings
+    from app.domain.agent.central_provider import CentralChannel
+    from app.domain.agent.chat_places import ConversationPlaces
+    from app.domain.agent.device_provider import DeviceChannel
+    from app.domain.agent.harness import SessionRef
+    from app.domain.agent.harness.channel import mint_session_token
+    from app.domain.agent_session.services import AgentSessionService
+    from tests.integration.test_own_agent_machine import _hub
+
+    def fake_session_dir(project_id, topic_id):
+        d = tmp_path / topic_id.hex[:8]
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    monkeypatch.setattr(ws, "session_dir", fake_session_dir)
+    project, src, dst = _project_and_topics(client)
+    _seed_session(client, src, "source-session")
+    _seed_session(client, dst, "left-on-the-old-computer")
+    src_file = clone.transcript_file(
+        fake_session_dir(None, uuid.UUID(src)),
+        "source-session",
+        cwd=clone.LEGACY_CONTAINER_CWD,
+    )
+    src_file.parent.mkdir(parents=True, exist_ok=True)
+    src_file.write_text('{"sessionId":"source-session"}', encoding="utf-8")
+    monkeypatch.setattr(settings, "agent_session_device_id", "new-session-host")
+    session = SessionRef(
+        uuid.UUID(project), uuid.UUID(dst), CHEESE_HANDLE, harness="claude-code"
+    )
+    channel = CentralChannel(
+        DeviceChannel(hub=_hub(), session_factory=client.test_request_factory)
+    )
+
+    class _Places(ConversationPlaces):
+        _sessions = client.test_request_factory
+        live = type("Live", (), {"dead_sessions": set()})()
+
+    async def start() -> None:
+        async with client.test_request_factory() as db:
+            row = await AgentSessionService(db).ensure(
+                session.conversation_id, CHEESE_HANDLE, harness="claude-code"
+            )
+            row.runtime_location = {
+                "device_id": "old-session-host",
+                "resource_id": dst,
+                "channel": "device",
+            }
+            await db.commit()
+        precheck = await channel.precheck(session, needs_place=False)
+        token = mint_session_token(session.project_id, session.topic_id, CHEESE_HANDLE)
+        async with channel.prepare_session(
+            session=session, token=token, env={}, precheck=precheck
+        ) as prepared:
+            copied = await asyncio.to_thread(
+                client.post, f"/topics/{dst}/clone-from", json={"source_topic_id": src}
+            )
+            assert copied.status_code == 200, copied.text
+            # The start's runner came up on a new conversation, and says so.
+            await channel.record_started(
+                session,
+                "new-on-the-new-host",
+                offered=None,
+                retired=prepared.retired,
+            )
+            await _Places()._save_session_pointer(
+                session.conversation_id,
+                "new-on-the-new-host",
+                agent_handle=CHEESE_HANDLE,
+                harness="claude-code",
+            )
+
+    client.portal.call(start)
+
+    copied_sid = _read_session(client, dst)
+    assert copied_sid not in (None, "new-on-the-new-host", "left-on-the-old-computer")
+
+
+def test_a_runner_reporting_before_a_start_at_a_new_place_is_recorded_names_nothing(
+    client, monkeypatch
+):
+    """The session is placed somewhere new without a move to end (its
+    conversation was given up), while the runner at its last place is still in
+    a turn. That runner's report, arriving before the start at the new place
+    has recorded its conversation, names nothing; the runner started there does,
+    and the next start there is no move."""
+    from datetime import UTC, datetime
+
+    from app.core.config import settings
+    from app.domain.agent.central_provider import CentralChannel
+    from app.domain.agent.chat_places import ConversationPlaces
+    from app.domain.agent.device_provider import DeviceChannel
+    from app.domain.agent.harness import SessionRef
+    from app.domain.agent.harness.channel import mint_session_token
+    from app.domain.agent_session.services import AgentSessionService
+    from tests.integration.test_own_agent_machine import _hub
+
+    project, _src, dst = _project_and_topics(client)
+    _seed_session(client, dst, "b-first")
+    monkeypatch.setattr(settings, "agent_session_device_id", "host-c")
+    session = SessionRef(
+        uuid.UUID(project), uuid.UUID(dst), CHEESE_HANDLE, harness="claude-code"
+    )
+    channel = CentralChannel(
+        DeviceChannel(hub=_hub(), session_factory=client.test_request_factory)
+    )
+
+    class _Places(ConversationPlaces):
+        _sessions = client.test_request_factory
+        live = type("Live", (), {"dead_sessions": set()})()
+
+    places = _Places()
+
+    async def row():
+        async with client.test_request_factory() as db:
+            r = await AgentSessionService(db).ensure(
+                session.conversation_id, CHEESE_HANDLE, harness="claude-code"
+            )
+            return r.resume_token, r.abandoned_at, dict(r.runtime_location or {})
+
+    async def run():
+        # State right after a completed move A -> B: the conversation left on A
+        # is given up, B's runner started b-first and has not reported yet.
+        async with client.test_request_factory() as db:
+            r = await AgentSessionService(db).ensure(
+                session.conversation_id, CHEESE_HANDLE, harness="claude-code"
+            )
+            r.resume_token = "a-left"
+            r.abandoned_at = datetime.now(UTC)
+            r.runtime_location = {
+                "device_id": "host-b",
+                "resource_id": dst,
+                "channel": "device",
+                "session_id": str(r.id),
+                "started_conversation": "b-first",
+            }
+            await db.commit()
+        precheck = await channel.precheck(session, needs_place=False)
+        token = mint_session_token(session.project_id, session.topic_id, CHEESE_HANDLE)
+        # The session is now placed on host C.
+        async with channel.prepare_session(
+            session=session, token=token, env={}, precheck=precheck
+        ):
+            # B's runner finishes the turn it was in and reports, while C's
+            # runner is still being started.
+            await places._save_session_pointer(
+                session.conversation_id,
+                "b-first",
+                agent_handle=CHEESE_HANDLE,
+                harness="claude-code",
+            )
+            # C's runner came up on a new conversation (offered nothing: the row's
+            # conversation was given up when the spec was built).
+            await channel.record_started(session, "c-new", offered=None, retired=None)
+        await places._save_session_pointer(
+            session.conversation_id,
+            "c-new",
+            agent_handle=CHEESE_HANDLE,
+            harness="claude-code",
+        )
+        final = await row()
+        # The next message, still on host C.
+        precheck = await channel.precheck(session, needs_place=False)
+        async with channel.prepare_session(
+            session=session, token=token, env={}, precheck=precheck
+        ) as again:
+            assert again.retired is None
+        return final
+
+    token, abandoned, location = client.portal.call(run)
+    assert token == "c-new", f"C's runner did the turn, but the room names {token!r}"

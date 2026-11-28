@@ -117,6 +117,12 @@ async def ensure(
             # The conversation stayed on the computer this session left: the
             # start begins a new one, and never takes that one up.
             resume_token, retired_token = None, prepared.retired
+        # Only a channel that restores a conversation hands one over.
+        restoring = getattr(prepared, "restoring", None)
+        if restoring is not None:
+            # It goes on with the conversation the platform rebuilt, which
+            # its runner lays down first.
+            resume_token = restoring.token
         launched_env = dict(prepared.env)
         # The teammate's thinking effort, said to the harness as a setting.
         effort = launched_env.pop(EFFORT_ENV, None)
@@ -129,6 +135,7 @@ async def ensure(
             # Its conversation stayed on the computer it left: a runner still
             # here from an earlier stay is on an older one.
             fresh=prepared.retired is not None,
+            restore=restoring.restore if restoring is not None else None,
             model_settings=ModelSettings(effort=effort),
             env={
                 **launched_env,
@@ -171,8 +178,27 @@ async def ensure(
         mark("ensure_prepare")
         status = await svc.host.start(ref, spec, access)
         mark("ensure_start")
+        if restoring is not None:
+            # Up on another conversation: its runner could not lay the
+            # rebuild down, and began a new one.
+            restoring.missed = status.conversation != restoring.token
+        # What the platform started it on: the conversation its runner speaks
+        # for from here (`Channel.record_started`). Only a channel that keeps
+        # a place has one to record it in.
+        record = getattr(svc.channel, "record_started", None)
+        if record is not None:
+            await record(
+                session,
+                status.conversation,
+                offered=spec.resume_token,
+                retired=spec.retired_token,
+            )
         if notes is not None:
             notes["cold"] = status.started
+            if status.started:
+                # The launch this turn started, as its runner's launch lines
+                # name it (``session_launch_timing ... launch=``).
+                notes["launch"] = status.launch
     attached = await svc._attach(
         Live(
             session,

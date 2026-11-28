@@ -51,7 +51,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from app.domain.agent.harness import CLAUDE_CODE
-from app.domain.agent.harness.claude_code import compaction, stuck
+from app.domain.agent.harness.claude_code import compaction, restore, stuck
 from app.domain.agent.harness.claude_code.journal import Journal
 from app.domain.agent.harness.claude_code.processes import (
     end,
@@ -130,6 +130,15 @@ LAUNCH = "CHEESE_RUNNER_LAUNCH"
 #: The conversation the platform no longer continues (`SessionStart.retired`):
 #: a start does not take it up, not even from this runner's own record.
 RETIRED_ENV = "CHEESE_RETIRED_SESSION"
+#: The conversation it resumes, as the platform rebuilt it from its record
+#: (`restore`): where to fetch it, and its sha256 and size.
+RESTORE_URL_ENV = "CHEESE_RESTORE_URL"
+RESTORE_SHA256_ENV = "CHEESE_RESTORE_SHA256"
+RESTORE_SIZE_ENV = "CHEESE_RESTORE_SIZE"
+#: What the journal keeps of the restore a start laid down, by its sha256:
+#: a start handed the same one again (its screen started anew from the same
+#: launch) does not lay it over what the conversation said since.
+RESTORED = "restored"
 #: The launch whose agent process has not had its ending reported yet: set when
 #: a process starts, cleared once its ``exited`` is in the outbox. Still set
 #: when a runner starts, it names a process that died with its runner.
@@ -1025,6 +1034,11 @@ class Runner(runner.Runner[Journal]):
         self.marks_file = state / "launch.marks"
         self.greeted = False
         self.launch_told = False
+        #: Whether this launch went on with a conversation (``resume``) or
+        #: began one (``fresh``), told beside ``launch_timing``: only a fresh
+        #: one could have been served by a spare Claude Code started ahead of
+        #: it, which only this runner can tell (``start``).
+        self.launch_start: str | None = None
         self.write_lock = asyncio.Lock()
         self.controls: dict[str, asyncio.Future] = {}
         self.commands: dict[str, asyncio.Future] = {}
@@ -1093,6 +1107,9 @@ class Runner(runner.Runner[Journal]):
         self.tailing: dict[str, str] = {}
         self.session_id: str | None = None
         self.config_dir: Path | None = None
+        # Why the conversation the platform rebuilt was not laid down, when
+        # it was not: the start began a new one instead (``start``).
+        self.restore_failed: str | None = None
         # Where the session's execution target is, when it runs against an
         # executor: the context `_catch_up` synchronizes before a turn.
         self.execution: str | None = None
@@ -1144,6 +1161,7 @@ class Runner(runner.Runner[Journal]):
         resume: str | None,
         agent_handle: str | None,
         retired: str | None = None,
+        restored: restore.Restore | None = None,
     ) -> str:
         """Start Claude Code on ``resume``, else on the conversation this
         runner last ran, else on a new one. ``retired``: a conversation the
@@ -1151,7 +1169,12 @@ class Runner(runner.Runner[Journal]):
         conversation for this seat to go on with, so the start takes up none
         of this runner's own either: the one it last ran here may be an older
         conversation the platform gave up on before, as when a session comes
-        back to a computer it left."""
+        back to a computer it left.
+
+        ``restored``: ``resume`` as the platform rebuilt it from its record,
+        laid down first in place of whatever this computer held of it
+        (`restore`). One that cannot be laid down starts a new conversation
+        instead, and the ping says so (``restore_failed``)."""
         self.claim()
         self.config_dir = Path(env["CLAUDE_CONFIG_DIR"])
         self.execution = env.get("CHEESE_EXECUTION_CONFIG")
@@ -1160,6 +1183,13 @@ class Runner(runner.Runner[Journal]):
         else:
             end(sessions_on(self.config_dir, agent_handle))
         self._report_left_exit()
+        if restored is not None and resume:
+            failure = self._lay_down(restored, resume)
+            if failure is not None:
+                self.restore_failed = failure
+                # Neither this computer's copy of it nor this runner's own
+                # last conversation is the platform's: a new one.
+                retired = resume
         saved = self.journal.recall("session_id")
         if retired:
             saved = None
@@ -1187,13 +1217,20 @@ class Runner(runner.Runner[Journal]):
             # names a transcript this build cannot continue, and the next start
             # begins afresh instead of dying on it again (`close`).
             self.journal.remember("resuming", resumed)
+            self.launch_start = "resume"
         else:
             fresh = (
                 saved if saved and transcript(self.config_dir, saved) is None else None
             )
             self.session_id = fresh or str(uuid.uuid4())
             flag = f"--session-id {self.session_id}"
+            # Also when the platform offered a conversation this machine holds
+            # no transcript of: that start is fresh whatever was asked for.
+            self.launch_start = "fresh"
         self.journal.remember("session_id", self.session_id)
+        # What the platform offered it to go on with: a start offered the same
+        # again has nothing new to try (`ClaudeCodeDriver._offered_another`).
+        self.journal.remember("offered", resume or "")
         self.journal.remember(
             "owner",
             json.dumps({"harness": CLAUDE_CODE, "agent_handle": agent_handle}),
@@ -1246,6 +1283,28 @@ class Runner(runner.Runner[Journal]):
         await self.listen(LINE_LIMIT)
         self._mark("runner_listening")
         return self.session_id
+
+    def _lay_down(self, restored: restore.Restore, resume: str) -> str | None:
+        """Lay the platform's rebuild of conversation ``resume`` down; why
+        not, when it was not."""
+        assert self.config_dir is not None
+        if self.journal.recall(RESTORED) == f"{resume}:{restored.sha256}":
+            return None
+        try:
+            restore.lay_down(
+                restored,
+                config=self.config_dir,
+                session_id=resume,
+                cwd=os.getcwd(),
+                state=self.state,
+            )
+        except Exception as exc:  # any failure is the same new conversation
+            return f"{type(exc).__name__}: {exc}"[:LAST_WORDS]
+        self.journal.remember(RESTORED, f"{resume}:{restored.sha256}")
+        # Laid down anew: whatever an earlier start here could not resume is
+        # not this transcript.
+        self.journal.remember("resume_failed", "")
+        return None
 
     def _mark(self, phase: str) -> None:
         self.timeline.append((time.time(), phase))
@@ -2693,6 +2752,7 @@ class Runner(runner.Runner[Journal]):
                 "launch": self.launch,
                 "worker_epoch": self.outbox.epoch,
                 "session_id": self.session_id,
+                "offered": self.journal.recall("offered") or None,
                 "working": self.working,
                 "work_id": self.work if self.working else None,
                 "endings": list(self.endings),
@@ -2701,6 +2761,8 @@ class Runner(runner.Runner[Journal]):
                 "starting": self.starting(),
                 "capabilities": list(self.capabilities),
             }
+            if self.restore_failed is not None:
+                status["restore_failed"] = self.restore_failed
             if not self.greeted:
                 # Until the answer that greets this runner (`_greet` takes the
                 # first that is alive and no longer starting): how the launch
@@ -2711,6 +2773,7 @@ class Runner(runner.Runner[Journal]):
                     self._mark("greeted")
                 if timing := self.launch_timing():
                     status["launch_timing"] = timing
+                    status["launch_start"] = self.launch_start
             return status
         if method == "apply_hooks":
             # The session's own helper (`executor_transport.register_project_
@@ -2830,4 +2893,8 @@ class Runner(runner.Runner[Journal]):
             # launch as a whole, which the greeting came too early to see.
             self.launch_told = True
             answer["launch_timing"] = self.launch_timing()
+            answer["launch_start"] = self.launch_start
+            # Which start of the runner this was: the greeting's ping and the
+            # turn that started it name it too, so the three lines join.
+            answer["launch"] = self.launch
         return answer
