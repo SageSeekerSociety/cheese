@@ -93,7 +93,8 @@ func TestATmuxInAPlaceARoomCanWriteIsPassedOver(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("PATH", "/usr/bin:/bin")
+	// No tmux on the inherited PATH (a CI runner has /usr/bin/tmux).
+	t.Setenv("PATH", filepath.Join(t.TempDir(), "empty-bin"))
 	t.Setenv(runtimepath.Var, "")
 	t.Setenv("TMPDIR", t.TempDir())
 	store := filepath.Join(home, place.CurrentRoot(), "store", "project", "bin")
