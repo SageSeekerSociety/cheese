@@ -8,11 +8,15 @@ alone, the start would still be offered the old conversation, find nothing to
 resume, and quietly begin a new one that the platform believes is the old one.
 
 So the channel asks here before it records the new place (``host_move``) and
-carries the conversation to where the session starts (`session_carry`). When it
-cannot, it ends the conversation in the same transaction (``end_moved``): the
-start continues nothing (`PreparedSession.retired`), the turn's opening tells
-the new conversation the chat it has not read, and the room is told why its
-teammate no longer remembers what was said.
+carries the conversation to where the session starts (`session_carry`). It
+asks again when it records the place, on the row it holds locked: the carry
+counts only for the conversation the row still names. When the conversation did
+not come along, the start continues nothing (`PreparedSession.retired`), and
+the new place keeps where the conversation is (``CONVERSATION_ON``) until the
+session has started there: only then is the conversation ended and the room told
+why its teammate no longer remembers what was said (``end_moved``). A start
+that fails leaves both undone, and the next start sees the same move again; one
+that goes back to where the conversation is continues it.
 """
 
 from __future__ import annotations
@@ -21,7 +25,7 @@ import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.sentences import say
@@ -52,15 +56,25 @@ class HostMove:
     agent: str
 
 
+#: The key of a recorded place naming where the session's conversation is,
+#: while the session has been placed away from it and has not yet started there
+#: (``host_move``): a [session host, room generation] pair.
+CONVERSATION_ON = "conversation_on"
+
+
 def host_move(row: AgentSession, *, center: str, resource: str) -> HostMove | None:
     """Whether the session ``row`` is about to start away from its
     conversation: it has one to go on with (a token that was not given up on),
-    and the session host or the generation of the room it recorded is not the
-    one it is placed on now. None for a session that never ran anywhere."""
+    and the session host or the generation of the room the conversation is on
+    is not the one it is placed on now. None for a session that never ran
+    anywhere."""
     location = row.runtime_location or {}
     if not row.resume_token or row.abandoned_at is not None or not location:
         return None
-    origin = (location["device_id"], location["resource_id"])
+    origin = tuple(
+        location.get(CONVERSATION_ON)
+        or (location["device_id"], location["resource_id"])
+    )
     target = (center, resource)
     if origin == target:
         return None
@@ -80,28 +94,34 @@ _SAID = {
 async def end_moved(
     db: AsyncSession, session: SessionRef, move: HostMove, reason: str
 ) -> None:
-    """Give up on the conversation ``move`` leaves behind, and tell the room
-    why (``reason``, `session_carry`), in the caller's transaction: the line
-    lands with the give-up or not at all.
+    """The session started away from the conversation ``move`` leaves behind,
+    which did not come along (``reason``, `session_carry`): give that
+    conversation up, tell the room why, and stop recording where it was
+    (``CONVERSATION_ON``), in the caller's transaction, on the row held locked:
+    the line lands with the give-up or not at all.
 
     Given up only while the row still names that conversation: another backend
     placing the same session at once ended it already, and the room hears it
     once. What the conversation was told stays recorded: this turn tells the
     new one everything, and records that over it."""
-    ended = await db.execute(
-        update(AgentSession)
+    row = await db.scalar(
+        select(AgentSession)
         .where(
             AgentSession.conversation_id == session.conversation_id,
             AgentSession.agent_handle == session.agent_handle,
             AgentSession.harness == session.harness,
-            AgentSession.resume_token == move.token,
-            AgentSession.abandoned_at.is_(None),
         )
-        .values(abandoned_at=datetime.now(UTC), updated_at=datetime.now(UTC))
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
-    # UPDATE returns a CursorResult, which has rowcount at runtime.
-    if not ended.rowcount:  # type: ignore[attr-defined]
+    if row is None:
         return
+    location = dict(row.runtime_location or {})
+    if location.pop(CONVERSATION_ON, None) is not None:
+        row.runtime_location = location
+    if row.resume_token != move.token or row.abandoned_at is not None:
+        return
+    row.abandoned_at = row.updated_at = datetime.now(UTC)
     moved(session, move, reason)
     # The same computer, another generation of the room: it was reopened.
     key = (
