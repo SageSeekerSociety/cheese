@@ -872,7 +872,13 @@ async def test_a_conversation_recorded_while_the_session_starts_is_the_one_left(
                 own.topic_id, own.handle, harness="claude-code", generation=0
             )
         ).resume is None
-    # Started on the laptop, its own conversation is recorded as it reports it.
+    # Started on the laptop on a new conversation, as the start records it,
+    # its runner's report is recorded.
+    client.portal.call(
+        lambda: channel.record_started(
+            session, "new-on-the-laptop", offered=None, retired="before"
+        )
+    )
     client.portal.call(
         _runner_reports, client, own, prepared.agent_handle, "new-on-the-laptop"
     )
