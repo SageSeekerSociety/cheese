@@ -70,22 +70,39 @@ func findTmux() (string, error) {
 	var searched []string
 
 	if p := os.Getenv("CHEESE_TMUX"); p != "" {
-		searched = append(searched, p+" ($CHEESE_TMUX)")
 		if _, err := os.Stat(p); err == nil {
-			return p, nil
+			if real, ok := trusted(p); ok {
+				return real, nil
+			}
+			p += " (in a place a room can write)"
 		}
+		searched = append(searched, p+" ($CHEESE_TMUX)")
 	}
 	if base, err := os.UserConfigDir(); err == nil {
 		p := filepath.Join(base, "cheese", "bin", "tmux")
-		searched = append(searched, p)
 		if _, err := os.Stat(p); err == nil {
-			return p, nil
+			if real, ok := trusted(p); ok {
+				return real, nil
+			}
+			p += " (in a place a room can write)"
+		}
+		searched = append(searched, p)
+	}
+	// The PATH the connector was started with is only looked in here; what it
+	// finds is run by the path it resolves to, and only outside the rooms.
+	for _, dir := range filepath.SplitList(runtimepath.Inherited()) {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		p := filepath.Join(dir, "tmux")
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
+			if real, ok := trusted(p); ok {
+				return real, nil
+			}
+			searched = append(searched, p+" (in a place a room can write)")
 		}
 	}
-	if p, err := exec.LookPath("tmux"); err == nil {
-		return p, nil
-	}
-	searched = append(searched, "PATH="+os.Getenv("PATH"))
+	searched = append(searched, "PATH="+runtimepath.Inherited())
 
 	for _, dir := range wellKnownTmuxDirs {
 		expanded := os.ExpandEnv(dir)
@@ -99,10 +116,13 @@ func findTmux() (string, error) {
 			continue
 		}
 		p := filepath.Join(expanded, "tmux")
-		searched = append(searched, p)
 		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
-			return p, nil
+			if real, ok := trusted(p); ok {
+				return real, nil
+			}
+			p += " (in a place a room can write)"
 		}
+		searched = append(searched, p)
 	}
 
 	return "", fmt.Errorf(
@@ -125,6 +145,8 @@ func Present() error {
 // screen instead of tearing the server down. Kept for someone to read, not for
 // good: the host closes a screen once it has been dead a while (`Exited`).
 func NewManager() (*Manager, error) {
+	// Everything the connector runs from here on runs on its own search path.
+	runtimepath.Use()
 	bin, err := findTmux()
 	if err != nil {
 		return nil, err
@@ -155,30 +177,56 @@ func NewManager() (*Manager, error) {
 	return &Manager{bin: bin, sock: filepath.Join(dir, "t.sock"), conf: conf}, nil
 }
 
-// exposeTmux puts the tmux the connector found first on its PATH and in what
-// it hands its sessions (`runtimepath`), and nothing else of where it found
-// it. A directory the connector placed itself, under its root's `runtime`, is
-// put there as it is. Any other (Homebrew's, the desktop app's, one a
-// `$CHEESE_TMUX` names) can hold more programs, and may be one a room's
-// sandbox can write: the launch and every command the connector runs would
-// then find those first, as the machine's owner. So only this one program is
-// linked into a directory of the connector's own, `runtime/found-tmux`, and
-// that directory is put there instead. The tmux itself is the one the
-// connector runs for every screen either way.
-func exposeTmux(bin string) error {
-	bin, err := filepath.Abs(bin)
+// trusted is the path p resolves to, and whether the connector may run it as
+// the machine's owner: not when it resolves into a place a room's sandbox can
+// write (`place.RoomWritable`), where the room could replace it.
+func trusted(p string) (string, bool) {
+	real, err := filepath.EvalSymlinks(p)
 	if err != nil {
-		return fmt.Errorf("terminal: tmux path: %w", err)
+		return "", false
+	}
+	if real, err = filepath.Abs(real); err != nil {
+		return "", false
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return fmt.Errorf("terminal: home: %w", err)
+		return "", false
 	}
-	runtimeRoot := filepath.Join(home, place.CurrentRoot(), "runtime")
-	if rel, err := filepath.Rel(runtimeRoot, filepath.Dir(bin)); err == nil &&
-		rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		runtimepath.Put(filepath.Dir(bin))
-		return nil
+	for _, sub := range place.RoomWritable {
+		dir := filepath.Join(home, place.CurrentRoot(), sub)
+		if runtimepath.Within(real, dir) {
+			return "", false
+		}
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil && runtimepath.Within(real, resolved) {
+			return "", false
+		}
+	}
+	return real, true
+}
+
+func resolved(path string) string {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		return real
+	}
+	return path
+}
+
+// exposeTmux makes bin, the resolved path of the tmux the connector found and
+// runs, the `tmux` the commands it runs and the sessions it starts find, and
+// nothing else of where it was found. A tmux the connector placed itself is
+// put there with its directory, under its own `runtime`. Any other (Homebrew's,
+// the desktop app's, one a `$CHEESE_TMUX` names) is linked alone into
+// `runtime/found-tmux`, by the path it resolves to, outside every room
+// (`trusted`), and that directory is put there instead.
+func exposeTmux(bin string) error {
+	runtimeRoot := runtimepath.Root()
+	// bin is resolved, and the root may sit under a link (macOS's /var): a tmux
+	// the connector placed is named under the root as the launch spells it.
+	for _, root := range []string{runtimeRoot, resolved(runtimeRoot)} {
+		if rel, err := filepath.Rel(root, filepath.Dir(bin)); err == nil && runtimepath.Within(bin, root) {
+			runtimepath.Put(filepath.Join(runtimeRoot, rel))
+			return nil
+		}
 	}
 	dir := filepath.Join(runtimeRoot, "found-tmux")
 	if err := os.MkdirAll(dir, 0o700); err != nil {

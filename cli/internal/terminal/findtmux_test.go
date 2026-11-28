@@ -61,7 +61,7 @@ func TestFindTmuxLooksBeyondAServiceManagersPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("findTmux: %v", err)
 	}
-	if got != want {
+	if want := realPath(want); got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }
@@ -81,7 +81,7 @@ func TestExplicitOverrideWinsOverEverything(t *testing.T) {
 	if err != nil {
 		t.Fatalf("findTmux: %v", err)
 	}
-	if got != want {
+	if want := realPath(want); got != want {
 		t.Fatalf("got %q, want the explicit override %q", got, want)
 	}
 }

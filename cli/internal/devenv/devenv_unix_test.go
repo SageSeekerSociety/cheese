@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"github.com/SageSeekerSociety/cheese/cli/internal/runtimepath"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -120,6 +121,11 @@ func machineWith(t *testing.T, systemPythonOK bool, programs map[string]string) 
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", bin)
 	t.Setenv("CHEESE_RUNTIME_PATH", "")
+	// The connector looks programs up on its own search path, which ends with
+	// the system's directories: here, this machine's one.
+	system := runtimepath.System
+	runtimepath.System = func() []string { return []string{bin} }
+	t.Cleanup(func() { runtimepath.System = system })
 	return home
 }
 

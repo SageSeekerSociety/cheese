@@ -72,6 +72,11 @@ func Ensure(ctx context.Context, base string, log io.Writer) error {
 		return err
 	}
 	root := filepath.Join(home, place.CurrentRoot(), "runtime")
+	// What is checked here, and every command the connector runs after, is
+	// looked up on the connector's own search path, not the one it inherited:
+	// a tool only the owner's PATH has is one the machine is treated as
+	// lacking, and gets the platform's copy.
+	runtimepath.Use()
 	var needed []fallback
 	for _, f := range fallbacks() {
 		_, placed := os.Stat(filepath.Join(root, f.tool, "bin", f.program))
