@@ -213,7 +213,7 @@ if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
   fi
   kill "$PID" 2>/dev/null || true
 fi
-python3 "$HOME/.cheese/cheese-preview.py" \\
+"${CHEESE_PYTHON:-python3}" "$HOME/.cheese/cheese-preview.py" \\
   --url "$CHEESE_PREVIEW_URL" \\
   --token-file "$HOME/.cheese/cheese-preview.token" \\
   --port-file "$PORTF" \\
@@ -557,27 +557,33 @@ def launch_script(
 # (Homebrew, nix, pyenv, a `.venv/bin`, entries relative to the working
 # directory), and any of it may lead into a place a room's sandbox can write,
 # while all of this runs outside that sandbox as the machine's owner. First the
-# directories the connector names (`CHEESE_RUNTIME_PATH`) and those it places
-# its programs in (Python, git, tmux, bubblewrap under `runtime/`), then the
-# system's own. On Linux the system's are `/usr/local` (root's, by the FHS)
-# and, on NixOS, its system profile; on macOS only those the OS ships, nothing
-# of Homebrew's. Windows has no sandbox for a room, so nothing there is kept
+# directories the connector names (`CHEESE_RUNTIME_PATH`), kept only where they
+# are under its own `runtime` (it links a tmux it found elsewhere into one of
+# those, `terminal.exposeTmux`), and those it places its programs in (Python,
+# git, tmux, bubblewrap); then the system's own. Those are NixOS's system
+# profile where there is one, `/usr/local` on Linux (root's, by the FHS), and
+# `/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`; on macOS nothing of Homebrew's.
+# Nothing is looked up until this path is whole: the system is asked for its
+# name by path. Windows has no sandbox for a room, so nothing there is kept
 # apart and its launch keeps the connector's PATH, where the connector put the
 # Python and the Git Bash it placed.
 if [ "${{OS:-}}" != Windows_NT ]; then
   _cheese_runtime="$HOME/${{CHEESE_PROFILE_ROOT:-.cheese}}/runtime"
   PATH=/usr/bin:/bin:/usr/sbin:/sbin
-  if [ "$(uname -s)" = Linux ]; then
+  if [ -x /usr/bin/uname ] && [ "$(/usr/bin/uname -s)" = Linux ]; then
     PATH="/usr/local/sbin:/usr/local/bin:$PATH"
-    [ ! -d /run/current-system/sw/bin ] || PATH="/run/current-system/sw/bin:$PATH"
   fi
+  [ ! -d /run/current-system/sw/bin ] || PATH="/run/current-system/sw/bin:$PATH"
   PATH="$_cheese_runtime/python/bin:$_cheese_runtime/git/bin:$_cheese_runtime/tmux/bin:$_cheese_runtime/bubblewrap:$PATH"
   _cheese_front=""
   _cheese_ifs="$IFS"
   IFS=:
   set -f
   for _cheese_dir in ${{CHEESE_RUNTIME_PATH:-}}; do
-    case "$_cheese_dir" in /*) _cheese_front="${{_cheese_front:+$_cheese_front:}}$_cheese_dir" ;; esac
+    case "$_cheese_dir" in
+      */../* | */..) ;;
+      "$_cheese_runtime"/*) _cheese_front="${{_cheese_front:+$_cheese_front:}}$_cheese_dir" ;;
+    esac
   done
   set +f
   IFS="$_cheese_ifs"

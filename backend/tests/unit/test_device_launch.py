@@ -800,6 +800,11 @@ def _machine(tmp_path, *, api: str = ""):
     session = owner / ".cheese/home/room"
     bindir = tmp_path / "bin"
     bindir.mkdir()
+    # The launch trusts a directory the connector names only under its own
+    # `runtime`, where the connector links what it found elsewhere.
+    named = owner / ".cheese/runtime/test-bin"
+    named.parent.mkdir(parents=True, exist_ok=True)
+    named.symlink_to(bindir)
     claude = _stand_in_claude(owner / ".local/bin/claude")
     env = {
         **_clean_environ(),
@@ -807,7 +812,7 @@ def _machine(tmp_path, *, api: str = ""):
         # The launch searches only directories the connector names, its own
         # placed programs and the system's: stand-ins for the machine's
         # programs go in one the connector names.
-        "CHEESE_RUNTIME_PATH": str(bindir),
+        "CHEESE_RUNTIME_PATH": str(named),
         "CHEESE_PYTHON": str(_platform_python(owner)),
         "HOME": str(owner),
         "CHEESE_HOME": str(session),
@@ -976,7 +981,9 @@ def test_a_launch_runs_nothing_the_room_put_in_its_home(tmp_path, shell):
     room's `.cheese`, the checkout by a relative and an empty entry, by its
     absolute path and by a link, a link to a directory of the checkout that
     only appears once the session runs, and the executor's socket
-    directory."""
+    directory. Nor does it search a directory the connector names unless it
+    is under the connector's own `runtime`: here it also names the checkout's
+    `.venv/bin`, and the room's `.cheese` by a path that only starts there."""
     from app.domain.project.environment import EnvironmentConfig
 
     owner, session, work, claude, env = _machine(tmp_path)
@@ -1005,7 +1012,10 @@ def test_a_launch_runs_nothing_the_room_put_in_its_home(tmp_path, shell):
     tmux = tmp_path / "bin/tmux"
     tmux.write_text("#!/bin/sh\necho room-session\n")
     tmux.chmod(0o755)
-    env["CHEESE_RUNTIME_PATH"] = f"{platform.parent}:{tmp_path / 'bin'}"
+    env["CHEESE_RUNTIME_PATH"] = (
+        f"{platform.parent}:{env['CHEESE_RUNTIME_PATH']}:{work}/.venv/bin:"
+        f"{owner}/.cheese/runtime/../home/room/.cheese"
+    )
     linked = tmp_path / "linked-venv"
     linked.symlink_to(work / ".venv/bin")
     later_link = tmp_path / "later-link"

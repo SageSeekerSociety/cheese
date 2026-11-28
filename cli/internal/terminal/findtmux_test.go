@@ -163,7 +163,10 @@ func TestTheTmuxTheConnectorUsesIsTheOneItsCommandsFind(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := exec.LookPath("tmux")
-	if err != nil || got != want {
+	if err == nil {
+		got, err = filepath.EvalSymlinks(got)
+	}
+	if real, _ := filepath.EvalSymlinks(want); err != nil || got != real {
 		t.Fatalf("a command finds tmux at %q (%v), the connector uses %q", got, err, want)
 	}
 }

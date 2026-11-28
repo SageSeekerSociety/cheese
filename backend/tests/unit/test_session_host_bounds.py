@@ -43,8 +43,12 @@ def _room(tmp_path, *, cap: str | None = None, path: str | None = None):
     if cap is not None:
         env["CHEESE_SESSION_MEMORY_MAX"] = cap
     if path is not None:
-        # A directory the connector names: the launch builds its own PATH.
-        env["CHEESE_RUNTIME_PATH"] = str(path)
+        # A directory the connector names, linked under its own `runtime`: the
+        # launch builds its own PATH and takes a named one only from there.
+        named = machine / ".cheese/runtime/test-bin"
+        named.parent.mkdir(parents=True, exist_ok=True)
+        named.symlink_to(path)
+        env["CHEESE_RUNTIME_PATH"] = str(named)
     return machine, project, resource, env
 
 
