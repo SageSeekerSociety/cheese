@@ -1068,7 +1068,9 @@ def retain_transcripts(home: Path, archive: Path, harnesses=()) -> None:
         return
     sources = []
     claude = home / ".claude/projects"
-    if not claude.is_symlink() and claude.is_dir():
+    # Neither `.claude` nor `projects` a link: the room's sandbox could have
+    # pointed either anywhere on the machine.
+    if not any(p.is_symlink() for p in (home / ".claude", claude)) and claude.is_dir():
         sources.append((claude, "projects"))
     for seat in sorted((home / ".cheese/seats").glob("*/.claude/projects")):
         # A link anywhere from the home down is not followed: the room's

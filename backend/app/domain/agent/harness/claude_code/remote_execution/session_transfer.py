@@ -32,7 +32,7 @@ def transcript_roots(home):
             (home / Path(*inside[:n])).is_symlink() for n in range(1, len(inside) + 1)
         )
 
-    return [room, *(seat for seat in seats if plain(seat))]
+    return [path for path in (room, *seats) if plain(path)]
 
 
 def transcript_at(home, relative):
@@ -158,6 +158,9 @@ def transfer(payload):
         if relative.is_absolute() or ".." in relative.parts:
             # i18n-exempt: piped to the machine, stdlib only, no catalog; for the logs
             raise ValueError("Invalid transcript path")
+        if root not in transcript_roots(home):
+            # i18n-exempt: piped to the machine, stdlib only, no catalog; for the logs
+            raise RuntimeError("Transcript path escapes its recorded home")
         parts = relative.parts
         if "projects" not in parts or parts[-1] == "projects":
             # i18n-exempt: piped to the machine, stdlib only, no catalog; for the logs

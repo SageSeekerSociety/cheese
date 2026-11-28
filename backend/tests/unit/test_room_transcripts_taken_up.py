@@ -145,3 +145,60 @@ def test_the_archive_of_a_room_follows_no_link_into_a_seat(tmp_path):
     assert "seats/alice/projects/-work/c2.jsonl" in names
     assert "projects/-work/c1.jsonl" in names
     assert not [name for name in names if "secret" in name]
+
+
+def test_a_handover_repeated_after_the_seat_moved_on_adds_nothing(tmp_path):
+    """The seat took the conversation up and went on with it in another
+    checkout, where the launch gathered it (`release.carry_conversation`). The
+    same handover, repeated, lands the old transcript and subagents under the
+    old checkout's directory: they are already held, and neither the
+    transcript's order nor a later subagent file is changed by them."""
+    room, alice, _bob = _room(tmp_path)
+    _conversation(room, "c1")
+    adopt_room_transcripts(alice, str(room), ["c1"])
+    work, moved = alice / "projects/-work", alice / "projects/-elsewhere"
+    work.rename(moved)
+    with (moved / "c1.jsonl").open("a") as transcript:
+        transcript.write(json.dumps({"said": "later"}) + "\n")
+    with (moved / "c1/subagents/agent-a.jsonl").open("a") as sub:
+        sub.write('{"said": "sub later"}\n')
+    _conversation(room, "c1")
+
+    adopt_room_transcripts(alice, str(room), ["c1"])
+
+    assert _held(alice) == [
+        "-elsewhere/c1.jsonl",
+        "-elsewhere/c1/subagents/agent-a.jsonl",
+    ]
+    assert [json.loads(line)["said"] for line in (moved / "c1.jsonl").open()] == [
+        "main",
+        "later",
+    ]
+    assert (moved / "c1/subagents/agent-a.jsonl").read_text().splitlines()[-1] == (
+        '{"said": "sub later"}'
+    )
+    assert not list(room.rglob("*.jsonl"))
+
+
+def test_a_link_above_either_side_moves_and_drops_nothing(tmp_path):
+    """The room's `.claude` linked elsewhere, or a seat's directory linked to
+    a place holding the same bytes: nothing is taken from the one, and the
+    room's copy is not dropped as though the other held it."""
+    room, alice, bob = _room(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "projects/-work").mkdir(parents=True)
+    (elsewhere / "projects/-work/c1.jsonl").write_text('{"said": "not the room\'s"}\n')
+    linked_home = tmp_path / "linked-room"
+    linked_home.mkdir()
+    (linked_home / ".claude").symlink_to(elsewhere, target_is_directory=True)
+    _conversation(room, "c2")
+    (elsewhere / "copy").mkdir()
+    (elsewhere / "copy/c2.jsonl").write_bytes((room / "-work/c2.jsonl").read_bytes())
+    (bob / "projects/-work").symlink_to(elsewhere / "copy", target_is_directory=True)
+
+    adopt_room_transcripts(alice, str(linked_home / ".claude/projects"), ["c1"])
+    adopt_room_transcripts(bob, str(room), ["c2"])
+
+    assert _held(alice) == []
+    assert (elsewhere / "projects/-work/c1.jsonl").exists()
+    assert (room / "-work/c2.jsonl").exists()

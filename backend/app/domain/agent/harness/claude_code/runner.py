@@ -308,7 +308,11 @@ def adopt_room_transcripts(
     if room_dir.resolve() == projects.resolve():
         # A seat still linked to the room's directory (`device_launch`).
         return
-    if not _plain_below(room_dir, room_dir) or not _plain_below(projects, config_dir):
+    # From the room's home down (`<home>/.claude/projects`), and from the
+    # seat's config directory down.
+    if not _plain_below(room_dir, room_dir.parent.parent) or not _plain_below(
+        projects, config_dir
+    ):
         return
     for session_id in dict.fromkeys(filter(None, session_ids)):
         pieces = [
@@ -322,7 +326,7 @@ def adopt_room_transcripts(
         if not pieces or not _claim(room_dir, session_id, projects):
             continue
         for piece in pieces:
-            _adopt(piece, projects / piece.parent.name, config_dir)
+            _adopt(piece, projects, config_dir)
 
 
 def _plain_below(path: Path, root: Path) -> bool:
@@ -369,18 +373,29 @@ def _claim(room_dir: Path, session_id: str, projects: Path) -> bool:
         return False
 
 
-def _adopt(piece: Path, into: Path, config_dir: Path) -> None:
+def _adopt(piece: Path, projects: Path, config_dir: Path) -> None:
     """Move one piece of a conversation (its transcript, or the directory of
-    its subagents and saved results) from the room's directory into ``into``."""
-    destination = into / piece.name
-    if destination.exists() and _holds(destination, piece):
+    its subagents and saved results) from the room's directory into the
+    seat's ``projects``, beside the directory its cwd named. Where it would go
+    is checked before anything is compared or dropped. A piece the seat
+    already holds in any of its directories — the launch gathers a
+    conversation into the one its cwd names now (`release.carry_conversation`)
+    — is dropped: joined again, it would put earlier lines after later ones,
+    and an earlier subagent file over a later one."""
+    into = projects / piece.parent.name
+    if not _plain_below(into, config_dir):
+        return
+    held = [
+        kept
+        for kept in projects.glob(f"*/{piece.name}")
+        if _plain_below(kept, config_dir)
+    ]
+    if any(_holds(kept, piece, config_dir) for kept in held):
         _drop(piece)
         return
+    destination = into / piece.name
     if destination.exists():
         destination = into.with_name(f"{into.name}-room") / piece.name
-        if destination.exists() and _holds(destination, piece):
-            _drop(piece)
-            return
     if destination.exists() or not _plain_below(destination.parent, config_dir):
         return
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -389,13 +404,16 @@ def _adopt(piece: Path, into: Path, config_dir: Path) -> None:
     os.replace(piece, destination)
 
 
-def _holds(kept: Path, piece: Path) -> bool:
+def _holds(kept: Path, piece: Path, root: Path) -> bool:
     """Whether ``kept`` already holds everything ``piece`` does: the same
     bytes, or for a transcript the bytes it began with (the session went on
-    writing after it took the conversation up)."""
+    writing after it took the conversation up). Nothing is read through a
+    link below ``root``."""
+    if not _plain_below(kept, root):
+        return False
     if piece.is_dir():
         return kept.is_dir() and all(
-            _holds(kept / child.relative_to(piece), child)
+            _holds(kept / child.relative_to(piece), child, root)
             for child in piece.rglob("*")
             if child.is_file() and not child.is_symlink()
         )
