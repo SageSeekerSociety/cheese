@@ -325,9 +325,10 @@ async def test_only_sessions_on_the_session_host_wait_for_memory(
             await _connect_seat(db_factory, topic, seat, connection)
         if entry == "start":
             memory.return_value = False
-            return await service.prewarm._start(topic, topic, seat)
+            outcome, _seat = await service.prewarm._start(topic, topic, seat)
+            return outcome
 
-        assert await service.prewarm._start(topic, topic, seat) == "started"
+        assert (await service.prewarm._start(topic, topic, seat))[0] == "started"
         runtime = service._compute.seat_runtime(topic, seat)
         live = runtime.live[(topic, seat)]
         runtime._listen((topic, seat))
