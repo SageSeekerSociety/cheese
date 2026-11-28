@@ -32,6 +32,7 @@ HOST_UNREACHABLE_CODE = "host_unreachable"
 SUBSCRIPTION_CREDENTIAL_EXPIRED_CODE = "subscription_credential_expired"
 PROMPT_UNDELIVERED_CODE = "prompt_undelivered"
 TURN_TIMEOUT_CODE = "turn_timeout"
+CONNECTOR_UPDATING_CODE = "connector_updating"
 
 
 STORAGE_EXHAUSTED = PlatformFailure(
@@ -67,6 +68,17 @@ HOST_UNREACHABLE = PlatformFailure(
     detail=say("hostUnreachableDetail"),
     retryable=True,
     host_scoped=True,
+)
+
+CONNECTOR_UPDATING = PlatformFailure(
+    code=CONNECTOR_UPDATING_CODE,
+    title=say("connectorUpdatingTitle"),
+    content=say("connectorUpdating"),
+    detail=say("connectorUpdatingDetail"),
+    # The connector updates itself as it connects; the same turn starts once
+    # it has. It is the machine's connector, but an update is not a dead box.
+    retryable=True,
+    host_scoped=False,
 )
 
 
@@ -128,6 +140,7 @@ ALL_FAILURES = (
     STORAGE_EXHAUSTED,
     RUNTIME_IMAGE_MISSING,
     HOST_UNREACHABLE,
+    CONNECTOR_UPDATING,
     WORKSPACE_VCS_PERMS,
     PROMPT_UNDELIVERED,
     TURN_TIMEOUT,

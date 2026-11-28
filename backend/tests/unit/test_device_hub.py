@@ -1025,3 +1025,30 @@ async def test_the_platforms_python_goes_only_to_a_connector_that_placed_one(arg
         "dev", {"t": "exec.result", "id": sent["id"], "stdout": "ok", "exit": 0}
     )
     assert (await answered)["stdout"] == "ok"
+
+
+async def test_a_launch_waits_for_a_connector_that_has_placed_the_platforms_python():
+    """Every launch runs the platform's programs on its Python, and the
+    launch's own script travels where no command line shows it. A connector
+    that has not said it has one is not asked to start one: the room is told
+    it is still updating, at once, rather than waiting for a runner that
+    would never come up."""
+    hub = DeviceHub()
+    transport = FakeDeviceTransport()
+    await hub.attach_device("dev", transport)
+    await hub.on_device_message("dev", {"t": "hello", "v": 1, "executor": True})
+
+    with pytest.raises(DeviceNotReady) as refused:
+        await hub.open_screen(
+            "dev", ["bash", "-lc", "launch"], agent_user_id=1, agent_handle="a"
+        )
+    assert refused.value.failure_code == "connector_updating"
+    assert not [frame for frame in transport.sent if frame["t"] == "session.create"]
+
+    await hub.on_device_message(
+        "dev", {"t": "hello", "v": 1, "executor": True, "python": True}
+    )
+    await hub.open_screen(
+        "dev", ["bash", "-lc", "launch"], agent_user_id=1, agent_handle="a"
+    )
+    assert [frame["t"] for frame in transport.sent].count("session.create") == 1

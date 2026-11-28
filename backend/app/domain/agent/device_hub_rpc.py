@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 from tenacity import AsyncRetrying, RetryCallState, retry_if_exception_type
 
+from app.domain.agent import device_link
 from app.domain.agent.device_contract import (
     EXEC_REPLY_SLACK_S,
     RECONNECT_GRACE_S,
@@ -22,6 +23,7 @@ from app.domain.agent.device_contract import (
     DeviceOffline,
     HubScreen,
     LinkInterrupted,
+    still_updating,
 )
 
 logger = logging.getLogger(__name__)
@@ -166,6 +168,23 @@ def screen_from_json(value: dict[str, Any]) -> HubScreen:
         if data.get(key):
             data[key] = uuid.UUID(data[key])
     return HubScreen(**data)
+
+
+def _platform_python_unknown(argv: list[str], result: dict[str, Any]) -> bool:
+    """Whether a connector that does not know the platform's Python was asked
+    for it, and looked the name up as a program instead. An owner released
+    before it asked the connector's `hello` (`calls.exec`) forwards it; a
+    routine release keeps the running owner, so this side tells that answer
+    for what it is: the connector is still updating. No machine has a program
+    of that name, so the lookup finds nothing and runs nothing."""
+    stderr = str(result.get("stderr") or "")
+    return (
+        bool(argv)
+        and argv[0] == device_link.PYTHON
+        and result.get("exit") == -1
+        and f'"{device_link.PYTHON}"' in stderr
+        and "not found" in stderr
+    )
 
 
 def _device_call_failure(response: httpx.Response) -> DeviceCallError | None:
@@ -358,7 +377,7 @@ class RemoteDeviceHub:
                         httpx.Response(
                             failure["status"],
                             headers=failure.get("headers") or {},
-                            json={"detail": failure["detail"]},
+                            json=failure.get("body") or {"detail": failure["detail"]},
                             request=response.request,
                         )
                     )
@@ -548,7 +567,7 @@ class RemoteDeviceHub:
         # Spelled out rather than left to the owner's own default: this side now
         # bounds its wait by what the payload declares, so a deadline it cannot
         # see is one it would wait the wrong amount of time for.
-        return await self._call(
+        result = await self._call(
             "exec",
             {
                 "device_id": device_id,
@@ -558,6 +577,9 @@ class RemoteDeviceHub:
             },
             on_stderr,
         )
+        if _platform_python_unknown(argv, result):
+            raise still_updating()
+        return result
 
     async def call_executor(
         self,

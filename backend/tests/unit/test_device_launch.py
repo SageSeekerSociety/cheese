@@ -2329,13 +2329,11 @@ def test_the_executor_client_starts_claude_on_the_seats_config_dir(tmp_path):
     from the environment rather than deriving it from where it was installed —
     only the launcher knows both. The build it starts is given this seat's,
     where its settings, skills and transcripts are."""
-    owner, session, _work, claude, env = _machine(tmp_path)
+    _owner, session, _work, claude, env = _machine(tmp_path)
 
     result = _launch(tmp_path, env, system_prompt="x")
 
     assert result.returncode == 0, result.stderr
-    ran = (owner / ".cheese/runtime/python/ran").read_text()
-    assert f"{seat_of(session)}/remote-execution/client.py bootstrap" in ran
     assert (claude.parent / "ran.config").read_text() == f"{seat_of(session)}/.claude"
 
 

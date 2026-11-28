@@ -266,3 +266,79 @@ async def test_a_streamed_exec_to_a_machine_that_is_not_there_is_offline() -> No
             timeout=5,
             on_stderr=lambda line: None,
         )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("streamed", [False, True], ids=["at-once", "streamed"])
+async def test_a_connector_still_updating_is_said_so_across_the_owner(
+    streamed: bool,
+) -> None:
+    """A connector that has not said it runs the platform's Python is still
+    updating. A backend asking it, through the owner, for an executor install
+    (which streams its progress) or anything else hears that, as the failure
+    the room is told about in its own language, not as a server error."""
+    from app.domain.agent import device_link
+    from app.domain.agent.device_hub import DeviceCallError
+    from app.domain.agent.platform_failure_catalog import CONNECTOR_UPDATING_CODE
+    from app.domain.agent.platform_failures import classify_platform_failure
+
+    machine = _Machine()
+    await owner_hub.attach_device(machine.device_id, machine)
+    try:
+        with pytest.raises(DeviceCallError) as refused:
+            await _backend().exec(
+                machine.device_id,
+                [device_link.PYTHON, "-"],
+                timeout=5,
+                **({"on_stderr": machine.hear} if streamed else {}),
+            )
+    finally:
+        await owner_hub.detach_device(machine.device_id, machine)
+
+    assert refused.value.failure_code == CONNECTOR_UPDATING_CODE
+    failure = classify_platform_failure(refused.value)
+    assert failure is not None and failure.code == CONNECTOR_UPDATING_CODE
+
+
+class _ConnectorBeforeThePlatformsPython(_Machine):
+    """A connector built before it knew the platform's Python: it looks the
+    name up as a program, which no machine has, and says so as it would."""
+
+    async def _answer(self, msg: dict) -> None:
+        await owner_hub.on_device_message(
+            self.device_id,
+            {
+                "t": "exec.result",
+                "id": msg["id"],
+                "stderr": f'exec: "{msg["command"][0]}": executable file not found'
+                " in $PATH",
+                "exit": -1,
+            },
+        )
+
+
+@pytest.mark.anyio
+async def test_an_owner_from_before_the_platforms_python_still_says_updating(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A routine release keeps the running connection owner, which forwards
+    the platform's Python to a connector that has not said it has one. That
+    connector cannot find such a program; the backend hears that as the
+    connector still updating, as it would from an owner that knew."""
+    from app.domain.agent import device_link
+    from app.domain.agent.device_hub import DeviceCallError
+    from app.domain.agent.platform_failure_catalog import CONNECTOR_UPDATING_CODE
+
+    # An owner from before forwards it without asking the connector's `hello`.
+    monkeypatch.setattr(calls, "_runs_platform_python", lambda argv: False)
+    machine = _ConnectorBeforeThePlatformsPython()
+    await owner_hub.attach_device(machine.device_id, machine)
+    try:
+        with pytest.raises(DeviceCallError) as refused:
+            await _backend().exec(
+                machine.device_id, [device_link.PYTHON, "-"], timeout=5
+            )
+    finally:
+        await owner_hub.detach_device(machine.device_id, machine)
+
+    assert refused.value.failure_code == CONNECTOR_UPDATING_CODE

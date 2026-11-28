@@ -35,6 +35,8 @@ from app.core.device_failures import (
     LinkInterrupted,
     offline_headers,
 )
+from app.core.sentences import say
+from app.domain.agent.platform_failure_catalog import CONNECTOR_UPDATING_CODE
 
 __all__ = [
     "DeviceCallError",
@@ -110,3 +112,14 @@ class HubScreen:
     execution_target: dict | None = None
     closing: bool = False
     viewers: set[ViewerTransport] = field(default_factory=set)
+
+
+def still_updating() -> DeviceNotReady:
+    """What a call that needs the platform's Python is answered with on a
+    machine whose connector has not said it has one: it is being told to
+    update (``_update_if_stale``). Carried across the connection owner by its
+    code, and said in the room's language from it
+    (`platform_failure_catalog`)."""
+    return DeviceNotReady(
+        str(say("connectorStillUpdating")), failure_code=CONNECTOR_UPDATING_CODE
+    )
