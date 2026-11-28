@@ -92,8 +92,8 @@ def session_platform_dirs() -> tuple[str, ...]:
 # inside the room's home. The room keeps `$HOME/.cheese/executor`,
 # `.cheese-environment/status.json` and the `room/` checkout, which programs
 # that resolve room paths find there, and in `$HOME/.claude/projects` the
-# transcripts written before each seat kept its own and those a handover
-# brings (`device_launch`, `session_transfer`, `resource_cleanup`). Claude
+# transcripts written before each seat kept its own (`device_launch`,
+# `resource_cleanup`). Claude
 # settings, skills, execution helpers and transcripts belong to a seat: a new
 # launch must not replace a busy peer's files, and a transcript holds what its
 # session was given, a person's private input among it.
@@ -171,10 +171,9 @@ STAGED_DIR = "attachments"
 #: checkout through.
 #:
 #: `device_provider._work_dir` builds the path the backend hands a machine.
-#: Three programs run ON the machine with nothing of ours importable — the
-#: executor bootstrap, the cleanup script and the session transfer — so they
-#: carry copies, held to this one by `tests/unit/test_footprint_root.py`, the
-#: same way they already carry the footprint root.
+#: The executor bootstrap and cleanup script run on the machine without
+#: importing this module. `tests/unit/test_footprint_root.py` checks their
+#: copies of the checkout name and footprint root.
 #:
 CHECKOUT_DIR = "room"
 

@@ -315,8 +315,7 @@ def adopt_room_transcripts(
 
     A seat keeps its own transcripts (`device_launch`), and its session sees
     nothing of the room's directory (`client._seat_only`), where the seats'
-    transcripts were all kept before, and where a handover puts the ones it
-    brings (`session_transfer`). Only the conversations this seat goes on
+    transcripts were all kept before. Only the conversations this seat goes on
     with are taken from there, each by one agent: it is claimed for this seat
     before anything of it moves (`_claim`), so a seat of another agent offered
     the same one leaves it, and this seat's next start finishes a move that
@@ -510,8 +509,7 @@ def _take(piece: Path, source: Path, projects: Path, seats: Path, *, keep) -> No
 
     A transcript's lines the seat holds in any of its directories are left
     out — the launch gathers a conversation into the directory its cwd names
-    now (`release.carry_conversation`), and a handover repeated after the seat
-    took the conversation up brings them again — and the rest is a piece of
+    now (`release.carry_conversation`) — and the rest is a piece of
     its own, kept where it was in the order the launch joins pieces by. A
     piece the seat holds wholly is dropped. A directory of subagents and saved
     results is taken file by file: a file the seat has is never replaced, a
