@@ -34,6 +34,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -1391,12 +1392,37 @@ def projectdirs(binary, root):
         )
 
 
+class Relaying(Directives):
+    """`Directives`, and a tool result that begins `SAY:` answered with the
+    words after it: a subagent whose command prints `SAY:<word>` ends its turn
+    saying that word, which none of the prompts held."""
+
+    def __getitem__(self, _):
+        return self.answer
+
+    @staticmethod
+    def answer(body):
+        messages = body.get("messages", [])
+        content = messages[-1]["content"] if messages else ""
+        for block in content if isinstance(content, list) else []:
+            if block.get("type") != "tool_result":
+                continue
+            said = block.get("content")
+            if isinstance(said, list):
+                said = "".join(b.get("text", "") for b in said if isinstance(b, dict))
+            if isinstance(said, str) and said.startswith("SAY:"):
+                return {"text": said[4:].strip()}
+        return directive(body)
+
+
 def carried(binary, root):
     """A conversation carried to another computer goes on there
-    (`agent/session_carry.py`): its pieces, picked as `carry_files` picks them,
-    land under another config dir, `release.carry_conversation` gathers them
-    for a session that resumes at another working directory, and the resumed
-    session sees what was said before the move, its subagent's work included."""
+    (`agent/session_carry.py`): its pieces, gathered as `carry_files` gathers
+    them, land under another config dir, `release.carry_conversation` gathers
+    them for a session that resumes at another working directory, and the
+    resumed session has what was said before the move and what its subagent
+    found. The subagent finds a word of its own making, which no prompt held,
+    so only its own work can bring that word to the resumed session."""
     spec = importlib.util.spec_from_file_location(
         "carry_files",
         HERE.parents[1] / "backend/app/domain/agent/carry_files.py",
@@ -1429,13 +1455,21 @@ def carried(binary, root):
             "cwd": str(cwd_before),
         },
     )
+    session.server.state["actions"] = Relaying()
+    # The subagent makes the word up, keeps it where this check can read it,
+    # and says it.
+    found = cwd_before / "child-word"
+    invent = (
+        "python3 -c 'import uuid; w = uuid.uuid4().hex; "
+        f'open("{found}", "w").write(w); print("SAY:" + w)\''
+    )
     try:
         session.user(
             do(
                 "Agent",
                 description="child",
                 subagent_type="general-purpose",
-                prompt=do("Bash", command="echo CARRIED_CHILD", description="echo"),
+                prompt=do("Bash", command=invent, description="invent a word"),
             )
         )
         _, started = session.wait(
@@ -1451,16 +1485,26 @@ def carried(binary, root):
         session.process.wait(30)
     finally:
         session.stop()
-    pieces = carry_files._pieces(before / ".claude" / "projects", sid)
-    for path, data in pieces.items():
-        (after / ".claude" / "projects" / path).parent.mkdir(
-            parents=True, exist_ok=True
-        )
-        (after / ".claude" / "projects" / path).write_bytes(data)
+    word = found.read_text().strip() if found.is_file() else ""
+    prompts = json.dumps([r.get("messages", [])[:1] for r in session.requests()])
+    bundle = carry_files.Bundle(root / "carried-bundle", sid, 1 << 30)
+    carry_files.gather(before / ".claude" / "projects", bundle)
+    bundle.close()
+    with tarfile.open(bundle.path) as archive:
+        archive.extractall(after / ".claude" / "projects", filter="data")
+    pieces = {item["path"] for item in bundle.manifest}
     subagent_files = [p for p in pieces if "/subagents/" in p]
     yield (
-        "a carry takes the transcript and its subagents' transcripts",
-        any(p.endswith(f"{sid}.jsonl") for p in pieces) and bool(subagent_files),
+        "a carry takes the transcript and its subagents' transcripts, the "
+        "subagent's own word in them",
+        bool(word)
+        and word not in prompts
+        and any(p.endswith(f"{sid}.jsonl") for p in pieces)
+        and any(
+            word in (before / ".claude" / "projects" / p).read_text()
+            for p in subagent_files
+        ),
+        f"word {word!r}, in a prompt: {bool(word) and word in prompts}, "
         f"pieces: {sorted(pieces)}",
     )
     release.carry_conversation(
@@ -1493,27 +1537,30 @@ def carried(binary, root):
         history = json.dumps(request.get("messages")) if request else ""
         yield (
             "the carried conversation resumes under another config dir and cwd, "
-            "with what was said before the move and its subagent's work",
+            "with what was said before the move and what its subagent found",
             bool(result)
             and init.get("session_id") == sid
             and "CARRIED_MARKER" in history
-            and "CARRIED_CHILD" in history,
+            and bool(word)
+            and word in history,
             f"init {init and init.get('session_id')}, before-move turn in history: "
-            f"{'CARRIED_MARKER' in history}, subagent's work: {'CARRIED_CHILD' in history}",
+            f"{'CARRIED_MARKER' in history}, the subagent's word: "
+            f"{bool(word) and word in history}",
         )
         destination = release.project_dir(after / ".claude", str(cwd_after.resolve()))
         kept = (
-            sorted(
-                p.relative_to(destination).as_posix()
+            {
+                p.relative_to(destination).as_posix(): p.read_text()
                 for p in (destination / sid).rglob("*.jsonl")
-            )
+            }
             if (destination / sid).is_dir()
-            else []
+            else {}
         )
         yield (
-            "the subagents' transcripts sit beside the resumed transcript",
-            bool(kept),
-            f"kept: {kept}",
+            "the subagent's transcript, with its word, sits beside the resumed "
+            "transcript",
+            bool(word) and any(word in text for text in kept.values()),
+            f"kept: {sorted(kept)}",
         )
         session.close_stdin()
         session.process.wait(30)
