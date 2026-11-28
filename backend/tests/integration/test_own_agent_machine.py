@@ -21,6 +21,7 @@ from sqlalchemy import select
 from app.core.sandbox_auth import bind_resource_token, mint_scoped_token
 from app.domain.agent import execution
 from app.domain.agent.device_provider import DeviceChannel
+from app.domain.agent.environment import parse as parse_environment
 from app.domain.agent.harness import SessionRef
 from app.domain.agent.harness.channel import ScreenSetupError, mint_session_token
 from app.domain.agent.owner_provider import OWNER_CHANNEL, OwnerChannel
@@ -36,6 +37,7 @@ from app.domain.device.models import (
 )
 from app.domain.device.supply import Supply
 from app.domain.device.wiring import sql_device_service
+from app.domain.identity.actor import Actor
 from app.domain.identity.services import IdentityService
 from app.domain.machine import session_work as work_lease
 from app.domain.project.models import Project
@@ -603,6 +605,68 @@ async def test_an_own_session_whose_machine_left_the_project_holds_it_no_longer(
 
     assert target.get("local")
     assert not target.get("whole_machine")
+
+
+@pytest.mark.parametrize(
+    ("moved_to", "ended"),
+    [
+        # To a sandbox: the process that was kept from nothing ends now.
+        ({"kind": "sandbox", "spec": "standard"}, True),
+        # To the same machine again: it still holds it, and keeps running.
+        ("bobs_laptop", False),
+    ],
+)
+async def test_a_session_moved_off_the_machine_it_held_is_ended_at_once(
+    client, monkeypatch, moved_to, ended
+):
+    """Bob's own Claude Code holds his laptop whole and is mid-turn when an
+    administrator moves his session to a sandbox. A message sent to it now
+    would reach a process nothing is kept from, so the process ends when the
+    move is made, not at the next turn's start; one that keeps the machine
+    keeps running, and a kept process of another session is not touched."""
+    own = await _own_session(client, environment_on="bob")
+    whole = {"local": True, "whole_machine": True}
+    screens = [
+        SimpleNamespace(
+            sid="whole",
+            device_id=own.bobs_laptop,
+            execution_target={**whole, "session_id": str(own.session_id)},
+        ),
+        SimpleNamespace(
+            sid="other-session",
+            device_id=own.bobs_laptop,
+            execution_target={**whole, "session_id": str(uuid.uuid4())},
+        ),
+    ]
+    closed = []
+
+    async def close_screen(device_id, sid):
+        closed.append(sid)
+        return True
+
+    monkeypatch.setattr(
+        work_lease,
+        "device_hub",
+        SimpleNamespace(
+            screens_for_topic=lambda topic_id: screens,
+            close_screen=close_screen,
+        ),
+    )
+    environment = (
+        {"kind": "self_hosted", "device_id": getattr(own, moved_to)}
+        if isinstance(moved_to, str)
+        else moved_to
+    )
+    async with client.test_factory() as db:
+        await work_lease.switch_environment(
+            db,
+            topic_id=own.topic_id,
+            session_id=own.session_id,
+            actor=Actor(handle="bob", user_id=None, via="token"),
+            environment=parse_environment(environment),
+        )
+
+    assert closed == (["whole"] if ended else [])
 
 
 async def _unleased_target(client, own):

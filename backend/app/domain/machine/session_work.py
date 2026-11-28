@@ -32,6 +32,7 @@ from app.domain.agent.device_hub import DeviceCallError, DeviceOffline, device_h
 from app.domain.agent.device_provider import (
     device_home_dir,
     environment_status,
+    unconfined,
 )
 from app.domain.agent.environment import (
     VM,
@@ -826,6 +827,32 @@ async def switch_environment(
         another=current is not None and current.environment == environment.model_dump(),
     )
     await db.commit()
+    await _end_unconfined(topic_id, session_id, environment)
+
+
+async def _end_unconfined(topic_id, session_id, environment) -> None:
+    """End this session's process that nothing on its machine is kept from,
+    unless it is still to hold that machine: a member's own Claude Code
+    started while its session held the machine whole. A message sent to the
+    session mid-turn goes straight to its running process, so the revocation
+    cannot wait for the next turn to start (`DeviceChannel._ensure_screen`);
+    the next turn starts a process that is kept."""
+    for screen in device_hub.screens_for_topic(topic_id):
+        target = screen.execution_target or {}
+        if target.get("session_id") != str(session_id) or not unconfined(target):
+            continue
+        if (
+            isinstance(environment, SelfHosted)
+            and environment.device_id == screen.device_id
+        ):
+            continue
+        logger.info(
+            "unconfined_session_ended topic=%s device=%s sid=%s",
+            topic_id,
+            screen.device_id,
+            screen.sid,
+        )
+        await device_hub.close_screen(screen.device_id, screen.sid)
 
 
 # A tool that arrives while its session's machine is still being prepared

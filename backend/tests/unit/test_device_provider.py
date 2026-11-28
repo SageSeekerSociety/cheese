@@ -1994,11 +1994,35 @@ async def test_a_session_that_no_longer_holds_its_machine_is_not_kept_for_its_wo
     hub.ping = ping
 
     with caplog.at_level("INFO"):
-        taken = await room.ensure(env={"CHEESE_EXECUTION_TARGET": json.dumps(whole)})
+        taken = await room.ensure(
+            env={
+                "CHEESE_EXECUTION_TARGET": json.dumps({**whole, "whole_machine": False})
+            }
+        )
 
     assert taken.sid != first.sid
     assert hub.closed == [first.sid]
-    assert "whole_machine" not in json.loads(hub.envs[-1]["CHEESE_EXECUTION_TARGET"])
+    assert json.loads(hub.envs[-1]["CHEESE_EXECUTION_TARGET"])["whole_machine"] is False
+
+
+async def test_a_session_started_before_its_machine_could_be_kept_is_not_kept_for_its_work():
+    """A member's own Claude Code started before the platform could keep it to
+    its seat ran with nothing on the machine kept from it, and its target said
+    only that it was the machine's own (``local``). Adopted after the release
+    with work still running, it is not kept for that work once its session
+    does not hold the machine: the next turn goes to a kept process."""
+    hub = FakeHub()
+    before = {"kind": "deferred", "session_id": "cheese", "local": True}
+    room = _executor_room(hub, target=before)
+    first = await room.ensure()
+    hub.ping = {"alive": True, "working": False, "tasks": {"bash-1": "local_bash"}}
+
+    taken = await room.ensure(
+        env={"CHEESE_EXECUTION_TARGET": json.dumps({**before, "whole_machine": False})}
+    )
+
+    assert taken.sid != first.sid
+    assert hub.closed == [first.sid]
 
 
 # --- seats: a room's teammates have one session each -------------------------

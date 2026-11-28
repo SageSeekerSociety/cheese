@@ -212,6 +212,16 @@ async def environment_status(
     return json.loads(result.get("stdout") or '{"state":"pending"}')
 
 
+def unconfined(target: dict | None) -> bool:
+    """Whether the process started with ``target`` was kept from nothing on its
+    machine: a member's own Claude Code (``local``) whose session held the
+    machine whole. A target says so either way (`owner_provider`); one from
+    before it said, which only says ``local``, started unconfined, as every
+    member's own did then."""
+    target = target or {}
+    return bool(target.get("local")) and target.get("whole_machine", True) is not False
+
+
 def _another_session(running: dict | None, wanted: dict | None) -> bool:
     """Whether a screen started for the session ``running`` names is asked to
     serve the different one ``wanted`` names. A target that names no session
@@ -1025,9 +1035,9 @@ class DeviceChannel(Channel):
             # no longer (`owner_provider._holds_machine`): nothing on the
             # machine is kept from it, so the revocation cannot wait for its
             # work, and the next input goes to a process that is kept.
-            revoked = bool(
-                (existing.execution_target or {}).get("whole_machine")
-            ) and not (execution_target or {}).get("whole_machine")
+            revoked = unconfined(existing.execution_target) and not unconfined(
+                execution_target
+            )
             if (
                 not revoked
                 and status is not None

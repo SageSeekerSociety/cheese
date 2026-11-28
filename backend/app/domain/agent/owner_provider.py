@@ -129,7 +129,9 @@ class OwnerChannel(CentralChannel):
             **target,
             "local": True,
             **({"apart": True} if apart else {}),
-            **({"whole_machine": True} if whole else {}),
+            # Said either way: a target that does not say was launched before
+            # a member's own could be kept, unconfined (`device_provider`).
+            "whole_machine": whole,
         }
 
     async def _holds_machine(
