@@ -23,7 +23,7 @@ from app.domain.agent.harness import harness_for
 from app.domain.agent.queries import agent_for_seat
 from app.domain.agent.room.system_prompt import place_kind
 from app.domain.agent.room_events import post_system_event
-from app.domain.agent_session.models import CONVERSATION_ON
+from app.domain.agent_session.models import CONVERSATION_ON, LEFT_HOST_REPORT
 from app.domain.agent_session.models import AgentSession as _AS
 from app.domain.agent_session.services import AgentSessionService
 from app.domain.project.repositories import ProjectRepository
@@ -111,28 +111,35 @@ class ConversationPlaces:
                     # while it validates and mutates, so the two sides of
                     # a session change serialize on the row itself (FB-56 P2-1).
 
-                    location = await session.scalar(
-                        select(_AS.runtime_location)
+                    row = await session.scalar(
+                        select(_AS)
                         .where(
                             _AS.conversation_id == place.conversation_id,
                             _AS.agent_handle == agent.handle,
                             _AS.harness == harness,
                         )
                         .with_for_update()
+                        .execution_options(populate_existing=True)
                     )
-                    if (location or {}).get(CONVERSATION_ON):
+                    location = (row.runtime_location if row else None) or {}
+                    if location.get(CONVERSATION_ON):
                         # Placed away from its conversation, and not yet
                         # started there: what a runner says now is the
                         # computer it left still going on with its old
-                        # conversation, which stays there (`session_move`).
-                        # Recorded, it would be the conversation the next
-                        # start is offered, or the one given up for this.
+                        # conversation. Kept aside: given up with that
+                        # conversation once the session has started, and
+                        # the room's own if the start fails (`session_move`).
                         logger.info(
                             "session_pointer_from_left_host topic=%s seat=%s session=%s",
                             place.conversation_id,
                             agent.handle,
                             session_id,
                         )
+                        row.runtime_location = {
+                            **location,
+                            LEFT_HOST_REPORT: session_id,
+                        }
+                        await session.commit()
                         return
                     self.live.dead_sessions.discard(
                         (place.conversation_id, agent.handle, session_id)

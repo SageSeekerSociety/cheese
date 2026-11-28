@@ -32,7 +32,11 @@ from app.core.sentences import say
 from app.domain.agent import session_carry
 from app.domain.agent.announce import announce
 from app.domain.agent.harness import SessionRef
-from app.domain.agent_session.models import CONVERSATION_ON, AgentSession
+from app.domain.agent_session.models import (
+    CONVERSATION_ON,
+    LEFT_HOST_REPORT,
+    AgentSession,
+)
 from app.domain.notice_meta import (
     EVENT_CONVERSATION_NOT_CARRIED,
     SEVERITY_INFO,
@@ -115,7 +119,8 @@ async def end_moved(
     if row is None:
         return
     location = dict(row.runtime_location or {})
-    if location.pop(CONVERSATION_ON, None) is not None:
+    pending = [location.pop(key, None) for key in (CONVERSATION_ON, LEFT_HOST_REPORT)]
+    if any(value is not None for value in pending):
         row.runtime_location = location
     if row.resume_token != move.token or row.abandoned_at is not None:
         return
@@ -152,3 +157,32 @@ def moved(session: SessionRef, move: HostMove, outcome: str) -> None:
         "/".join(move.target),
         outcome,
     )
+
+
+async def start_failed(db: AsyncSession, session: SessionRef) -> None:
+    """The session did not start where it was placed, away from its
+    conversation: the conversation is still on the computer it was on, and
+    what that computer's runner reported meanwhile (``LEFT_HOST_REPORT``) is
+    where the conversation got to. Recorded now, as any report would have
+    been; the place keeps naming where the conversation is, so the next start
+    is the same move."""
+    row = await db.scalar(
+        select(AgentSession)
+        .where(
+            AgentSession.conversation_id == session.conversation_id,
+            AgentSession.agent_handle == session.agent_handle,
+            AgentSession.harness == session.harness,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if row is None:
+        return
+    location = dict(row.runtime_location or {})
+    reported = location.pop(LEFT_HOST_REPORT, None)
+    if reported is None:
+        return
+    row.runtime_location = location
+    if reported != row.resume_token:
+        row.resume_token, row.abandoned_at = reported, None
+    row.updated_at = datetime.now(UTC)
