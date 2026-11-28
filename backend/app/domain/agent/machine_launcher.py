@@ -561,17 +561,19 @@ def launch_script(
 # are under its own `runtime` (it links a tmux it found elsewhere into one of
 # those, `terminal.exposeTmux`), and those it places its programs in (Python,
 # git, tmux, bubblewrap); then the system's own. Those are NixOS's system
-# profile where there is one, `/usr/local` on Linux (root's, by the FHS), and
-# `/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`; on macOS nothing of Homebrew's.
-# Nothing is looked up until this path is whole: the system is asked for its
-# name by path. Windows has no sandbox for a room, so nothing there is kept
+# profile where there is one, `/usr/local` where it exists outside macOS
+# (root's, by the FHS; Homebrew's on a Mac), and `/usr/bin`, `/bin`,
+# `/usr/sbin`, `/sbin`. Nothing is looked up until this path is whole: whether
+# this is a Mac is read off its files. The connector runs on the same path
+# (`runtimepath.Path`). Windows has no sandbox for a room, so nothing there is kept
 # apart and its launch keeps the connector's PATH, where the connector put the
 # Python and the Git Bash it placed.
 if [ "${{OS:-}}" != Windows_NT ]; then
   _cheese_runtime="$HOME/${{CHEESE_PROFILE_ROOT:-.cheese}}/runtime"
   PATH=/usr/bin:/bin:/usr/sbin:/sbin
-  if [ -x /usr/bin/uname ] && [ "$(/usr/bin/uname -s)" = Linux ]; then
-    PATH="/usr/local/sbin:/usr/local/bin:$PATH"
+  if [ ! -d /System/Library/CoreServices ] && [ ! -x /usr/bin/sw_vers ]; then
+    [ ! -d /usr/local/bin ] || PATH="/usr/local/bin:$PATH"
+    [ ! -d /usr/local/sbin ] || PATH="/usr/local/sbin:$PATH"
   fi
   [ ! -d /run/current-system/sw/bin ] || PATH="/run/current-system/sw/bin:$PATH"
   PATH="$_cheese_runtime/python/bin:$_cheese_runtime/git/bin:$_cheese_runtime/tmux/bin:$_cheese_runtime/bubblewrap:$PATH"

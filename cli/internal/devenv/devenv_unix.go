@@ -82,6 +82,11 @@ func Ensure(ctx context.Context, base string, log io.Writer) error {
 		return err
 	}
 	root := filepath.Join(home, place.CurrentRoot(), "runtime")
+	// What is checked here, and every command the connector runs after, is
+	// looked up on the connector's own search path, not the one it inherited:
+	// a tool only the owner's PATH has is one the machine is treated as
+	// lacking, and gets the platform's copy.
+	runtimepath.Use()
 	var needed []fallback
 	for _, f := range fallbacks() {
 		_, placed := os.Stat(filepath.Join(root, f.tool, "bin", f.program))
@@ -146,6 +151,10 @@ func Ensure(ctx context.Context, base string, log io.Writer) error {
 		pythonPlatform += "-musl"
 	}
 	python := filepath.Join(root, "python", "bin", "python3")
+	// Asked before placing: once placed, the connector's own search path
+	// (`runtimepath.Path`) finds the placed one, which would answer for the
+	// machine's.
+	systemsWillDo := pythonRecentEnough()
 	fetched, runs := placePython(ctx, base, root, pythonPlatform, tool{"python", ".tar.gz", extractTarGz}, python, nil, log)
 	if fetched != nil {
 		failed = errors.Join(failed, fmt.Errorf("python: %w", fetched))
@@ -157,7 +166,7 @@ func Ensure(ctx context.Context, base string, log io.Writer) error {
 		return errors.Join(failed, fmt.Errorf("python: the placed %s does not start: %w", python, runs))
 	}
 	os.Setenv(runtimepath.Python, python)
-	if !pythonRecentEnough() {
+	if !systemsWillDo {
 		runtimepath.Put(filepath.Dir(python))
 	}
 	return failed
