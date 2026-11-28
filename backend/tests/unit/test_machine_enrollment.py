@@ -561,7 +561,8 @@ def _tool_check_block() -> str:
         sandbox_disk=False, origin="http://cheese.test", token="tok", device_id="dev"
     )
     start = script.index('runtime="$HOME/.cheese/runtime"')
-    return script[start : script.index("\ndone", start) + len("\ndone")]
+    end = script.index("python3 is missing and cheesehost could not place it", start)
+    return script[start : script.index("\n", end)]
 
 
 def _run_tool_check(home, system):
@@ -988,6 +989,11 @@ def test_enrollment_runs_with_the_identity_it_just_wrote(tmp_path, already_runni
         f"#!/bin/sh\n{installs}[ -f {active_path} ] || cp {config_path} {active_path}\n"
     )
     connector.chmod(0o755)
+    # `link connect` places the platform's Python, as the real connector does.
+    python = tmp_path / ".cheese/runtime/python/bin/python3"
+    python.parent.mkdir(parents=True)
+    python.write_text("#!/bin/sh\n")
+    python.chmod(0o755)
     script = enrollment.bootstrap_script(
         sandbox_disk=False,
         origin="https://cheese.test",
