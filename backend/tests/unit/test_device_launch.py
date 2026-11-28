@@ -843,8 +843,9 @@ def _launch(tmp_path, env, **named):
     # Devices execute a shipped file; Linux rejects this script's size in argv.
     launcher = tmp_path / "launch.sh"
     launcher.write_text(_script(**named))
+    # By path: the environment a test hands it may name a `sh` of the room's.
     return subprocess.run(
-        ["sh", str(launcher)], env=env, capture_output=True, text=True, timeout=60
+        ["/bin/sh", str(launcher)], env=env, capture_output=True, text=True, timeout=60
     )
 
 
@@ -890,7 +891,8 @@ def test_a_launch_runs_nothing_the_room_put_in_its_home(tmp_path):
     and not what Claude Code itself runs by name on the host, such as `git` or
     the platform's `cheese`. Nor is anything looked up in the room's checkout,
     which is where they run, through a relative or empty entry of the PATH
-    they inherit."""
+    they inherit, or through an absolute one into the checkout or the room's
+    home, by its own name or by a link."""
     from app.domain.project.environment import EnvironmentConfig
 
     owner, session, work, claude, env = _machine(tmp_path)
@@ -898,7 +900,7 @@ def test_a_launch_runs_nothing_the_room_put_in_its_home(tmp_path):
     # sandbox: git for the checkout's state, and whatever it is told to.
     script = claude.read_text().replace(
         "#!/bin/sh\n",
-        "#!/bin/sh\ngit --version >/dev/null 2>&1\n"
+        "#!/bin/sh\ngit --version >/dev/null 2>&1\npython -V >/dev/null 2>&1\n"
         'command -v cheese > "$(dirname "$0")/ran.cheese" || :\n'
         "cheese --help >/dev/null 2>&1\n",
         1,
@@ -909,7 +911,10 @@ def test_a_launch_runs_nothing_the_room_put_in_its_home(tmp_path):
     tmux.write_text("#!/bin/sh\necho room-session\n")
     tmux.chmod(0o755)
     machine_path = f"{platform.parent}:{env['PATH']}"
-    env["PATH"] = f".venv/bin::{machine_path}:"
+    room = session / ".cheese"
+    linked = tmp_path / "linked-venv"
+    linked.symlink_to(work / ".venv/bin")
+    env["PATH"] = f".venv/bin::{work}/.venv/bin:{linked}:{room}:{machine_path}:"
     env.update(
         CHEESE_TUNNEL_URL="ws://127.0.0.1:9/llm/tunnel",
         CHEESE_CONNECT_TOKEN="connect-token",
@@ -920,7 +925,6 @@ def test_a_launch_runs_nothing_the_room_put_in_its_home(tmp_path):
             EnvironmentConfig(setup_script="echo set up > setup").snapshot()
         ),
     )
-    room = session / ".cheese"
     room.mkdir(parents=True)
     # A preview an agent of the room declared earlier (`cheese serve`).
     (room / "cheese-preview.port").write_text("8000\n")
@@ -928,7 +932,7 @@ def test_a_launch_runs_nothing_the_room_put_in_its_home(tmp_path):
     names = (
         "python3", "claude", "sh", "tmux", "cat", "chmod", "mv", "cp", "rm",
         "mkdir", "cksum", "cut", "nohup", "tail", "head", "awk", "sort", "sed",
-        "grep", "id", "uname", "git", "ps", "cheese", "bash", "env",
+        "grep", "id", "uname", "git", "ps", "cheese", "bash", "env", "python",
     )  # fmt: skip
     checkout = work / ".venv/bin"
     checkout.mkdir(parents=True)
