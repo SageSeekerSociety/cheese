@@ -76,17 +76,35 @@ func fallbacks() []fallback {
 // Ensure places what this machine lacks (see the package's text) and puts
 // each placed directory first on PATH. base is the connector's
 // `<origin>/connector`.
+//
+// What it names is decided here and never inherited: a connector that
+// replaced itself in place (`host.handOff`) starts with the environment the
+// one before it built, naming directories and a Python for the machine as it
+// was then, and a machine whose own python3 has since become new enough must
+// find that one by name again. Where the Python is not named at the end, for
+// whatever reason, CHEESE_NO_PYTHON says why.
 func Ensure(ctx context.Context, base string, log io.Writer) error {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
-	root := filepath.Join(home, place.CurrentRoot(), "runtime")
+	os.Unsetenv(runtimepath.Var)
+	os.Unsetenv(runtimepath.Python)
+	os.Unsetenv(runtimepath.NoPython)
 	// What is checked here, and every command the connector runs after, is
 	// looked up on the connector's own search path, not the one it inherited:
 	// a tool only the owner's PATH has is one the machine is treated as
 	// lacking, and gets the platform's copy.
 	runtimepath.Use()
+	err := ensure(ctx, base, log)
+	if err != nil && os.Getenv(runtimepath.Python) == "" && os.Getenv(runtimepath.NoPython) == "" {
+		name("", err)
+	}
+	return err
+}
+
+func ensure(ctx context.Context, base string, log io.Writer) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	root := filepath.Join(home, place.CurrentRoot(), "runtime")
 	var needed []fallback
 	for _, f := range fallbacks() {
 		_, placed := os.Stat(filepath.Join(root, f.tool, "bin", f.program))
@@ -160,7 +178,7 @@ func Ensure(ctx context.Context, base string, log io.Writer) error {
 	}
 	// A Python that is not there or does not run is named nowhere, so a
 	// launch refuses for want of one rather than failing inside the session.
-	name(python, runs)
+	name(python, unplaced(fetched, runs))
 	if runs != nil {
 		return errors.Join(failed, fmt.Errorf("python: the placed %s does not start: %w", python, runs))
 	}

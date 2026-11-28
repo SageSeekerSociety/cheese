@@ -336,8 +336,10 @@ func linkCmd(cfgPath *string, withConfig func(*cobra.Command) *cobra.Command) *c
 			// Windows a POSIX shell; on Linux tmux and git where the system's are
 			// missing or too old, and what a sandbox is made with: `devenv`) is
 			// placed now, so the first command sent to a
-			// machine announced as ready finds it. Windows cannot run anything
-			// without it; elsewhere the service tries again when it starts.
+			// machine announced as ready finds it. Windows runs nothing without
+			// its shell, the one thing it fails for there; elsewhere, and for a
+			// Python that could not be placed, the service tries again when it
+			// starts.
 			if err := devenv.Ensure(context.Background(), cfg.Base, os.Stdout); err != nil {
 				if runtime.GOOS == "windows" {
 					return fmt.Errorf("prepare this machine: %w", err)

@@ -37,8 +37,10 @@ func starts(python string) error {
 	if err == nil {
 		return nil
 	}
-	if said := strings.TrimSpace(string(out)); said != "" {
-		err = fmt.Errorf("%w: %s", err, said)
+	// What failed is the last thing it printed: a traceback ends with the
+	// error it is about (`ModuleNotFoundError: No module named '_sqlite3'`).
+	if lines := strings.Split(strings.TrimSpace(string(out)), "\n"); lines[len(lines)-1] != "" {
+		err = fmt.Errorf("%w: %s", err, strings.TrimSpace(lines[len(lines)-1]))
 	}
 	if interp := interpreter(python); interp != "" {
 		if _, missing := os.Stat(interp); missing != nil {
@@ -96,22 +98,32 @@ func placePython(ctx context.Context, base, root, platform string, t tool, pytho
 	return fetched, try()
 }
 
+// unplaced is why the placed Python does not run (runs, from `placePython`),
+// nil where it does: the fetch's failure first where there was one, since a
+// Python that could not be fetched is then missing or the one from before.
+func unplaced(fetched, runs error) error {
+	if runs == nil || fetched == nil {
+		return runs
+	}
+	return fmt.Errorf("fetching it failed: %w; and %w", fetched, runs)
+}
+
 // name names python as the one the platform's programs run on
-// (`runtimepath.Python`), or, where it does not run, names none and says why
-// (`runtimepath.NoPython`): a command of the server's that needs it then
-// stops saying so, and is not taken for one sent to a connector from before
-// it placed a Python.
-func name(python string, runs error) {
-	if runs == nil {
+// (`runtimepath.Python`), or, where why says it cannot be, names none and
+// says why on one line (`runtimepath.NoPython`): a command of the server's
+// that needs it then stops saying so, and is not taken for one sent to a
+// connector from before it placed a Python.
+func name(python string, why error) {
+	if why == nil {
 		os.Setenv(runtimepath.Python, python)
 		os.Unsetenv(runtimepath.NoPython)
 		return
 	}
-	why := strings.SplitN(runs.Error(), "\n", 2)[0]
-	if len(why) > 300 {
-		why = why[:300]
+	said := []rune(strings.Join(strings.Fields(why.Error()), " "))
+	if len(said) > 300 {
+		said = said[:300]
 	}
 	os.Unsetenv(runtimepath.Python)
 	os.Setenv(runtimepath.NoPython, fmt.Sprintf(
-		"the connector could not place its Python on this machine (%s); it tries again when the connector restarts", why))
+		"the connector could not place its Python on this machine (%s); it tries again when the connector restarts", string(said)))
 }
