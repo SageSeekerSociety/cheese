@@ -102,11 +102,24 @@ func fromTrustedPlace(real string, dirs []string) bool {
 		}
 	}
 	for _, dir := range dirs {
-		if filepath.Dir(real) == dir || filepath.Dir(real) == resolved(dir) {
+		if filepath.Dir(real) == dir {
+			return true
+		}
+		// The directory as it resolves (macOS's /var is /private/var), but
+		// only when it is a directory itself and not a link: a trusted name
+		// that leads elsewhere makes nothing there trusted.
+		if info, err := os.Lstat(dir); err == nil && info.IsDir() && filepath.Dir(real) == resolved(dir) {
 			return true
 		}
 	}
 	return false
+}
+
+// Find is the tmux the connector would run, by the same rules NewManager
+// takes one by (`findTmux`): what `devenv` checks the version of before
+// deciding whether to place the platform's.
+func Find() (string, error) {
+	return findTmux()
 }
 
 func isProgram(p string) bool {

@@ -80,11 +80,13 @@ revoke it server-side). The credential is stored at
 it, so a machine is configured once. How the user authenticates on that link is
 entirely the server's business.
 
-**Self-contained tmux.** The host prefers a private tmux at
-`~/.config/cheese/bin/tmux` (placed there by an installer; `$CHEESE_TMUX`
-overrides) and only falls back to the system tmux — so a machine without tmux
-works, and a machine with a quirky one is never at its mercy. Sockets live in a
-private per-run directory either way.
+**Self-contained tmux.** The host takes its tmux only from places it trusts:
+the copy it placed itself (`<root>/runtime/tmux/bin`, which it places on Linux
+when the system has none new enough), on a Mac the copy the desktop app ships
+(`~/Library/Application Support/cheese/bin`), then the system's own
+directories; never from the PATH it was started with. A link there counts only
+when the file it leads to is in one of those places or in the nix store.
+Sockets live in a private per-run directory either way.
 
 **`cheese api`** mounts the server's OpenAPI (fetched live from
 `<base>/openapi.json`) as subcommands, rebuilt each run so it never goes stale.

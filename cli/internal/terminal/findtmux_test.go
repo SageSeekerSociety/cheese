@@ -121,6 +121,26 @@ func TestALinkIntoAnImmutableStoreIsTakenAsTheFileItLeadsTo(t *testing.T) {
 	}
 }
 
+// A trusted directory that is itself a link to another directory makes
+// nothing in that other directory trusted: the tmux there is not taken, and
+// one in a directory that is what it says is.
+func TestATrustedDirectoryThatIsALinkTrustsNothingItLeadsTo(t *testing.T) {
+	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+	fakeTmuxIn(t, elsewhere)
+	alias := filepath.Join(t.TempDir(), "bin")
+	if err := os.Symlink(elsewhere, alias); err != nil {
+		t.Fatal(err)
+	}
+	system := t.TempDir()
+	machine(t, alias, system)
+	want := fakeTmuxIn(t, system)
+
+	got, err := findTmux()
+	if err != nil || got != realPath(want) {
+		t.Fatalf("findTmux = %q, %v; want %q, not the one through %s", got, err, realPath(want), alias)
+	}
+}
+
 // Without a home there is no placed or shipped copy to look for: no directory
 // relative to the working directory, which may be a room's checkout, is
 // searched instead.

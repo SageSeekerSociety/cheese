@@ -38,6 +38,7 @@ import (
 
 	"github.com/SageSeekerSociety/cheese/cli/internal/place"
 	"github.com/SageSeekerSociety/cheese/cli/internal/runtimepath"
+	"github.com/SageSeekerSociety/cheese/cli/internal/terminal"
 )
 
 // fallback is a program used from the system when the system's is new enough,
@@ -54,7 +55,12 @@ func fallbacks() []fallback {
 		list = append(list,
 			// pane_dead_time, which the connector reads to close a dead
 			// screen, is in tmux from 3.3.
-			fallback{"tmux", "tmux", func() bool { return atLeast("tmux", []string{"-V"}, 3, 3) }},
+			// The tmux whose version is asked is the very file the connector
+			// would run (`terminal.Find`): one it would refuse counts as none.
+			fallback{"tmux", "tmux", func() bool {
+				found, err := terminal.Find()
+				return err == nil && atLeast(found, []string{"-V"}, 3, 3)
+			}},
 			// `rev-parse --path-format=absolute`, which a room's checkout
 			// asks, is in git from 2.31.
 			fallback{"git", "git", func() bool { return atLeast("git", []string{"--version"}, 2, 31) }},
