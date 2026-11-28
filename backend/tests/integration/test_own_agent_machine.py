@@ -913,3 +913,36 @@ async def test_a_room_reopened_after_a_failed_move_still_knows_where_its_convers
     told = _not_carried(client, own)
     assert len(told) == 1, told
     assert told[0]["meta"]["i18n"]["content"]["key"] == "conversationNotCarried"
+
+
+async def test_what_the_left_computer_reports_is_kept_when_the_start_fails(client):
+    """While the session is placed on Bob's laptop, the computer it left
+    reports the conversation it got to; then the start on the laptop fails.
+    The conversation is still on that computer, at the one it reported: the
+    room records it, and the next start is the same move with it."""
+    own = await _own_session(client, environment_on="alice")
+    await _ran_on(client, own, token="before", device="previous-host", channel="owner")
+    channel = OwnerChannel(
+        DeviceChannel(hub=_hub(), session_factory=client.test_request_factory)
+    )
+    session = SessionRef(
+        own.project_id, own.topic_id, own.handle, harness="claude-code"
+    )
+
+    async def fails():
+        precheck = await channel.precheck(session, needs_place=True)
+        token = mint_session_token(own.project_id, own.topic_id, precheck.agent_handle)
+        async with channel.prepare_session(
+            session=session, token=token, env={}, precheck=precheck
+        ) as prepared:
+            await _runner_reports(client, own, prepared.agent_handle, "got-further")
+            raise ConnectionError("the laptop went away before the session started")
+
+    with pytest.raises(ConnectionError):
+        client.portal.call(fails)
+
+    row = await _row(client, own)
+    assert row.resume_token == "got-further"
+    assert row.abandoned_at is None
+    assert _not_carried(client, own) == []
+    assert _start_owned(client, own, channel).retired == "got-further"

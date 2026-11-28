@@ -65,6 +65,11 @@ from app.domain.conversation.models import Conversation  # noqa: F401
 #: from it and has not yet started there: a [session host, room generation]
 #: pair (`agent.session_move`).
 CONVERSATION_ON = "conversation_on"
+#: The key of a recorded place holding what a runner reported while the
+#: session was placed away from its conversation (``CONVERSATION_ON``): the
+#: computer it left going on with that conversation. Applied if the start
+#: there fails; given up with the conversation once it has started.
+LEFT_HOST_REPORT = "left_host_report"
 
 
 @dataclass(frozen=True, slots=True)

@@ -46,6 +46,11 @@ class _Screens:
                         if launch.retired_session_id
                         else {}
                     ),
+                    **(
+                        {"CHEESE_RESUME_SESSION": launch.resume_session_id}
+                        if launch.resume_session_id
+                        else {}
+                    ),
                 },
             )
         return SimpleNamespace(device_id=device_id, sid=device_id)
@@ -151,3 +156,46 @@ async def test_a_runner_still_doing_background_work_is_started_afresh_too(
             machine.close()
     assert back not in (first, there)
     assert "PINEAPPLE" not in asked
+
+
+@pytest.mark.anyio
+async def test_a_conversation_the_platform_offers_wins_over_the_one_a_runner_is_on(
+    tmp_path, contract
+):
+    """A runner an earlier start left is on a new conversation, and the
+    platform now offers another one that is on this computer, as when one was
+    copied into the room meanwhile. The start goes on with the offered one."""
+    machines = {"a": Machine(contract, tmp_path / "a")}
+    screens = _Screens(machines)
+    driver = ClaudeCodeDriver(screens=screens)  # type: ignore[arg-type]
+    ref, access = SessionRef("claude-code", "state"), _access()
+
+    async def start_and_say(spec, message):
+        started = await driver.launch(screens, "a", ref, spec, access, None)  # type: ignore[arg-type]
+        work = str(uuid.uuid4())
+        screens.running["a"].send(message, work_id=work)
+        screens.running["a"].wait_event(_status("idle", work), timeout=35)
+        return started.conversation
+
+    try:
+        offered = await start_and_say(
+            SessionSpec(system_prompt="", model="m"), "The password is PINEAPPLE."
+        )
+        # Started afresh since, the runner is on another conversation now.
+        blank = await start_and_say(
+            SessionSpec(system_prompt="", model="m", retired_token=offered),
+            "Hello.",
+        )
+        again = await start_and_say(
+            SessionSpec(system_prompt="", model="m", resume_token=offered),
+            "What was the password?",
+        )
+        asked = json.dumps(machines["a"].server.state["requests"][-1]["messages"])
+    finally:
+        for screen in screens.running.values():
+            screen.stop()
+        for machine in machines.values():
+            machine.close()
+    assert blank != offered
+    assert again == offered
+    assert "PINEAPPLE" in asked
