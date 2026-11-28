@@ -8,7 +8,7 @@ after thirty days; an operator lists and fetches it in between.
 The machine here is a directory on this one: what the platform sends a device
 (``resource_cleanup``, the storage listing) runs for real with ``HOME`` pointed
 at it. The bucket is a small HTTP server speaking the part of S3 a single PUT,
-HEAD, GET and DELETE use, reached through the platform's own S3 client.
+a copy, HEAD, GET and DELETE use, reached through the platform's own S3 client.
 """
 
 import asyncio
@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tarfile
 import threading
+import time
 import urllib.parse
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -61,6 +62,13 @@ class Bucket:
     def __init__(self) -> None:
         self.objects: dict[str, bytes] = {}
         self.puts = 0
+        #: Seconds the bucket waits before each 4 KiB of a GET's body: a slow
+        #: link. Each GET that ends is then recorded in ``served``, with how
+        #: many of its bytes went out before its reader hung up, and
+        #: ``answered`` set.
+        self.trickle = 0.0
+        self.served: list[tuple[str, int, int]] = []
+        self.answered = threading.Event()
         bucket = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -81,18 +89,49 @@ class Bucket:
                 if self.command != "HEAD":
                     self.wfile.write(body)
 
+            def _matches(self, body, header):
+                wanted = self.headers.get(header)
+                return wanted is None or wanted.strip('"') == (
+                    hashlib.md5(body).hexdigest()
+                )
+
             def do_PUT(self):
-                body = self.rfile.read(int(self.headers["Content-Length"]))
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                source = self.headers.get("x-amz-copy-source")
+                if source is not None:
+                    return self._copy(urllib.parse.unquote(source).lstrip("/"))
                 bucket.objects[self._key()] = body
                 bucket.puts += 1
                 self._answer(
                     200, headers=[("ETag", f'"{hashlib.md5(body).hexdigest()}"')]
                 )
 
+            def _copy(self, source):
+                name, _, key = source.partition("/")
+                body = bucket.objects.get(key) if name == Bucket.NAME else None
+                if body is None:
+                    return self._answer(404, b"<Error><Code>NoSuchKey</Code></Error>")
+                if not self._matches(body, "x-amz-copy-source-if-match"):
+                    return self._answer(
+                        412, b"<Error><Code>PreconditionFailed</Code></Error>"
+                    )
+                bucket.objects[self._key()] = body
+                etag = hashlib.md5(body).hexdigest()
+                self._answer(
+                    200,
+                    (
+                        f'<CopyObjectResult><ETag>"{etag}"</ETag>'
+                        "<LastModified>2026-01-01T00:00:00.000Z</LastModified>"
+                        "</CopyObjectResult>"
+                    ).encode(),
+                )
+
             def do_HEAD(self):
                 body = bucket.objects.get(self._key())
                 if body is None:
                     return self._answer(404)
+                if not self._matches(body, "If-Match"):
+                    return self._answer(412)
                 self._answer(
                     200,
                     body,
@@ -100,8 +139,27 @@ class Bucket:
                 )
 
             def do_GET(self):
-                body = bucket.objects.get(self._key())
-                self._answer(404) if body is None else self._answer(200, body)
+                key = self._key()
+                body = bucket.objects.get(key)
+                if body is None:
+                    return self._answer(404)
+                if not bucket.trickle:
+                    return self._answer(200, body)
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                sent = 0
+                try:
+                    while sent < len(body):
+                        time.sleep(bucket.trickle)
+                        self.wfile.write(body[sent : sent + 4096])
+                        self.wfile.flush()
+                        sent += len(body[sent : sent + 4096])
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+                finally:
+                    bucket.served.append((key, sent, len(body)))
+                    bucket.answered.set()
 
             def do_DELETE(self):
                 bucket.objects.pop(self._key(), None)
