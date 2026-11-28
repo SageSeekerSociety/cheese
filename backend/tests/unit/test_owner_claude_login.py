@@ -9,6 +9,7 @@ login and nothing else.
 """
 
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -18,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from app.core.device_failures import LinkInterrupted
 from app.domain.agent.harness.claude_code import owner_login
 from app.domain.agent.harness.claude_code.device_launch import CLAUDE_PINNED_VERSION
 from app.domain.agent.place import (
@@ -303,3 +305,24 @@ async def test_a_cloud_machine_carries_no_ones_login_and_is_not_asked(db_factory
     hub = _Hub(_one_login({"loggedIn": True}))
     await owner_login.refresh_on_connect(db_factory, hub, device)
     assert hub.asked == []
+
+
+class _DroppingHub(_Hub):
+    async def exec(self, device_id, argv, *, stdin, timeout):
+        self.asked.append(device_id)
+        raise LinkInterrupted(device_id)
+
+
+async def test_a_machine_that_drops_its_link_mid_check_is_one_info_line(
+    db_factory, caplog
+):
+    device = await _device(db_factory, Supply.self_hosted)
+    hub = _DroppingHub({})
+    with caplog.at_level(logging.DEBUG, logger=owner_login.logger.name):
+        await owner_login.refresh_on_connect(db_factory, hub, device)
+
+    said = [r for r in caplog.records if r.name == owner_login.logger.name]
+    assert hub.asked == [device]
+    assert [r.levelno for r in said] == [logging.INFO], "one info line, no warning"
+    assert device in said[0].getMessage()
+    assert said[0].exc_info is None, "an expected disconnect carries no traceback"
