@@ -132,3 +132,25 @@ func TestAPlacedPythonThatLostItsProgramIsPlacedAgain(t *testing.T) {
 		t.Fatalf("CHEESE_PYTHON: %q, want %q", got, placed)
 	}
 }
+
+// A placed Python that starts but lacks a module the platform's programs load
+// as they start — the runner's journal is sqlite3 — is placed again, and named
+// nowhere while it still lacks it: every runner would fail on its import.
+func TestAPlacedPythonWithoutWhatTheRunnerImportsIsNamedNowhere(t *testing.T) {
+	home := machine(t, true)
+	t.Setenv("CHEESE_PYTHON", "/somewhere/else/python3")
+	partial := "#!/bin/sh\ncase \"$*\" in *sqlite3*) echo \"No module named 'sqlite3'\" >&2; exit 1 ;; esac\nexit 0\n"
+	body := pythonArchive(t, map[string]string{"python/bin/python3": partial})
+	var asked atomic.Int32
+	err := Ensure(context.Background(), toolchainServer(t, body, digest(body), &asked), &bytes.Buffer{})
+	placed := filepath.Join(home, ".cheese", "runtime", "python", "bin", "python3")
+	if got, set := os.LookupEnv("CHEESE_PYTHON"); set {
+		t.Errorf("CHEESE_PYTHON names %q, which cannot import sqlite3", got)
+	}
+	if err == nil || !strings.Contains(err.Error(), "sqlite3") {
+		t.Errorf("Ensure did not say why %s cannot run the platform: %v", placed, err)
+	}
+	if asked.Load() < 2 {
+		t.Errorf("the Python was asked for %d times; a broken one is placed again", asked.Load())
+	}
+}

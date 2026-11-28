@@ -25,6 +25,7 @@ from app.domain.agent.device_contract import (
     LinkInterrupted,
     still_updating,
 )
+from app.domain.agent.place import NO_PLATFORM_PYTHON
 
 logger = logging.getLogger(__name__)
 
@@ -172,18 +173,24 @@ def screen_from_json(value: dict[str, Any]) -> HubScreen:
 
 def _platform_python_unknown(argv: list[str], result: dict[str, Any]) -> bool:
     """Whether a connector that does not know the platform's Python was asked
-    for it, and looked the name up as a program instead. An owner released
-    before it asked the connector's `hello` (`calls.exec`) forwards it; a
-    routine release keeps the running owner, so this side tells that answer
-    for what it is: the connector is still updating. No machine has a program
-    of that name, so the lookup finds nothing and runs nothing."""
+    to run something on it. An owner released before it asked the
+    connector's `hello` (`calls.exec`) forwards such a call, and a routine
+    release keeps the running owner, so this side tells the answer for what
+    it is: the connector is still updating. Either it looked the program's
+    name up and found nothing (no machine has one of that name, so nothing
+    ran), or a shell command stopped at the variable that names that Python
+    (`place.PLATFORM_PYTHON`) before it ran anything."""
     stderr = str(result.get("stderr") or "")
-    return (
-        bool(argv)
-        and argv[0] == device_link.PYTHON
-        and result.get("exit") == -1
-        and f'"{device_link.PYTHON}"' in stderr
-        and "not found" in stderr
+    if not argv or result.get("exit") == 0:
+        return False
+    if argv[0] == device_link.PYTHON:
+        return (
+            result.get("exit") == -1
+            and f'"{device_link.PYTHON}"' in stderr
+            and "not found" in stderr
+        )
+    return any("CHEESE_PYTHON" in part for part in argv) and (
+        f"CHEESE_PYTHON: {NO_PLATFORM_PYTHON}" in stderr
     )
 
 

@@ -10,6 +10,7 @@ do neither, and with them the same exec still answers, only silently.
 """
 
 import asyncio
+import os
 import uuid
 from collections.abc import AsyncIterator
 
@@ -343,3 +344,58 @@ async def test_an_owner_from_before_the_platforms_python_still_says_updating(
         await owner_hub.detach_device(machine.device_id, machine)
 
     assert refused.value.failure_code == CONNECTOR_UPDATING
+
+
+class _ConnectorRunningShells(_Machine):
+    """A connector built before it placed a Python of the platform's, which
+    runs what it is sent in a shell of its own with no such Python named."""
+
+    async def _answer(self, msg: dict) -> None:
+        import subprocess
+
+        env = {
+            key: value for key, value in os.environ.items() if key != "CHEESE_PYTHON"
+        }
+        ran = await asyncio.to_thread(
+            subprocess.run, msg["command"], env=env, capture_output=True, text=True
+        )
+        await owner_hub.on_device_message(
+            self.device_id,
+            {
+                "t": "exec.result",
+                "id": msg["id"],
+                "stdout": ran.stdout,
+                "stderr": ran.stderr,
+                "exit": ran.returncode,
+            },
+        )
+
+
+@pytest.mark.anyio
+async def test_a_launch_sent_through_an_older_owner_says_updating_and_runs_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    """A shell command of the platform's names the Python it runs on first —
+    the launch's shipping, a room's environment status, a private session's
+    control. Through an owner from before it asked the connector's `hello`,
+    the connector's shell stops at that name; the backend hears that the
+    connector is still updating, and nothing after the name ran."""
+    from app.domain.agent.device_hub import DeviceCallError
+    from app.domain.agent.place import PLATFORM_PYTHON
+
+    monkeypatch.setattr(calls, "_runs_platform_python", lambda argv: False)
+    machine = _ConnectorRunningShells()
+    ran = tmp_path / "ran"
+    await owner_hub.attach_device(machine.device_id, machine)
+    try:
+        with pytest.raises(DeviceCallError) as refused:
+            await _backend().exec(
+                machine.device_id,
+                ["sh", "-c", f': {PLATFORM_PYTHON} && touch "{ran}"'],
+                timeout=5,
+            )
+    finally:
+        await owner_hub.detach_device(machine.device_id, machine)
+
+    assert refused.value.failure_code == CONNECTOR_UPDATING
+    assert not ran.exists()

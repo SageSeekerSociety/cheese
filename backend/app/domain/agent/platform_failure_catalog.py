@@ -21,6 +21,7 @@ reader sees them together.
 
 from __future__ import annotations
 
+from app.core.device_failures import CONNECTOR_UPDATING_CODE
 from app.core.sentences import say
 from app.domain.agent.platform_failure_session_start import _SESSION_START_FAILURES
 from app.domain.agent.platform_failure_types import PlatformFailure
@@ -32,7 +33,6 @@ HOST_UNREACHABLE_CODE = "host_unreachable"
 SUBSCRIPTION_CREDENTIAL_EXPIRED_CODE = "subscription_credential_expired"
 PROMPT_UNDELIVERED_CODE = "prompt_undelivered"
 TURN_TIMEOUT_CODE = "turn_timeout"
-CONNECTOR_UPDATING_CODE = "connector_updating"
 
 
 STORAGE_EXHAUSTED = PlatformFailure(

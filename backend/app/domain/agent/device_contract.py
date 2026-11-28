@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from app.core.device_failures import (
+    CONNECTOR_UPDATING_CODE,
     DeviceCallError,
     DeviceNotReady,
     DeviceOffline,
@@ -36,7 +37,6 @@ from app.core.device_failures import (
     offline_headers,
 )
 from app.core.sentences import say
-from app.domain.agent.platform_failure_catalog import CONNECTOR_UPDATING_CODE
 
 __all__ = [
     "DeviceCallError",
@@ -121,5 +121,8 @@ def still_updating() -> DeviceNotReady:
     code, and said in the room's language from it
     (`platform_failure_catalog`)."""
     return DeviceNotReady(
-        str(say("connectorStillUpdating")), failure_code=CONNECTOR_UPDATING_CODE
+        # The sentence itself, not its words: a page shows it in its reader's
+        # language from the key it carries (`errors`).
+        say("connectorStillUpdating"),
+        failure_code=CONNECTOR_UPDATING_CODE,
     )

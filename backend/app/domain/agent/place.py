@@ -228,10 +228,11 @@ CLAUDE_KEYCHAIN_DIR = "keychain"
 #: a home a session is kept from. Where the connector placed none, the shell
 #: stops there and says so. A launch checks it once (`machine_launcher`) and
 #: then names `"$CHEESE_PYTHON"` itself.
-PLATFORM_PYTHON = (
-    '"${CHEESE_PYTHON:?the connector has placed no Python on this machine;'
-    ' restart the connector to place it}"'
+NO_PLATFORM_PYTHON = (
+    "the connector has placed no Python on this machine;"
+    " restart the connector to place it"
 )
+PLATFORM_PYTHON = '"${CHEESE_PYTHON:?' + NO_PLATFORM_PYTHON + '}"'
 
 #: A member's own Claude Code on a connection their account holds (#2991): its
 #: session host is the deployment's, and the connection reaches the launch as

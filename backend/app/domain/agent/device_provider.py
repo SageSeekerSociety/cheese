@@ -516,7 +516,16 @@ class DeviceChannel(Channel):
             execution_token=execution_token,
             seat=seat,
         )
-        transfer = f'mkdir -p "{DEVICE_ROOT}/launch" && cat > "{path}" && ' + transfer
+        # The launch it ships runs the platform's programs on the connector's
+        # Python (`place.PLATFORM_PYTHON`): named first, so a connector with
+        # none is not sent a launch that would end at once. The hub holds the
+        # command back from one that has not said it has one
+        # (`device_hub.calls.exec`); one reached through an older connection
+        # owner says so in the shell's own words (`device_hub_rpc`).
+        transfer = (
+            f": {PLATFORM_PYTHON} && "
+            f'mkdir -p "{DEVICE_ROOT}/launch" && cat > "{path}" && ' + transfer
+        )
         started = time.monotonic()
         try:
             result = await self._hub.exec(

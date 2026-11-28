@@ -17,12 +17,21 @@ const minimum = "(3, 11)"
 
 var recentEnough = fmt.Sprintf("import sys; sys.exit(0 if sys.version_info >= %s else 1)", minimum)
 
+// runsThePlatform is what the platform's programs need of a Python beyond its
+// starting: new enough, and the standard library's compiled modules they load
+// as they start (the runner's journal is sqlite3, the namespace code is
+// ctypes, the runner ships zipped, the client speaks TLS). A copy missing one
+// of them, a partial unpack whose program survived, starts and then fails
+// every runner on import.
+var runsThePlatform = "import asyncio, ctypes, hashlib, json, sqlite3, ssl, zlib; " + recentEnough
+
 // starts reports why python cannot run the platform's scripts, or nil if it
-// can. A Linux program whose loader is missing fails to start with "no such
-// file or directory" although the file is there, so the error says which
-// loader it is: the one its build was linked for.
+// can: it starts, and has what they import (`runsThePlatform`). A Linux
+// program whose loader is missing fails to start with "no such file or
+// directory" although the file is there, so the error says which loader it
+// is: the one its build was linked for.
 func starts(python string) error {
-	out, err := exec.Command(python, "-I", "-c", recentEnough).CombinedOutput()
+	out, err := exec.Command(python, "-I", "-c", runsThePlatform).CombinedOutput()
 	if err == nil {
 		return nil
 	}

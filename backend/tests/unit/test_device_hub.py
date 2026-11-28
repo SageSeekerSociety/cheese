@@ -58,6 +58,66 @@ async def test_call_failure_classification_survives_owner_http_boundary(code):
     assert str(restored) == "socket unavailable"
 
 
+async def test_a_launch_on_a_connection_that_has_not_said_hello_waits_for_it():
+    """A machine reconnects, and the open of a new screen arrives before the
+    new connection's `hello`: the connector there may be an older build than
+    the last one. The open waits for that hello, and is refused when it does
+    not say the connector runs the platform's Python."""
+    hub = DeviceHub()
+    first = FakeDeviceTransport()
+    await hub.attach_device("dev", first)
+    await hub.on_device_message("dev", CONNECTOR_HELLO)
+    await hub.detach_device("dev", first)
+    again = FakeDeviceTransport()
+    await hub.attach_device("dev", again)
+
+    opening = asyncio.create_task(
+        hub.open_screen(
+            "dev", ["bash", "-lc", "launch"], agent_user_id=1, agent_handle="a"
+        )
+    )
+    await asyncio.sleep(0.05)
+    assert not opening.done()
+    await hub.on_device_message("dev", {"t": "hello", "v": 1, "executor": True})
+
+    with pytest.raises(DeviceNotReady):
+        await opening
+    assert not [frame for frame in again.sent if frame["t"] == "session.create"]
+
+
+@pytest.mark.parametrize("arrived", ["raised_here", "relayed_as_words"])
+async def test_a_page_is_told_a_connector_is_updating_in_its_readers_language(arrived):
+    """A page asking about a room whose machine's connector is still updating
+    is answered with the sentence's catalog key beside its words, so an English
+    reader reads English: raised in this process, or relayed through the
+    connection owner as words and the code it carries."""
+    import httpx
+    from fastapi import FastAPI
+
+    from app.core.errors import register_exception_handlers
+    from app.domain.agent.device_contract import still_updating
+    from app.domain.agent.device_hub import DeviceCallError
+
+    app = FastAPI()
+    register_exception_handlers(app)
+
+    @app.get("/status")
+    async def status():
+        refusal = still_updating()
+        if arrived == "relayed_as_words":
+            raise DeviceCallError(str(refusal), failure_code=refusal.failure_code)
+        raise refusal
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://backend"
+    ) as client:
+        response = await client.get("/status", headers={"Accept-Language": "en"})
+    error = response.json()["error"]
+    assert response.status_code == 502
+    assert error["failure_code"] == "connector_updating"
+    assert error["i18n"]["key"].endswith("connectorStillUpdating")
+
+
 class FakeViewer:
     def __init__(self) -> None:
         self.bytes_: list[bytes] = []
@@ -70,6 +130,7 @@ async def test_close_waits_for_confirmation_and_retries_after_disconnect():
     hub = DeviceHub()
     transport = FakeDeviceTransport()
     await hub.attach_device("dev", transport)
+    await hub.on_device_message("dev", CONNECTOR_HELLO)
     screen = await hub.open_screen("dev", ["sleep", "60"], **_screen_args())
     await hub.detach_device("dev", transport)
     with pytest.raises(DeviceOffline):
@@ -77,6 +138,7 @@ async def test_close_waits_for_confirmation_and_retries_after_disconnect():
     assert hub.screen(screen.sid) is screen
     assert screen.closing
     await hub.attach_device("dev", transport)
+    await hub.on_device_message("dev", CONNECTOR_HELLO)
     closing = asyncio.create_task(hub.close_screen("dev", screen.sid))
     await asyncio.sleep(0)
     assert not closing.done()
@@ -293,6 +355,7 @@ async def test_open_screen_sends_session_create_and_registers_token():
     hub = DeviceHub()
     t = FakeDeviceTransport()
     await hub.attach_device("dev1", t)
+    await hub.on_device_message("dev1", CONNECTOR_HELLO)
     screen = await hub.open_screen("dev1", ["claude"], env={"K": "V"}, **_screen_args())
     create = t.sent[-1]
     assert create["t"] == "session.create"
@@ -324,6 +387,7 @@ async def test_reassert_screen_on_an_offline_device_says_so():
     hub = DeviceHub()
     t = FakeDeviceTransport()
     await hub.attach_device("dev1", t)
+    await hub.on_device_message("dev1", CONNECTOR_HELLO)
     screen = await hub.open_screen("dev1", ["claude"], **_screen_args())
     await hub.detach_device("dev1", t)
 
@@ -373,6 +437,7 @@ async def test_screen_data_fans_out_to_viewers_only():
     hub = DeviceHub()
     t = FakeDeviceTransport()
     await hub.attach_device("dev1", t)
+    await hub.on_device_message("dev1", CONNECTOR_HELLO)
     screen = await hub.open_screen("dev1", ["claude"], **_screen_args())
     viewer = FakeViewer()
     await hub.attach_viewer("dev1", screen.sid, viewer)
@@ -393,6 +458,7 @@ async def test_screens_in_project_only_counts_online():
     hub = DeviceHub()
     t = FakeDeviceTransport()
     await hub.attach_device("dev1", t)
+    await hub.on_device_message("dev1", CONNECTOR_HELLO)
     args = _screen_args()
     project = args["project_id"]
     screen = await hub.open_screen("dev1", ["claude"], **args)
@@ -458,6 +524,7 @@ async def test_screens_for_topic_spans_devices_online_or_not():
     one whose device has gone offline since it was opened."""
     hub = DeviceHub()
     await hub.attach_device("dev1", FakeDeviceTransport())
+    await hub.on_device_message("dev1", CONNECTOR_HELLO)
     topic = uuid.uuid4()
     a = await hub.open_screen(
         "dev1", ["claude"], **{**_screen_args(), "topic_id": topic}
@@ -465,6 +532,7 @@ async def test_screens_for_topic_spans_devices_online_or_not():
     # dev2 opened its screen and then went offline — it is still registered.
     dev2 = FakeDeviceTransport()
     await hub.attach_device("dev2", dev2)
+    await hub.on_device_message("dev2", CONNECTOR_HELLO)
     b = await hub.open_screen(
         "dev2", ["claude"], **{**_screen_args(), "topic_id": topic}
     )
@@ -484,6 +552,7 @@ async def test_reassert_screen_resends_adopt_create_under_same_identity():
     hub = DeviceHub()
     t = FakeDeviceTransport()
     await hub.attach_device("dev1", t)
+    await hub.on_device_message("dev1", CONNECTOR_HELLO)
     screen = await hub.open_screen("dev1", ["claude"], **_screen_args())
 
     await hub.reassert_screen(screen, command=["claude", "--new"], env={"K": "V"})
@@ -505,6 +574,7 @@ async def test_session_error_is_logged_with_its_reason(caplog):
 
     hub = DeviceHub()
     await hub.attach_device("dev1", FakeDeviceTransport())
+    await hub.on_device_message("dev1", CONNECTOR_HELLO)
     screen = await hub.open_screen("dev1", ["claude"], **_screen_args())
     with caplog.at_level(logging.WARNING, logger="app.domain.agent.device_hub"):
         await hub.on_device_message(
@@ -1052,3 +1122,9 @@ async def test_a_launch_waits_for_a_connector_that_has_placed_the_platforms_pyth
         "dev", ["bash", "-lc", "launch"], agent_user_id=1, agent_handle="a"
     )
     assert [frame["t"] for frame in transport.sent].count("session.create") == 1
+
+
+#: What a connector of this release says first on every connection: among
+#: what it can run, the platform's Python, without which no launch is opened
+#: (`device_hub.sessions.open_screen`).
+CONNECTOR_HELLO = {"t": "hello", "v": 1, "python": True}
