@@ -172,6 +172,27 @@ class ClaudeCodeDriver:
             )
             screen = await screen_for(runner_alive=False)
             status = await self._greet(wire, host, ref, name)
+        elif spec.fresh and self._goes_on_elsewhere(spec, status, name):
+            # The session's conversation stayed on another computer, and this
+            # runner is still on an older one from an earlier stay here. The
+            # start begins a new conversation or does not complete: one that
+            # went on with this runner's would have the session resume the
+            # conversation the platform gave up when it left. Work this runner
+            # still does in the background (a task of that older conversation)
+            # ends with it; a turn it is in the middle of is a start to try
+            # again once it is over.
+            if self.working(status):
+                # i18n-exempt: the start fails and the turn says so in its own words
+                raise SessionError(
+                    "A runner from an earlier stay on this computer is still "
+                    "in a turn; the session starts a new conversation once it "
+                    "is over"
+                )
+            await self.screens._retire_screen(
+                screen, topic_id=owner.place_id, reason="conversation_retired"
+            )
+            screen = await screen_for(runner_alive=False)
+            status = await self._greet(wire, host, ref, name)
         elif self._goes_on_elsewhere(spec, status, name) and not (
             self.working(status) or status.get("tasks")
         ):

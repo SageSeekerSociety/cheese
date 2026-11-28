@@ -98,3 +98,56 @@ async def test_a_session_back_on_a_computer_whose_runner_still_runs_starts_anew(
     assert back not in (first, there)
     assert "What was the password?" in asked
     assert "PINEAPPLE" not in asked
+
+
+@pytest.mark.anyio
+async def test_a_runner_still_doing_background_work_is_started_afresh_too(
+    tmp_path, contract
+):
+    """Back on A, the runner from the first stay is idle but still runs a
+    background task of that first conversation. The start does not go on with
+    it: the runner is started again (the task ends with it), and the session
+    is on a new conversation from the first message on."""
+    machines = {name: Machine(contract, tmp_path / name) for name in ("a", "b")}
+    screens = _Screens(machines)
+    driver = ClaudeCodeDriver(screens=screens)  # type: ignore[arg-type]
+    ref, access = SessionRef("claude-code", "state"), _access()
+    waits = (
+        "for i in $(seq 1 100); do test -f done && break; sleep 0.5; done; echo over"
+    )
+    task = contract.do(
+        "Bash", command=waits, description="wait", run_in_background=True
+    )
+    machines["a"].server.state["actions"] = [json.loads(task[3:])]
+
+    async def start_and_say(host, spec, message):
+        started = await driver.launch(screens, host, ref, spec, access, None)  # type: ignore[arg-type]
+        work = str(uuid.uuid4())
+        screens.running[host].send(message, work_id=work)
+        screens.running[host].wait_event(_status("idle", work), timeout=35)
+        return started.conversation
+
+    try:
+        first = await start_and_say(
+            "a", SessionSpec(system_prompt="", model="m"), "The password is PINEAPPLE."
+        )
+        assert screens.running["a"].call("ping")["tasks"]
+        there = await start_and_say(
+            "b",
+            SessionSpec(system_prompt="", model="m", retired_token=first, fresh=True),
+            "Hello from B.",
+        )
+        back = await start_and_say(
+            "a",
+            SessionSpec(system_prompt="", model="m", retired_token=there, fresh=True),
+            "What was the password?",
+        )
+        asked = json.dumps(machines["a"].server.state["requests"][-1]["messages"])
+    finally:
+        (machines["a"].workspace / "done").touch()
+        for screen in screens.running.values():
+            screen.stop()
+        for machine in machines.values():
+            machine.close()
+    assert back not in (first, there)
+    assert "PINEAPPLE" not in asked
