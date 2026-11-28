@@ -1074,9 +1074,10 @@ def test_a_launch_that_inherits_no_path_searches_no_directory_of_the_rooms(
 def test_a_python_found_only_where_rooms_live_is_never_run(tmp_path, shell):
     """A machine whose only Python new enough for the runner is in a directory
     of the rooms', on the PATH it inherits, and that the connector names no
-    Python on: the launch runs neither that one nor an older one. It starts
-    the session on a Python the system has that is new enough, or starts
-    nothing and says the connector has placed none."""
+    Python on: the launch runs neither that one nor the system's, whatever its
+    version. The platform's programs run on the connector's Python alone
+    (`place.PLATFORM_PYTHON`), so it starts nothing and says the connector has
+    placed none."""
     owner, _session, _work, claude, env = _machine(tmp_path)
     # Nothing placed and nothing named.
     Path(env.pop("CHEESE_PYTHON")).unlink()
@@ -1092,24 +1093,13 @@ def test_a_python_found_only_where_rooms_live_is_never_run(tmp_path, shell):
     if not sys.platform.startswith("linux"):
         system = "/usr/bin:/bin:/usr/sbin:/sbin"
     env["PATH"] = f"{tools}:{system}"
-    python = shutil.which("python3", path=system)
-    recent = bool(python) and (
-        subprocess.run(
-            [python, "-c", "import sys; sys.exit(sys.version_info < (3, 11))"],
-            check=False,
-        ).returncode
-        == 0
-    )
 
     result = _launch(tmp_path, env, shell, system_prompt="be kind")
 
     assert not planted.exists(), planted.read_text()
-    if recent:
-        assert result.returncode == 0, result.stderr
-    else:
-        assert result.returncode != 0
-        assert not (claude.parent / "ran.args").exists()
-        assert "the connector has placed no Python on this machine" in result.stderr
+    assert result.returncode != 0
+    assert not (claude.parent / "ran.args").exists()
+    assert "the connector has placed no Python on this machine" in result.stderr
 
 
 @pytest.mark.parametrize("directory", ["PythonTools", "Python$SDK"])
