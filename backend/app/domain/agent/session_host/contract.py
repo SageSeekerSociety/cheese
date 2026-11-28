@@ -143,6 +143,12 @@ class SessionSpec:
     #: keeps to it; the Codex and pi runners keep one conversation per state
     #: directory and go on with it.
     retired_token: str | None = None
+    #: It starts a new conversation, whatever conversation a runner still
+    #: running for it is on: its conversation stayed on another computer
+    #: (`agent.session_move`), so any it had here is older than that one and
+    #: was given up on. A runner still running is started afresh once idle,
+    #: as one on ``retired_token`` is.
+    fresh: bool = False
     #: What its tools read of where they act (the project, the room).
     env: Mapping[str, str] = field(default_factory=dict)
     #: Who it acts as, when that is a teammate's handle.
@@ -225,6 +231,10 @@ class ColdCompaction:
 
     idle_s: float
     above_tokens: int = COLD_COMPACT_ABOVE_TOKENS
+    #: The project state the conversation is told again once compacted, as a
+    #: conversation that has read its chat holds it: the summary keeps less
+    #: than the conversation was told.
+    retold: str = ""
 
 
 @dataclass(frozen=True)

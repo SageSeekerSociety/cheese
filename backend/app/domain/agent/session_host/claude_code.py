@@ -99,6 +99,39 @@ class ClaudeCodeDriver:
         """Whether a runner on ``conversation`` is on the one ``spec`` retires."""
         return bool(spec.retired_token) and conversation == spec.retired_token
 
+    def _goes_on_elsewhere(self, spec: SessionSpec, status: dict, name: str) -> bool:
+        """Whether the runner that answered ``status`` is on a conversation
+        ``spec`` does not go on with: the one it retires, or, for a start that
+        begins a new conversation (``fresh``), any it did not start itself
+        (``name``, this start's launch)."""
+        return (
+            self._runs_retired(spec, self.conversation(status))
+            or (spec.fresh and status.get("launch") != name)
+            or (
+                status.get("launch") != name
+                and self._offered_another(
+                    spec, self.conversation(status), status.get("offered")
+                )
+            )
+        )
+
+    @staticmethod
+    def _offered_another(
+        spec: SessionSpec, conversation: str, offered: str | None
+    ) -> bool:
+        """Whether ``spec`` offers a conversation to go on with other than the
+        one a runner is on, as when one was copied into the room while that
+        runner started a new one: the offer wins over a runner an earlier start
+        left, which is started again on it (``resume_session_id``). A runner
+        this start began, or one an earlier start offered the same
+        (``offered``), tried it already, and is on a new conversation only
+        because the offered one is not on this computer."""
+        return (
+            bool(spec.resume_token)
+            and conversation != spec.resume_token
+            and offered != spec.resume_token
+        )
+
     def speaks(self, status: dict) -> bool:
         """Whether the runner that answered ``status`` speaks the lifecycle
         protocol this release reads; one the previous release started does
@@ -152,6 +185,8 @@ class ClaudeCodeDriver:
             known is not None
             and known.launch == screen.sid
             and not self._runs_retired(spec, known.conversation)
+            and not self._offered_another(spec, known.conversation, known.offered)
+            and not spec.fresh
         ):
             # The runner that answered the last read is the one this screen
             # still runs, so greeting it would say what is already known.
@@ -167,11 +202,43 @@ class ClaudeCodeDriver:
             )
             screen = await screen_for(runner_alive=False)
             status = await self._greet(wire, host, ref, name)
-        elif self._runs_retired(spec, self.conversation(status)) and not (
+        elif (
+            spec.fresh
+            or (
+                status.get("launch") != name
+                and self._offered_another(
+                    spec, self.conversation(status), status.get("offered")
+                )
+            )
+        ) and self._goes_on_elsewhere(spec, status, name):
+            # The session's conversation stayed on another computer and this
+            # runner is still on an older one from an earlier stay here, or the
+            # platform offers another conversation than this runner's (one
+            # copied into the room meanwhile). The start begins the one the
+            # platform names or does not complete: one that went on with this
+            # runner's would put the room's next message in a conversation the
+            # platform does not continue. Work this runner
+            # still does in the background (a task of that older conversation)
+            # ends with it; a turn it is in the middle of is a start to try
+            # again once it is over.
+            if self.working(status):
+                # i18n-exempt: the start fails and the turn says so in its own words
+                raise SessionError(
+                    "A runner from an earlier stay on this computer is still "
+                    "in a turn; the session starts a new conversation once it "
+                    "is over"
+                )
+            await self.screens._retire_screen(
+                screen, topic_id=owner.place_id, reason="conversation_retired"
+            )
+            screen = await screen_for(runner_alive=False)
+            status = await self._greet(wire, host, ref, name)
+        elif self._goes_on_elsewhere(spec, status, name) and not (
             self.working(status) or status.get("tasks")
         ):
-            # Still on the conversation the platform no longer continues (given
-            # up on, or started under rules its kind has replaced). Once it is
+            # Still on a conversation the platform no longer continues (given
+            # up on, started under rules its kind has replaced, or older than
+            # the one the session left on another computer). Once it is
             # idle its screen is closed and the runner started again, which
             # does not take that conversation up (``RETIRED_ENV``). While it
             # works it goes on as it is, as a changed launch waits
@@ -205,6 +272,7 @@ class ClaudeCodeDriver:
             status.get("launch") or name,
             # Only a runner this call started carries the name it chose.
             spawned=status.get("launch") in (None, name),
+            offered=status.get("offered"),
         )
 
     async def _greet(self, wire: Wire, host: str, ref: SessionRef, name: str) -> dict:

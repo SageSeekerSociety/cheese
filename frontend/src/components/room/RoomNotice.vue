@@ -903,6 +903,8 @@ details[open]::details-content {
   line-height: var(--lh-12);
   color: var(--faint);
   overflow-wrap: anywhere;
+  /* 居中的一行折成两行时两行等宽，不让末尾一两个字单独落在第二行。 */
+  text-wrap: balance;
   content-visibility: auto;
   contain-intrinsic-size: auto 20px;
 }

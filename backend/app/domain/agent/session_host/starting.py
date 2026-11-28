@@ -270,6 +270,7 @@ async def attach(
         "",
         status.get("lifecycle"),
         status.get("launch"),
+        offered=status.get("offered"),
     )
     if LONG_POLL not in launched.capabilities:
         raise RunnerUnsupported(

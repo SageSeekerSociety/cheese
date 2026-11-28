@@ -839,7 +839,11 @@ class Runner(runner.Runner[Journal]):
     ) -> str:
         """Start Claude Code on ``resume``, else on the conversation this
         runner last ran, else on a new one. ``retired``: a conversation the
-        platform no longer continues, never taken up again from here."""
+        platform no longer continues. Naming one says the platform has no
+        conversation for this seat to go on with, so the start takes up none
+        of this runner's own either: the one it last ran here may be an older
+        conversation the platform gave up on before, as when a session comes
+        back to a computer it left."""
         self.claim()
         self.config_dir = Path(env["CLAUDE_CONFIG_DIR"])
         self.execution = env.get("CHEESE_EXECUTION_CONFIG")
@@ -849,7 +853,7 @@ class Runner(runner.Runner[Journal]):
             end(sessions_on(self.config_dir, agent_handle))
         self._report_left_exit()
         saved = self.journal.recall("session_id")
-        if saved and saved == retired:
+        if retired:
             saved = None
         failed = self.journal.recall("resume_failed")
         resumed = next(
@@ -880,6 +884,9 @@ class Runner(runner.Runner[Journal]):
             # no transcript of: that start is fresh whatever was asked for.
             self.launch_start = "fresh"
         self.journal.remember("session_id", self.session_id)
+        # What the platform offered it to go on with: a start offered the same
+        # again has nothing new to try (`ClaudeCodeDriver._offered_another`).
+        self.journal.remember("offered", resume or "")
         self.journal.remember(
             "owner",
             json.dumps({"harness": CLAUDE_CODE, "agent_handle": agent_handle}),
@@ -2377,6 +2384,7 @@ class Runner(runner.Runner[Journal]):
                 "launch": self.launch,
                 "worker_epoch": self.outbox.epoch,
                 "session_id": self.session_id,
+                "offered": self.journal.recall("offered") or None,
                 "working": self.working,
                 "work_id": self.work if self.working else None,
                 "endings": list(self.endings),

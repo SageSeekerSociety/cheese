@@ -21,6 +21,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.agent_session.attachment import environment_column, place
 from app.domain.agent_session.models import (
+    CONVERSATION_ON,
+    STARTED_CONVERSATION,
     AgentEnvironment,
     AgentRead,
     AgentSession,
@@ -206,6 +208,32 @@ class AgentSessionRepository:
             # the generation it was started under.
             .values(abandoned_at=None, generation=generation)
         )
+        # A conversation recorded on purpose — the started runner's own, or
+        # one copied into the room — is the room's from here: nothing is left
+        # behind to move away from, and only its runner speaks for it.
+        key = (
+            AgentSession.conversation_id == conversation_id,
+            AgentSession.agent_handle == agent_handle,
+            AgentSession.harness == harness,
+        )
+        found = (
+            await self._session.execute(
+                select(AgentSession.runtime_location, AgentSession.resume_token).where(
+                    *key
+                )
+            )
+        ).first()
+        if (
+            found is not None
+            and found.resume_token != resume_token
+            and found.runtime_location
+        ):
+            location = dict(found.runtime_location)
+            location.pop(CONVERSATION_ON, None)
+            location[STARTED_CONVERSATION] = resume_token
+            await self._session.execute(
+                update(AgentSession).where(*key).values(runtime_location=location)
+            )
         await self._upsert(
             conversation_id=conversation_id,
             agent_handle=agent_handle,
@@ -671,12 +699,40 @@ class AgentSessionRepository:
         )
         return bool(result.scalar())
 
-    async def forget_room(self, topic_id: uuid.UUID) -> None:
-        await self._session.execute(
-            delete(AgentSession).where(of_room(AgentSession.conversation_id, topic_id))
+    async def reopen_room(self, topic_id: uuid.UUID) -> None:
+        """The room was reopened in a new generation. Its sessions keep their
+        conversations, and where they ran stays recorded only as where those
+        conversations are: the next start carries each one into the new
+        generation's home (`agent.session_move`). Nothing of the old
+        generation is a place any more: its processes' state is dropped, so no
+        restart adopts them, and the environments its sessions held go."""
+        rows = await self._session.scalars(
+            select(AgentSession).where(
+                of_room(AgentSession.conversation_id, topic_id),
+                AgentSession.runtime_location.is_not(None),
+            )
         )
-        # The environments its sessions held go with them: nothing of this
-        # generation of the room is worked in again.
+        for row in rows:
+            location = row.runtime_location or {}
+            runtime = {
+                key: value
+                for key, value in (location.get("runtime") or {}).items()
+                if key != "state"
+            }
+            row.runtime_location = {
+                "device_id": location["device_id"],
+                "resource_id": location["resource_id"],
+                "channel": location["channel"],
+                **({"runtime": runtime} if runtime else {}),
+                # Placed away from its conversation by a start that failed:
+                # the conversation is still where this names, not where it
+                # was placed.
+                **(
+                    {CONVERSATION_ON: location[CONVERSATION_ON]}
+                    if location.get(CONVERSATION_ON)
+                    else {}
+                ),
+            }
         await self._session.execute(
             delete(Environment).where(of_room(Environment.topic_id, topic_id))
         )
