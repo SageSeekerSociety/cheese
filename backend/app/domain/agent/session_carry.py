@@ -92,8 +92,9 @@ async def exposure_allows(db: AsyncSession, origin: str, target: str) -> bool:
     two computers that are both one person's own (`_own_computer_of`): its
     owner reads such a computer, and nobody else does. Never off the session
     host or a team's computer onto a person's, whoever enrolled them: what a
-    session there was given is not that person's to read."""
-    if target == settings.agent_session_device_id:
+    session there was given is not that person's to read. Within one computer
+    (a room reopened in a new generation) nobody new reads it either."""
+    if target == settings.agent_session_device_id or target == origin:
         return True
     owner = await _own_computer_of(db, origin)
     return owner is not None and owner == await _own_computer_of(db, target)

@@ -376,22 +376,40 @@ def _tree(projects: int, parent: int, name: str, path: str, real_root: str, bund
         os.close(folder)
 
 
-def _live(home: Path, project: str, resource: str, bundle) -> bool:
+def seat_projects_parts(seat: str) -> list[str]:
+    """Where, under a room home, seat ``seat``'s Claude Code keeps its
+    conversations (`$CLAUDE_CONFIG_DIR/projects`, `device_launch`): a directory
+    of the seat's own, or, from a launch that shares the room's transcripts
+    between its seats, a link to the room's (``ROOM_PROJECTS``)."""
+    return [FOOTPRINT_ROOT, SEATS_DIR, seat, ".claude", "projects"]
+
+
+#: The room's own conversation directory under its home: every seat's, where a
+#: launch links each seat's to it, and what such seats wrote before each kept
+#: its own (the runner takes a conversation it goes on with out of it).
+ROOM_PROJECTS = [".claude", "projects"]
+
+
+def _live(home: Path, project: str, resource: str, seat: str, bundle) -> bool:
     """The conversation's pieces in a room home that is still there, into
-    ``bundle``; whether the home has any of it."""
-    try:
-        projects = _open_beneath(
-            _profile(), [*_room_parts(project, resource), ".claude", "projects"]
-        )
-    except OSError:
-        # No room home, or its `projects` is not a directory of its own.
-        return False
-    try:
-        return _gather(
-            projects, os.path.realpath(home / ".claude" / "projects"), bundle
-        )
-    finally:
-        os.close(projects)
+    ``bundle``; whether the home has any of it. Read from the seat's own
+    conversation directory when it is a directory of its own, else from the
+    room's: a seat linked to the room's, or one whose conversation is still
+    where every seat's were kept."""
+    room = _room_parts(project, resource)
+    for parts in (seat_projects_parts(seat), ROOM_PROJECTS):
+        try:
+            projects = _open_beneath(_profile(), [*room, *parts])
+        except OSError:
+            # Not there, or a link (a seat sharing the room's): no directory
+            # of its own to read.
+            continue
+        try:
+            if _gather(projects, os.path.realpath(home.joinpath(*parts)), bundle):
+                return True
+        finally:
+            os.close(projects)
+    return False
 
 
 def gather(projects: Path, bundle) -> bool:
@@ -529,7 +547,9 @@ def pack(payload: dict) -> dict:
         if still_running(seat):
             return {"running": True}
         try:
-            if not _live(home, project, resource, bundle) and payload.get("room"):
+            if not _live(
+                home, project, resource, payload["seat"], bundle
+            ) and payload.get("room"):
                 archive = (
                     _profile()
                     / TRANSCRIPTS_ROOT
@@ -668,24 +688,24 @@ def _stage(staging: int, archive: int, payload: dict, sid: str) -> list[dict]:
 
 def _seat_projects(home: int, home_path: Path, seat: str, made: _Made) -> int:
     """The conversation directory the seat's Claude Code reads
-    (`$CLAUDE_CONFIG_DIR/projects`), open: the room's, through the link the
-    launch makes to it (`device_launch`), made here as the launch would when
-    the seat has not started on this computer yet. Refused unless it is a
-    directory inside the room home."""
-    room_projects = _descend(home, [".claude", "projects"], create=True, made=made)
+    (`seat_projects_parts`), open: a directory of the seat's own, or the
+    room's through the link a launch sharing it makes. A seat that has not
+    started on this computer yet gets that link, as such a launch would make
+    it; a launch that keeps each seat's own takes the conversation out of the
+    room's when it goes on with it. Refused unless it is a directory inside
+    the room home."""
+    room_projects = _descend(home, ROOM_PROJECTS, create=True, made=made)
     os.close(room_projects)
-    config = _descend(
-        home, [FOOTPRINT_ROOT, SEATS_DIR, seat, ".claude"], create=True, made=made
-    )
+    config = _descend(home, seat_projects_parts(seat)[:-1], create=True, made=made)
     try:
         try:
             os.stat("projects", dir_fd=config, follow_symlinks=False)
         except FileNotFoundError:
-            os.symlink(home_path / ".claude" / "projects", "projects", dir_fd=config)
+            os.symlink(home_path.joinpath(*ROOM_PROJECTS), "projects", dir_fd=config)
             made.add(config, "projects", link=True)
     finally:
         os.close(config)
-    seat_path = home_path / FOOTPRINT_ROOT / SEATS_DIR / seat / ".claude" / "projects"
+    seat_path = home_path.joinpath(*seat_projects_parts(seat))
     real_home = os.path.realpath(home_path)
     try:
         inside = Path(os.path.realpath(seat_path)).relative_to(real_home)

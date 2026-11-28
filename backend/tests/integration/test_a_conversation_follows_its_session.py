@@ -1026,3 +1026,26 @@ async def test_a_conversation_on_a_computer_that_is_away_starts_anew_at_once(
     assert [b["meta"]["i18n"]["content"]["key"] for b in told] == [
         "conversationNotCarriedOffline"
     ]
+
+
+async def test_a_seat_that_keeps_its_own_conversations_is_carried_from_and_into_them(
+    tmp_path, bucket
+):
+    """A launch can give each seat a conversation directory of its own rather
+    than the room's: the carry reads the seat's conversation there, and lays it
+    into the seat's own directory where the new computer's seat has one."""
+    computers = Computers(tmp_path, "old", "new")
+    session = _ref()
+    before, after = str(uuid.uuid4()), str(uuid.uuid4())
+    sent = _conversation(
+        _seat(computers, "old", session.project_id, before) / "projects"
+    )
+    computers.projects("old", session.project_id, before).mkdir(parents=True)
+    own = _seat(computers, "new", session.project_id, after) / "projects"
+    own.mkdir(parents=True)
+
+    assert await _carry(computers, session, ("old", before), ("new", after)) is None
+
+    assert _held(own) == sent
+    room = computers.projects("new", session.project_id, after)
+    assert not room.exists() or _held(room) == {}

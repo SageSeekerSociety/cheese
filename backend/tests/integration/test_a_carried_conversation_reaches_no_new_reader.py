@@ -139,3 +139,11 @@ def test_a_laptop_handed_to_agents_to_run_on_is_not_ones_own_any_more(
 
     assert not _allows(client, alice_machines["laptop"], alice_machines["other_laptop"])
     assert not _allows(client, alice_machines["other_laptop"], alice_machines["laptop"])
+
+
+def test_a_conversation_stays_on_the_computer_it_was_on_in_a_reopened_room(
+    client, alice_machines
+):
+    """A room reopened in a new generation on the same computer: whoever can
+    read that computer read the conversation already."""
+    assert _allows(client, alice_machines["team"], alice_machines["team"])
