@@ -28,6 +28,9 @@ LINES = ["downloading", '{"executor_download": {"have": 1, "total": 2}}']
 #: as though it had: a backend that hears nothing until the command ends never
 #: hears it in time.
 HEARD_WITHIN_S = 2
+#: The code a refusal for a connector still updating carries between the
+#: platform's processes (`platform_failure_catalog`).
+CONNECTOR_UPDATING = "connector_updating"
 
 
 class _Machine:
@@ -279,7 +282,6 @@ async def test_a_connector_still_updating_is_said_so_across_the_owner(
     the room is told about in its own language, not as a server error."""
     from app.domain.agent import device_link
     from app.domain.agent.device_hub import DeviceCallError
-    from app.domain.agent.platform_failure_catalog import CONNECTOR_UPDATING_CODE
     from app.domain.agent.platform_failures import classify_platform_failure
 
     machine = _Machine()
@@ -295,9 +297,9 @@ async def test_a_connector_still_updating_is_said_so_across_the_owner(
     finally:
         await owner_hub.detach_device(machine.device_id, machine)
 
-    assert refused.value.failure_code == CONNECTOR_UPDATING_CODE
+    assert refused.value.failure_code == CONNECTOR_UPDATING
     failure = classify_platform_failure(refused.value)
-    assert failure is not None and failure.code == CONNECTOR_UPDATING_CODE
+    assert failure is not None and failure.code == CONNECTOR_UPDATING
 
 
 class _ConnectorBeforeThePlatformsPython(_Machine):
@@ -327,7 +329,6 @@ async def test_an_owner_from_before_the_platforms_python_still_says_updating(
     connector still updating, as it would from an owner that knew."""
     from app.domain.agent import device_link
     from app.domain.agent.device_hub import DeviceCallError
-    from app.domain.agent.platform_failure_catalog import CONNECTOR_UPDATING_CODE
 
     # An owner from before forwards it without asking the connector's `hello`.
     monkeypatch.setattr(calls, "_runs_platform_python", lambda argv: False)
@@ -341,4 +342,4 @@ async def test_an_owner_from_before_the_platforms_python_still_says_updating(
     finally:
         await owner_hub.detach_device(machine.device_id, machine)
 
-    assert refused.value.failure_code == CONNECTOR_UPDATING_CODE
+    assert refused.value.failure_code == CONNECTOR_UPDATING
