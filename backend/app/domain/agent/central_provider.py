@@ -23,7 +23,13 @@ from app.domain.agent.device_provider import (
 from app.domain.agent.executor_transport import DEFERRED_WORKSPACE
 from app.domain.agent.harness import SessionRef
 from app.domain.agent.harness.channel import Placement, ScreenSetupError
-from app.domain.agent.session_move import HostMove, end_moved, host_move, moved
+from app.domain.agent.session_move import (
+    CONVERSATION_ON,
+    HostMove,
+    end_moved,
+    host_move,
+    moved,
+)
 from app.domain.agent_instance.services import agent_stdio_servers, type_of_seat
 from app.domain.agent_session import attachment as attachments
 from app.domain.agent_session.services import AgentSessionService
@@ -151,8 +157,8 @@ class CentralChannel(DeviceChannel):
         """Bring the conversation ``move`` leaves behind to where the session
         starts: None once it is there, else why not (`session_carry`)."""
         async with (self._session_factory or async_session_factory)() as db:
-            allowed = await session_carry.may_carry(
-                db, session, move.token, target=move.target[0]
+            allowed = await session_carry.exposure_allows(
+                db, move.origin[0], move.target[0]
             )
         if not allowed:
             return session_carry.NOT_ALLOWED
@@ -318,10 +324,10 @@ class CentralChannel(DeviceChannel):
         center = self._center(place, precheck)
         if not center:
             raise ScreenSetupError(say("screenCentralMachineOffline"))
-        move = host_move(session_row, center=center, resource=str(resource))
+        prior = host_move(session_row, center=center, resource=str(resource))
         # Brought along before the new place is recorded, and outside the
         # room's lock: a carry can take minutes. None once it is here.
-        not_carried = await self._carry(session, move) if move is not None else None
+        not_carried = await self._carry(session, prior) if prior is not None else None
         await self._wait_for_session_host(center, session)
         values = {**(env or {}), "CHEESE_RESOURCE_ID": str(resource)}
         # Every room's session shares this machine's kernel: each runs under a
@@ -459,10 +465,25 @@ class CentralChannel(DeviceChannel):
                 # What it held belongs to another generation of the room, or
                 # it works in a scratch area of its own: it holds nothing.
                 await attachments.unattach(db, session_id)
-            if move is not None and not_carried is None:
+            # Decided on the row as it stands now, held until the place is
+            # recorded: a turn still on the old computer may have recorded
+            # another conversation while this one waited for its host or
+            # carried the one it read. A carry counts only for the conversation
+            # it brought.
+            row = await AgentSessionService(db).by_id(session_id, lock=True)
+            move = (
+                host_move(row, center=center, resource=str(resource))
+                if row is not None
+                else None
+            )
+            if move is not None and (move != prior or not_carried is not None):
+                # Where the conversation stays until the session has started
+                # here (`session_move`).
+                location[CONVERSATION_ON] = list(move.origin)
+                not_carried = not_carried if move == prior else session_carry.FAILED
+            elif move is not None:
                 moved(session, move, "carried")
-            elif move is not None and not_carried is not None:
-                await end_moved(db, session, move, not_carried)
+                move = None
             await AgentSessionService(db).remember_place(
                 conversation_id=session.conversation_id,
                 agent_handle=session.agent_handle,
@@ -481,6 +502,12 @@ class CentralChannel(DeviceChannel):
             topic_id=topic_id,
             token=token,
             env=values,
-            retired=move.token if move is not None and not_carried else None,
+            retired=move.token if move is not None else None,
         )
         mark("screen_ready")
+        if move is not None:
+            # Started here: the conversation it left is given up, and the room
+            # is told. A start that failed raised out of the yield above.
+            async with factory() as db:
+                await end_moved(db, session, move, not_carried or session_carry.FAILED)
+                await db.commit()
