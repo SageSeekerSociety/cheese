@@ -34,6 +34,12 @@ const Var = "CHEESE_RUNTIME_PATH"
 // than take whatever `python3` the owner's environment puts first.
 const Python = "CHEESE_PYTHON"
 
+// NoPython says, where Python is unset, why this connector could not place
+// one: what a command of the server's that needs it stops with
+// (`place.PLATFORM_PYTHON` on the server), so that a connector of this
+// release is not taken for one from before it placed a Python.
+const NoPython = "CHEESE_NO_PYTHON"
+
 // inherited is the PATH this process had before `Use` replaced it, and ours
 // the one `Use` set: a place to look for a program the connector checks before
 // it runs it (`terminal.findTmux`), never one anything runs on.
@@ -74,7 +80,10 @@ func Use() {
 // Path is the search path the connector runs everything on: the directories
 // in Var that are under its `runtime`, those it places programs in, NixOS's
 // system profile where there is one, `/usr/local` where it exists outside
-// macOS (Homebrew's there), and the system's own directories.
+// macOS (Homebrew's there), and the system's own directories. The Python the
+// connector places is not among them: the platform's programs run on it by
+// path (`Python`), and it is on a search path only where `devenv` put its
+// directory in Var, because the system's own `python3` is missing or too old.
 func Path() string {
 	root := Root()
 	var dirs []string
@@ -83,7 +92,7 @@ func Path() string {
 			dirs = append(dirs, dir)
 		}
 	}
-	for _, sub := range []string{"python/bin", "git/bin", "tmux/bin", "bubblewrap"} {
+	for _, sub := range []string{"git/bin", "tmux/bin", "bubblewrap"} {
 		dirs = append(dirs, filepath.Join(root, sub))
 	}
 	dirs = append(dirs, System()...)

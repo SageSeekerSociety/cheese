@@ -195,6 +195,36 @@ func TestAnOldPythonIsReplacedOnPathByTheServersBuild(t *testing.T) {
 	}
 }
 
+// The platform's programs run on the Python the connector placed, by path; a
+// project's own `python3`, run by name, stays the machine's wherever that one
+// is new enough: placed, and placed already when the connector starts again.
+func TestAMachinesOwnPython3NewEnoughStaysTheOneFoundByName(t *testing.T) {
+	home := machine(t, true)
+	before, err := exec.LookPath("python3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := pythonArchive(t, map[string]string{"python/bin/python3": placedPython})
+	var asked atomic.Int32
+	server := toolchainServer(t, body, digest(body), &asked)
+	placed := filepath.Join(home, ".cheese", "runtime", "python", "bin")
+	for _, start := range []string{"first start", "started again"} {
+		if err := Ensure(context.Background(), server, io.Discard); err != nil {
+			t.Fatal(start, err)
+		}
+		if got := os.Getenv("CHEESE_PYTHON"); got != filepath.Join(placed, "python3") {
+			t.Fatalf("%s: CHEESE_PYTHON: %q", start, got)
+		}
+		found, err := exec.LookPath("python3")
+		if err != nil || found != before {
+			t.Fatalf("%s: python3 by name is %q (%v), not the machine's %q", start, found, err, before)
+		}
+		if strings.Contains(os.Getenv("CHEESE_RUNTIME_PATH"), placed) {
+			t.Fatalf("%s: a session is handed the placed Python's directory: %s", start, os.Getenv("CHEESE_RUNTIME_PATH"))
+		}
+	}
+}
+
 func TestABuildThatIsNotTheOneThePlatformPinnedIsNotUsed(t *testing.T) {
 	home := machine(t, false)
 	body := pythonArchive(t, map[string]string{"python/bin/python3": placedPython})

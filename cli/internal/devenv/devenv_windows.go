@@ -23,7 +23,6 @@ import (
 	"syscall"
 
 	"github.com/SageSeekerSociety/cheese/cli/internal/place"
-	"github.com/SageSeekerSociety/cheese/cli/internal/runtimepath"
 )
 
 const platform = "windows-x64"
@@ -49,8 +48,8 @@ func Ensure(ctx context.Context, base string, log io.Writer) error {
 	// Named only once it has started: a Windows machine runs nothing of the
 	// platform's without it, so one that does not start fails the start here.
 	fetched, runs := placePython(ctx, base, root, platform, tools[0], python, pinPythonPath, log)
+	name(filepath.ToSlash(python), runs)
 	if runs != nil {
-		os.Unsetenv(runtimepath.Python)
 		return errors.Join(fetched, fmt.Errorf("python: the placed %s does not start: %w", python, runs))
 	}
 	for _, t := range tools[1:] {
@@ -70,7 +69,6 @@ func Ensure(ctx context.Context, base string, log io.Writer) error {
 		os.Setenv("PATH", strings.Join(append(path, current), ";"))
 	}
 	os.Setenv("CLAUDE_CODE_GIT_BASH_PATH", filepath.Join(git, "bin", "bash.exe"))
-	os.Setenv(runtimepath.Python, filepath.ToSlash(python))
 	return nil
 }
 

@@ -559,8 +559,9 @@ def launch_script(
 # while all of this runs outside that sandbox as the machine's owner. First the
 # directories the connector names (`CHEESE_RUNTIME_PATH`), kept only where they
 # are under its own `runtime` (it links a tmux it found elsewhere into one of
-# those, `terminal.exposeTmux`), and those it places its programs in (Python,
-# git, tmux, bubblewrap); then the system's own. Those are NixOS's system
+# those, `terminal.exposeTmux`, and its Python where the system has none new
+# enough, `devenv`), and those it places its other programs in (git, tmux,
+# bubblewrap); then the system's own. Those are NixOS's system
 # profile where there is one, `/usr/local` where it exists outside macOS
 # (root's, by the FHS; Homebrew's on a Mac), and `/usr/bin`, `/bin`,
 # `/usr/sbin`, `/sbin`. Nothing is looked up until this path is whole: whether
@@ -576,7 +577,7 @@ if [ "${{OS:-}}" != Windows_NT ]; then
     [ ! -d /usr/local/sbin ] || PATH="/usr/local/sbin:$PATH"
   fi
   [ ! -d /run/current-system/sw/bin ] || PATH="/run/current-system/sw/bin:$PATH"
-  PATH="$_cheese_runtime/python/bin:$_cheese_runtime/git/bin:$_cheese_runtime/tmux/bin:$_cheese_runtime/bubblewrap:$PATH"
+  PATH="$_cheese_runtime/git/bin:$_cheese_runtime/tmux/bin:$_cheese_runtime/bubblewrap:$PATH"
   _cheese_front=""
   _cheese_ifs="$IFS"
   IFS=:
