@@ -31,6 +31,7 @@ from app.domain.agent.device_hub import (
     RECONNECT_GRACE_S,
     DeviceCallError,
     DeviceHub,
+    DeviceNotReady,
     DeviceOffline,
     HubScreen,
     device_hub,
@@ -186,6 +187,13 @@ async def environment_status(
         [
             "sh",
             "-c",
+            # The environment is run on the platform's Python, so a machine
+            # without one is answered for whether a runner is there yet or not:
+            # the shell stops here first, in the words of a connector that
+            # could not place it, or of one from before it placed any
+            # (`device_hub_rpc._platform_python_unknown`), and no restart is
+            # marked for a runner that could not start.
+            f": {PLATFORM_PYTHON}; "
             f'release="$(cat "{sandbox}" 2>/dev/null)"; export HOME="{home}"; '
             # The runner finds the room's status under `Path.home()`, which on
             # Windows is USERPROFILE and not HOME. Exported as HOME alone, a
@@ -207,6 +215,16 @@ async def environment_status(
         timeout=10,
     )
     if result.get("exit") != 0:
+        stopped = [
+            line.split("CHEESE_PYTHON: ", 1)[1]
+            for line in str(result.get("stderr") or "").splitlines()
+            if "CHEESE_PYTHON: " in line
+        ]
+        if stopped:
+            # Why the connector has no Python of the platform's
+            # (`CHEESE_NO_PYTHON`), in its words: the machine's own failure,
+            # which the page and the room are told as it is.
+            raise DeviceNotReady(stopped[-1])
         raise ScreenSetupError(say("screenSetupStateUnreadable"))
     return json.loads(result.get("stdout") or '{"state":"pending"}')
 
@@ -602,6 +620,12 @@ class DeviceChannel(Channel):
             execution_token=execution_token,
             seat=seat,
         )
+        # A live screen is asserted again after this (`reassert_screen`), and a
+        # connector that lost it starts it again from its launcher, which runs
+        # on the platform's Python. So the platform's Python is named first, as
+        # in the launcher's own shipment: a connector without one stops here
+        # and says why, and no screen is asserted on it.
+        transfer = f": {PLATFORM_PYTHON} && " + transfer
         try:
             result = await self._hub.exec(
                 device_id,
