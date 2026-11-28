@@ -91,8 +91,15 @@ def stage_launch(home, case, ca, project, topic, owner, port):
         + "exec env -0\n"
     )
     # What the connector starts the launcher with: the machine's own HOME,
-    # PATH and owner's home under the screen's environment.
-    shell_env = {"HOME": str(home), "PATH": os.environ["PATH"], "REAL_HOME": str(owner), **env}
+    # PATH and owner's home under the screen's environment, and the Python the
+    # launcher names before these holes run (`machine_launcher`, `CHEESE_PYTHON`).
+    shell_env = {
+        "HOME": str(home),
+        "PATH": os.environ["PATH"],
+        "REAL_HOME": str(owner),
+        "CHEESE_PYTHON": sys.executable,
+        **env,
+    }
     raw = subprocess.check_output(["/bin/sh", str(script)], cwd=workspace, env=shell_env)
     (home / "production.json").write_text(
         json.dumps({"env": parse_environ(raw), "args": LAUNCH_ARGS, "target": target})
