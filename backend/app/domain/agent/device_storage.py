@@ -114,11 +114,15 @@ def key_for(project_id: uuid.UUID, resource_id: str) -> str:
 TRANSCRIPTS_PREFIX = "transcripts/rooms"
 
 
-def transcripts_key(project_id: uuid.UUID, room_id: uuid.UUID, resource_id: str):
-    """One object per resource generation, as on the session host
-    (`resource_cleanup.retained_transcripts`)."""
+def transcripts_key(
+    project_id: uuid.UUID, room_id: uuid.UUID, resource_id: str, device_id: str
+):
+    """One object per resource generation and machine, each machine's seats in
+    it (`resource_cleanup.retained_transcripts`): two machines that ran
+    sessions of one generation each keep their own."""
     return (
-        f"{TRANSCRIPTS_PREFIX}/{project_id}/{room_id}/{uuid.UUID(resource_id)}.tar.gz"
+        f"{TRANSCRIPTS_PREFIX}/{project_id}/{room_id}/{uuid.UUID(resource_id)}"
+        f"/{device_id}.tar.gz"
     )
 
 

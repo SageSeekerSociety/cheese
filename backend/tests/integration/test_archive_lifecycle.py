@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import http.server
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -26,6 +27,7 @@ from app.domain.agent_session import attachment as attachments
 from app.domain.agent_session.services import AgentSessionService
 from app.domain.block.adapters import platform_line
 from app.domain.delivery.ledger import settle_card
+from app.domain.device.models import ModelCredentialHost
 from app.domain.device.wiring import sql_device_service
 from app.domain.machine.models import AiStatus, CloudHost, MachineStatus, SandboxHome
 from app.domain.machine.session_work import checkpoint_room
@@ -38,6 +40,8 @@ from app.domain.user.tokens import digest_token
 from tests.integration.conftest import project_service, registered
 from tests.support.devices import enrollment_team
 from tests.support.environments import give_environment
+
+_real_inventory = retire._inventory
 
 pytestmark = pytest.mark.anyio
 
@@ -734,7 +738,7 @@ def private_bucket(monkeypatch):
 @pytest.fixture
 async def session_host_room(client, monkeypatch, tmp_path, private_bucket):
     """An archived room whose home, on the session host, holds a main session
-    transcript and a subagent's."""
+    transcript and a subagent's in the room's directory, and a seat's own."""
     room_id, cleanup_id = await archived_room(client, monkeypatch)
     async with client.test_factory() as session:
         operation = await session.get(RoomCleanup, cleanup_id)
@@ -745,6 +749,9 @@ async def session_host_room(client, monkeypatch, tmp_path, private_bucket):
     (sessions / "s1/subagents").mkdir(parents=True)
     (sessions / "s1.jsonl").write_bytes(b'{"said":"main"}\n')
     (sessions / "s1/subagents/agent-a.jsonl").write_bytes(b'{"said":"sub"}\n')
+    seat = home / ".cheese/seats/0a1b2c3d4e5f/.claude/projects/-room"
+    seat.mkdir(parents=True)
+    (seat / "s4.jsonl").write_bytes(b'{"said":"seat"}\n')
     monkeypatch.setattr(settings, "agent_session_device_id", "center")
     monkeypatch.setattr(retire.device_hub, "exec", LocalDevice(machine).exec)
     entry = {
@@ -785,6 +792,7 @@ def _with_codex_and_pi(room) -> dict[str, bytes]:
     return {
         "projects/-room/s1.jsonl": b'{"said":"main"}\n',
         "projects/-room/s1/subagents/agent-a.jsonl": b'{"said":"sub"}\n',
+        "seats/0a1b2c3d4e5f/projects/-room/s4.jsonl": b'{"said":"seat"}\n',
         "codex/seat-a/codex/sessions/2026/10/19/rollout-1.jsonl": b'{"said":"codex"}\n',
         "pi/seat-b/sessions/s2.jsonl": b'{"said":"pi"}\n',
         "pi/seat-b/subagents/agent-c/sessions/s3.jsonl": b'{"said":"pi child"}\n',
@@ -839,6 +847,7 @@ async def test_cleanup_keeps_transcripts_on_the_session_host_for_thirty_days(
     assert _archived_files(room.archive) == {
         "projects/-room/s1.jsonl": b'{"said":"main"}\n',
         "projects/-room/s1/subagents/agent-a.jsonl": b'{"said":"sub"}\n',
+        "seats/0a1b2c3d4e5f/projects/-room/s4.jsonl": b'{"said":"seat"}\n',
     }
     async with client.test_factory() as session:
         operation = await session.get(RoomCleanup, room.cleanup_id)
@@ -1010,16 +1019,141 @@ async def test_transcripts_kept_before_they_were_sent_are_sent_before_they_go(
     assert _bundled(body, tmp_path) == kept
 
 
-async def test_a_device_other_than_the_session_host_keeps_no_transcripts(
+@pytest.mark.parametrize("history", ["two_machines_at_once", "moved", "logins_only"])
+async def test_every_machine_a_rooms_sessions_ran_on_keeps_its_own_transcripts(
+    client, monkeypatch, tmp_path, private_bucket, history
+):
+    """A room's sessions may run on more than one machine in one generation:
+    two teammates' subscriptions on two computers, a seat whose model
+    connection moved from one to another, a computer that holds only Claude
+    Code logins and no execution enrollment. When the room goes, each of
+    those machines keeps the transcripts its home holds, each under a key of
+    its own in the bucket, and its home is removed; nothing of any of them is
+    lost once the machines' copies expire."""
+    room_id, cleanup_id = await archived_room(client, monkeypatch)
+    machines = {
+        "two_machines_at_once": ["center", "laptop"],
+        "moved": ["laptop", "center"],
+        "logins_only": ["logins-only"],
+    }[history]
+    homes = {}
+    async with client.test_factory() as db:
+        operation = await db.get(RoomCleanup, cleanup_id)
+        project, resource = operation.project_id, operation.resource_id
+        if history == "logins_only":
+            db.add(
+                ModelCredentialHost(
+                    id="logins-only", token_digest=digest_token("t"), name="logins"
+                )
+            )
+            await db.flush()
+        else:
+            await enrolled(db, *machines)
+        sessions = AgentSessionService(db)
+        for machine in machines:
+            # Moved: one seat, its place now the second machine.
+            seat = "own" if history == "moved" else f"own-{machine}"
+            await sessions.ensure(room_id, seat, harness="claude-code")
+            await sessions.remember_place(
+                conversation_id=room_id,
+                agent_handle=seat,
+                harness="claude-code",
+                runtime_location={
+                    "device_id": machine,
+                    "resource_id": str(resource),
+                    "channel": "owner",
+                },
+            )
+            home = tmp_path / machine / ".cheese/home" / str(project) / str(resource)
+            said = home / ".cheese/seats/a/.claude/projects/-work" / f"{machine}.jsonl"
+            said.parent.mkdir(parents=True)
+            said.write_text(f'{{"on": "{machine}"}}\n')
+            homes[machine] = home
+        await db.commit()
+    inventory = {m: [("home", str(project), str(resource))] for m in machines}
+    monkeypatch.setattr(settings, "agent_session_device_id", "elsewhere")
+    monkeypatch.setattr(retire.device_hub, "is_online", lambda device: True)
+    monkeypatch.setattr(
+        retire,
+        "_inventory",
+        lambda session, operation, _found: _real_inventory(
+            session, operation, inventory
+        ),
+    )
+
+    async def on(device, argv, **kwargs):
+        return await LocalDevice(tmp_path / device).exec(device, argv, **kwargs)
+
+    monkeypatch.setattr(retire.device_hub, "exec", on)
+
+    _sweep(client)
+    await _make_due(client, cleanup_id)
+    _sweep(client)
+
+    async with client.test_factory() as db:
+        assert (await db.get(RoomCleanup, cleanup_id)).state == "complete"
+    kept = sorted(
+        name
+        for body in private_bucket.transcripts().values()
+        for name in _bundled(body, tmp_path)
+        if name.endswith(".jsonl")
+    )
+    assert kept == sorted(f"seats/a/projects/-work/{m}.jsonl" for m in machines)
+    assert len(private_bucket.transcripts()) == len(machines)
+    assert not [m for m, home in homes.items() if home.exists()]
+
+
+async def test_a_machine_whose_home_held_no_transcripts_keeps_none(
     client, session_host_room, monkeypatch
 ):
+    """A machine that only worked the room's tools has no Claude Code
+    transcripts in its home: removing it keeps nothing and waits on nothing."""
     room = session_host_room
     monkeypatch.setattr(settings, "agent_session_device_id", "some-other-host")
+    shutil.rmtree(room.home / ".claude")
+    shutil.rmtree(room.home / ".cheese/seats")
     assert _sweep(client) == {"completed": 1, "pending": 0}
     assert not room.home.exists()
     assert not room.archive.exists()
     async with client.test_factory() as session:
         assert (await session.get(RoomCleanup, room.cleanup_id)).state == "complete"
+
+
+async def test_a_rooms_session_host_keeps_its_transcripts_though_it_is_not_central(
+    client, session_host_room, monkeypatch
+):
+    """A member's own Claude Code runs on the machine holding its subscription,
+    which is not the deployment's session host. Its seats' transcripts are in
+    the room's home there, so removing that home keeps them as on the central
+    host."""
+    from app.domain.agent_session.services import AgentSessionService
+
+    room = session_host_room
+    monkeypatch.setattr(settings, "agent_session_device_id", "some-other-host")
+    async with client.test_factory() as session:
+        operation = await session.get(RoomCleanup, room.cleanup_id)
+        own = await AgentSessionService(session).ensure(
+            operation.topic_id, "own", harness="claude-code"
+        )
+        own.runtime_location = {
+            "device_id": "center",
+            "resource_id": str(operation.resource_id),
+            "channel": "owner",
+        }
+        await session.commit()
+    real = _real_inventory
+    monkeypatch.setattr(
+        retire,
+        "_inventory",
+        lambda session, operation, _inventory: real(session, operation, {"center": []}),
+    )
+    monkeypatch.setattr(retire.device_hub, "is_online", lambda device: True)
+
+    assert _sweep(client) == {"completed": 1, "pending": 0}
+
+    assert not room.home.exists()
+    assert room.archive.exists()
+    assert "seats/0a1b2c3d4e5f/projects/-room/s4.jsonl" in _archived_files(room.archive)
 
 
 async def test_a_process_still_in_a_claimed_room_is_waited_out_and_named(
