@@ -110,6 +110,61 @@ def test_the_platform_cli_answers_whatever_the_projects_python3_does(
     assert answered.stdout == expected.stdout
 
 
+def _release(directory: Path) -> Path:
+    """The platform's programs as a room's machine is sent them."""
+    for name, content in file_sources().items():
+        path = directory / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+        path.chmod(0o700)
+    return directory
+
+
+@pytest.fixture
+def nothing_named(monkeypatch, tmp_path):
+    """A machine whose executor was started with no `CHEESE_PYTHON` (a private
+    chat's image, an executor its owner started), whose PATH finds a `python3`
+    that runs nothing."""
+    monkeypatch.delenv("CHEESE_PYTHON", raising=False)
+    broken = _broken_project_python(tmp_path / "project-bin")
+    monkeypatch.setenv("PATH", f"{broken}{os.pathsep}{os.environ['PATH']}")
+
+
+def test_pi_reads_the_projects_hooks_where_the_launch_named_no_python(
+    tmp_path,
+    nothing_named,
+):
+    """Before a teammate's read, pi asks the machine whether the project has a
+    hook for it. Where the executor was started without the connector naming
+    the platform's Python, the question is answered on the Python the
+    executor runs on, and the read goes ahead."""
+    from app.domain.agent.harness.pi.machine import Machine
+
+    with room_machine(tmp_path / "machine") as target:
+        assert Machine(target).has_hooks("PreToolUse", "Read") is False
+
+
+def test_the_platform_cli_answers_where_the_launch_named_no_python(
+    tmp_path,
+    nothing_named,
+):
+    """`cheese worktree --help`, run by name in a room whose executor was
+    started without the connector naming the platform's Python, answers on
+    the Python the executor runs on."""
+    from app.domain.agent.harness.pi.machine import Machine
+
+    with room_machine(_release(tmp_path / "machine")) as target:
+        code, said = Machine(target).run("cheese worktree --help")
+
+    expected = subprocess.run(
+        [sys.executable, str(CLI), "worktree", "--help"],
+        capture_output=True,
+        timeout=10,
+    )
+    assert code == 0, said
+    assert expected.stdout in said
+
+
 @pytest.mark.parametrize("named", [True, False], ids=["placed", "none placed"])
 def test_the_preview_helper_never_starts_on_the_projects_python3(tmp_path, named):
     """A preview's helper starts on the platform's Python; on a machine whose
