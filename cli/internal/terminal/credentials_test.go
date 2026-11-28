@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/SageSeekerSociety/cheese/cli/internal/place"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -28,15 +29,27 @@ func TestSessionCredentialsNeverOnACommandLine(t *testing.T) {
 	isolate(t)
 
 	// Every tmux invocation goes through this wrapper, which records its
-	// arguments before running the real tmux.
-	bin := t.TempDir()
-	argvLog := filepath.Join(bin, "argv.log")
+	// arguments before running the real tmux. It stands where the connector
+	// places its own tmux, the first place it takes one from.
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(home, place.CurrentRoot(), "runtime", "tmux", "bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	argvLog := filepath.Join(t.TempDir(), "argv.log")
 	wrapper := filepath.Join(bin, "tmux")
 	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" + argvLog + "'\nexec '" + tmuxBin + "' \"$@\"\n"
+	// `isolate` links the machine's tmux here: written through, the link
+	// would replace that tmux itself.
+	if err := os.Remove(wrapper); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("CHEESE_TMUX", wrapper)
 
 	raw := make([]byte, 16)
 	if _, err := rand.Read(raw); err != nil {
