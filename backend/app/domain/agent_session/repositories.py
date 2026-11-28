@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.domain.agent_session.attachment import environment_column, place
 from app.domain.agent_session.models import (
     CONVERSATION_ON,
+    LEFT_HOST_REPORT,
     AgentEnvironment,
     AgentRead,
     AgentSession,
@@ -207,6 +208,31 @@ class AgentSessionRepository:
             # the generation it was started under.
             .values(abandoned_at=None, generation=generation)
         )
+        # A conversation recorded while the session was placed away from the
+        # one before (a runner's report then is kept aside, `chat_places`):
+        # given on purpose, as by copying one into the room. It is where the
+        # session is placed, and nothing is left behind to move away from.
+        key = (
+            AgentSession.conversation_id == conversation_id,
+            AgentSession.agent_handle == agent_handle,
+            AgentSession.harness == harness,
+        )
+        found = (
+            await self._session.execute(
+                select(AgentSession.runtime_location, AgentSession.resume_token).where(
+                    *key
+                )
+            )
+        ).first()
+        if found is not None and found.resume_token != resume_token:
+            location = dict(found.runtime_location or {})
+            dropped = [
+                location.pop(name, None) for name in (CONVERSATION_ON, LEFT_HOST_REPORT)
+            ]
+            if any(value is not None for value in dropped):
+                await self._session.execute(
+                    update(AgentSession).where(*key).values(runtime_location=location)
+                )
         await self._upsert(
             conversation_id=conversation_id,
             agent_handle=agent_handle,

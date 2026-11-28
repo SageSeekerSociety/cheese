@@ -197,3 +197,77 @@ def test_a_conversation_copied_in_while_the_session_moves_stays_the_rooms(
 
     copied_sid = _read_session(client, dst)
     assert copied_sid not in (None, "left-on-the-old-computer", "source-session")
+
+
+def test_a_conversation_copied_in_after_a_failed_move_is_not_given_up(
+    client, monkeypatch, tmp_path
+):
+    """The session's start on another computer failed, so the room still
+    names where its conversation was; then someone copies a conversation into
+    the room. That copy is the room's: the next start goes on with it rather
+    than giving it up as the conversation left behind."""
+    from app.core.config import settings
+    from app.domain.agent.central_provider import CentralChannel
+    from app.domain.agent.device_provider import DeviceChannel
+    from app.domain.agent.harness import SessionRef
+    from app.domain.agent.harness.channel import mint_session_token
+    from app.domain.agent_session.services import AgentSessionService
+    from tests.integration.test_own_agent_machine import _hub
+
+    def fake_session_dir(project_id, topic_id):
+        d = tmp_path / topic_id.hex[:8]
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    monkeypatch.setattr(ws, "session_dir", fake_session_dir)
+    project, src, dst = _project_and_topics(client)
+    _seed_session(client, src, "source-session")
+    _seed_session(client, dst, "left-on-the-old-computer")
+    src_file = clone.transcript_file(
+        fake_session_dir(None, uuid.UUID(src)),
+        "source-session",
+        cwd=clone.LEGACY_CONTAINER_CWD,
+    )
+    src_file.parent.mkdir(parents=True, exist_ok=True)
+    src_file.write_text('{"sessionId":"source-session"}', encoding="utf-8")
+    monkeypatch.setattr(settings, "agent_session_device_id", "new-session-host")
+    session = SessionRef(
+        uuid.UUID(project), uuid.UUID(dst), CHEESE_HANDLE, harness="claude-code"
+    )
+    channel = CentralChannel(
+        DeviceChannel(hub=_hub(), session_factory=client.test_request_factory)
+    )
+
+    async def placed() -> None:
+        async with client.test_request_factory() as db:
+            row = await AgentSessionService(db).ensure(
+                session.conversation_id, CHEESE_HANDLE, harness="claude-code"
+            )
+            row.runtime_location = {
+                "device_id": "old-session-host",
+                "resource_id": dst,
+                "channel": "device",
+            }
+            await db.commit()
+
+    async def start(fail: bool):
+        precheck = await channel.precheck(session, needs_place=False)
+        token = mint_session_token(session.project_id, session.topic_id, CHEESE_HANDLE)
+        async with channel.prepare_session(
+            session=session, token=token, env={}, precheck=precheck
+        ) as prepared:
+            if fail:
+                raise ConnectionError("the new session host went away")
+            return prepared
+
+    client.portal.call(placed)
+    try:
+        client.portal.call(start, True)
+    except ConnectionError:
+        pass
+    copied = client.post(f"/topics/{dst}/clone-from", json={"source_topic_id": src})
+    assert copied.status_code == 200, copied.text
+    copied_sid = _read_session(client, dst)
+
+    assert client.portal.call(start, False).retired is None
+    assert _read_session(client, dst) == copied_sid

@@ -23,7 +23,7 @@ from app.domain.agent.device_provider import (
 from app.domain.agent.executor_transport import DEFERRED_WORKSPACE
 from app.domain.agent.harness import SessionRef
 from app.domain.agent.harness.channel import Placement, ScreenSetupError
-from app.domain.agent.session_move import end_moved, host_move
+from app.domain.agent.session_move import end_moved, host_move, start_failed
 from app.domain.agent_instance.services import agent_stdio_servers, type_of_seat
 from app.domain.agent_session import attachment as attachments
 from app.domain.agent_session.models import CONVERSATION_ON
@@ -455,16 +455,26 @@ class CentralChannel(DeviceChannel):
         mark("placement_committed")
         values.pop("CHEESE_ENVIRONMENT", None)
         values["CHEESE_EXECUTION_TARGET"] = json.dumps(target)
-        yield PreparedSession(
-            device_id=center,
-            agent_user_id=agent_user_id,
-            agent_handle=agent_handle,
-            project_id=project_id,
-            topic_id=topic_id,
-            token=token,
-            env=values,
-            retired=move.token if move is not None else None,
-        )
+        try:
+            yield PreparedSession(
+                device_id=center,
+                agent_user_id=agent_user_id,
+                agent_handle=agent_handle,
+                project_id=project_id,
+                topic_id=topic_id,
+                token=token,
+                env=values,
+                retired=move.token if move is not None else None,
+            )
+        except BaseException:
+            if move is not None:
+                # Not started where it was placed: the conversation is still
+                # where it was, and what its runner there said meanwhile is
+                # where it got to (`session_move.start_failed`).
+                async with factory() as db:
+                    await start_failed(db, session)
+                    await db.commit()
+            raise
         mark("screen_ready")
         if move is not None:
             # Started here: the conversation it left is given up, and the room
