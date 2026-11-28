@@ -36,6 +36,9 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.core.config import settings
 from app.core.storage import private_storage
 from app.domain.agent import carry_files
@@ -43,6 +46,7 @@ from app.domain.agent.device_storage import transcripts_key
 from app.domain.agent.harness import SessionRef
 from app.domain.agent.machine_launcher import state_dir
 from app.domain.agent.place import seat_key, seat_name
+from app.domain.topic.models import RoomCleanup
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +88,26 @@ def exposure_allows(origin: str, target: str) -> bool:
     return target == settings.agent_session_device_id or target == origin
 
 
+async def archived_on(
+    db: AsyncSession, room_id: uuid.UUID, resource: str
+) -> str | None:
+    """The computer whose transcripts of room generation ``resource`` the
+    private bucket holds (`room_cleanup.retire`, ``sent``), or None when it
+    holds none: the one that wrote that archive, which is whose conversations
+    are in it."""
+    operations = await db.scalars(
+        select(RoomCleanup).where(
+            RoomCleanup.topic_id == room_id,
+            RoomCleanup.resource_id == uuid.UUID(resource),
+        )
+    )
+    for operation in operations:
+        for entry in operation.resources or ():
+            if entry.get("resource_id") == resource and entry.get("sent"):
+                return entry.get("device_id")
+    return None
+
+
 async def carry(
     hub,
     session: SessionRef,
@@ -92,15 +116,27 @@ async def carry(
     origin: Where,
     target: Where,
     agent: str,
+    archived_by: str | None = None,
 ) -> str | None:
     """Bring conversation ``token`` from ``origin`` to ``target``: None once
     it is there, else why it is not (``OFFLINE``, ``TOO_LARGE``, ``FAILED``).
-    ``agent`` is whose seat wrote it: a process still running there refuses."""
+    ``agent`` is whose seat wrote it: a process still running there refuses.
+    ``archived_by`` is the computer whose archive of the origin's generation
+    the bucket holds (``archived_on``): taken from only when that is the
+    origin, so the conversation carried is the one the origin held."""
     if not hub.is_online(origin.device):
         return OFFLINE
     try:
         return await asyncio.wait_for(
-            _carry(hub, session, token, origin=origin, target=target, agent=agent),
+            _carry(
+                hub,
+                session,
+                token,
+                origin=origin,
+                target=target,
+                agent=agent,
+                archived_by=archived_by,
+            ),
             CARRY_TIMEOUT_S,
         )
     except Exception:  # every failure is the same new conversation, and logged
@@ -111,7 +147,14 @@ async def carry(
 
 
 async def _carry(
-    hub, session: SessionRef, token: str, *, origin: Where, target: Where, agent: str
+    hub,
+    session: SessionRef,
+    token: str,
+    *,
+    origin: Where,
+    target: Where,
+    agent: str,
+    archived_by: str | None,
 ) -> str | None:
     bucket = private_storage()
     key = (
@@ -137,7 +180,7 @@ async def _carry(
             "url": await bucket.presign(key, "put_object", URL_TTL_S),
         },
     )
-    if packed.get("missing"):
+    if packed.get("missing") and archived_by == origin.device:
         packed = (
             await _from_room_archive(bucket, session, origin.resource, token, key)
             or packed
