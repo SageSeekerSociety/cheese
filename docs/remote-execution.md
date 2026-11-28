@@ -35,7 +35,7 @@ An ordinary room keeps its selected Cloud or enrolled execution device. The back
 When a room launches Claude Code, the launcher offers the previous conversation ID through `CHEESE_RESUME_SESSION` if one is available. The runner on the session host then picks the conversation in this order (`harness/claude_code/runner.py`, `start`):
 
 1. The offered conversation, if a nonempty transcript for it is on that host's disk.
-2. Otherwise the conversation this runner last recorded in its own journal on that host, if a nonempty transcript for it is there. This can be a different conversation from the one offered.
+2. Otherwise the conversation this runner last recorded in its own journal on that host, if the journal records it for the agent being launched (`CHEESE_AGENT_INSTANCE`) and a nonempty transcript for it is there. This can be a different conversation from the one offered. A room seated before agents had seats of their own runs whichever agent is the room's under one seat, so after the room's agent changes, the new one does not go on with the conversation the journal names for the one before.
 3. Otherwise a new conversation.
 
 The runner skips the conversation the platform marked retired for this launch and the one whose resume last failed, as recorded in its journal; a conversation that failed to resume earlier can be picked again once another one has failed after it. A room placed on a different session host resumes the offered conversation only if its transcript is already there.
