@@ -20,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/SageSeekerSociety/cheese/cli/internal/runtimepath"
 	"github.com/SageSeekerSociety/cheese/cli/internal/terminal"
@@ -224,6 +225,36 @@ func TestAMachinesOwnPython3NewEnoughStaysTheOneFoundByName(t *testing.T) {
 		if strings.Contains(os.Getenv("CHEESE_RUNTIME_PATH"), placed) {
 			t.Fatalf("%s: a session is handed the placed Python's directory: %s", start, os.Getenv("CHEESE_RUNTIME_PATH"))
 		}
+	}
+}
+
+// A machine's own python3 that hangs as it starts does not keep the
+// connector from opening its link: it is asked for so long, then taken for
+// one that will not do, and the platform's build is the one found by name.
+func TestAMachinesPython3ThatHangsDoesNotHoldTheConnectorBack(t *testing.T) {
+	home := machine(t, true)
+	bin := os.Getenv("PATH")
+	os.WriteFile(filepath.Join(bin, "python3"), []byte("#!/bin/sh\nexec /bin/sleep 30\n"), 0o755)
+	deadline := probeDeadline
+	probeDeadline = 200 * time.Millisecond
+	t.Cleanup(func() { probeDeadline = deadline })
+	body := pythonArchive(t, map[string]string{"python/bin/python3": placedPython})
+	var asked atomic.Int32
+	server := toolchainServer(t, body, digest(body), &asked)
+
+	done := make(chan error, 1)
+	go func() { done <- Ensure(context.Background(), server, io.Discard) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the connector is still waiting on the machine's python3")
+	}
+	placed := filepath.Join(home, ".cheese", "runtime", "python", "bin")
+	if !strings.HasPrefix(os.Getenv("PATH"), placed+":") {
+		t.Fatalf("PATH: %s", os.Getenv("PATH"))
 	}
 }
 

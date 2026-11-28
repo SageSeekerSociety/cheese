@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/SageSeekerSociety/cheese/cli/internal/runtimepath"
 )
@@ -26,6 +27,31 @@ var recentEnough = fmt.Sprintf("import sys; sys.exit(0 if sys.version_info >= %s
 // of them, a partial unpack whose program survived, starts and then fails
 // every runner on import.
 var runsThePlatform = "import asyncio, ctypes, hashlib, json, sqlite3, ssl, zlib; " + recentEnough
+
+// probeDeadline is how long a machine's own python3 is given to say whether
+// it is new enough. The probe runs before the connector opens its link, and a
+// python3 that hangs as it starts (a sitecustomize waiting on something, a
+// shim prompting) would otherwise keep the machine away for as long as it
+// hangs. A variable so a test need not wait it out.
+var probeDeadline = 10 * time.Second
+
+// answersInTime reports whether cmd, a probe, exits 0 within probeDeadline.
+// One still running then is stopped and counts as a no.
+func answersInTime(cmd *exec.Cmd) bool {
+	if err := cmd.Start(); err != nil {
+		return false
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		return err == nil
+	case <-time.After(probeDeadline):
+		_ = cmd.Process.Kill()
+		<-done
+		return false
+	}
+}
 
 // starts reports why python cannot run the platform's scripts, or nil if it
 // can: it starts, and has what they import (`runsThePlatform`). A Linux

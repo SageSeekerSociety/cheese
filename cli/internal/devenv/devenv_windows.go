@@ -91,27 +91,10 @@ func Ensure(ctx context.Context, base string, log io.Writer) error {
 
 // pythonRecentEnough reports whether the python3 on PATH runs and is new
 // enough. The Store's stand-in `python3.exe` that only offers to install
-// Python does not run it.
+// Python does not run it, and one that does not answer in time is not waited
+// for (`answersInTime`).
 func pythonRecentEnough() bool {
-	return hidden("python3", "-c", recentEnough).Run() == nil
-}
-
-// without is list, a PATH, less the entries in dirs, compared as Windows
-// compares paths.
-func without(list string, dirs []string) string {
-	var kept []string
-	for _, entry := range filepath.SplitList(list) {
-		own := false
-		for _, dir := range dirs {
-			if strings.EqualFold(filepath.Clean(entry), filepath.Clean(dir)) {
-				own = true
-			}
-		}
-		if entry != "" && !own {
-			kept = append(kept, entry)
-		}
-	}
-	return strings.Join(kept, ";")
+	return answersInTime(hidden("python3", "-c", recentEnough))
 }
 
 func suffix(name string) string {
