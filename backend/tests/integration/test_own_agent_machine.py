@@ -22,6 +22,7 @@ from app.core.config import settings
 from app.core.sandbox_auth import bind_resource_token, mint_scoped_token
 from app.domain.agent import execution
 from app.domain.agent.central_provider import CentralChannel
+from app.domain.agent.chat_places import ConversationPlaces
 from app.domain.agent.device_provider import DeviceChannel
 from app.domain.agent.harness import SessionRef
 from app.domain.agent.harness.channel import ScreenSetupError, mint_session_token
@@ -818,6 +819,20 @@ async def test_a_reopened_rooms_session_does_not_wait_for_the_computer_it_ran_on
     assert placement.machine == "new-session-host"
 
 
+async def _runner_reports(client, own, seat: str, token: str) -> None:
+    """A runner of Bob's own Claude Code, authoring as ``seat``, reports the
+    conversation it is on, the way every session's report is recorded
+    (`chat_places`)."""
+
+    class _Places(ConversationPlaces):
+        _sessions = client.test_request_factory
+        live = SimpleNamespace(dead_sessions=set())
+
+    await _Places()._save_session_pointer(
+        own.topic_id, token, agent_handle=seat, harness="claude-code"
+    )
+
+
 async def test_a_conversation_recorded_while_the_session_starts_is_the_one_left(client):
     """The new place is recorded, and while the session starts on Bob's laptop
     the computer it left records the conversation it got to. That one stays
@@ -838,23 +853,30 @@ async def test_a_conversation_recorded_while_the_session_starts_is_the_one_left(
         async with channel.prepare_session(
             session=session, token=token, env={}, precheck=precheck
         ) as prepared:
-            async with client.test_request_factory() as db:
-                await AgentSessionService(db).remember(
-                    conversation_id=own.topic_id,
-                    agent_handle=own.handle,
-                    resume_token="reported-while-starting",
-                    harness="claude-code",
-                    generation=0,
-                )
-                await db.commit()
+            # Its runner there reports the conversation it got to, as a
+            # session reports its own (`chat_places`).
+            await _runner_reports(
+                client, own, prepared.agent_handle, "reported-while-starting"
+            )
             return prepared
 
-    client.portal.call(start)
+    prepared = client.portal.call(start)
 
     row = await _row(client, own)
-    assert row.resume_token == "reported-while-starting"
+    assert row.resume_token == "before"
     assert row.abandoned_at is not None
     assert len(_not_carried(client, own)) == 1
+    async with client.test_factory() as db:
+        assert (
+            await AgentSessionService(db).continuation(
+                own.topic_id, own.handle, harness="claude-code", generation=0
+            )
+        ).resume is None
+    # Started on the laptop, its own conversation is recorded as it reports it.
+    client.portal.call(
+        _runner_reports, client, own, prepared.agent_handle, "new-on-the-laptop"
+    )
+    assert (await _row(client, own)).resume_token == "new-on-the-laptop"
 
 
 async def test_a_room_reopened_after_a_failed_move_still_knows_where_its_conversation_is(

@@ -21,7 +21,9 @@ through directories it opened without following a link, and holds the seat's
 runner off while it reads. The recipient is told by the backend which
 conversation it is receiving, takes nothing else from the archive, reads no
 more than a carry may hold, and lays the files down under directories it
-opened the same way, all of them or none, never over a file it did not check.
+opened the same way, all of them or none, never over a file it did not check,
+while the seat's runner there is held off. Neither sends nor lays anything
+down once the carry's time is up (`deadline_of`).
 Neither runs on Windows, where a writer cannot be found and a link cannot be
 refused (`pack`, `unpack`).
 """
@@ -38,6 +40,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unicodedata
 import urllib.request
 import uuid
@@ -65,6 +68,22 @@ CHUNK = 1 << 20
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _DIR = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | _NOFOLLOW
 _FILE = os.O_RDONLY | _NOFOLLOW
+
+
+def deadline_of(payload: dict) -> float:
+    """When, on this machine's monotonic clock, the carry this run is part of
+    gives up (``budget_s`` from now, as the backend counts what is left of
+    it): nothing is sent or laid down after that."""
+    return time.monotonic() + float(payload["budget_s"])
+
+
+def left(deadline: float) -> float:
+    """The seconds left before ``deadline``; raises once there are none."""
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        # i18n-exempt: runs on the machine; a carry's reason, for the backend's log
+        raise RuntimeError("the carry ran out of time")
+    return remaining
 
 
 class TooLarge(Exception):
@@ -467,9 +486,9 @@ def from_archive(source, bundle) -> None:
             )
 
 
-def send(archive: Path, url: str) -> dict:
-    """Send ``archive`` by one PUT to ``url``; its size and MD5, which the
-    platform holds against what the bucket reports."""
+def send(archive: Path, url: str, deadline: float) -> dict:
+    """Send ``archive`` by one PUT to ``url`` before ``deadline``; its size
+    and MD5, which the platform holds against what the bucket reports."""
     digest = hashlib.md5()  # the bucket's ETag of one PUT
     with archive.open("rb") as source:
         for block in iter(lambda: source.read(CHUNK), b""):
@@ -482,44 +501,57 @@ def send(archive: Path, url: str) -> dict:
             method="PUT",
             headers={"Content-Length": str(size), "Content-Type": "application/gzip"},
         )
-        with urllib.request.urlopen(request, timeout=600) as response:
+        with urllib.request.urlopen(request, timeout=left(deadline)) as response:
             if response.status // 100 != 2:
                 # i18n-exempt: runs on the machine; a carry's reason, for the backend's log
                 raise RuntimeError(f"bucket answered {response.status}")
     return {"size": size, "md5": digest.hexdigest()}
 
 
-def _state(named: str) -> Path:
-    """The seat's runner state directory on this machine, from the string the
-    backend names it by (`machine_launcher.state_dir`)."""
+def _state(named: str) -> list[str]:
+    """The seat's runner state directory on this machine, below its platform
+    root, from the string the backend names it by
+    (`machine_launcher.state_dir`)."""
     rest = named.removeprefix(MACHINE_ROOT + "/")
     parts = rest.split("/")
     if rest == named or not all(_name_ok(part) for part in parts):
         # i18n-exempt: runs on the machine; a carry's reason, for the backend's log
         raise RuntimeError(f"{named!r} is not a runner's state directory")
-    return _profile().joinpath(*parts)
+    return parts
 
 
-def _hold_runner(state: Path) -> int | None:
-    """Take the lock a runner of the seat holds for as long as it lives, so
-    that none starts while the conversation is read: a descriptor to close
-    when done, None when the seat never had a runner here. Raises
-    BlockingIOError while one holds it."""
+def _hold_runner(named: str) -> int:
+    """Take the lock a runner of the seat takes for as long as it lives
+    (`driven.runner.Runner.claim`: ``runner.lock`` in its state directory
+    ``named``), so that none runs while the conversation is read or laid
+    down; a descriptor to close when done. Raises BlockingIOError while a
+    runner holds it.
+
+    A seat that never had a runner here gets its state directory made, as
+    its first runner would make it, so that one starting meanwhile finds the
+    lock taken rather than a lock of its own."""
     # deferred-import: this file runs on every machine, and Windows has no fcntl
     import fcntl
 
+    state = _open_beneath(_profile(), _state(named), create=True)
     try:
         descriptor = os.open(
-            state / RUNNER_LOCK, os.O_RDWR | os.O_CREAT | _NOFOLLOW, 0o600
+            RUNNER_LOCK, os.O_RDWR | os.O_CREAT | _NOFOLLOW, 0o600, dir_fd=state
         )
-    except FileNotFoundError:
-        return None
+    finally:
+        os.close(state)
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BaseException:
         os.close(descriptor)
         raise
     return descriptor
+
+
+def _seat_config(home: Path, seat: str) -> Path:
+    """The seat's Claude Code config directory in room home ``home``
+    (`device_launch`): what its processes name as theirs."""
+    return home / FOOTPRINT_ROOT / SEATS_DIR / seat / ".claude"
 
 
 def pack(payload: dict) -> dict:
@@ -537,9 +569,10 @@ def pack(payload: dict) -> dict:
         return {"unfenced": True}
     project, resource = payload["project"], payload["resource"]
     home = room_home(project, resource)
-    seat = home / FOOTPRINT_ROOT / SEATS_DIR / payload["seat"] / ".claude"
+    deadline = deadline_of(payload)
+    seat = _seat_config(home, payload["seat"])
     try:
-        held = _hold_runner(_state(payload["state"]))
+        held = _hold_runner(payload["state"])
     except BlockingIOError:
         return {"running": True}
     bundle = Bundle(_profile() / CARRY_TMP, sid, payload["max_bytes"])
@@ -567,10 +600,12 @@ def pack(payload: dict) -> dict:
             return {"running": True}
         if not bundle.resumable():
             return {"missing": True}
-        return {"manifest": bundle.manifest, "sent": send(bundle.path, payload["url"])}
+        return {
+            "manifest": bundle.manifest,
+            "sent": send(bundle.path, payload["url"], deadline),
+        }
     finally:
-        if held is not None:
-            os.close(held)
+        os.close(held)
         bundle.discard()
 
 
@@ -613,16 +648,17 @@ class _Capped(io.BufferedIOBase):
         return data
 
 
-def _download(url: str, into: int, limit: int) -> None:
+def _download(url: str, into: int, limit: int, deadline: float) -> None:
     """The object at ``url`` into the file open as ``into``, refused once it
-    passes ``limit`` bytes."""
-    with urllib.request.urlopen(url, timeout=600) as response:
+    passes ``limit`` bytes or ``deadline``."""
+    with urllib.request.urlopen(url, timeout=left(deadline)) as response:
         if int(response.headers.get("Content-Length") or 0) > limit:
             # i18n-exempt: runs on the machine; a carry's reason, for the backend's log
             raise RuntimeError("the archive is larger than a carry may be")
         capped = _Capped(response, limit)
         with os.fdopen(os.dup(into), "wb") as out:
-            for block in iter(lambda: capped.read(CHUNK), b""):
+            while block := capped.read(CHUNK):
+                left(deadline)
                 out.write(block)
 
 
@@ -715,34 +751,54 @@ def _seat_projects(home: int, home_path: Path, seat: str, made: _Made) -> int:
     return _descend(home, inside.parts)
 
 
+def _identity(found: os.stat_result) -> tuple[int, int, int]:
+    return found.st_ino, found.st_size, found.st_mtime_ns
+
+
+def _starts_with(here: int, staged: int, name: str, size: int) -> bool:
+    """Whether the first ``size`` bytes of the file open as ``here`` are the
+    first ``size`` of staged file ``name``."""
+    arriving = os.open(name, _FILE, dir_fd=staged)
+    try:
+        done = 0
+        while done < size:
+            block = os.pread(here, min(CHUNK, size - done), done)
+            if not block or os.pread(arriving, len(block), done) != block:
+                return False
+            done += len(block)
+    finally:
+        os.close(arriving)
+    return True
+
+
 def _same_or_longer(staged: int, name: str, folder: int, target: str, size: int):
     """How file ``target`` of ``folder``, already there, stands to the staged
     file arriving for it: ``"same"`` bytes, or what the arriving one goes on
-    from (``"longer"``, the conversation went on elsewhere); None for any
-    other file, which stays as it is."""
+    from (``"longer"``, the conversation went on elsewhere), with the identity
+    it was compared at; None for any other file, which stays as it is."""
     found = os.stat(target, dir_fd=folder, follow_symlinks=False)
     if not stat.S_ISREG(found.st_mode) or found.st_size > size:
         return None
     here = os.open(target, _FILE, dir_fd=folder)
-    arriving = os.open(name, _FILE, dir_fd=staged)
     try:
-        left = found.st_size
-        while left:
-            block = os.read(here, min(CHUNK, left))
-            if not block or os.read(arriving, len(block)) != block:
-                return None
-            left -= len(block)
+        if not _starts_with(here, staged, name, found.st_size):
+            return None
     finally:
         os.close(here)
-        os.close(arriving)
-    seen = (found.st_ino, found.st_size, found.st_mtime_ns)
-    return ("same" if found.st_size == size else "longer"), seen
+    return ("same" if found.st_size == size else "longer"), _identity(found)
 
 
-def _plan(projects: int, staged_dir: int, staged: list[dict], made: _Made, opened):
+def _plan(projects: int, staged_dir: int, staged: list[dict], sid: str, made, opened):
     """What laying each staged file down does: ``new`` where nothing is, or
-    over a file it goes on from (`_same_or_longer`). Refuses the whole carry
-    over any other file already there."""
+    ``longer`` over a file it goes on from (`_same_or_longer`). Refuses the
+    whole carry over any other file already there.
+
+    A transcript of the conversation here in a working directory's folder no
+    arriving file is for is ``retire``d when an arriving transcript holds all
+    of it: the conversation went elsewhere from here, was resumed under
+    another working directory, and comes back with what it had. Left beside
+    the arriving one, it would be joined in twice
+    (`release.carry_conversation`)."""
     plan = []
     for item in staged:
         *above, target = item["path"].split("/")
@@ -764,16 +820,60 @@ def _plan(projects: int, staged_dir: int, staged: list[dict], made: _Made, opene
         kind, seen = standing
         if kind == "longer":
             plan.append(("longer", folder, target, item, seen))
+    arriving = {item["path"] for item in staged}
+    transcripts = [item for item in staged if _main(item["path"])]
+    name = f"{sid}.jsonl"
+    for cwd in sorted(os.listdir(projects)):
+        if not _name_ok(cwd) or f"{cwd}/{name}" in arriving:
+            continue
+        try:
+            folder = os.open(cwd, _DIR, dir_fd=projects)
+        except OSError:
+            continue  # a file or a link: no working directory's folder
+        opened[(cwd, name)] = folder
+        try:
+            os.stat(name, dir_fd=folder, follow_symlinks=False)
+        except FileNotFoundError:
+            continue
+        for item in transcripts:
+            standing = _same_or_longer(
+                staged_dir, item["name"], folder, name, item["size"]
+            )
+            if standing is not None:
+                plan.append(("retire", folder, name, item, standing[1]))
+                break
     return plan
 
 
+def _append_rest(here: int, staged: int, name: str, start: int) -> None:
+    """Staged file ``name`` from byte ``start`` on, onto the end of the file
+    open as ``here``."""
+    arriving = os.open(name, _FILE, dir_fd=staged)
+    try:
+        os.lseek(arriving, start, os.SEEK_SET)
+        while block := os.read(arriving, CHUNK):
+            while block:
+                block = block[os.write(here, block) :]
+    finally:
+        os.close(arriving)
+
+
 def _publish(staged_dir: int, plan) -> None:
-    """Lay the planned files down, all of them or none. A new file is linked
-    in, which fails rather than replace one that appeared since it was
-    planned; a longer one replaces the file it goes on from only while that
-    is still the file that was compared, and is put back if anything after
-    it fails."""
-    done = []
+    """Lay the planned files down, all of them or none, while the seat's
+    runner is held off (`_lay_down`).
+
+    A new file is linked in, which fails rather than replace one that
+    appeared since it was planned. A longer one is not put in place of the
+    file it goes on from, which would lose whatever was written there after
+    the check: only the bytes past what is there are appended to it, once it
+    is found still to be the file that was compared, through a descriptor
+    opened without following a link. A retired transcript is taken away last,
+    once everything else is down, and only while it is the file compared.
+    Whatever fails puts back what this run did: a new file unlinked, an
+    appended one cut back to its length and time, a retired one linked back
+    from the staging directory, where it waits until the carry is done."""
+    done: list[tuple] = []
+    retired: list[tuple[int, str, str, tuple]] = []
     try:
         for kind, folder, target, item, seen in plan:
             if kind == "new":
@@ -784,39 +884,77 @@ def _publish(staged_dir: int, plan) -> None:
                     dst_dir_fd=folder,
                     follow_symlinks=False,
                 )
-                done.append((kind, folder, target, item, None))
-                continue
-            kept = f".{target}.carried-over.{uuid.uuid4().hex}"
-            os.link(
-                target,
-                kept,
-                src_dir_fd=folder,
-                dst_dir_fd=folder,
-                follow_symlinks=False,
-            )
-            found = os.stat(kept, dir_fd=folder, follow_symlinks=False)
-            if (found.st_ino, found.st_size, found.st_mtime_ns) != seen:
-                os.unlink(kept, dir_fd=folder)
-                # i18n-exempt: runs on the machine; a carry's reason, for the backend's log
-                raise RuntimeError(f"{item['path']} changed while it was laid down")
-            os.rename(item["name"], target, src_dir_fd=staged_dir, dst_dir_fd=folder)
-            done.append((kind, folder, target, item, kept))
-    except BaseException:
-        for kind, folder, target, _item, kept in reversed(done):
-            if kind == "new":
-                os.unlink(target, dir_fd=folder)
+                done.append(("new", folder, target))
+            elif kind == "longer":
+                here = os.open(
+                    target, os.O_RDWR | os.O_APPEND | _NOFOLLOW, dir_fd=folder
+                )
+                try:
+                    found = os.fstat(here)
+                except BaseException:
+                    os.close(here)
+                    raise
+                done.append(("longer", here, found))
+                if _identity(found) != seen or not _starts_with(
+                    here, staged_dir, item["name"], found.st_size
+                ):
+                    # i18n-exempt: runs on the machine; a carry's reason, for the backend's log
+                    raise RuntimeError(f"{item['path']} changed while it was laid down")
+                _append_rest(here, staged_dir, item["name"], found.st_size)
+                written = os.stat(item["name"], dir_fd=staged_dir).st_mtime_ns
+                os.utime(here, ns=(written, written))
             else:
-                os.rename(kept, target, src_dir_fd=folder, dst_dir_fd=folder)
+                kept = f"retired-{len(retired)}"
+                os.link(
+                    target,
+                    kept,
+                    src_dir_fd=folder,
+                    dst_dir_fd=staged_dir,
+                    follow_symlinks=False,
+                )
+                retired.append((folder, target, kept, seen))
+        for _folder, target, kept, seen in retired:
+            if _identity(os.stat(kept, dir_fd=staged_dir)) != seen:
+                # i18n-exempt: runs on the machine; a carry's reason, for the backend's log
+                raise RuntimeError(f"{target} changed while it was laid down")
+        for folder, target, kept, _seen in retired:
+            os.unlink(target, dir_fd=folder)
+            done.append(("retired", folder, target, kept))
+    except BaseException:
+        for entry in reversed(done):
+            if entry[0] == "new":
+                os.unlink(entry[2], dir_fd=entry[1])
+            elif entry[0] == "longer":
+                _kind, here, found = entry
+                os.ftruncate(here, found.st_size)
+                os.utime(here, ns=(found.st_atime_ns, found.st_mtime_ns))
+            else:
+                _kind, folder, target, kept = entry
+                os.link(
+                    kept,
+                    target,
+                    src_dir_fd=staged_dir,
+                    dst_dir_fd=folder,
+                    follow_symlinks=False,
+                )
         raise
-    for kind, folder, _target, _item, kept in done:
-        if kind == "longer":
-            os.unlink(kept, dir_fd=folder)
+    finally:
+        for entry in done:
+            if entry[0] == "longer":
+                os.close(entry[1])
 
 
 def _lay_down(home, home_path, platform, payload, sid, made, opened) -> list[dict]:
     """`unpack`'s work, in a staging directory of the room home's platform
     directory (open as ``platform``): on the same file system as the files it
-    is laid down beside, so a file is linked into place, never copied."""
+    is laid down beside, so a file is linked into place, never copied.
+
+    Everything is fetched and checked before the seat's runner lock is taken
+    (`_hold_runner`); what is there is compared, and the files laid down,
+    while it is held and no Claude Code of the seat runs, and not once the
+    carry's time is up: by then the backend has started the session without
+    them."""
+    deadline = deadline_of(payload)
     staging_name = f"carry-{uuid.uuid4().hex}"
     os.mkdir(staging_name, 0o700, dir_fd=platform)
     staging = os.open(staging_name, _DIR, dir_fd=platform)
@@ -829,13 +967,28 @@ def _lay_down(home, home_path, platform, payload, sid, made, opened) -> list[dic
             dir_fd=staging,
         )
         try:
-            _download(payload["url"], archive, payload["max_bytes"] + FRAMING_BYTES)
+            _download(
+                payload["url"], archive, payload["max_bytes"] + FRAMING_BYTES, deadline
+            )
             os.lseek(archive, 0, os.SEEK_SET)
             staged = _stage(staging, archive, payload, sid)
         finally:
             os.close(archive)
-        projects = _seat_projects(home, home_path, payload["seat"], made)
-        _publish(staging, _plan(projects, staging, staged, made, opened))
+        try:
+            held = _hold_runner(payload["state"])
+        except BlockingIOError:
+            # i18n-exempt: runs on the machine; a carry's reason, for the backend's log
+            raise RuntimeError("the seat's runner is running here") from None
+        try:
+            if still_running(_seat_config(home_path, payload["seat"])):
+                # i18n-exempt: runs on the machine; a carry's reason, for the backend's log
+                raise RuntimeError("a Claude Code of the seat is running here")
+            projects = _seat_projects(home, home_path, payload["seat"], made)
+            plan = _plan(projects, staging, staged, sid, made, opened)
+            left(deadline)
+            _publish(staging, plan)
+        finally:
+            os.close(held)
         return staged
     finally:
         for folder in opened.values():
@@ -857,7 +1010,8 @@ def unpack(payload: dict) -> dict:
     then laid down all at once (`_publish`), readable by this account alone.
     A file already there stays as it is unless the arriving one goes on from
     it: one with other bytes is a conversation this machine already has, and
-    refuses the carry."""
+    refuses the carry. So does the seat's runner, or a Claude Code of the
+    seat, running here (`_lay_down`)."""
     sid = _session(payload["sid"])
     if sys.platform == "win32":
         # i18n-exempt: runs on the machine; a carry's reason, for the backend's log

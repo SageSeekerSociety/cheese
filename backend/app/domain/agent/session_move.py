@@ -94,12 +94,13 @@ async def end_moved(
     (``CONVERSATION_ON``), in the caller's transaction, on the row held locked:
     the line lands with the give-up or not at all.
 
-    What is given up is whatever conversation the row names and has not
-    given up on: the one ``move`` names, or one the computer it left recorded
-    since, while the session started here. The new conversation records itself
-    only once its turn runs, after this. A row already given up on was ended by
-    another backend placing the same session at once, and the room hears it
-    once. What the conversation was told stays recorded: this turn tells the
+    Given up only while the row still names that conversation. Nothing a
+    runner reports is recorded while the session is placed away from its
+    conversation (`chat_places`), so a row naming another one was given it on
+    purpose since, as by copying a conversation into the room
+    (``TopicService.clone_from``), and keeps it. A row already given up on was
+    ended by another backend placing the same session at once, and the room
+    hears it once. What the conversation was told stays recorded: this turn tells the
     new one everything, and records that over it."""
     row = await db.scalar(
         select(AgentSession)
@@ -116,7 +117,7 @@ async def end_moved(
     location = dict(row.runtime_location or {})
     if location.pop(CONVERSATION_ON, None) is not None:
         row.runtime_location = location
-    if row.resume_token is None or row.abandoned_at is not None:
+    if row.resume_token != move.token or row.abandoned_at is not None:
         return
     row.abandoned_at = row.updated_at = datetime.now(UTC)
     moved(session, move, reason)

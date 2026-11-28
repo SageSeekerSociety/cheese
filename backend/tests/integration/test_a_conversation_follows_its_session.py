@@ -21,6 +21,7 @@ platform sends one runs there as it would through its connector.
 
 import ast
 import asyncio
+import contextlib
 import fcntl
 import hashlib
 import io
@@ -31,6 +32,8 @@ import stat
 import subprocess
 import sys
 import tarfile
+import threading
+import time
 import tracemalloc
 import urllib.request
 import uuid
@@ -47,6 +50,7 @@ from app.domain.agent.device_storage import transcripts_key
 from app.domain.agent.harness import SessionRef
 from app.domain.agent.harness.channel import mint_session_token
 from app.domain.agent.harness.claude_code.remote_execution import release
+from app.domain.agent.harness.claude_code.runner import Runner
 from app.domain.agent.machine_launcher import state_dir
 from app.domain.agent.place import machine_root, seat_key, seat_name
 from app.domain.agent_session.services import AgentSessionService
@@ -73,6 +77,8 @@ class Computers:
         for home in self.homes.values():
             home.mkdir(parents=True, exist_ok=True)
         self.away: set[str] = set()
+        #: What each computer was asked to do, in order: (device, action).
+        self.asked: list[tuple[str, str]] = []
 
     def is_online(self, device):
         return device in self.homes and device not in self.away
@@ -88,8 +94,14 @@ class Computers:
 
     async def exec(self, device_id, argv, *, stdin=None, timeout=60, env=None, **_):
         assert argv[:2] == ["python3", "-"], argv
-        done = await asyncio.to_thread(
-            subprocess.run,
+        if stdin is not None:
+            self.asked.append((device_id, _payload(stdin)["action"]))
+        return await asyncio.to_thread(
+            self.run_here, device_id, argv, stdin, timeout, env
+        )
+
+    def run_here(self, device_id, argv, stdin, timeout, env) -> dict:
+        done = subprocess.run(
             [sys.executable, "-", *argv[2:]],
             input=stdin,
             text=True,
@@ -118,12 +130,28 @@ class Computers:
         )
 
 
+def _payload(stdin: str) -> dict:
+    """What the platform asked a computer to do, from the program it sent."""
+    called = stdin.rsplit("main(json.loads(", 1)[1].rsplit("))", 1)[0]
+    return json.loads(ast.literal_eval(called))
+
+
 @pytest.fixture
 def bucket(monkeypatch):
     answering = Bucket()
     monkeypatch.setattr(session_carry, "private_storage", lambda: answering.storage)
     yield answering
     answering.close()
+
+
+def _soon() -> float:
+    """A carry's deadline that a test does not reach."""
+    return time.monotonic() + 60
+
+
+def _state_name(project, resource) -> str:
+    """How the backend names the seat's runner state in that room home."""
+    return state_dir(project, resource, "claude-code", seat_key(AGENT))
 
 
 def _conversation(projects: Path, sid: str = TOKEN) -> dict[str, bytes]:
@@ -220,26 +248,14 @@ async def test_a_link_out_of_the_room_is_not_followed(tmp_path, bucket):
     assert not computers.projects("new", session.project_id, after).exists()
 
 
-async def test_a_claude_code_still_writing_it_keeps_it_where_it_is(tmp_path, bucket):
-    computers = Computers(tmp_path, "old", "new")
-    session = _ref()
-    before, after = str(uuid.uuid4()), str(uuid.uuid4())
-    _conversation(computers.projects("old", session.project_id, before))
-    seat = (
-        computers.homes["old"]
-        / FOOTPRINT_ROOT
-        / "home"
-        / str(session.project_id)
-        / before
-        / FOOTPRINT_ROOT
-        / "seats"
-        / seat_name(seat_key(AGENT))
-        / ".claude"
-    )
-    # A process that names itself as Claude Code does, working in the seat.
+@contextlib.asynccontextmanager
+async def _claude_in(tmp_path: Path, seat: Path):
+    """A process that names itself as Claude Code does, working in the seat
+    whose config directory is ``seat``, while the block runs."""
     claude = tmp_path / "bin" / "claude"
-    claude.parent.mkdir()
-    claude.symlink_to(sys.executable)
+    claude.parent.mkdir(exist_ok=True)
+    if not claude.exists():
+        claude.symlink_to(sys.executable)
     running = subprocess.Popen(
         [str(claude), "-c", "import time; time.sleep(30)"],
         env={**os.environ, "CLAUDE_CONFIG_DIR": str(seat)},
@@ -258,10 +274,21 @@ async def test_a_claude_code_still_writing_it_keeps_it_where_it_is(tmp_path, buc
             != "claude"
         ):
             await asyncio.sleep(0.05)
-        answer = await _carry(computers, session, ("old", before), ("new", after))
+        yield
     finally:
         running.kill()
         running.wait()
+
+
+async def test_a_claude_code_still_writing_it_keeps_it_where_it_is(tmp_path, bucket):
+    computers = Computers(tmp_path, "old", "new")
+    session = _ref()
+    before, after = str(uuid.uuid4()), str(uuid.uuid4())
+    _conversation(computers.projects("old", session.project_id, before))
+    async with _claude_in(
+        tmp_path, _seat(computers, "old", session.project_id, before)
+    ):
+        answer = await _carry(computers, session, ("old", before), ("new", after))
 
     assert answer == session_carry.FAILED
     assert bucket.puts == 0
@@ -319,6 +346,7 @@ async def test_a_file_that_did_not_arrive_as_it_left_is_not_laid_down(tmp_path, 
                 "resource": resource,
                 "sid": TOKEN,
                 "seat": seat_name(seat_key(AGENT)),
+                "state": _state_name(project, resource),
                 "max_bytes": session_carry.CARRY_MAX_BYTES,
                 "manifest": [
                     {
@@ -329,6 +357,7 @@ async def test_a_file_that_did_not_arrive_as_it_left_is_not_laid_down(tmp_path, 
                 ],
                 "url": await bucket.storage.presign(key, "get_object", 60),
             },
+            _soon(),
         )
     assert not computers.projects("new", project, resource).exists()
 
@@ -370,6 +399,7 @@ async def _pack_here(computers, device, session, resource, bucket, **overrides):
         ),
         "sid": TOKEN,
         "max_bytes": session_carry.CARRY_MAX_BYTES,
+        "budget_s": 60,
         **overrides,
     }
     if "url" not in payload:
@@ -632,6 +662,7 @@ async def test_a_file_that_appears_while_it_is_laid_down_is_not_overwritten(
             "max_bytes": session_carry.CARRY_MAX_BYTES,
             "url": await bucket.storage.presign(key, "put_object", 60),
         },
+        _soon(),
     )
     payload = {
         "action": "unpack",
@@ -639,6 +670,8 @@ async def test_a_file_that_appears_while_it_is_laid_down_is_not_overwritten(
         "resource": after,
         "sid": TOKEN,
         "seat": seat_name(seat_key(AGENT)),
+        "state": _state_name(session.project_id, after),
+        "budget_s": 60,
         "max_bytes": session_carry.CARRY_MAX_BYTES,
         "manifest": packed["manifest"],
         "url": await bucket.storage.presign(key, "get_object", 60),
@@ -794,6 +827,7 @@ async def test_an_archive_that_unpacks_past_the_cap_lays_nothing_down(tmp_path, 
                 "resource": resource,
                 "sid": TOKEN,
                 "seat": seat_name(seat_key(AGENT)),
+                "state": _state_name(project, resource),
                 "max_bytes": 1024 * 1024,
                 "manifest": [
                     {
@@ -804,6 +838,7 @@ async def test_an_archive_that_unpacks_past_the_cap_lays_nothing_down(tmp_path, 
                 ],
                 "url": await bucket.storage.presign(key, "get_object", 60),
             },
+            _soon(),
         )
     assert _held(computers.projects("new", project, resource)) == {}
 
@@ -826,16 +861,19 @@ class _Sender(Computers):
     """Computer "old" answers a pack with any archive and manifest it likes,
     as a connector that is not ours could."""
 
-    def __init__(self, root: Path, files: dict[str, bytes]) -> None:
+    def __init__(self, root: Path, files: dict[str, bytes], padding: int = 0) -> None:
         super().__init__(root, "old", "new")
         self.files = files
+        #: Bytes after the archive's end, which no reader of it gets to.
+        self.padding = padding
 
     async def exec(self, device_id, argv, *, stdin=None, **kwargs):
         if device_id != "old" or stdin is None:
             return await super().exec(device_id, argv, stdin=stdin, **kwargs)
-        called = stdin.rsplit("main(json.loads(", 1)[1].rsplit("))", 1)[0]
-        payload = json.loads(ast.literal_eval(called))
+        payload = _payload(stdin)
+        self.asked.append((device_id, payload["action"]))
         archive, manifest = _archive(self.files)
+        archive += b"\0" * self.padding
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         await asyncio.to_thread(
             lambda: opener.open(
@@ -879,6 +917,336 @@ async def test_a_computer_receives_nothing_but_the_conversation_it_was_told_of(
 
     assert answer == session_carry.FAILED
     assert _held(computers.projects("new", session.project_id, after)) == {}
+
+
+# --- going back to where it was -----------------------------------------------
+
+
+async def _went_on_elsewhere(computers, session, resource) -> Path:
+    """Turn 1 on computer "a" in working directory ``-work``, carried to "b",
+    where turn 2 is added: "a"'s transcript, as it stands."""
+    first = computers.projects("a", session.project_id, resource) / "-work"
+    first.mkdir(parents=True)
+    (first / f"{TOKEN}.jsonl").write_bytes(b'{"turn":1}\n')
+    assert await _carry(computers, session, ("a", resource), ("b", resource)) is None
+    there = computers.projects("b", session.project_id, resource) / "-work"
+    with (there / f"{TOKEN}.jsonl").open("ab") as more:
+        more.write(b'{"turn":2}\n')
+    return first / f"{TOKEN}.jsonl"
+
+
+async def test_a_runner_on_the_computer_it_returns_to_keeps_its_transcript_as_it_is(
+    tmp_path, bucket
+):
+    """The seat's runner on "a" is alive and may write its transcript at any
+    moment: nothing is laid over or onto it meanwhile."""
+    computers = Computers(tmp_path, "a", "b")
+    session = _ref()
+    resource = str(uuid.uuid4())
+    transcript = await _went_on_elsewhere(computers, session, resource)
+    state = _runner_state(computers, "a", session.project_id, resource)
+    state.mkdir(parents=True, exist_ok=True)
+    with (state / "runner.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        back = await _carry(computers, session, ("b", resource), ("a", resource))
+
+    assert back == session_carry.FAILED
+    assert transcript.read_bytes() == b'{"turn":1}\n'
+
+
+async def test_a_claude_code_on_the_computer_it_returns_to_keeps_its_transcript_too(
+    tmp_path, bucket
+):
+    """A Claude Code a runner of the seat left behind on "a" may still write
+    there."""
+    computers = Computers(tmp_path, "a", "b")
+    session = _ref()
+    resource = str(uuid.uuid4())
+    transcript = await _went_on_elsewhere(computers, session, resource)
+    async with _claude_in(
+        tmp_path, _seat(computers, "a", session.project_id, resource)
+    ):
+        back = await _carry(computers, session, ("b", resource), ("a", resource))
+
+    assert back == session_carry.FAILED
+    assert transcript.read_bytes() == b'{"turn":1}\n'
+
+
+async def test_a_return_that_cannot_finish_leaves_the_transcript_as_it_was(
+    tmp_path, bucket, at_home, monkeypatch
+):
+    """The transcript there goes on with the arriving turn, then a file of the
+    conversation turns up where another arriving one goes: the turn added is
+    taken off again, and the file that turned up stays."""
+    computers = Computers(tmp_path, "a", "b")
+    session = _ref()
+    resource = str(uuid.uuid4())
+    transcript = await _went_on_elsewhere(computers, session, resource)
+    subagent = computers.projects("b", session.project_id, resource) / (
+        f"-work/{TOKEN}/subagents/agent-1.jsonl"
+    )
+    subagent.parent.mkdir(parents=True)
+    subagent.write_bytes(b'{"sub":1}\n')
+    written = transcript.stat().st_mtime_ns
+    key = "carry/back.tar.gz"
+    packed = await session_carry._run(
+        computers,
+        "b",
+        {
+            "action": "pack",
+            "project": str(session.project_id),
+            "resource": resource,
+            "seat": seat_name(seat_key(AGENT)),
+            "state": _state_name(session.project_id, resource),
+            "sid": TOKEN,
+            "max_bytes": session_carry.CARRY_MAX_BYTES,
+            "url": await bucket.storage.presign(key, "put_object", 60),
+        },
+        _soon(),
+    )
+    real = os.link
+
+    def meanwhile(source, destination, *args, **kwargs):
+        if destination == "agent-1.jsonl":
+            folder = kwargs["dst_dir_fd"]
+            descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT, dir_fd=folder)
+            os.write(descriptor, b"written meanwhile\n")
+            os.close(descriptor)
+        return real(source, destination, *args, **kwargs)
+
+    monkeypatch.setattr(os, "link", meanwhile)
+    at_home(computers, "a")
+
+    with pytest.raises(OSError):
+        carry_files.unpack(
+            {
+                "action": "unpack",
+                "project": str(session.project_id),
+                "resource": resource,
+                "sid": TOKEN,
+                "seat": seat_name(seat_key(AGENT)),
+                "state": _state_name(session.project_id, resource),
+                "budget_s": 60,
+                "max_bytes": session_carry.CARRY_MAX_BYTES,
+                "manifest": packed["manifest"],
+                "url": await bucket.storage.presign(key, "get_object", 60),
+            }
+        )
+
+    monkeypatch.undo()
+    assert transcript.read_bytes() == b'{"turn":1}\n'
+    assert transcript.stat().st_mtime_ns == written
+    assert (transcript.parent / f"{TOKEN}/subagents/agent-1.jsonl").read_bytes() == (
+        b"written meanwhile\n"
+    )
+
+
+async def test_a_conversation_resumed_elsewhere_under_another_folder_goes_back_whole(
+    tmp_path, bucket
+):
+    """Turn 1 on "a"; "b" resumes it in another working directory and adds
+    turn 2; back on "a", it resumes with turns 1 and 2, each once."""
+    computers = Computers(tmp_path, "a", "b")
+    session = _ref()
+    resource = str(uuid.uuid4())
+    here = computers.projects("a", session.project_id, resource)
+    first = release.project_dir(here.parent, "/cwd-a") / f"{TOKEN}.jsonl"
+    first.parent.mkdir(parents=True)
+    first.write_text(json.dumps({"turn": 1}) + "\n")
+    assert await _carry(computers, session, ("a", resource), ("b", resource)) is None
+    seat = _seat(computers, "b", session.project_id, resource)
+    release.carry_conversation(seat, ["--resume", TOKEN], "/cwd-b")
+    with (release.project_dir(seat, "/cwd-b") / f"{TOKEN}.jsonl").open("a") as more:
+        more.write(json.dumps({"turn": 2}) + "\n")
+
+    back = await _carry(computers, session, ("b", resource), ("a", resource))
+
+    assert back is None
+    assert _turns(here) == [1, 2]
+
+
+async def test_a_runner_that_starts_while_the_conversation_is_read_cannot_take_the_seat(
+    tmp_path, bucket, at_home, monkeypatch
+):
+    """The seat never had a runner on this computer: one starting while its
+    conversation is read finds the seat taken."""
+    computers = Computers(tmp_path, "old")
+    session = _ref()
+    before = str(uuid.uuid4())
+    _conversation(computers.projects("old", session.project_id, before))
+    state = _runner_state(computers, "old", session.project_id, before)
+    claimed: list[bool] = []
+    runners: list[Runner] = []
+
+    def a_runner_starts(_seat):
+        if not claimed:
+            runner = Runner(state)
+            runners.append(runner)
+            try:
+                runner.claim()
+            except BlockingIOError:
+                claimed.append(False)
+            else:
+                claimed.append(True)
+        return []
+
+    monkeypatch.setattr(carry_files, "still_running", a_runner_starts)
+    at_home(computers, "old")
+    try:
+        await _pack_here(computers, "old", session, before, bucket)
+    finally:
+        for runner in runners:
+            runner.journal.connection.close()
+            if runner.lock is not None:
+                runner.lock.close()
+
+    assert claimed == [False]
+
+
+# --- what the bucket hands on --------------------------------------------------
+
+
+class _Resender(Computers):
+    """Computer "old" packs as ours does, then writes other bytes through the
+    URL it was handed while "new" is being told to fetch."""
+
+    def __init__(self, root: Path) -> None:
+        super().__init__(root, "old", "new")
+        self.sent_to = ""
+
+    async def exec(self, device_id, argv, *, stdin=None, **kwargs):
+        payload = _payload(stdin) if stdin is not None else {}
+        if payload.get("action") == "pack":
+            self.sent_to = payload["url"]
+        elif payload.get("action") == "unpack" and self.sent_to:
+            other, _ = _archive({f"-work-a/{TOKEN}.jsonl": b'{"other":1}\n'})
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            again = urllib.request.Request(self.sent_to, data=other, method="PUT")
+            await asyncio.to_thread(lambda: opener.open(again).read())
+        return await super().exec(device_id, argv, stdin=stdin, **kwargs)
+
+
+async def test_what_the_sender_writes_after_it_was_checked_does_not_reach_the_receiver(
+    tmp_path, bucket
+):
+    computers = _Resender(tmp_path)
+    session = _ref()
+    before, after = str(uuid.uuid4()), str(uuid.uuid4())
+    sent = _conversation(computers.projects("old", session.project_id, before))
+
+    answer = await _carry(computers, session, ("old", before), ("new", after))
+
+    assert answer is None
+    assert _held(computers.projects("new", session.project_id, after)) == sent
+
+
+async def test_an_upload_larger_than_a_carry_is_neither_handed_on_nor_kept(
+    tmp_path, bucket, monkeypatch
+):
+    monkeypatch.setattr(session_carry, "CARRY_MAX_BYTES", 1024)
+    computers = _Sender(
+        tmp_path,
+        {f"-a/{TOKEN}.jsonl": b"mine\n"},
+        padding=carry_files.FRAMING_BYTES + 2048,
+    )
+    session = _ref()
+    before, after = str(uuid.uuid4()), str(uuid.uuid4())
+
+    answer = await _carry(computers, session, ("old", before), ("new", after))
+
+    assert answer == session_carry.FAILED
+    assert ("new", "unpack") not in computers.asked
+    assert [
+        key
+        for key, body in bucket.objects.items()
+        if len(body) > 1024 + carry_files.FRAMING_BYTES
+    ] == []
+
+
+# --- the carry's time --------------------------------------------------------
+
+
+class _SlowLink(Computers):
+    """Computer "new" fetches the carry over a link that takes ``delay``
+    seconds to start answering, and nothing stops its command at the exec's
+    timeout: only the carry itself can stop laying files down."""
+
+    def __init__(self, root: Path, delay: float) -> None:
+        super().__init__(root, "old", "new")
+        self.delay = delay
+        self.finished = threading.Event()
+
+    async def exec(self, device_id, argv, *, stdin=None, **kwargs):
+        if device_id == "new" and stdin is not None:
+            stdin = stdin.replace(
+                "\nmain(json.loads(",
+                "\nimport time as _clock\n_fetch = _download\n"
+                "def _download(*args):\n"
+                f"    _clock.sleep({self.delay})\n"
+                "    return _fetch(*args)\n"
+                "main(json.loads(",
+            )
+        return await super().exec(device_id, argv, stdin=stdin, **kwargs)
+
+    def run_here(self, device_id, argv, stdin, timeout, env) -> dict:
+        if device_id != "new":
+            return super().run_here(device_id, argv, stdin, timeout, env)
+        try:
+            return super().run_here(device_id, argv, stdin, None, env)
+        finally:
+            self.finished.set()
+
+
+async def test_a_conversation_that_arrives_after_the_carry_gave_up_is_not_laid_down(
+    tmp_path, bucket, monkeypatch
+):
+    """By then the session started a new conversation."""
+    monkeypatch.setattr(session_carry, "CARRY_TIMEOUT_S", 6.0)
+    monkeypatch.setattr(session_carry, "MACHINE_MARGIN_S", 1.0)
+    computers = _SlowLink(tmp_path, delay=6.0)
+    session = _ref()
+    before, after = str(uuid.uuid4()), str(uuid.uuid4())
+    _conversation(computers.projects("old", session.project_id, before))
+
+    answer = await _carry(computers, session, ("old", before), ("new", after))
+    assert await asyncio.to_thread(computers.finished.wait, 20)
+
+    assert answer == session_carry.FAILED
+    assert _held(computers.projects("new", session.project_id, after)) == {}
+
+
+async def test_reading_a_room_archive_stops_once_the_carry_gives_up(
+    tmp_path, bucket, monkeypatch
+):
+    """The bucket's archive of the room arrives slowly: the backend stops
+    reading it when the carry runs out of time, and sends nothing on."""
+    monkeypatch.setattr(session_carry, "CARRY_TIMEOUT_S", 3.0)
+    monkeypatch.setattr(session_carry, "MACHINE_MARGIN_S", 1.0)
+    computers = Computers(tmp_path, CENTER)
+    session = _ref()
+    before, after = str(uuid.uuid4()), str(uuid.uuid4())
+    projects = computers.projects(CENTER, session.project_id, before)
+    (projects / "-work").mkdir(parents=True)
+    # Random bytes: the archive stays as large as they are.
+    (projects / f"-work/{TOKEN}.jsonl").write_bytes(os.urandom(1 << 20))
+    archive = tmp_path / "kept.tar.gz"
+    resource_cleanup.retain_transcripts(projects.parent.parent, archive)
+    key = transcripts_key(session.project_id, session.topic_id, before)
+    bucket.objects[key] = archive.read_bytes()
+    shutil.rmtree(projects.parent.parent)
+    # About five seconds to read whole.
+    bucket.trickle = 0.02
+
+    answer = await _carry(
+        computers, session, (CENTER, before), (CENTER, after), archived_by=CENTER
+    )
+    assert await asyncio.to_thread(bucket.answered.wait, 20)
+
+    assert answer == session_carry.FAILED
+    [(read, served, size)] = bucket.served
+    assert read == key
+    assert served < size
+    assert bucket.puts == 0
 
 
 # --- through the channel ------------------------------------------------------
