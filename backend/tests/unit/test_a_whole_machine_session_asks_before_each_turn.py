@@ -11,7 +11,11 @@ fixture, with a stand-in for the platform's answer.
 """
 
 import asyncio
+import contextlib
 import json
+import os
+import shlex
+import signal
 import sys
 import threading
 import uuid
@@ -45,13 +49,22 @@ class Platform:
     def __init__(self) -> None:
         self.holds: bool | None = True
         self.released = threading.Event()
+        # Set once the platform has been asked anything.
+        self.asked = threading.Event()
         platform = self
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *_):
                 pass
 
+            def do_POST(self):
+                # The machine taken from the session, by whatever does that.
+                platform.holds = False
+                self.send_response(204)
+                self.end_headers()
+
             def do_GET(self):
+                platform.asked.set()
                 if platform.holds is None:
                     platform.released.wait(30)
                     return
@@ -92,21 +105,24 @@ def platform():
         made.close()
 
 
-async def _started(place, monkeypatch, platform, *, whole=True) -> Runner:
+async def _started(
+    place, monkeypatch, platform, *, whole=True, env=None, command=None, wait_s=1.0
+) -> Runner:
     monkeypatch.chdir(place.workspace)
     # Short, so a test waits out an answer that never comes in moments.
-    monkeypatch.setattr(claude_runner, "GRANT_WAIT_S", 1.0, raising=False)
+    monkeypatch.setattr(claude_runner, "GRANT_WAIT_S", wait_s, raising=False)
     target = {"local": True, "whole_machine": whole, "session_id": SESSION}
     target["machine"] = "laptop"
     runner = Runner(place.state)
     await runner.start(
-        command=place.command,
+        command=command or place.command,
         env={
             **place.env,
             "CHEESE_API": platform.api,
             "CHEESE_TOPIC": CONVERSATION,
             "CHEESE_TOKEN": TOKEN,
             "CHEESE_EXECUTION_TARGET": json.dumps(target),
+            **(env or {}),
         },
         resume=None,
         agent_handle=AGENT,
@@ -224,6 +240,34 @@ async def test_words_mid_turn_do_not_reach_a_session_that_lost_its_machine(
         await runner.close()
 
 
+def _late_reader(place, hold_s: float) -> str:
+    """The build's command, its output reaching the runner ``hold_s`` late
+    from the moment a background command's ending is announced: a runner
+    busy elsewhere, or a pipe it has not got round to, while the build goes
+    on by itself. Same process group, so what ends the session ends both."""
+    relay = place.root / "late_reader.py"
+    relay.write_text(
+        "import subprocess, sys, threading, time\n"
+        "build = subprocess.Popen(sys.argv[1:], stdin=subprocess.PIPE,"
+        " stdout=subprocess.PIPE)\n"
+        "def feed():\n"
+        "    for line in sys.stdin.buffer:\n"
+        "        build.stdin.write(line)\n"
+        "        build.stdin.flush()\n"
+        "    build.stdin.close()\n"
+        "threading.Thread(target=feed, daemon=True).start()\n"
+        "held = False\n"
+        "for line in build.stdout:\n"
+        '    if not held and b\'"subtype":"task_notification"\' in line:\n'
+        f"        time.sleep({hold_s})\n"
+        "        held = True\n"
+        "    sys.stdout.buffer.write(line)\n"
+        "    sys.stdout.buffer.flush()\n"
+        "sys.exit(build.wait())\n"
+    )
+    return f"{shlex.quote(sys.executable)} {shlex.quote(str(relay))} {place.command}"
+
+
 async def test_a_background_command_ending_does_not_wake_a_session_that_lost_its_machine(
     machine,  # noqa: F811
     monkeypatch,
@@ -231,9 +275,9 @@ async def test_a_background_command_ending_does_not_wake_a_session_that_lost_its
     tmp_path,
 ):
     """A command the session put in the background ends after the laptop
-    was taken from its session. The build wakes the session to tell it, and
-    the model answers with a tool call; that call never runs, and the session
-    ends."""
+    was taken from its session, while its runner is slow to read what the
+    build writes. The build wakes the session to tell it; that turn sends the
+    model nothing and runs no tool, and the session ends."""
     marker = tmp_path / "ran-after-revocation"
     machine.server.state["actions"] = [
         {
@@ -251,15 +295,105 @@ async def test_a_background_command_ending_does_not_wake_a_session_that_lost_its
         },
         {"text": "done"},
     ]
-    runner = await _started(machine, monkeypatch, platform)
+    runner = await _started(
+        machine, monkeypatch, platform, command=_late_reader(machine, 2)
+    )
     try:
         await runner.send(str(uuid.uuid4()), "start it", work_id=str(uuid.uuid4()))
         await _results(runner, 1)
         platform.holds = False
+        asked = len(machine.server.state["requests"])
 
         await _ended(runner)
 
         assert not marker.exists()
+        assert len(machine.server.state["requests"]) == asked
+    finally:
+        await runner.close()
+
+
+async def test_a_screen_closed_while_the_platform_is_asked_ends_its_session(
+    machine,  # noqa: F811
+    monkeypatch,
+    platform,
+):
+    """A command in the background wakes the session, and the platform has
+    not answered yet whether it may go on when its screen is closed. The
+    close finishes, and the session's process is gone with it."""
+    machine.server.state["actions"] = [
+        {
+            "name": "Bash",
+            "input": {
+                "command": "sleep 3; echo BACKGROUND_DONE",
+                "description": "background",
+                "run_in_background": True,
+            },
+        },
+        {"text": "started"},
+        {"text": "woken"},
+    ]
+    # Longer than the test waits: the answer is still being waited for.
+    runner = await _started(machine, monkeypatch, platform, wait_s=60.0)
+    process = runner.process
+    assert process is not None
+    await runner.send(str(uuid.uuid4()), "start it", work_id=str(uuid.uuid4()))
+    await _results(runner, 1)
+    platform.asked.clear()
+    platform.holds = None
+    try:
+        await asyncio.to_thread(platform.asked.wait, 30)
+
+        await asyncio.wait_for(runner.close(), 15)
+
+        assert process.returncode is not None
+    finally:
+        # The answer that never came lets its asker go.
+        platform.released.set()
+        if process.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+
+
+async def test_a_message_prepared_after_the_machine_went_reaches_no_turn(
+    machine,  # noqa: F811
+    monkeypatch,
+    platform,
+):
+    """A message passes the check, then waits while the session's context is
+    brought up to date; meanwhile the laptop is taken from its session. The
+    message reaches no turn: it is reported never read, and the session
+    ends."""
+    # The context synchronized before the turn (`client.py catch-up`); the
+    # laptop goes while it runs.
+    client = machine.root / "client.py"
+    client.write_text(
+        "import json, sys, urllib.request\n"
+        f"urllib.request.urlopen(urllib.request.Request({platform.api!r},"
+        " data=b'', method='POST'))\n"
+        "print(json.dumps({'changed': False}))\n"
+    )
+    execution = machine.root / "execution.json"
+    execution.write_text(json.dumps({"helper": [sys.executable, str(client)]}))
+    runner = await _started(
+        machine,
+        monkeypatch,
+        platform,
+        env={"CHEESE_EXECUTION_CONFIG": str(execution)},
+    )
+    message = str(uuid.uuid4())
+    try:
+        with pytest.raises(RuntimeError):
+            await runner.send(message, "PREPARED_MESSAGE", work_id=str(uuid.uuid4()))
+        await _ended(runner)
+
+        assert not platform.holds
+        assert not _said(machine, "PREPARED_MESSAGE")
+        reported = [
+            (e["status"], e.get("reason"))
+            for e in runner.outbox.pending()
+            if e["kind"] == "input" and e["input_id"] == message
+        ]
+        assert reported == [("dropped", "grant_revoked")]
     finally:
         await runner.close()
 

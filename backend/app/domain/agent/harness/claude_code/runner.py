@@ -103,7 +103,8 @@ COMMAND_TIMEOUT_S = 120.0
 # starts on what the session already has.
 CATCH_UP_TIMEOUT_S = 30.0
 # How long a session started holding its machine whole waits to hear it still
-# does before a turn starts (`grant`).
+# does before a turn starts (`grant`): well inside the 30 s the build waits for
+# its turn hook's answer before it blocks the turn itself.
 GRANT_WAIT_S = 5.0
 TAIL_POLL_S = 0.5
 # How long the runner keeps what it recorded, and how often it looks.
@@ -1244,6 +1245,8 @@ class Runner(runner.Runner[Journal]):
             runner.watched(self._tail()),
             runner.watched(self._expire()),
         ]
+        # Once its output is read: the build's answer comes there.
+        self.grant.register()
         await self.listen(LINE_LIMIT)
         self._mark("runner_listening")
         return self.session_id
@@ -1575,7 +1578,6 @@ class Runner(runner.Runner[Journal]):
                 self._mark("claude_first_record")
             self.ran = True
             self._note_frame(record)
-            self.grant.sign(record)
             kind = record.get("type")
             if kind == "control_response":
                 response = record.get("response") or {}
@@ -1584,9 +1586,13 @@ class Runner(runner.Runner[Journal]):
                     future.set_result(response)
                 continue
             if kind == "control_request":
-                # Nothing asks the driver anything under its flags: permissions
-                # are bypassed and the question tool is not offered. A request
-                # left unanswered would hold the work for ever, so it is refused.
+                if self.grant.answer(record):
+                    # Whether the turn it starts may run (`grant`).
+                    continue
+                # Nothing else asks the driver anything under its flags:
+                # permissions are bypassed and the question tool is not
+                # offered. A request left unanswered would hold the work for
+                # ever, so it is refused.
                 await self._write(
                     {
                         "type": "control_response",
@@ -2067,7 +2073,6 @@ class Runner(runner.Runner[Journal]):
         self.rate_limit = None
         self.run_inputs = []
         self.watchdog.stopped()
-        self.grant.ended()
         # A person's message the build has not taken yet starts the next
         # work, and it is that work which owes the answer.
         if self.owed not in self.sent:
@@ -2540,7 +2545,6 @@ class Runner(runner.Runner[Journal]):
         how = "steer" if steering else "send"
 
         async def submit() -> dict:
-            await self.grant.before(identifier, work_id)
             said, private_said = text, private
             # What this side of taking the input cost, for the platform's log
             # (`room_send_timing`): only names and numbers.
@@ -2559,6 +2563,10 @@ class Runner(runner.Runner[Journal]):
                     said = compact_if_cold["text"]  # type: ignore[index]
                     told = compact_if_cold.get("private")  # type: ignore[union-attr]
                     private_said = told or private
+            # Asked right before the write, after all that preparing: a
+            # compaction can take half an hour, and the machine can be taken
+            # from the session meanwhile (`grant`).
+            await self.grant.before(identifier, work_id)
             await self._put(identifier, work_id, said, images or [], how, private_said)
             return {"input_id": identifier, **({"timing": timing} if timing else {})}
 

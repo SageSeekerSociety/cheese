@@ -10,20 +10,26 @@ reaching the process when it does, nor on knowing every input that will reach
 it, and the process can start work without any input at all: a command it put
 in the background ends and wakes it.
 
-So the runner asks, before every turn starts on such a process. Before it
-writes an input of the platform's — a message, words said mid-turn, a command
-such as a deferred `/compact` — it asks first; when the session starts work by
-itself, the first record that says so (the build's ``system/init``, or a
-message of its own while it was idle) pauses the session's process group until
-the answer comes, so no tool it calls runs before then. The question goes to
-the platform with the session's own credential, which answers from the
-database whether the session still holds that machine
+So the runner asks before every turn starts on such a process, and the build
+itself waits for the answer. Before the runner writes an input of the
+platform's — a message, words said mid-turn, a command such as a deferred
+`/compact` — it asks, right before the write, after whatever prepared the
+input. And at launch it registers a ``UserPromptSubmit`` hook with the build
+over the control protocol (``initialize`` with ``hookCallbackIds``): every
+turn the build starts, one woken by a background command's ending included,
+first sends the runner a ``hook_callback`` request and starts nothing — no
+model request, no tool — until the runner answers it. A runner slow to read
+the build's output only delays that turn, and a question left unanswered for
+the build's own 30 seconds blocks it. The question goes to the platform with
+the session's own credential, which answers from the database whether the
+session still holds that machine
 (``GET /topics/{conversation}/sessions/{session}/machine-grant``). A no, or no
-answer within ``runner.GRANT_WAIT_S``, ends the session's process group at
-once, without the grace a release gives it; the runner then exits as it does
-when its session ends, and the input it was asked to write is reported never
-read, so the platform offers it again to a process started as the session may
-run now.
+answer within ``runner.GRANT_WAIT_S``, blocks the turn and ends the session's
+process group at once, without the grace a release gives it; the runner then
+exits as it does when its session ends, and the input it was asked to write
+is reported never read, so the platform offers it again to a process started
+as the session may run now. Until the build has confirmed the hook, no input
+is written; a build that refuses it is ended.
 
 Only a process started unconfined asks: its target is a member's own
 (``local``) and does not say ``whole_machine: false``; a target from before
@@ -49,6 +55,8 @@ from app.domain.agent.harness.driven import runner as driven
 
 #: The reason a refused input is reported never read under.
 REVOKED = "grant_revoked"
+#: The id the runner's ``UserPromptSubmit`` hook is registered under.
+CALLBACK = "cheese-machine-grant"
 
 
 def unconfined(target: dict | None) -> bool:
@@ -86,18 +94,91 @@ class Gate:
             else ""
         )
         self.token = env.get("CHEESE_TOKEN") or ""
-        # A pause for work the session started by itself is under way, and
-        # the work it paused was let through; both end with that work.
-        self.asking = False
-        self.cleared = False
+        # The build's confirmation of the hook (`register`), once asked for.
+        self.registered: asyncio.Future | None = None
+
+    # --- the build asks before every turn it starts ---------------------------
+
+    def register(self) -> None:
+        """Have the build ask before every turn it starts; called once its
+        output is being read."""
+        if self.asks:
+            self.registered = driven.watched(
+                self.runner.control(
+                    {
+                        "subtype": "initialize",
+                        "hooks": {
+                            "UserPromptSubmit": [
+                                {"matcher": None, "hookCallbackIds": [CALLBACK]}
+                            ]
+                        },
+                    }
+                )
+            )
+            self.runner.helpers.append(self.registered)
+
+    async def _hooked(self) -> bool:
+        if self.registered is None:
+            return not self.asks
+        try:
+            answer = await asyncio.shield(self.registered)
+        except Exception as error:
+            print(
+                f"the session did not take its turn hook: {error!r}",
+                file=sys.stderr,
+                flush=True,
+            )
+            return False
+        return answer.get("subtype") == "success"
+
+    def answer(self, record: dict) -> bool:
+        """A request the build sent: True when it is the hook's question,
+        which is answered once the platform has (`_answer`)."""
+        request = record.get("request") or {}
+        if (
+            request.get("subtype") != "hook_callback"
+            or request.get("callback_id") != CALLBACK
+        ):
+            return False
+        self.runner.helpers.append(
+            driven.watched(self._answer(record.get("request_id")))
+        )
+        return True
+
+    async def _answer(self, request_id) -> None:
+        held = await self.holds()
+        verdict = (
+            {}
+            if held
+            else {
+                "continue": False,
+                "decision": "block",
+                # i18n-exempt: runner bundle, read by the build and its logs
+                "stopReason": "This session no longer holds its machine",
+            }
+        )
+        try:
+            await self.runner._write(
+                {
+                    "type": "control_response",
+                    "response": {
+                        "subtype": "success",
+                        "request_id": request_id,
+                        "response": verdict,
+                    },
+                }
+            )
+        finally:
+            if not held:
+                self.end()
 
     # --- before an input of the platform's ------------------------------------
 
     async def before(self, identifier: str | None, work: str | None) -> None:
-        """Let an input be written, or end the session and raise. A refused
-        message or steer (``identifier``, for ``work``) is reported never
-        read."""
-        if await self.holds():
+        """Let an input be written now, or end the session and raise. A
+        refused message or steer (``identifier``, for ``work``) is reported
+        never read."""
+        if await self._hooked() and await self.holds():
             return
         if identifier is not None:
             self.runner._emit(
@@ -112,49 +193,6 @@ class Gate:
         raise RuntimeError(  # i18n-exempt: runner bundle, read by the platform
             "This session no longer holds its machine; it has ended"
         )
-
-    # --- work the session starts by itself ------------------------------------
-
-    def sign(self, record: dict) -> None:
-        """One record read from the session: when it says the session starts
-        work nothing of the platform's asked for, pause the session and ask."""
-        runner = self.runner
-        if (
-            not self.asks
-            or self.asking
-            or self.cleared
-            or runner.working
-            or runner.sent
-            or runner.closing
-            or runner.process is None
-            or record.get("parent_tool_use_id") is not None
-        ):
-            return
-        kind = record.get("type")
-        starts = (
-            (kind == "system" and record.get("subtype") == "init")
-            or kind == "stream_event"
-            or (kind in ("assistant", "user") and not record.get("isReplay"))
-        )
-        if not starts:
-            return
-        self.asking = True
-        self._signal(signal.SIGSTOP)
-        runner.helpers.append(driven.watched(self._settle_pause()))
-
-    async def _settle_pause(self) -> None:
-        try:
-            if await self.holds():
-                self.cleared = True
-                self._signal(signal.SIGCONT)
-            else:
-                self.end()
-        finally:
-            self.asking = False
-
-    def ended(self) -> None:
-        """The work under way ended: the next one is asked about again."""
-        self.cleared = False
 
     # --- the question and its answer -------------------------------------------
 
@@ -188,20 +226,17 @@ class Gate:
         return True
 
     def end(self) -> None:
-        """End the session's process group now: it may be paused, and nothing
-        it would do in a grace period is still its to do."""
+        """End the session's process group now: nothing it would do in a
+        grace period is still its to do."""
         print(
             "this session no longer holds its machine; ending it",
             file=sys.stderr,
             flush=True,
         )
-        self._signal(signal.SIGKILL)
-
-    def _signal(self, number: int) -> None:
         process = self.runner.process
         if process is None or process.returncode is not None:
             return
         # Its own session and process group (`Runner.start`): what it started
-        # stops, goes on, or ends with it.
+        # ends with it.
         with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.killpg(process.pid, number)
+            os.killpg(process.pid, signal.SIGKILL)
