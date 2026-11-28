@@ -105,3 +105,30 @@ func TestAPlacedPythonThatCannotStartIsNamedNowhere(t *testing.T) {
 		t.Errorf("Ensure did not say that %s does not start: %v", placed, err)
 	}
 }
+
+// A placed Python whose program is gone — a cleaned directory, an unpack that
+// stopped — while its directory and checksum stay is placed again when the
+// connector next starts, rather than trusted for ever by its checksum.
+func TestAPlacedPythonThatLostItsProgramIsPlacedAgain(t *testing.T) {
+	home := machine(t, true)
+	var asked atomic.Int32
+	base := toolchainServer(t, nil, "", &asked)
+	if err := Ensure(context.Background(), base, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	placed := filepath.Join(home, ".cheese", "runtime", "python", "bin", "python3")
+	if err := os.Remove(placed); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Ensure(context.Background(), base, &bytes.Buffer{}); err != nil {
+		t.Fatalf("the second start: %v", err)
+	}
+
+	if _, err := os.Stat(placed); err != nil {
+		t.Fatalf("the Python was not placed again: %v", err)
+	}
+	if got := os.Getenv("CHEESE_PYTHON"); got != placed {
+		t.Fatalf("CHEESE_PYTHON: %q, want %q", got, placed)
+	}
+}

@@ -35,7 +35,6 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
-	"debug/elf"
 	"errors"
 	"fmt"
 	"io"
@@ -146,19 +145,16 @@ func Ensure(ctx context.Context, base string, log io.Writer) error {
 	if runtime.GOOS == "linux" && muslHost() {
 		pythonPlatform += "-musl"
 	}
-	if err := ensureTool(ctx, base, root, pythonPlatform, tool{"python", ".tar.gz", extractTarGz}, log); err != nil {
-		failed = errors.Join(failed, fmt.Errorf("python: %w", err))
-	}
 	python := filepath.Join(root, "python", "bin", "python3")
-	if _, err := os.Stat(python); err != nil {
-		os.Unsetenv(runtimepath.Python)
-		return failed
+	fetched, runs := placePython(ctx, base, root, pythonPlatform, tool{"python", ".tar.gz", extractTarGz}, python, nil, log)
+	if fetched != nil {
+		failed = errors.Join(failed, fmt.Errorf("python: %w", fetched))
 	}
-	// A Python that is there but does not run is named nowhere, so a launch
-	// refuses for want of one rather than failing inside the session.
-	if err := starts(python); err != nil {
+	// A Python that is not there or does not run is named nowhere, so a
+	// launch refuses for want of one rather than failing inside the session.
+	if runs != nil {
 		os.Unsetenv(runtimepath.Python)
-		return errors.Join(failed, fmt.Errorf("python: the placed %s does not start: %w", python, err))
+		return errors.Join(failed, fmt.Errorf("python: the placed %s does not start: %w", python, runs))
 	}
 	os.Setenv(runtimepath.Python, python)
 	if !pythonRecentEnough() {
@@ -167,35 +163,9 @@ func Ensure(ctx context.Context, base string, log io.Writer) error {
 	return failed
 }
 
-// minimum is the oldest Python the platform's scripts run on (they use
-// StrEnum).
-const minimum = "(3, 11)"
-
-var recentEnough = fmt.Sprintf("import sys; sys.exit(0 if sys.version_info >= %s else 1)", minimum)
-
 // pythonRecentEnough reports whether the python3 on PATH runs and is new enough.
 func pythonRecentEnough() bool {
 	return exec.Command("python3", "-c", recentEnough).Run() == nil
-}
-
-// starts reports why python cannot run the platform's scripts, or nil if it
-// can. A Linux program whose loader is missing fails to start with "no such
-// file or directory" although the file is there, so the error says which
-// loader it is: the one its build was linked for.
-func starts(python string) error {
-	out, err := exec.Command(python, "-I", "-c", recentEnough).CombinedOutput()
-	if err == nil {
-		return nil
-	}
-	if said := strings.TrimSpace(string(out)); said != "" {
-		err = fmt.Errorf("%w: %s", err, said)
-	}
-	if interp := interpreter(python); interp != "" {
-		if _, missing := os.Stat(interp); missing != nil {
-			err = fmt.Errorf("%w (its loader %s is not on this machine)", err, interp)
-		}
-	}
-	return err
 }
 
 // muslHost reports whether this Linux machine's programs are linked against
@@ -208,26 +178,6 @@ var muslHost = func() bool {
 	}
 	found, _ := filepath.Glob("/lib/ld-musl-*.so.1")
 	return len(found) > 0
-}
-
-// interpreter is the loader an ELF program names, or "" for one that names
-// none or is not ELF.
-func interpreter(program string) string {
-	file, err := elf.Open(program)
-	if err != nil {
-		return ""
-	}
-	defer file.Close()
-	for _, prog := range file.Progs {
-		if prog.Type == elf.PT_INTERP {
-			named, err := io.ReadAll(prog.Open())
-			if err != nil {
-				return ""
-			}
-			return strings.TrimRight(string(named), "\x00")
-		}
-	}
-	return ""
 }
 
 var version = regexp.MustCompile(`(\d+)\.(\d+)`)

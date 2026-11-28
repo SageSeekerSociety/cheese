@@ -13,6 +13,7 @@ package devenv
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -43,8 +44,17 @@ func Ensure(ctx context.Context, base string, log io.Writer) error {
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return err
 	}
-	for _, t := range tools {
-		if err := ensureTool(ctx, strings.TrimRight(base, "/"), root, platform, t, log); err != nil {
+	base = strings.TrimRight(base, "/")
+	python := filepath.Join(root, "python", "python3.exe")
+	// Named only once it has started: a Windows machine runs nothing of the
+	// platform's without it, so one that does not start fails the start here.
+	fetched, runs := placePython(ctx, base, root, platform, tools[0], python, pinPythonPath, log)
+	if runs != nil {
+		os.Unsetenv(runtimepath.Python)
+		return errors.Join(fetched, fmt.Errorf("python: the placed %s does not start: %w", python, runs))
+	}
+	for _, t := range tools[1:] {
+		if err := ensureTool(ctx, base, root, platform, t, log); err != nil {
 			return fmt.Errorf("%s: %w", t.name, err)
 		}
 	}
@@ -60,8 +70,8 @@ func Ensure(ctx context.Context, base string, log io.Writer) error {
 		os.Setenv("PATH", strings.Join(append(path, current), ";"))
 	}
 	os.Setenv("CLAUDE_CODE_GIT_BASH_PATH", filepath.Join(git, "bin", "bash.exe"))
-	os.Setenv(runtimepath.Python, filepath.ToSlash(filepath.Join(root, "python", "python3.exe")))
-	return pinPythonPath(filepath.Join(root, "python"))
+	os.Setenv(runtimepath.Python, filepath.ToSlash(python))
+	return nil
 }
 
 func suffix(name string) string {
