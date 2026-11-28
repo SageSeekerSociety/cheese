@@ -37,6 +37,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.device_failures import DeviceCallError
+from app.core.sentences import say
 from app.domain.agent import device_link
 from app.domain.agent.harness.claude_code.device_launch import CLAUDE_PINNED_VERSION
 from app.domain.agent.place import (
@@ -207,7 +208,9 @@ async def ask(hub, device_id: str) -> list[ClaudeLogin]:
             for line in str(result.get("stderr") or "").splitlines()
             if line.strip()
         ]
-        raise DeviceCallError(said[-1] if said else f"exit {result.get('exit')}")
+        raise DeviceCallError(
+            said[-1] if said else say("claudeLoginNotAnswered", code=result.get("exit"))
+        )
     return read_answer(str(result.get("stdout") or ""))
 
 
