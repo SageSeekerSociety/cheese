@@ -694,6 +694,9 @@ func (h *Host) execArgv(command []string) (string, []string, error) {
 	case platformPython:
 		python := os.Getenv(runtimepath.Python)
 		if python == "" {
+			if why := os.Getenv(runtimepath.NoPython); why != "" {
+				return "", nil, errors.New("cheese: " + why)
+			}
 			return "", nil, errNoPython
 		}
 		return python, command[1:], nil

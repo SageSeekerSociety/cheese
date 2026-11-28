@@ -1081,6 +1081,34 @@ def test_a_launch_that_inherits_no_path_searches_no_directory_of_the_rooms(
     assert (planted.read_text().split() if planted.exists() else []) == []
 
 
+@pytest.mark.parametrize("named", [False, True])
+def test_the_platforms_python_is_found_by_name_only_where_the_connector_names_it(
+    tmp_path, named
+):
+    """The platform's programs run on the Python the connector placed, by
+    path. A session's `python3`, run by name, is that one only where the
+    connector names its directory because the machine has none new enough;
+    otherwise it is whatever the machine has, as it was before the platform
+    placed one."""
+    owner, _session, _work, claude, env = _machine(tmp_path)
+    placed = owner / ".cheese/runtime/python/bin"
+    if named:
+        env["CHEESE_RUNTIME_PATH"] = f"{placed}:{env['CHEESE_RUNTIME_PATH']}"
+    found = claude.parent / "ran.python3"
+    claude.write_text(
+        claude.read_text().replace(
+            'out="$(dirname "$0")/ran"\n',
+            'out="$(dirname "$0")/ran"\n'
+            'command -v python3 > "$out.python3" || : > "$out.python3"\n',
+        )
+    )
+
+    result = _launch(tmp_path, env, system_prompt="be kind")
+
+    assert result.returncode == 0, result.stderr
+    assert (found.read_text().strip() == str(placed / "python3")) is named
+
+
 @pytest.mark.parametrize("shell", SHELLS)
 def test_a_python_found_only_where_rooms_live_is_never_run(tmp_path, shell):
     """A machine whose only Python new enough for the runner is in a directory

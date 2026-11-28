@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/SageSeekerSociety/cheese/cli/internal/runtimepath"
 )
 
 // minimum is the oldest Python the platform's scripts run on (they use
@@ -92,4 +94,24 @@ func placePython(ctx context.Context, base, root, platform string, t tool, pytho
 	_ = os.RemoveAll(dir)
 	fetched = ensureTool(ctx, base, root, platform, t, log)
 	return fetched, try()
+}
+
+// name names python as the one the platform's programs run on
+// (`runtimepath.Python`), or, where it does not run, names none and says why
+// (`runtimepath.NoPython`): a command of the server's that needs it then
+// stops saying so, and is not taken for one sent to a connector from before
+// it placed a Python.
+func name(python string, runs error) {
+	if runs == nil {
+		os.Setenv(runtimepath.Python, python)
+		os.Unsetenv(runtimepath.NoPython)
+		return
+	}
+	why := strings.SplitN(runs.Error(), "\n", 2)[0]
+	if len(why) > 300 {
+		why = why[:300]
+	}
+	os.Unsetenv(runtimepath.Python)
+	os.Setenv(runtimepath.NoPython, fmt.Sprintf(
+		"the connector could not place its Python on this machine (%s); it tries again when the connector restarts", why))
 }
