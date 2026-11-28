@@ -574,7 +574,7 @@ cheese_trusted_path() {{
     _out=""
     for _name in {room_writable}; do
       eval "_root=\\${{$_name:-}}"
-      case "$_root" in "\$HOME"*) _root="$HOME${{_root#\$HOME}}" ;; esac
+      case "$_root" in "\\$HOME"*) _root="$HOME${{_root#\\$HOME}}" ;; esac
       case "$_root" in /*) ;; *) continue ;; esac
       _root_real="$(cd -P "$_root" 2>/dev/null && pwd -P)" || _root_real="$_root"
       for _path in "$_dir" "$_real"; do
