@@ -99,9 +99,24 @@ class ClaudeCodeDriver:
         ``spec`` does not go on with: the one it retires, or, for a start that
         begins a new conversation (``fresh``), any it did not start itself
         (``name``, this start's launch)."""
-        return self._runs_retired(spec, self.conversation(status)) or (
-            spec.fresh and status.get("launch") != name
+        return (
+            self._runs_retired(spec, self.conversation(status))
+            or (spec.fresh and status.get("launch") != name)
+            or (
+                status.get("launch") != name
+                and self._offered_another(spec, self.conversation(status))
+            )
         )
+
+    @staticmethod
+    def _offered_another(spec: SessionSpec, conversation: str) -> bool:
+        """Whether ``spec`` offers a conversation to go on with other than the
+        one a runner is on, as when one was copied into the room while that
+        runner started a new one: the offer wins over a runner an earlier start
+        left, which is started again on it (``resume_session_id``). A runner
+        this start began was offered it already, and is on a new conversation
+        only because the offered one is not on this computer."""
+        return bool(spec.resume_token) and conversation != spec.resume_token
 
     def speaks(self, status: dict) -> bool:
         """Whether the runner that answered ``status`` speaks the lifecycle
@@ -156,6 +171,7 @@ class ClaudeCodeDriver:
             known is not None
             and known.launch == screen.sid
             and not self._runs_retired(spec, known.conversation)
+            and not self._offered_another(spec, known.conversation)
             and not spec.fresh
         ):
             # The runner that answered the last read is the one this screen
@@ -198,7 +214,8 @@ class ClaudeCodeDriver:
         ):
             # Still on a conversation the platform no longer continues (given
             # up on, started under rules its kind has replaced, or older than
-            # the one the session left on another computer). Once it is
+            # the one the session left on another computer), or not on the one
+            # it offers. Once it is
             # idle its screen is closed and the runner started again, which
             # does not take that conversation up (``RETIRED_ENV``). While it
             # works it goes on as it is, as a changed launch waits
