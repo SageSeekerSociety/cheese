@@ -93,7 +93,8 @@ func TestATmuxInAPlaceARoomCanWriteIsPassedOver(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("PATH", "/usr/bin:/bin")
+	// No tmux on the inherited PATH (a CI runner has /usr/bin/tmux).
+	t.Setenv("PATH", filepath.Join(t.TempDir(), "empty-bin"))
 	t.Setenv(runtimepath.Var, "")
 	t.Setenv("TMPDIR", t.TempDir())
 	store := filepath.Join(home, place.CurrentRoot(), "store", "project", "bin")
@@ -151,13 +152,4 @@ func TestNothingRunsOnTheDirectoryTmuxWasFoundInOnTheInheritedPath(t *testing.T)
 	if m.bin != realPath(bin) {
 		t.Fatalf("the connector runs %q, want %q", m.bin, realPath(bin))
 	}
-}
-
-// realPath is p with every link in it followed, as the connector names the
-// tmux it runs.
-func realPath(p string) string {
-	if real, err := filepath.EvalSymlinks(p); err == nil {
-		return real
-	}
-	return p
 }
