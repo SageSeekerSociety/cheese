@@ -311,16 +311,16 @@ export BUN_OPTIONS="\\"--preload=$WEBFETCH_PRELOAD\\"${{BUN_OPTIONS:+ $BUN_OPTIO
     # the platform skills are the same for every project and room on the
     # machine, so a per-session cache would only refetch them per new room.
     #
-    # Fetched with python3 (already required below) rather than curl, which
-    # not every machine has. A fetch that still fails starts the session
-    # without the skills and says so loudly in the launch log — the same
+    # Fetched with the platform's Python (already required below) rather than
+    # curl, which not every machine has. A fetch that still fails starts the
+    # session without the skills and says so loudly in the launch log — the same
     # policy as the pinned claude download above: a machine that cannot reach
     # the platform for a moment must not become one where nothing starts.
     # A screen with no CHEESE_API (a probe, a fixture) has no platform to ask.
     skill_digest = publish_session_skill_bundle(project_id)
     skill_setup = f"""{prune}
 _cache="$REAL_HOME/.cheese/skill-bundles"
-python3 - "$CLAUDE_CONFIG_DIR" "$_cache" "{skill_digest}" <<'CHEESE_SKILLS'
+"$CHEESE_PYTHON" - "$CLAUDE_CONFIG_DIR" "$_cache" "{skill_digest}" <<'CHEESE_SKILLS'
 import gzip, hashlib, json, os, sys, time, urllib.request
 config, cache, want = sys.argv[1], sys.argv[2], sys.argv[3]
 bundle = os.path.join(cache, want + ".json.gz")
@@ -426,7 +426,7 @@ printf '%s' "$CHEESE_EXECUTION_TARGET" \\
 EXECUTOR_CLIENT="$SEAT/remote-execution/client.py"
 EXECUTOR_TARGET="$SEAT/remote-target.json"
 export CHEESE_EXECUTION_CONFIG="$SEAT/remote-session/execution.json"
-CLAUDE="python3 \\"$EXECUTOR_CLIENT\\" bootstrap \\"$EXECUTOR_TARGET\\" $CLAUDE"
+CLAUDE="\\"\\$CHEESE_PYTHON\\" \\"$EXECUTOR_CLIENT\\" bootstrap \\"$EXECUTOR_TARGET\\" $CLAUDE"
 """
         execution_setup += (
             'mkdir -p "$SEAT/remote-session"\n'
@@ -453,25 +453,30 @@ export CLAUDE_CONFIG_DIR="$SEAT/.claude"
 # machine, the platform half of the launch says (`CHEESE_HOMES_ROOT`).
 export CHEESE_SEATS_ROOT="$(dirname "$SEAT")"
 mkdir -p "$ROOM_CONFIG_DIR/projects" "$CLAUDE_CONFIG_DIR"
-# The room's seats share conversation transcripts.
-# This seat has its own settings, skills and generated instructions.
-if [ ! -e "$CLAUDE_CONFIG_DIR/projects" ]; then
+# Each seat keeps its own conversation transcripts, in its own config
+# directory, where its namespace keeps it (`client._seat_only`): a raw
+# transcript holds what the session was given as it was sent, a person's
+# private input among it, and the seats of a room work for different people.
+# The room's directory holds what was written before seats kept their own;
+# the runner moves a conversation it takes up again from there into the
+# seat's (`runner.adopt_room_transcripts`). A seat set up when the room's directory
+# was shared has a link to it in place of its own, which goes.
+export CHEESE_ROOM_TRANSCRIPTS="$ROOM_CONFIG_DIR/projects"
+if [ -L "$CLAUDE_CONFIG_DIR/projects" ]; then
   case "$(uname -s)" in
-    # Git Bash's `ln -s` copies where Windows withholds symlinks, and a copy
-    # would keep this seat's transcripts from the room: a junction is the link
-    # every account may make.
-    MINGW*|MSYS*|CYGWIN*) cmd //c mklink /J \\
-      "$(cygpath -w "$CLAUDE_CONFIG_DIR/projects")" \\
-      "$(cygpath -w "$ROOM_CONFIG_DIR/projects")" >/dev/null ;;
-    *) ln -s "$ROOM_CONFIG_DIR/projects" "$CLAUDE_CONFIG_DIR/projects" ;;
+    # A junction: `rmdir` removes the link and leaves what it names.
+    MINGW*|MSYS*|CYGWIN*) cmd //c rmdir \\
+      "$(cygpath -w "$CLAUDE_CONFIG_DIR/projects")" >/dev/null ;;
+    *) rm -f "$CLAUDE_CONFIG_DIR/projects" ;;
   esac
 fi
+mkdir -p "$CLAUDE_CONFIG_DIR/projects"
 export DISABLE_AUTOUPDATER=1
 # The project's models as subagent definitions (`gateway_usage.model_agents`),
 # written before claude starts: it reads its agents directory once, at start.
 # The seat's directory is the platform's, so every `model-*.md` is ours to
 # replace, and a session with none (a member's own login) is left with none.
-python3 - "$CLAUDE_CONFIG_DIR/agents" <<'CHEESE_MODEL_AGENTS'
+"$CHEESE_PYTHON" - "$CLAUDE_CONFIG_DIR/agents" <<'CHEESE_MODEL_AGENTS'
 import glob, json, os, sys
 agents = sys.argv[1]
 for stale in glob.glob(os.path.join(agents, "model-*.md")):
@@ -533,7 +538,7 @@ if [ ! -x "$_pin" ] && [ -n "${{CHEESE_API:-}}" ]; then
     # download cut off — here, in a room, or by the desktop app fetching it
     # ahead — is continued rather than restarted, checked against the digest
     # the platform names, and one install at a time on the machine.
-    if python3 - "${{CHEESE_API%/}}/connector/claude/{pinned_version}/$_cplat/claude$_cexe" \\
+    if "$CHEESE_PYTHON" - "${{CHEESE_API%/}}/connector/claude/{pinned_version}/$_cplat/claude$_cexe" \\
         "$_pin" "{pinned_version}" <<'CHEESE_EXECUTOR_DOWNLOAD'
 {installer}
 try:
@@ -588,7 +593,7 @@ chmod 700 "$CLAUDE_STATE"
 # modules for a zip, so every start compiled the runner again, about half of
 # its start. Unpacked into a directory named by the archive's digest, it is
 # compiled once per release and machine, and Python keeps that beside it.
-CLAUDE_ARTIFACT="$(python3 - "$CLAUDE_STATE" <<'CLAUDERUNNER'
+CLAUDE_ARTIFACT="$("$CHEESE_PYTHON" - "$CLAUDE_STATE" <<'CLAUDERUNNER'
 import base64, hashlib, io, shutil, sys, tempfile, zipfile
 from pathlib import Path
 state = Path(sys.argv[1])
@@ -631,7 +636,7 @@ CLAUDERUNNER
 export CHEESE_CLAUDE_COMMAND="$CLAUDE"
 # Its own stderr is kept: a runner that fails on the way up takes the pane with
 # it, and this file is then the only record of why.
-CLAUDE_RUNNER="python3 -I -S \\"$CLAUDE_ARTIFACT\\" --state \\"$CLAUDE_STATE\\" \\
+CLAUDE_RUNNER="\\"\\$CHEESE_PYTHON\\" -I -S \\"$CLAUDE_ARTIFACT\\" --state \\"$CLAUDE_STATE\\" \\
   2>>\\"$CLAUDE_STATE/runner.log\\""
 """
         return configure, prepare
@@ -745,7 +750,16 @@ cheese_launch_phase credentials_selected
 # room's HOME it finds no keychain and the session is not logged in. The
 # `security` the session finds runs with the machine's HOME, so the session's
 # own HOME stays the room's. An agent's own `security` reaches the owner's
-# keychain the same way, which its owner's machine already lets it do.
+# keychain the same way, which its owner's machine already lets it do. It is
+# the seat's: it names this seat's login, and the room's sandbox, which shares
+# the room's HOME, can neither see nor replace what is in a seat
+# (`confinement.SEATS`), and it goes first on the session's PATH
+# (`SESSION_PATH`). It runs on the machine's own search path (`REAL_PATH`), as
+# this block does, which never holds the room's `$HOME/.cheese`: the room's
+# sandbox can write that, and a `security`, or any other program, put there
+# would run as the machine's owner. The one other `security` it may run is
+# the one the connector put in a moved login (`CLAUDE_KEYCHAIN_DIR`), under
+# the machine's home, where no room's sandbox can write.
 #
 _OWN_LOGIN_CREDENTIALS = f"""\
 unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL
@@ -759,13 +773,16 @@ if [ "$(uname -s)" = Darwin ] && _security="$(command -v security)"; then
   if [ -x "$OWN_LOGIN/{CLAUDE_KEYCHAIN_DIR}/security" ]; then
     _security="$OWN_LOGIN/{CLAUDE_KEYCHAIN_DIR}/security"
   fi
-  mkdir -p "$HOME/.cheese/keychain"
-  cat > "$HOME/.cheese/keychain/security" <<KEYCHAIN
-#!/bin/sh
-HOME='$REAL_HOME' exec '$_security' "\\$@"
-KEYCHAIN
-  chmod +x "$HOME/.cheese/keychain/security"
-  export PATH="$HOME/.cheese/keychain:$PATH"
+  mkdir -p "$SEAT/keychain"
+  # The wrapper is read as shell, and a machine's paths may hold any
+  # character (`Developer's Tools`): each value is written single-quoted, with
+  # its own quotes as '\\''.
+  _quoted() {{ printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\\\\\''/g")"; }}
+  printf '#!/bin/sh\\nHOME=%s PATH=%s exec %s "$@"\\n' \\
+    "$(_quoted "$REAL_HOME")" "$(_quoted "$REAL_PATH")" "$(_quoted "$_security")" \\
+    > "$SEAT/keychain/security"
+  chmod +x "$SEAT/keychain/security"
+  SESSION_PATH="$SEAT/keychain${{SESSION_PATH:+:$SESSION_PATH}}"
 fi
 if [ -n "${{{OWN_MODEL}:-}}" ]; then export ANTHROPIC_MODEL="${{{OWN_MODEL}}}"; fi
 unset {OWN_MODEL}

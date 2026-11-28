@@ -6,11 +6,17 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/SageSeekerSociety/cheese/cli/internal/place"
+	"github.com/SageSeekerSociety/cheese/cli/internal/runtimepath"
 )
 
 // fakeTmuxIn drops an executable named tmux into dir and returns its path.
 func fakeTmuxIn(t *testing.T, dir string) string {
 	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	p := filepath.Join(dir, "tmux")
 	if err := os.WriteFile(p, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -18,130 +24,121 @@ func fakeTmuxIn(t *testing.T, dir string) string {
 	return p
 }
 
-// withWellKnown swaps the hard-coded install dirs for the test's own, since a
-// test cannot write into /opt/homebrew.
-func withWellKnown(t *testing.T, dirs ...string) {
+// machine is a machine whose own home, config directory and system
+// directories are the test's: `system` stands in for /usr/bin and the rest
+// (`runtimepath.System`). It returns the home.
+func machine(t *testing.T, system ...string) string {
 	t.Helper()
-	old := wellKnownTmuxDirs
-	wellKnownTmuxDirs = dirs
-	t.Cleanup(func() { wellKnownTmuxDirs = old })
-}
-
-// isolateConfigDir points os.UserConfigDir() at an empty directory.
-//
-// Without it these tests pass or fail depending on the developer's machine: a
-// real installed private tmux at <config>/cheese/bin/tmux short-circuits the
-// lookup before anything under test runs. (That copy is also why the reported
-// LaunchAgent failure stopped reproducing on the machine that first hit it —
-// something later dropped one in.)
-func isolateConfigDir(t *testing.T) {
-	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-}
-
-// The regression: a LaunchAgent runs with PATH=/usr/bin:/bin:/usr/sbin:/sbin,
-// where no MACOS package manager puts tmux. Before this, the connector exited
-// at startup and the machine just never came online.
-//
-// The PATH here is empty of tmux rather than literally launchd's, because the
-// Linux CI runner ships /usr/bin/tmux — so the real service-manager PATH would
-// resolve there and the test would pass without exercising anything (it did,
-// exactly once). What is under test is "PATH came up empty, look further",
-// which is the situation macOS is permanently in.
-func TestFindTmuxLooksBeyondAServiceManagersPath(t *testing.T) {
-	isolateConfigDir(t)
-	dir := t.TempDir()
-	want := fakeTmuxIn(t, dir)
-	withWellKnown(t, dir)
 	t.Setenv("PATH", filepath.Join(t.TempDir(), "empty-bin"))
 	t.Setenv("CHEESE_TMUX", "")
+	t.Setenv(runtimepath.Var, "")
+	t.Setenv("TMPDIR", t.TempDir())
+	old := runtimepath.System
+	runtimepath.System = func() []string { return system }
+	t.Cleanup(func() { runtimepath.System = old })
+	return home
+}
+
+// A LaunchAgent and a systemd unit start the connector with the service
+// manager's PATH, where no package manager puts tmux: the system's own tmux is
+// found whatever PATH the connector was given.
+func TestTheSystemsTmuxIsFoundWhateverPathTheConnectorWasGiven(t *testing.T) {
+	system := t.TempDir()
+	machine(t, system)
+	want := fakeTmuxIn(t, system)
 
 	got, err := findTmux()
-	if err != nil {
-		t.Fatalf("findTmux: %v", err)
-	}
-	if got != want {
-		t.Fatalf("got %q, want %q", got, want)
+	if err != nil || got != want {
+		t.Fatalf("findTmux = %q, %v; want %q", got, err, want)
 	}
 }
 
-// $CHEESE_TMUX stays the top of the list: an operator pointing at a specific
-// binary must not be overridden by whatever is installed system-wide.
-func TestExplicitOverrideWinsOverEverything(t *testing.T) {
-	isolateConfigDir(t)
-	explicit := t.TempDir()
-	wellKnown := t.TempDir()
-	want := fakeTmuxIn(t, explicit)
-	fakeTmuxIn(t, wellKnown)
-	withWellKnown(t, wellKnown)
+// The tmux the connector placed comes before the system's, which may be too
+// old for it (a placed one exists because the system's was).
+func TestTheTmuxTheConnectorPlacedComesFirst(t *testing.T) {
+	system := t.TempDir()
+	home := machine(t, system)
+	fakeTmuxIn(t, system)
+	want := fakeTmuxIn(t, filepath.Join(home, place.CurrentRoot(), "runtime", "tmux", "bin"))
+
+	got, err := findTmux()
+	if err != nil || got != want {
+		t.Fatalf("findTmux = %q, %v; want the placed %q", got, err, want)
+	}
+}
+
+// Every tmux the connector runs runs as the machine's owner. A tmux anywhere
+// but the directories it trusts is never taken, however it is offered: on
+// the PATH it inherited, named by $CHEESE_TMUX, in a room's home or a
+// project's package store of this enrollment or another one, or in an
+// executor's socket directory.
+func TestATmuxOutsideTheDirectoriesTheConnectorTrustsIsNeverTaken(t *testing.T) {
+	system := t.TempDir()
+	home := machine(t, system)
+	want := fakeTmuxIn(t, system)
+	offered := []string{
+		fakeTmuxIn(t, filepath.Join(home, place.CurrentRoot(), "store", "project", "bin")),
+		fakeTmuxIn(t, filepath.Join(home, place.CurrentRoot(), "home", "project", "room", ".cheese")),
+		fakeTmuxIn(t, filepath.Join(home, ".cheese-other-enrollment", "store", "project", "bin")),
+		fakeTmuxIn(t, filepath.Join(t.TempDir(), "executor-sockets")),
+	}
+	inherited := filepath.Join(t.TempDir(), "owner-bin")
+	offered = append(offered, fakeTmuxIn(t, inherited))
+	t.Setenv("PATH", inherited)
+
+	for _, named := range offered {
+		t.Setenv("CHEESE_TMUX", named)
+		got, err := findTmux()
+		if err != nil || got != want {
+			t.Fatalf("offered %s: findTmux = %q, %v; want the system's %q", named, got, err, want)
+		}
+	}
+}
+
+// $CHEESE_TMUX picks one of the directories the connector trusts outright,
+// ahead of the order it would otherwise take them in.
+func TestCheeseTmuxNamesOneOfTheTrustedDirectories(t *testing.T) {
+	first, second := t.TempDir(), t.TempDir()
+	machine(t, first, second)
+	fakeTmuxIn(t, first)
+	want := fakeTmuxIn(t, second)
 	t.Setenv("CHEESE_TMUX", want)
 
 	got, err := findTmux()
-	if err != nil {
-		t.Fatalf("findTmux: %v", err)
-	}
-	if got != want {
-		t.Fatalf("got %q, want the explicit override %q", got, want)
-	}
-}
-
-// An unset HOME is normal under a service manager. Expanding "$HOME/.nix-profile/bin"
-// to "/.nix-profile/bin" would search a path nobody installs into — and, worse,
-// report it as somewhere we looked.
-func TestUnexpandedVariablesAreSkippedNotSearchedFromRoot(t *testing.T) {
-	withWellKnown(t, "$HOME/.nix-profile/bin", "/etc/profiles/per-user/$USER/bin")
-	t.Setenv("HOME", "")
-	t.Setenv("USER", "")
-	t.Setenv("PATH", "/nonexistent-for-this-test")
-	t.Setenv("CHEESE_TMUX", "")
-
-	_, err := findTmux()
-	if err == nil {
-		t.Fatal("expected failure with no tmux anywhere")
-	}
-	for _, bad := range []string{"/.nix-profile/bin", "/etc/profiles/per-user//bin"} {
-		if strings.Contains(err.Error(), bad) {
-			t.Fatalf("searched a nonsense path built from an empty variable: %q\n%v", bad, err)
-		}
+	if err != nil || got != want {
+		t.Fatalf("findTmux = %q, %v; want the named %q", got, err, want)
 	}
 }
 
 // The old message named one remedy and no evidence, which made "which tmux is
 // it not seeing?" a support round-trip.
 func TestFailureNamesWhatWasSearched(t *testing.T) {
-	isolateConfigDir(t)
 	missing := filepath.Join(t.TempDir(), "nowhere")
-	withWellKnown(t, missing)
-	t.Setenv("PATH", "/nonexistent-for-this-test")
-	t.Setenv("CHEESE_TMUX", "")
+	machine(t, missing)
+	t.Setenv("CHEESE_TMUX", "/elsewhere/tmux")
 
 	_, err := findTmux()
 	if err == nil {
 		t.Fatal("expected failure")
 	}
 	msg := err.Error()
-	for _, want := range []string{"Looked in:", missing, "PATH="} {
+	for _, want := range []string{"Looked in:", missing, "/elsewhere/tmux"} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("error should mention %q, got: %v", want, err)
 		}
-	}
-	// It must still say how to fix it, not only what failed.
-	if !strings.Contains(msg, "CHEESE_TMUX") {
-		t.Fatalf("error dropped the remedy: %v", err)
 	}
 }
 
 // A directory named `tmux` is not a tmux.
 func TestADirectoryNamedTmuxIsNotAccepted(t *testing.T) {
-	isolateConfigDir(t)
 	dir := t.TempDir()
+	machine(t, dir)
 	if err := os.MkdirAll(filepath.Join(dir, "tmux"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	withWellKnown(t, dir)
-	t.Setenv("PATH", "/nonexistent-for-this-test")
-	t.Setenv("CHEESE_TMUX", "")
 
 	if got, err := findTmux(); err == nil {
 		t.Fatalf("accepted a directory as the tmux binary: %q", got)
@@ -151,19 +148,16 @@ func TestADirectoryNamedTmuxIsNotAccepted(t *testing.T) {
 // What a screen runs calls plain `tmux`, so the copy the connector found must be
 // the one a command started with the connector's environment finds too.
 func TestTheTmuxTheConnectorUsesIsTheOneItsCommandsFind(t *testing.T) {
-	isolateConfigDir(t)
-	withWellKnown(t)
-	shipped := t.TempDir()
-	want := fakeTmuxIn(t, shipped)
-	t.Setenv("CHEESE_TMUX", want)
-	t.Setenv("PATH", "/usr/bin:/bin")
-	t.Setenv("TMPDIR", t.TempDir())
+	system := t.TempDir()
+	machine(t, system)
+	want := fakeTmuxIn(t, system)
 
-	if _, err := NewManager(); err != nil {
+	m, err := NewManager()
+	if err != nil {
 		t.Fatal(err)
 	}
 	got, err := exec.LookPath("tmux")
-	if err != nil || got != want {
-		t.Fatalf("a command finds tmux at %q (%v), the connector uses %q", got, err, want)
+	if err != nil || got != want || m.bin != want {
+		t.Fatalf("a command finds tmux at %q (%v), the connector uses %q, want %q", got, err, m.bin, want)
 	}
 }

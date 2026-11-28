@@ -21,6 +21,7 @@ reader sees them together.
 
 from __future__ import annotations
 
+from app.core.device_failures import CONNECTOR_UPDATING_CODE
 from app.core.sentences import say
 from app.domain.agent.platform_failure_session_start import _SESSION_START_FAILURES
 from app.domain.agent.platform_failure_types import PlatformFailure
@@ -67,6 +68,17 @@ HOST_UNREACHABLE = PlatformFailure(
     detail=say("hostUnreachableDetail"),
     retryable=True,
     host_scoped=True,
+)
+
+CONNECTOR_UPDATING = PlatformFailure(
+    code=CONNECTOR_UPDATING_CODE,
+    title=say("connectorUpdatingTitle"),
+    content=say("connectorUpdating"),
+    detail=say("connectorUpdatingDetail"),
+    # The connector updates itself as it connects; the same turn starts once
+    # it has. It is the machine's connector, but an update is not a dead box.
+    retryable=True,
+    host_scoped=False,
 )
 
 
@@ -128,6 +140,7 @@ ALL_FAILURES = (
     STORAGE_EXHAUSTED,
     RUNTIME_IMAGE_MISSING,
     HOST_UNREACHABLE,
+    CONNECTOR_UPDATING,
     WORKSPACE_VCS_PERMS,
     PROMPT_UNDELIVERED,
     TURN_TIMEOUT,

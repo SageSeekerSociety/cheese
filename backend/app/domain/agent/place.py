@@ -89,12 +89,14 @@ def session_platform_dirs() -> tuple[str, ...]:
 # exit 137) and the session came back pointed at the other seat's target.
 #
 # So the files that are per-seat live under this directory, one child per seat,
-# inside the room's home. The room keeps shared transcripts in
-# `$HOME/.claude/projects`, plus `$HOME/.cheese/executor`,
-# `.cheese-environment/status.json` and the `room/` checkout. Programs that
-# resolve room paths still find those (`release.stage`'s busy scan,
-# `resource_cleanup`). Claude settings, skills and execution
-# helpers belong to a seat: a new launch must not replace a busy peer's files.
+# inside the room's home. The room keeps `$HOME/.cheese/executor`,
+# `.cheese-environment/status.json` and the `room/` checkout, which programs
+# that resolve room paths find there, and in `$HOME/.claude/projects` the
+# transcripts written before each seat kept its own (`device_launch`,
+# `resource_cleanup`). Claude
+# settings, skills, execution helpers and transcripts belong to a seat: a new
+# launch must not replace a busy peer's files, and a transcript holds what its
+# session was given, a person's private input among it.
 SEATS_DIR = "seats"
 
 
@@ -206,6 +208,23 @@ CLAUDE_LOGINS_DIR = "logins/claude-logins"
 #: In a migrated login: a security command retaining its original Keychain
 #: items while credential files are read from the enrollment's new directory.
 CLAUDE_KEYCHAIN_DIR = "keychain"
+
+#: The Python the platform's own programs on a machine run on, as a shell word:
+#: the one its connector placed under the enrollment root and names by path
+#: (`cli/internal/devenv`, `runtimepath.Python`), never a `python3` found on
+#: PATH, which on a person's machine is theirs (nix, uv, pyenv) and may sit in
+#: a home a session is kept from. Where the connector placed none, the shell
+#: stops there and says so: in the words of a connector that tried and could
+#: not (``CHEESE_NO_PYTHON``, `runtimepath.NoPython`), and otherwise in
+#: ``NO_PLATFORM_PYTHON``, which only a connector from before it placed one
+#: leaves to be said (`device_hub_rpc._platform_python_unknown`). A launch
+#: checks it once (`machine_launcher`) and then names `"$CHEESE_PYTHON"`
+#: itself.
+NO_PLATFORM_PYTHON = (
+    "the connector has placed no Python on this machine;"
+    " restart the connector to place it"
+)
+PLATFORM_PYTHON = '"${CHEESE_PYTHON:?${CHEESE_NO_PYTHON:-' + NO_PLATFORM_PYTHON + '}}"'
 
 #: A member's own Claude Code on a connection their account holds (#2991): its
 #: session host is the deployment's, and the connection reaches the launch as
