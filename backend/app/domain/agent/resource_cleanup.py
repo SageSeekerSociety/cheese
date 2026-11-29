@@ -1639,7 +1639,14 @@ def main() -> None:
             if url == KEPT_ALREADY
             else keep_room_files(home, executor, url, resource)
         )
-        if found is not None and found[0]["kind"] == "private":
+        # A member's own private chat (``relayed``) has its container on the
+        # session host, whose own copy of the target releases it there:
+        # nothing of it is here, and on Windows `private.py` does not load.
+        if (
+            found is not None
+            and found[0]["kind"] == "private"
+            and not found[0].get("relayed")
+        ):
             helper = runpy.run_path(str(private_helper(home, found[1])))
             helper["release"](found[0])
         # Whether or not the room has a home here: a Codex or pi room's seats

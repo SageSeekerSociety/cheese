@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 import uuid
 from collections.abc import Callable
@@ -178,4 +179,59 @@ async def call_executor(
         raise
     finally:
         device.executor_pending.pop(identifier, None)
+        _read_a_failure_nobody_awaited(future)
+
+
+async def run(
+    hub: pkg.DeviceHub,
+    device_id: str,
+    command: list[str],
+    *,
+    stdin: str,
+    timeout: float = 660,
+    trace_id: str | None = None,
+) -> str:
+    """Run ``command`` on the device with ``stdin`` and answer what it printed
+    on stdout, whole (``device_link.execution_run``); a program that exits
+    non-zero is a ``DeviceCallError`` in the end of its stderr.
+
+    Only a connector whose ``hello`` says it answers one is sent it: one built
+    before is being told to update (``_update_if_stale``) and would drop the
+    frame unanswered, so the call is ``DeviceNotReady`` until it has. Sent
+    once: a program may have done its work before an answer is lost."""
+    device = hub._device(device_id)
+    if not await hub._linked(device):
+        raise DeviceUnreachable(device_id)
+    await device.heard()
+    if not device.runs:
+        raise still_updating()
+    identifier = trace_id or "execution-" + uuid.uuid4().hex
+    future = asyncio.get_running_loop().create_future()
+    device.executor_pending[identifier] = (future, bytearray())
+    device.program_calls.add(identifier)
+    try:
+        try:
+            sent = await device.send(
+                device_link.execution_run(
+                    call_id=identifier,
+                    command=command,
+                    stdin=stdin,
+                    # Whole seconds on the wire, never under the wait here: a
+                    # zero is the connector's own default, eleven minutes.
+                    timeout=max(1, math.ceil(timeout)),
+                ),
+                connection=device.connection_generation,
+            )
+        except Reconnected:
+            sent = False
+        if not sent:
+            # Not a byte went out: the program never started.
+            raise DeviceUnreachable(device_id)
+        return await asyncio.wait_for(future, timeout)
+    except (TimeoutError, asyncio.CancelledError):
+        await device.send(device_link.exec_cancel(identifier))
+        raise
+    finally:
+        device.executor_pending.pop(identifier, None)
+        device.program_calls.discard(identifier)
         _read_a_failure_nobody_awaited(future)

@@ -57,6 +57,7 @@ _RPC_METHODS = {
     "open_screen",
     "push_local_fs_grants",
     "reassert_screen",
+    "run",
     "update_screen",
 }
 

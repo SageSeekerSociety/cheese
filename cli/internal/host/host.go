@@ -334,6 +334,8 @@ func (h *Host) onMsg(m link.Msg) {
 		h.startExec(m)
 	case "execution.call":
 		go h.runExecutor(m)
+	case "execution.run":
+		go h.runProgram(m)
 	case "machine.data", "machine.close":
 		h.machineFrame(m)
 	case "stream.open", "stream.data", "stream.ack", "stream.close":

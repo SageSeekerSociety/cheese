@@ -1126,9 +1126,13 @@ async def test_a_process_the_platform_holds_no_record_of_takes_no_words(client, 
 
 async def _private_chat_target(client, own):
     """The execution target Bob's own Claude Code is started with in a
-    private chat, whose turns take no machine (``needs_place=False``)."""
+    private chat, whose turns take no machine (``needs_place=False``): its
+    scratch is the chat's container on the session host, which the platform
+    starts there first."""
+    hub = _hub()
+    hub.exec = AsyncMock(return_value={"exit": 0, "stdout": '{"taken": []}'})
     channel = OwnerChannel(
-        DeviceChannel(hub=_hub(), session_factory=client.test_request_factory)
+        DeviceChannel(hub=hub, session_factory=client.test_request_factory)
     )
     session = SessionRef(
         own.project_id, own.topic_id, own.handle, harness="claude-code"
@@ -1145,11 +1149,13 @@ async def _private_chat_target(client, own):
     return client.portal.call(prepare)
 
 
-async def test_an_own_agent_in_a_private_chat_hears_each_message(client):
+async def test_an_own_agent_in_a_private_chat_hears_each_message(client, monkeypatch):
     """Bob talks with his own Claude Code in a private chat. Its process runs
-    in the chat's scratch container, kept from his laptop, so it has nothing a
-    move could take from it: each message he sends reaches that process, and
-    the process keeps running."""
+    on his laptop kept to its own seat, and its commands in the chat's scratch
+    container on the session host, so it has nothing a move could take from
+    it: each message he sends reaches that process, and the process keeps
+    running."""
+    monkeypatch.setattr(settings, "agent_session_device_id", "session-host")
     own = await _own_session(client, environment_on="bob")
     target = await _private_chat_target(client, own)
     screen = SimpleNamespace(

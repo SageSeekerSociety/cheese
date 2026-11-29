@@ -67,6 +67,7 @@ async def on_device_message(
         device.profiles = msg.profiles
         device.streams = msg.streams
         device.python = msg.python
+        device.runs = msg.runs
         device.no_python = msg.no_python
         device.dropped_at = None
         device.announced.set()
@@ -130,6 +131,9 @@ async def on_device_message(
                     msg.id,
                     time.monotonic_ns(),
                 )
+                if msg.id in device.program_calls:
+                    # A program that failed, in its own words (``run``).
+                    raise DeviceCallError(msg.error)
                 # The connector could not carry the call to the executor and
                 # back (no state directory, no socket, a connection cut): the
                 # executor itself answered nothing.
@@ -140,6 +144,10 @@ async def on_device_message(
                     msg.id,
                     time.monotonic_ns(),
                 )
+                if msg.id in device.program_calls:
+                    # A program's answer is what it printed (``run``).
+                    future.set_result(data.decode())
+                    return
                 response = json.loads(data)
                 if "error" in response:
                     raise DeviceCallError(response["error"])

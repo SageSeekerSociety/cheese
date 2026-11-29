@@ -6,7 +6,12 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domain.topic.models import Topic, TopicProgress, not_a_private_chat
+from app.domain.topic.models import (
+    Topic,
+    TopicProgress,
+    TopicStatus,
+    not_a_private_chat,
+)
 from app.domain.topic.repositories import TopicProgressRepository, TopicRepository
 
 
@@ -49,6 +54,9 @@ class ExecutionRoom:
     id: uuid.UUID
     project_id: uuid.UUID
     resource_id: uuid.UUID | None
+    #: Whether the room still runs anything: an archived one's work is over
+    #: and its scratch released (`routes/execution.py` ``execute_in_scratch``).
+    archived: bool = False
 
 
 async def execution_room(
@@ -60,17 +68,28 @@ async def execution_room(
     connection owner, which an app release leaves running its old image
     (``device.owner_reads`` describes the arrangement), so a full ``Topic`` row
     would let an unrelated column removal break every tool call it serves —
-    #1240 did exactly that for three hours. The three columns here are the ones
-    that route reads; a fourth is a new promise to the owner's image, not a
-    convenience.
+    #1240 did exactly that for three hours. The four columns here are the ones
+    that route reads (``status`` for a private chat's scratch, which an
+    archived room no longer has); a fifth is a new promise to the owner's
+    image, not a convenience.
     """
     row = (
         await session.execute(
-            select(Topic.id, Topic.project_id, Topic.resource_id).where(
-                Topic.id == room_id
-            )
+            select(
+                Topic.id,
+                Topic.project_id,
+                Topic.resource_id,
+                # Compared in SQL: the owner's image never loads a status
+                # value a later release may add.
+                (Topic.status == TopicStatus.archived).label("archived"),
+            ).where(Topic.id == room_id)
         )
     ).one_or_none()
     if row is None:
         return None
-    return ExecutionRoom(row.id, row.project_id, row.resource_id)
+    return ExecutionRoom(
+        row.id,
+        row.project_id,
+        row.resource_id,
+        archived=bool(row.archived),
+    )

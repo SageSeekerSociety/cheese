@@ -202,6 +202,15 @@ async def _check_rate(key: str, quota: _Quota) -> _RateAnswer | None:
     return _RateAnswer(bool(allowed), remaining, retry_after_ms, reset_ms)
 
 
+async def within_rate(key: str, rate_per_s: float, burst: int) -> bool:
+    """Whether one more request of ``key`` is within ``rate_per_s`` with
+    ``burst`` on top, by the same GCRA the per-client limit uses: for a route
+    whose own principal is narrower than a client's. A Redis that cannot be
+    asked lets it through, as it does that limit."""
+    answer = await _check_rate(key, _Quota(rate_per_s, burst, 0))
+    return answer is None or answer.allowed
+
+
 @dataclass
 class _Line:
     running: int = 0

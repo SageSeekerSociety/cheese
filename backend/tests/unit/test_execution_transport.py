@@ -2286,3 +2286,21 @@ def test_a_burst_of_calls_reaches_an_executor_that_is_slow_to_accept(executor):
         for caller in callers:
             caller.close()
     assert refused == []
+
+
+def test_a_windows_sessions_file_paths_reach_the_executor_however_they_are_slashed():
+    """A session on a Windows computer that works apart from its executor
+    names its files from its own directory, with backslashes in its shell and
+    forward slashes in its file tools (`proxy.js`): every spelling reaches the
+    executor's path."""
+    from app.domain.agent.executor_transport import spelled_on_machine
+
+    seen = r"C:\Users\bob\cheese\seat\workspace"
+    for path in (
+        r"C:\Users\bob\cheese\seat\workspace\notes\a.md",
+        "C:/Users/bob/cheese/seat/workspace/notes/a.md",
+    ):
+        params = spelled_on_machine(
+            "invoke", {"tool": "Read", "args": {"file_path": path}}, seen, "/work"
+        )
+        assert params["args"]["file_path"].replace("\\", "/") == "/work/notes/a.md"

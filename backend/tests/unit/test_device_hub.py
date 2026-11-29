@@ -10,7 +10,7 @@ import pytest
 
 from app.core.device_failures import DeviceNotReady
 from app.domain.agent import connector_build
-from app.domain.agent.device_hub import DeviceHub, DeviceOffline
+from app.domain.agent.device_hub import DeviceCallError, DeviceHub, DeviceOffline
 from tests.support import wire
 
 
@@ -1395,3 +1395,51 @@ NO_PYTHON_HELLO = {
     **CONNECTOR_HELLO,
     "no_python": "the connector could not place its Python (missing sqlite3)",
 }
+
+
+async def _program_run():
+    hub = DeviceHub()
+    transport = FakeDeviceTransport()
+    await hub.attach_device("dev1", transport)
+    await hub.on_device_message("dev1", {"t": "hello", "runs": True})
+    task = asyncio.create_task(
+        hub.run("dev1", ["docker", "exec", "-i", "c"], stdin='{"method":"ping"}')
+    )
+    await asyncio.sleep(0)
+    return hub, transport, task, transport.sent[-1]["id"]
+
+
+async def test_a_program_answers_with_everything_it_printed():
+    """A program's output comes back whole, however many frames it took and
+    however large: a file read in a private chat's scratch is not clipped."""
+    hub, transport, task, identifier = await _program_run()
+    assert transport.sent[-1]["t"] == "execution.run"
+    assert transport.sent[-1]["stdin"] == '{"method":"ping"}'
+    printed = json.dumps({"content": "中" * 800_000}, ensure_ascii=False).encode()
+    for start in range(0, len(printed), 65536):
+        await hub.on_device_message(
+            "dev1", wire.execution_data(identifier, printed[start : start + 65536])
+        )
+    await hub.on_device_message("dev1", wire.execution_result(identifier))
+    assert await task == printed.decode()
+
+
+async def test_a_program_that_failed_says_why():
+    hub, transport, task, identifier = await _program_run()
+    await hub.on_device_message(
+        "dev1", wire.execution_result(identifier, "exit status 1: No such container: c")
+    )
+    with pytest.raises(DeviceCallError, match="No such container"):
+        await task
+
+
+async def test_a_program_is_not_sent_to_a_connector_that_cannot_run_it():
+    """A connector built before `execution.run` would drop the frame and leave
+    the caller waiting out its timeout: it is not sent one."""
+    hub = DeviceHub()
+    transport = FakeDeviceTransport()
+    await hub.attach_device("dev1", transport)
+    await hub.on_device_message("dev1", {"t": "hello", "executor": True})
+    with pytest.raises(DeviceNotReady):
+        await hub.run("dev1", ["true"], stdin="")
+    assert [m["t"] for m in transport.sent] == ["welcome"]

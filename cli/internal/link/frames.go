@@ -58,7 +58,7 @@ func Heartbeat() Msg {
 // (backend `device_hub.inbound`). noPython is why this connector placed no
 // Python of the platform's, "" where it did.
 func Hello(build, target, noPython string) Msg {
-	return Msg{T: "hello", V: Version, Build: build, Target: target, Executor: true, Profiles: true, Machine: true, Streams: true, Python: true, NoPython: noPython}
+	return Msg{T: "hello", V: Version, Build: build, Target: target, Executor: true, Profiles: true, Machine: true, Streams: true, Python: true, Runs: true, NoPython: noPython}
 }
 
 // MachineOpen starts one stream a session's sandbox opened on its platform

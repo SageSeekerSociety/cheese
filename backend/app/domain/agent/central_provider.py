@@ -282,6 +282,34 @@ class CentralChannel(DeviceChannel):
         starts on a machine other than that one."""
         return target
 
+    async def _scratch(
+        self,
+        project_id: uuid.UUID,
+        resource: uuid.UUID,
+        *,
+        session: SessionRef,
+        session_id: uuid.UUID,
+        center: str,
+    ) -> tuple[dict, dict]:
+        """A session that takes no machine works in its own scratch (结论 19):
+        (the target it starts with, the scratch's record kept where it runs).
+        Here the two are one: the bounded container on the machine its process
+        runs on, which its own launch starts (`private.ensure`)."""
+        target = private_chat.scratch_target(project_id, resource, device_id=center)
+        return target, target
+
+    async def _ready_scratch(
+        self,
+        scratch: dict,
+        *,
+        session: SessionRef,
+        project_id: uuid.UUID,
+        agent_handle: str,
+        token: str,
+    ) -> None:
+        """Have ``scratch`` ready before the session starts; a scratch its own
+        launch starts needs nothing here."""
+
     async def placed(self, harness: str, device_id: str | None = None) -> list[Placed]:
         """This channel's placed sessions of ``harness`` — on ``device_id``,
         when it is named: what a restarted backend reads again."""
@@ -464,6 +492,8 @@ class CentralChannel(DeviceChannel):
         )
         # 这一轮没有租手 (``precheck`` 说的)，所以它跑在这条会话自己的草稿区里：
         # 一个有界的一次性容器，开在会话机上，不是一个地点 (结论 19)。
+        # The scratch's record, for a session that takes no machine.
+        scratch_record: dict = {}
         if precheck.deferred:
             target = {
                 "kind": "deferred",
@@ -503,7 +533,13 @@ class CentralChannel(DeviceChannel):
                 and leased["device_id"] != center,
             )
         else:
-            target = private_chat.scratch_target(project_id, resource, device_id=center)
+            target, scratch_record = await self._scratch(
+                project_id,
+                resource,
+                session=session,
+                session_id=session_id,
+                center=center,
+            )
         # The project's remote MCP servers need no machine: the platform holds
         # their credentials and calls them (`remote_mcp`), so they are the
         # session's from its start, in a room or a private chat alike. Only the
@@ -556,7 +592,7 @@ class CentralChannel(DeviceChannel):
         if not precheck.deferred:
             # Its own scratch area on this machine: no environment, so it
             # is kept with where its process runs (`attachment.place`).
-            location["scratch"] = target
+            location["scratch"] = scratch_record
         # The room is still on the generation this was prepared for, and the
         # lease naming it is published, in one transaction. Checked after the
         # publish instead, it left a published lease for a generation that had
@@ -622,6 +658,14 @@ class CentralChannel(DeviceChannel):
             )
             await db.commit()
         mark("placement_committed")
+        if not precheck.deferred:
+            await self._ready_scratch(
+                scratch_record,
+                session=session,
+                project_id=project_id,
+                agent_handle=agent_handle,
+                token=token,
+            )
         values.pop("CHEESE_ENVIRONMENT", None)
         values["CHEESE_EXECUTION_TARGET"] = json.dumps(target)
         # Put in the bucket only now, and taken out again however the start

@@ -127,6 +127,10 @@ class HubDevice:
     executor_pending: dict[str, tuple[asyncio.Future[Any], bytearray]] = field(
         default_factory=dict
     )
+    # The calls in ``executor_pending`` that are programs (``run``): answered
+    # with what the program printed, as it printed it, where an executor call
+    # is answered with ``{"result": ...}``.
+    program_calls: set[str] = field(default_factory=set)
     session_pending: dict[str, asyncio.Future[Any]] = field(default_factory=dict)
     local_fs_pending: dict[str, asyncio.Future[Any]] = field(default_factory=dict)
     # Streams the machine's sandboxes opened on their platform sockets, by
@@ -142,6 +146,9 @@ class HubDevice:
     # Whether the connector on THIS connection runs the platform's programs on
     # the Python it placed (`hello`, ``device_link.PYTHON``).
     python: bool = False
+    # Whether the connector on THIS connection answers an ``execution.run``
+    # (`hello`, ``device_link.execution_run``).
+    runs: bool = False
     # Why the connector on THIS connection placed no Python of the platform's,
     # in its words (`hello`); empty where it placed one.
     no_python: str = ""

@@ -307,7 +307,11 @@ def prepare(
     mark_launch("bootstrap_version_checked")
     directory = Path(directory).resolve()
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if target.get("kind") == "private":
+    # A private chat's scratch is started here, beside the session, unless it
+    # is on the platform's session host and this session reaches it through
+    # the platform (``relayed``): the platform started it there.
+    relayed = target.get("kind") == "private" and bool(target.get("relayed"))
+    if target.get("kind") == "private" and not relayed:
         if __package__:
             # deferred-import: private scratch requires fcntl, absent on Windows
             from .private import ensure, webfetch_egress
@@ -363,7 +367,9 @@ def prepare(
     # The credential the lease handed a session that took its machine here; it
     # is kept beside the target, never in it, which the plugin is given.
     execution_token = target.pop("execution_token", None)
-    if target.get("kind") == "private":
+    # A relayed scratch is where its executor says it holds it (the
+    # container's `/work`), which this computer does not have.
+    if target.get("kind") == "private" and not relayed:
         info["workspace"] = "/work"
     # Where the session sees the project: at the executor's own path, so that
     # every path the build prints is the one it prints running there (`enter`).
@@ -641,11 +647,15 @@ def prepare(
         # WebSearch runs at the model's provider, so it opens no route here.
         # WebFetch reads the page from this host, so it is let in only where the
         # transport preload will send that read through the chat's egress proxy;
-        # without the preload it would leave by the host's own network.
+        # without the preload it would leave by the host's own network. A
+        # member's own Claude Code reaching its scratch through the platform
+        # (``relayed``) runs on that member's computer, which is not the
+        # platform's: its WebFetch reads the page from there, on the member's
+        # own network, as it does in a room.
         refused = ["Agent", "Task", "EnterWorktree", "ExitWorktree"]
-        if PAGE_TRANSPORT in os.environ.get("BUN_OPTIONS", ""):
+        if not relayed and PAGE_TRANSPORT in os.environ.get("BUN_OPTIONS", ""):
             env["CHEESE_WEBFETCH_EGRESS"] = webfetch_egress()
-        else:
+        elif not relayed:
             refused.append("WebFetch")
         command.extend(["--disallowedTools", ",".join(refused)])
     # A kind of session that holds fewer tools than the table (`CHEESE_TOOLS`,

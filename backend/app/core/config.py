@@ -291,6 +291,18 @@ class Settings(BaseSettings, SandboxSettings, MachineSettings, DatabaseSettings)
     # much available.
     agent_session_memory_max_mb: int = 3072
     private_chat_executor_image: str = "cheese-private-executor:2.1.316"
+    # A member's own Claude Code in a private chat runs on their computer and
+    # its commands run in the chat's container on the session host, through
+    # the platform (`private_chat.relay_targets`). How many such containers
+    # one member keeps there: the oldest goes when one more is needed, and its
+    # chat gets an empty one at its next command (`private.make_room`).
+    private_relay_containers_per_member: int = Field(default=3, ge=1)
+    # How often one such session may call its container through the platform
+    # (`routes/execution.py`): a sustained rate per second with a burst on top.
+    # A Claude Code session making tool calls and reading a running command's
+    # output stays well under it; a script driving the route does not.
+    private_relay_rate_per_s: float = Field(default=5.0, gt=0)
+    private_relay_rate_burst: int = Field(default=30, ge=1)
     anthropic_base_url: str | None = None
     anthropic_auth_token: str | None = None
     # 骨架设置，不是设计约束（结论 33）：活在房间里是平的，没有子卡，谁能开活也
