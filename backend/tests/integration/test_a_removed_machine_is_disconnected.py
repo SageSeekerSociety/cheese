@@ -1,0 +1,117 @@
+"""A machine whose token stops working is disconnected at once.
+
+The connector's link checks the token only when the machine dials in. Removing
+an execution machine deletes the device its token names, and the machine has to
+go offline then, not when its network next drops: until then the platform can
+still run commands on a machine its team took away. A machine that also keeps a
+subscription login stays connected — the subscription uses the same connection,
+and removing the execution machine does not remove the subscription.
+"""
+
+import time
+
+from app.core import background
+from app.domain.agent.device_hub import device_hub
+from tests.conftest import seed_user
+
+SETTLE_S = 5
+
+
+def _bearer(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _enroll(client, owner: str) -> dict:
+    code = client.post(
+        "/connector/auth/device/start", json={"device_name": "lab-box"}
+    ).json()["device_code"]
+    connect = client.post(
+        "/connector/connect", json={"device_code": code}, headers=_bearer(owner)
+    )
+    assert connect.status_code == 200, connect.text
+    approved = client.post(
+        "/connector/auth/device/poll", json={"device_code": code}
+    ).json()
+    return {**approved, "team_id": connect.json()["team_id"]}
+
+
+def _no_recovery(monkeypatch) -> None:
+    async def recovered(_device_id):
+        pass
+
+    monkeypatch.setattr(
+        "app.api.routes.connector.devices.recover_business_state", recovered
+    )
+
+
+def _until(condition) -> bool:
+    deadline = time.monotonic() + SETTLE_S
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    return condition()
+
+
+def test_removing_a_connected_machine_takes_it_offline(client, monkeypatch):
+    _no_recovery(monkeypatch)
+    owner = seed_user(client, "ines")
+    machine = _enroll(client, owner)
+    device_id = machine["device_id"]
+
+    with client.websocket_connect(
+        "/connector/agent", headers=_bearer(machine["token"])
+    ) as ws:
+        assert ws.receive_json()["t"] == "welcome"
+        assert device_hub.is_online(device_id)
+
+        removed = client.delete(
+            f"/connector/my/devices/{device_id}", headers=_bearer(owner)
+        )
+        assert removed.status_code == 200, removed.text
+
+        assert _until(lambda: not device_hub.is_online(device_id))
+        # The connector is told why: refused, as a dial with its token now is.
+        frame = ws.receive()
+        assert frame["type"] == "websocket.close"
+        assert frame["code"] == 1008
+
+
+def test_a_machine_that_keeps_a_subscription_stays_connected(client, monkeypatch):
+    _no_recovery(monkeypatch)
+    owner = seed_user(client, "joao")
+    machine = _enroll(client, owner)
+    device_id = machine["device_id"]
+    start = client.post(
+        f"/connector/teams/{machine['team_id']}/claude-login", headers=_bearer(owner)
+    )
+    assert start.status_code == 200, start.text
+    registered = client.post(
+        "/connector/model-login/register",
+        json={
+            "ticket": start.json()["ticket"],
+            "computer_name": "lab-box",
+            "transport_token": machine["token"],
+        },
+    )
+    assert registered.status_code == 200, registered.text
+    assert registered.json()["device_id"] == device_id
+
+    with client.websocket_connect(
+        "/connector/agent", headers=_bearer(machine["token"])
+    ) as ws:
+        assert ws.receive_json()["t"] == "welcome"
+        running = background.inflight_count()
+
+        removed = client.delete(
+            f"/connector/my/devices/{device_id}", headers=_bearer(owner)
+        )
+        assert removed.status_code == 200, removed.text
+
+        def listed() -> bool:
+            devices = client.get("/connector/my/devices", headers=_bearer(owner))
+            return any(d["device_id"] == device_id for d in devices.json()["devices"])
+
+        # The removal is committed, and whatever it set going has finished.
+        assert _until(lambda: not listed())
+        assert _until(lambda: background.inflight_count() <= running)
+        assert device_hub.is_online(device_id)
+        ws.close()

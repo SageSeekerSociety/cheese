@@ -13,8 +13,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from sqlalchemy.orm import Session
 
 from app.core.errors import ValidationError
+from app.domain.agent.device_hub import DeviceHub
 from app.domain.device.memory_repository import InMemoryDeviceRepository
 from app.domain.device.service import DeviceService
 from app.domain.device.supply import Supply
@@ -60,10 +62,13 @@ class FakeDevices:
 
 class FakeSession:
     """Keeps a timeline of commits and bootstraps, so a test can say which came
-    first; the bootstrap fake appends to the same list."""
+    first; the bootstrap fake appends to the same list. ``sync_session`` is
+    what work held until a commit listens on; this one never commits through
+    it."""
 
     def __init__(self):
         self.timeline: list[str] = []
+        self.sync_session = Session()
 
     async def commit(self):
         self.timeline.append("commit")
@@ -137,6 +142,7 @@ def build_service(
     service._session = FakeSession()
     service._repo = FakeMachineRepo()
     service._devices = FakeDevices()
+    service._hub = DeviceHub()
     service._client = SimpleNamespace(configured=True)
     monkeypatch.setattr("app.domain.machine.services.IdentityService", FakeIdentity)
     monkeypatch.setattr(

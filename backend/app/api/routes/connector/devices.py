@@ -319,6 +319,11 @@ class _WebSocketDeviceTransport:
             # to the hub both mean the same thing: no link.
             raise ConnectionError(str(exc)) from exc
 
+    async def close(self, code: int, reason: str) -> None:
+        # The same two say the socket is already closed, which is what was asked.
+        with contextlib.suppress(WebSocketDisconnect, RuntimeError):
+            await self._websocket.close(code=code, reason=reason)
+
 
 #: Where a connector built before credentials moved to ``Authorization`` puts
 #: its device token. Read on the control channel alone, and only to tell it to
