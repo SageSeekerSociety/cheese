@@ -1,5 +1,6 @@
 """Protect original bytes and keep late subprocesses away from reused work."""
 
+import errno
 import gzip
 import hashlib
 import http.server
@@ -158,6 +159,19 @@ def test_exit_targets_live_pane_after_the_original_pane_has_exited(terminal_reso
             )
         )
         cleanup.request_exit(home, work, lock.fileno())
+
+
+def _opened(pid: int, path: str) -> bool:
+    """Whether process ``pid`` has ``path`` open. A descriptor it closes while
+    its list is read (Python opens and closes files as it starts) is one it
+    does not hold."""
+    for fd in os.scandir(f"/proc/{pid}/fd"):
+        try:
+            if os.readlink(fd.path) == path:
+                return True
+        except FileNotFoundError:
+            continue
+    return False
 
 
 def wait_for(predicate):
@@ -539,12 +553,7 @@ def test_a_room_too_deep_to_walk_is_never_taken_for_one_nothing_holds(tmp_path):
     holding = _sleeper(tmp_path, f"f = open({leaf!r}); import time; time.sleep(300)")
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
     try:
-        wait_for(
-            lambda: any(
-                os.readlink(fd.path) == leaf
-                for fd in os.scandir(f"/proc/{holding.pid}/fd")
-            )
-        )
+        wait_for(lambda: _opened(holding.pid, leaf))
         resource.setrlimit(
             resource.RLIMIT_NOFILE, (len(os.listdir("/proc/self/fd")) + 100, hard)
         )
@@ -919,6 +928,47 @@ def test_transcripts_the_release_before_kept_are_expired_where_it_kept_them(
 
     assert expired.returncode == 0, expired.stderr
     assert not list(tmp_path.rglob("*.tar.gz"))
+
+
+class _Killed(BaseException):
+    """The process ended where it stood: nothing after it runs."""
+
+
+def test_an_archive_moved_across_disks_arrives_whole_after_a_move_that_stopped(
+    tmp_path, monkeypatch
+):
+    """The release before kept an archive under the machine's footprint, and
+    the rooms' homes, where archives are kept now, are on another disk. The
+    move is killed midway through copying; the next action that reads the
+    archive finds all of it, and the former copy gone."""
+    project, resource, room = (str(uuid.uuid4()) for _ in range(3))
+    former = cleanup.retained_transcripts(
+        tmp_path, project, room, resource, cleanup.FORMER_TRANSCRIPTS_ROOT
+    )
+    former.parent.mkdir(parents=True)
+    kept = os.urandom(100_000)
+    former.write_bytes(kept)
+    rename, copyfile = os.rename, shutil.copyfile
+
+    def across_disks(source, destination, *args, **kwargs):
+        if Path(source) == former:
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+        return rename(source, destination, *args, **kwargs)
+
+    def killed_midway(source, destination, *args, **kwargs):
+        Path(destination).write_bytes(Path(source).read_bytes()[:30_000])
+        raise _Killed
+
+    monkeypatch.setattr(os, "rename", across_disks)
+    monkeypatch.setattr(shutil, "copyfile", killed_midway)
+    with pytest.raises(_Killed):
+        cleanup.kept_transcripts(tmp_path, project, room, resource)
+    monkeypatch.setattr(shutil, "copyfile", copyfile)
+
+    archive = cleanup.kept_transcripts(tmp_path, project, room, resource)
+
+    assert archive.read_bytes() == kept
+    assert not former.exists()
 
 
 @pytest.mark.parametrize("name", ["cheese-preview", "cheese-tunnel"])

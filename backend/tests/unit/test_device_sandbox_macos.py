@@ -16,7 +16,11 @@ from app.domain.agent.harness.claude_code.remote_execution import bootstrap, run
 
 # The same fixtures as the Linux tests, by name: their parameters below shadow
 # these imports, which is how pytest finds them.
-from tests.unit.test_device_sandbox import owner, rooms  # noqa: F401
+from tests.unit.test_device_sandbox import (  # noqa: F401
+    _room_with_a_taken_conversation,
+    owner,
+    rooms,
+)
 
 pytestmark = pytest.mark.skipif(
     not os.access(bootstrap.SANDBOX_EXEC, os.X_OK), reason="needs sandbox-exec"
@@ -91,6 +95,28 @@ def test_a_rooms_commands_on_a_mac_neither_read_nor_change_the_seats_in_its_home
         == "hidden"
     )
     assert helper.read_text() == "#!/bin/sh\n"
+
+
+def test_a_rooms_commands_on_a_mac_read_no_conversation_a_seat_took_up(
+    owner,  # noqa: F811
+    rooms,  # noqa: F811
+):
+    """Another member's command in the room reads nothing of a conversation
+    a seat took up from the room's transcript directory, where the room's copy
+    stays, and cannot move that directory away to read it."""
+    place, said = _room_with_a_taken_conversation(owner)
+    room = rooms(**place)
+    moved = str(said).replace("/.claude/", "/moved/", 1)
+
+    assert room.bash(f'cat "{said}" 2>/dev/null || echo hidden') == "hidden"
+    assert (
+        room.bash(
+            f'mv "$HOME/.claude" "$HOME/moved" 2>/dev/null; '
+            f'cat "{moved}" "{said}" 2>/dev/null || echo hidden'
+        )
+        == "hidden"
+    )
+    assert said.read_text() == '{"said": "alice private input"}\n'
 
 
 def test_a_session_on_a_mac_signals_and_dials_nothing_of_the_persons(rooms):  # noqa: F811

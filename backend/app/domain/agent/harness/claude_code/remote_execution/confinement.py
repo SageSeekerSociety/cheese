@@ -22,6 +22,12 @@ from urllib.parse import urlsplit
 # name, held to it by test_footprint_root.py.
 SEATS = ".cheese/seats"
 
+# The transcripts written in the room's home before each seat kept its own
+# (`device_launch`), hidden from its sandbox like the seats: a seat that took
+# a conversation up leaves the room's copy there for a rollback
+# (`runner._take`), and it holds what that conversation's person said.
+ROOM_TRANSCRIPTS = ".claude/projects"
+
 # Where a sandbox dials the deployment's site when its machine forwards it
 # (`site_hosts`). A copy of `sandbox_host.SITE_ADDRESS`, held to it by
 # test_footprint_root.py.
@@ -320,7 +326,7 @@ def start_seatbelt(
         readable=readable,
         link=Path(str(sockets) + ".sock"),
         dialled=[] if platform is None else [platform],
-        hidden=[home / SEATS],
+        hidden=[home / SEATS, home / ROOM_TRANSCRIPTS],
     )
     process = subprocess.Popen(
         [sandbox_exec, "-p", profile, *argv],
@@ -378,11 +384,12 @@ def sandbox_argv(
     Writable: the room's home and its project's package store. Read-only: the
     machine's toolchain, the release store, the Claude build, and `programs`,
     what the connector placed under the owner's home for the room to run
-    where the system had none good enough (its git). Hidden: every
-    other room, every other project's store, the owner's own files (the
-    connector's credential is among them), the owner's runtime directory,
-    whose user bus would start processes outside, and the Docker daemon's
-    socket. `/tmp` and `/var/tmp` are a
+    where the system had none good enough (its git). Hidden: the seats
+    in the room's home and the transcripts written there before seats kept
+    their own (`ROOM_TRANSCRIPTS`), every other room, every other project's
+    store, the owner's own files (the connector's credential is among them),
+    the owner's runtime directory, whose user bus would start processes
+    outside, and the Docker daemon's socket. `/tmp` and `/var/tmp` are a
     directory of the room's own on disk, with the one directory of the
     machine's /tmp that holds this executor's sockets bound back, so the
     connector can still reach it, and the one that holds the platform socket
@@ -529,6 +536,18 @@ def sandbox_argv(
     if image_root is not None:
         # The upper is charged to the home, but only overlayfs may modify it.
         command += ["--tmpfs", str(home / ".cheese/rootfs")]
+    # The room's transcripts are hidden the same way, below `.claude` anchored
+    # where it is, so a room cannot move them away from under the mount and
+    # find them at its next start. A `.claude` the room made something other
+    # than a directory holds none of them: the launch made them in one.
+    transcripts = home / ROOM_TRANSCRIPTS
+    if not os.path.lexists(transcripts.parent):
+        transcripts.parent.mkdir(mode=0o700)
+    if transcripts.parent.is_dir() and not transcripts.parent.is_symlink():
+        if not os.path.lexists(transcripts):
+            transcripts.mkdir(mode=0o700)
+        command += ["--bind", str(transcripts.parent), str(transcripts.parent)]
+        command += ["--tmpfs", str(transcripts), "--remount-ro", str(transcripts)]
     command += ["--tmpfs", str(home / SEATS), "--remount-ro", str(home / SEATS)]
     command += [
         "--bind",
