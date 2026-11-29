@@ -791,7 +791,7 @@ def room_home(tmp_path):
     (sessions / "77d3f6bc/subagents").mkdir(parents=True)
     (sessions / "77d3f6bc.jsonl").write_bytes(b'{"main":1}\n')
     (sessions / "77d3f6bc/subagents/agent-a.jsonl").write_bytes(b'{"sub":1}\n')
-    archive = tmp_path / ".cheese/transcripts" / project / room / (resource + ".tar.gz")
+    archive = cleanup.retained_transcripts(tmp_path, project, room, resource)
     return project, resource, room, home, archive
 
 
@@ -852,7 +852,7 @@ def test_a_room_with_no_home_on_the_session_host_keeps_its_harness_sessions(
     (codex / "sessions/2026/10/19/rollout-1.jsonl").write_bytes(b'{"codex":1}\n')
     removed = run_cleanup(tmp_path, "remove", project, resource, room)
     assert removed.returncode == 0, removed.stderr
-    archive = tmp_path / ".cheese/transcripts" / project / room / (resource + ".tar.gz")
+    archive = cleanup.retained_transcripts(tmp_path, project, room, resource)
     assert archived_files(archive) == {
         "codex/seat-a/codex/sessions/2026/10/19/rollout-1.jsonl": b'{"codex":1}\n'
     }
@@ -879,7 +879,7 @@ def test_removal_on_a_device_that_keeps_no_transcripts_keeps_nothing(
     removed = run_cleanup(tmp_path, "remove", project, resource)
     assert removed.returncode == 0, removed.stderr
     assert not home.exists()
-    assert not (tmp_path / ".cheese/transcripts").exists()
+    assert not list(tmp_path.rglob("*.tar.gz"))
 
 
 def test_expiry_deletes_only_that_generations_transcripts(tmp_path, room_home):
@@ -899,9 +899,26 @@ def test_expiry_deletes_only_that_generations_transcripts(tmp_path, room_home):
     assert not archive.exists()
     assert second.exists()
     assert run_cleanup(tmp_path, "expire", project, later, room).returncode == 0
-    assert not (tmp_path / ".cheese/transcripts" / project).exists()
+    assert not archive.parent.parent.exists()
     # Expiring again, as a retried sweep would, finds nothing and succeeds.
     assert run_cleanup(tmp_path, "expire", project, later, room).returncode == 0
+
+
+def test_transcripts_the_release_before_kept_are_expired_where_it_kept_them(
+    tmp_path,
+):
+    """The release before kept an archived room's transcripts beside the
+    rooms' homes. A cleanup still retaining them sends and expires them as
+    ever: expiry leaves nothing of them on the machine."""
+    project, resource, room = (str(uuid.uuid4()) for _ in range(3))
+    former = tmp_path / ".cheese/transcripts" / project / room / f"{resource}.tar.gz"
+    former.parent.mkdir(parents=True)
+    former.write_bytes(b"kept by the release before")
+
+    expired = run_cleanup(tmp_path, "expire", project, resource, room)
+
+    assert expired.returncode == 0, expired.stderr
+    assert not list(tmp_path.rglob("*.tar.gz"))
 
 
 @pytest.mark.parametrize("name", ["cheese-preview", "cheese-tunnel"])

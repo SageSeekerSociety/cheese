@@ -21,7 +21,7 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.core.device_failures import DeviceOffline
 from app.core.errors import ConflictError
-from app.domain.agent import device_link, device_storage
+from app.domain.agent import device_link, device_storage, resource_cleanup
 from app.domain.agent.models import AgentTurn
 from app.domain.agent_session import attachment as attachments
 from app.domain.agent_session.services import AgentSessionService
@@ -760,12 +760,8 @@ async def session_host_room(client, monkeypatch, tmp_path, private_bucket):
         "resource_id": str(resource_id),
     }
     monkeypatch.setattr(retire, "_inventory", AsyncMock(return_value=[entry]))
-    archive = (
-        machine
-        / ".cheese/transcripts"
-        / str(project_id)
-        / str(room_id)
-        / f"{resource_id}.tar.gz"
+    archive = resource_cleanup.retained_transcripts(
+        machine, str(project_id), str(room_id), str(resource_id)
     )
     harness = machine / ".cheese/harness" / str(project_id) / str(resource_id)
     return SimpleNamespace(
@@ -936,6 +932,33 @@ async def test_transcripts_the_bucket_holds_wrongly_outlive_their_expiry(
     assert room.archive.exists()
     async with client.test_factory() as session:
         assert (await session.get(RoomCleanup, room.cleanup_id)).state == "retained"
+
+
+async def test_transcripts_of_a_machine_removed_after_it_sent_them_still_expire(
+    client, session_host_room, monkeypatch
+):
+    """The machine sent its copy to the bucket, which holds it as sent, and was
+    then removed: nothing can connect as it again. Its retention runs out and
+    the cleanup completes, instead of asking that machine to expire its copy
+    on every sweep for ever."""
+    from app.domain.device.models import DeviceRow
+
+    room = session_host_room
+    assert _sweep(client) == {"completed": 1, "pending": 0}
+    assert room.bucket.transcripts() != {}
+    async with client.test_factory() as session:
+        await session.delete(await session.get(DeviceRow, "center"))
+        await session.commit()
+
+    async def unreachable(device_id, argv, **kwargs):
+        raise DeviceOffline(device_id)
+
+    monkeypatch.setattr(retire.device_hub, "exec", unreachable)
+    await _make_due(client, room.cleanup_id)
+    _sweep(client)
+
+    async with client.test_factory() as session:
+        assert (await session.get(RoomCleanup, room.cleanup_id)).state == "complete"
 
 
 @pytest.mark.parametrize("failure", ["upload", "verification", "missing_bucket"])

@@ -2468,7 +2468,8 @@ def test_a_seat_keeps_its_own_transcripts_and_takes_up_its_conversation(tmp_path
     private input among it, and the seats of a room work for different people.
     A seat set up when the room kept every seat's transcripts in one directory
     gets one of its own, and the conversation it goes on with is taken from the
-    room's into it and resumed; another seat's stays where it was."""
+    room's into it and resumed; another seat's is not taken, and the room's
+    directory keeps both."""
     owner, session, _work, claude, env = _machine(tmp_path)
     seat = seat_of(session)
     room = session / ".claude/projects"
@@ -2489,4 +2490,6 @@ def test_a_seat_keeps_its_own_transcripts_and_takes_up_its_conversation(tmp_path
     own = seat / ".claude/projects"
     assert own.is_dir() and not own.is_symlink()
     assert [path.name for path in own.rglob("*.jsonl")] == [f"{mine}.jsonl"]
-    assert [path.name for path in room.rglob("*.jsonl")] == [f"{theirs}.jsonl"]
+    assert sorted(path.name for path in room.rglob("*.jsonl")) == sorted(
+        [f"{mine}.jsonl", f"{theirs}.jsonl"]
+    )

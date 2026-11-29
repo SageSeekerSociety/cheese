@@ -20,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/SageSeekerSociety/cheese/cli/internal/runtimepath"
 	"github.com/SageSeekerSociety/cheese/cli/internal/terminal"
@@ -224,6 +225,36 @@ func TestAMachinesOwnPython3NewEnoughStaysTheOneFoundByName(t *testing.T) {
 		if strings.Contains(os.Getenv("CHEESE_RUNTIME_PATH"), placed) {
 			t.Fatalf("%s: a session is handed the placed Python's directory: %s", start, os.Getenv("CHEESE_RUNTIME_PATH"))
 		}
+	}
+}
+
+// A machine's own python3 that hangs as it starts does not keep the
+// connector from opening its link: it is asked for so long, then taken for
+// one that will not do, and the platform's build is the one found by name.
+func TestAMachinesPython3ThatHangsDoesNotHoldTheConnectorBack(t *testing.T) {
+	home := machine(t, true)
+	bin := os.Getenv("PATH")
+	os.WriteFile(filepath.Join(bin, "python3"), []byte("#!/bin/sh\nexec /bin/sleep 30\n"), 0o755)
+	deadline := probeDeadline
+	probeDeadline = 200 * time.Millisecond
+	t.Cleanup(func() { probeDeadline = deadline })
+	body := pythonArchive(t, map[string]string{"python/bin/python3": placedPython})
+	var asked atomic.Int32
+	server := toolchainServer(t, body, digest(body), &asked)
+
+	done := make(chan error, 1)
+	go func() { done <- Ensure(context.Background(), server, io.Discard) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the connector is still waiting on the machine's python3")
+	}
+	placed := filepath.Join(home, ".cheese", "runtime", "python", "bin")
+	if !strings.HasPrefix(os.Getenv("PATH"), placed+":") {
+		t.Fatalf("PATH: %s", os.Getenv("PATH"))
 	}
 }
 
@@ -481,8 +512,8 @@ func TestOnLinuxTheOldestTmuxAndGitTheConnectorTakesAreTheSystems(t *testing.T) 
 
 // On Linux a machine whose system directories hold no tmux gets the
 // platform's, and the connector then runs that one: not an older tmux on the
-// PATH it inherited, nor one $CHEESE_TMUX names in a project's package store,
-// which a room can write.
+// PATH it inherited, nor one a link in the system's directories leads to in a
+// project's package store, which a room can write.
 func TestTheTmuxDevenvPlacesIsTheOneTheConnectorRuns(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("tmux is placed on Linux only")
@@ -494,7 +525,10 @@ func TestTheTmuxDevenvPlacesIsTheOneTheConnectorRuns(t *testing.T) {
 	store := filepath.Join(home, ".cheese", "store", "project", "bin")
 	os.MkdirAll(store, 0o700)
 	os.WriteFile(filepath.Join(store, "tmux"), []byte("#!/bin/sh\necho 'room tmux'\n"), 0o755)
-	t.Setenv("CHEESE_TMUX", filepath.Join(store, "tmux"))
+	linked := t.TempDir()
+	os.Symlink(filepath.Join(store, "tmux"), filepath.Join(linked, "tmux"))
+	system := runtimepath.System
+	runtimepath.System = func() []string { return append([]string{linked}, system()...) }
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("TMPDIR", t.TempDir())
 	var asked atomic.Int32
@@ -506,6 +540,40 @@ func TestTheTmuxDevenvPlacesIsTheOneTheConnectorRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if got := onPath(t, "tmux"); got != "placed tmux" {
+		t.Fatalf("the tmux the connector and its commands run says %q, want the placed one", got)
+	}
+}
+
+// The tmux devenv asks the version of is the one the connector would run: a
+// link in the system's directories to a tmux installed elsewhere is one it
+// refuses, so however new that tmux says it is, the machine gets the
+// platform's, and the connector runs that.
+func TestALinkToATmuxOutsideTheTrustedPlacesGetsThePlatformsCopy(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("tmux is placed on Linux only")
+	}
+	machineWith(t, true, map[string]string{"git": "git version 2.47.3"})
+	prefix := t.TempDir()
+	os.WriteFile(filepath.Join(prefix, "tmux"), []byte("#!/bin/sh\necho 'tmux 3.4'\n"), 0o755)
+	linked := t.TempDir()
+	os.Symlink(filepath.Join(prefix, "tmux"), filepath.Join(linked, "tmux"))
+	system := runtimepath.System
+	runtimepath.System = func() []string { return append([]string{linked}, system()...) }
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("TMPDIR", t.TempDir())
+	var asked atomic.Int32
+	base, counts := toolchainServerCounting(t, nil, "", &asked)
+	if err := Ensure(context.Background(), base, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+
+	if askedFor(counts, "tmux") != 1 {
+		t.Fatalf("the platform's tmux was asked for %d times, want once", askedFor(counts, "tmux"))
+	}
+	if _, err := terminal.NewManager(); err != nil {
+		t.Fatal(err)
+	}
 	if got := onPath(t, "tmux"); got != "placed tmux" {
 		t.Fatalf("the tmux the connector and its commands run says %q, want the placed one", got)
 	}
