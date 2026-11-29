@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.write_access import ROUTE_DECIDES
 from app.core import credentials
+from app.core.config import settings
 from app.core.db import get_db
 from app.core.errors import (
     AuthenticationRequiredError,
@@ -18,20 +19,23 @@ from app.core.errors import (
     ForbiddenError,
     GatewayTimeoutError,
     NotFoundError,
+    QuotaExceededError,
 )
+from app.core.request_limits import within_rate
 from app.core.sandbox_auth import (
     held_by_a_machine,
     personal_execution_claims,
     scoped_token_claims,
 )
 from app.core.sentences import say
-from app.domain.agent import dispatch_log, execution
+from app.domain.agent import dispatch_log, execution, private_chat
 from app.domain.agent.device_hub import (
     DeviceCallError,
     DeviceNotReady,
     DeviceOffline,
     DeviceUnreachable,
 )
+from app.domain.agent.machine_address import device_api_base
 from app.domain.agent.task_checkout import checkout_steps
 from app.domain.agent_session.attachment import attachment
 from app.domain.device import owner_reads
@@ -123,6 +127,118 @@ class ExecutionRequest(BaseModel):
     method: str
     params: dict = {}
     timeout: float = Field(default=660, gt=0, le=660)
+
+
+#: What a session may ask of its private chat's scratch through the platform:
+#: what a session asks of its executor. Never ``configure_private``, which
+#: sets the container's environment and is the platform's to send
+#: (`private.ensure`).
+_SCRATCH_METHODS = frozenset(
+    {"ping", "context", "context_fs", "invoke", "mcp", "control"}
+)
+
+
+# Before the routes below, whose ``{resource_id}`` would take this path too.
+@router.post(
+    "/topics/{topic_id}/execution/scratch-{session_id}",
+    include_in_schema=False,
+    dependencies=[ROUTE_DECIDES],
+)
+async def execute_in_scratch(
+    topic_id: uuid.UUID,
+    session_id: uuid.UUID,
+    request: Request,
+    payload: ExecutionRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict:
+    """One call of a member's own Claude Code, on its computer, to its private
+    chat's scratch: the container on the platform's session host
+    (`private_chat.relay_targets`), run there with `docker exec`.
+
+    Which container is read from where the session runs
+    (``runtime_location["scratch"]``), which the platform wrote when it
+    placed the session; nothing in the call names one. The credential is the
+    session's own, for this conversation and this generation of its room.
+    A session calls at most ``private_relay_rate_per_s`` a second, with
+    ``private_relay_rate_burst`` on top: each call is a process on the
+    session host every other session shares.
+
+    A container that is not there — taken to make room for another of its
+    member's chats (`private.make_room`), or gone with its host's restart —
+    is started again, empty, and the call made in it: the scratch is
+    disposable and always the session's to have."""
+    token = credentials.presented(request.headers)
+    claims = scoped_token_claims(token)
+    if (
+        not claims
+        or held_by_a_machine(claims)
+        or claims.get("t") != str(topic_id)
+        or claims.get("session") != str(session_id)
+    ):
+        raise AuthenticationRequiredError("A credential for this session is required")
+    room = await execution_room(db, await owner_reads.room_of(db, topic_id))
+    if room is None:
+        raise NotFoundError(say("topicNotFound"))
+    if claims.get("p") != str(room.project_id):
+        raise ForbiddenError("Execution belongs to another project")
+    seat = claims.get("a")
+    if seat and not await owner_reads.topic_member(db, room.id, seat):
+        raise ForbiddenError(say("topicMemberOnly"))
+    owned = await owner_reads.session_execution(db, session_id)
+    if owned is None or owned.conversation_id != topic_id:
+        raise ForbiddenError("This credential works another conversation")
+    location = owned.runtime_location or {}
+    scratch = location.get("scratch") or {}
+    resource = str(room.resource_id or room.id)
+    if (
+        not scratch.get("relayed_to")
+        or scratch.get("topic") != resource
+        or location.get("resource_id") != resource
+        or claims.get("r") != resource
+    ):
+        raise ConflictError("Execution generation is no longer current")
+    if payload.method not in _SCRATCH_METHODS:
+        raise ForbiddenError("This executor operation is not available to the session")
+    api = await device_api_base(
+        db, scratch["device_id"], settings.connector_public_base
+    )
+    await db.commit()
+    if not await within_rate(
+        f"private-relay:{session_id}",
+        settings.private_relay_rate_per_s,
+        settings.private_relay_rate_burst,
+    ):
+        raise QuotaExceededError()
+    deadline = time.monotonic() + payload.timeout
+    trace_id = "execution-" + uuid.uuid4().hex
+    try:
+        return await private_chat.relay(
+            scratch,
+            payload.method,
+            payload.params,
+            timeout=payload.timeout,
+            trace_id=trace_id,
+        )
+    except DeviceCallError as error:
+        if private_chat.NO_CONTAINER not in str(error):
+            raise
+    await private_chat.ensure_relay(
+        scratch,
+        {
+            "CHEESE_API": api,
+            "CHEESE_TOKEN": token,
+            "CHEESE_PROJECT": str(room.project_id),
+            "CHEESE_TOPIC": str(topic_id),
+            **({"CHEESE_AUTHOR": seat} if seat else {}),
+        },
+    )
+    return await private_chat.relay(
+        scratch,
+        payload.method,
+        payload.params,
+        timeout=max(0.001, deadline - time.monotonic()),
+        trace_id=trace_id + "-again",
+    )
 
 
 @router.post(

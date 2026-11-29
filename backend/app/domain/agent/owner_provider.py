@@ -47,15 +47,19 @@ import logging
 import uuid
 from contextlib import asynccontextmanager
 
+from app.core.config import settings
 from app.core.db import async_session_factory
+from app.core.device_failures import DeviceCallError
 from app.core.errors import BaseError
 from app.core.sentences import say
+from app.domain.agent import private_chat
 from app.domain.agent.central_provider import CentralChannel
 from app.domain.agent.device_hub import DeviceOffline
 from app.domain.agent.device_provider import unconfined
 from app.domain.agent.environment import SelfHosted, environment_now, self_hosts
 from app.domain.agent.harness import SessionRef
 from app.domain.agent.harness.channel import Placement, ScreenSetupError
+from app.domain.agent.machine_address import device_api_base
 from app.domain.agent.place import (
     OWN_KEY,
     OWN_LOGIN_ID,
@@ -64,6 +68,7 @@ from app.domain.agent.place import (
     OWN_MODEL_BASE_URL,
     OWN_MODEL_KEY,
 )
+from app.domain.agent.platform_failure_session_start import classify_session_start
 from app.domain.agent_instance import account_connections
 from app.domain.agent_instance.models import AgentInstance
 from app.domain.agent_instance.own import (
@@ -140,6 +145,77 @@ class OwnerChannel(CentralChannel):
             # asks about before each of its turns (`claude_code.grant`).
             "machine": center,
         }
+
+    async def _scratch(
+        self,
+        project_id: uuid.UUID,
+        resource: uuid.UUID,
+        *,
+        session: SessionRef,
+        session_id: uuid.UUID,
+        center: str,
+    ) -> tuple[dict, dict]:
+        """A private chat's scratch is the bounded container a chat with a
+        project's agent has, on the platform's session host, and this session
+        runs on its owner's computer: it reaches the container through the
+        platform (`private_chat.relay_targets`). Nothing of the computer is
+        the scratch, so a computer with no container runtime, or one with no
+        sandbox at all, has the same scratch as any other."""
+        host = settings.agent_session_device_id
+        if not host or not self._hub.is_online(host):
+            raise ScreenSetupError(say("screenCentralMachineOffline"))
+        async with (self._session_factory or async_session_factory)() as db:
+            owned = await owned_by_session(db, project_id, session.agent_handle)
+            api = await device_api_base(db, center, settings.connector_public_base)
+        if owned is None:
+            raise ScreenSetupError(say("screenAgentIdentityMissing"))
+        return private_chat.relay_targets(
+            project_id,
+            resource,
+            session_id=session_id,
+            conversation_id=session.conversation_id,
+            member=owned.owner_user_id,
+            machine=center,
+            api=api,
+        )
+
+    async def _ready_scratch(
+        self,
+        scratch: dict,
+        *,
+        session: SessionRef,
+        project_id: uuid.UUID,
+        agent_handle: str,
+        token: str,
+    ) -> None:
+        """The container started on the session host before the session is,
+        with what a session there would give it: the platform's address as
+        that host reaches it, and this session's credential for the `cheese`
+        commands run in it. Nothing else of the session's environment goes."""
+        async with (self._session_factory or async_session_factory)() as db:
+            api = await device_api_base(
+                db, scratch["device_id"], settings.connector_public_base
+            )
+        env = {
+            "CHEESE_API": api,
+            "CHEESE_TOKEN": token,
+            "CHEESE_PROJECT": str(project_id),
+            "CHEESE_TOPIC": str(session.conversation_id),
+            "CHEESE_AUTHOR": agent_handle,
+        }
+        try:
+            taken = await private_chat.ensure_relay(scratch, env, hub=self._hub)
+        except (RuntimeError, DeviceCallError, DeviceOffline) as error:
+            failure = classify_session_start(str(error))
+            raise ScreenSetupError(
+                failure.content, failure_code=failure.code, log=str(error)
+            ) from error
+        if taken:
+            logger.info(
+                "private_scratch_made_room member=%s taken=%s",
+                scratch.get("member"),
+                ",".join(taken),
+            )
 
     async def _holds_machine(
         self, session: SessionRef, session_id: str, machine: str

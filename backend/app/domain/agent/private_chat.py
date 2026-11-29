@@ -12,7 +12,13 @@ from app.domain.agent.executor_transport import RemoteClient
 from app.domain.agent.harness.claude_code import (
     private_execution_target as target,
 )
+from app.domain.agent.harness.claude_code.remote_execution import launch
 from app.domain.agent.place import PLATFORM_PYTHON, session_platform_dirs
+
+#: What docker says when the container a call names is not there: taken for
+#: another of its member's chats (`private.make_room`), or gone with its host's
+#: restart. The chat gets an empty one again (`ensure_relay`).
+NO_CONTAINER = "No such container"
 
 
 def scratch_target(
@@ -37,9 +43,108 @@ def scratch_target(
     }
 
 
+def relay_targets(
+    project_id: uuid.UUID,
+    resource_id: uuid.UUID,
+    *,
+    session_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    member: int,
+    machine: str,
+    api: str,
+) -> tuple[dict, dict]:
+    """A member's own Claude Code in a private chat runs on that member's
+    computer, where its subscription is (`owner_provider`), and works in the
+    chat's own scratch all the same (结论 19): the bounded, disposable
+    container on the platform's session host a chat with a project's agent
+    has, its network the egress proxy's only. Its commands reach it through
+    the platform (`routes/execution.py`, ``scratch-{session}``), which runs
+    each one there with `docker exec` (`relay`).
+
+    Answers (the session's own target, the scratch's record). The record is
+    the container's target as the session host holds it (``relayed_to`` the
+    computer whose session uses it, ``member`` whose it is), kept where the
+    session runs (`attachment.place`): the route reads which container a
+    call goes to from there, never from the call. The session's target names
+    no container and no host: it names the route, and says ``relayed``.
+
+    The session is kept to its own seat on that computer (``whole_machine``
+    false): the scratch is all it holds, nothing on the computer is its, and
+    the check on a process that holds its machine whole never asks about it.
+    It starts in a directory of its own there (``apart``), whose paths are
+    spelled the container's way on their way to it (`RemoteClient.call`)."""
+    host = settings.agent_session_device_id
+    scratch = {
+        **scratch_target(project_id, resource_id, device_id=str(host)),
+        "member": str(member),
+        "relayed_to": machine,
+    }
+    session = {
+        "kind": "private",
+        "relayed": True,
+        "topic": scratch["topic"],
+        "url": (
+            f"{api.rstrip('/')}/topics/{conversation_id}/execution/scratch-{session_id}"
+        ),
+        "state": scratch["state"],
+        "workspace": scratch["workspace"],
+        "mcp_servers": [],
+        "session_id": str(session_id),
+        "local": True,
+        "whole_machine": False,
+        "apart": True,
+        "machine": machine,
+    }
+    return session, scratch
+
+
+async def ensure_relay(scratch: dict, env: dict, *, hub=None) -> list[str]:
+    """Start the scratch's container on the session host, or give the one
+    there ``env`` (`launch.relay_script`); the member's other containers it
+    took to make room."""
+    result = await (hub or device_hub).exec(
+        scratch["device_id"],
+        [PLATFORM_PYTHON, "-"],
+        stdin=launch.relay_script(
+            scratch, env, cap=settings.private_relay_containers_per_member
+        ),
+        timeout=120,
+    )
+    if result.get("exit") != 0 or result.get("truncated"):
+        raise RuntimeError(result.get("stderr") or "Private scratch did not start")
+    output = (result.get("stdout") or "").strip()
+    return json.loads(output.splitlines()[-1])["taken"] if output else []
+
+
+async def relay(
+    scratch: dict,
+    method: str,
+    params: dict,
+    *,
+    hub=None,
+    timeout: float = 660,
+    trace_id: str | None = None,
+) -> dict:
+    """One executor call in the scratch's container, run on the session host
+    by the platform: the container's executor answers what a session on that
+    host would have read from it, whole (`DeviceHub.run`)."""
+    printed = await (hub or device_hub).run(
+        scratch["device_id"],
+        [*scratch["command"], "request", "--state", scratch["state"]],
+        stdin=json.dumps({"method": method, "params": params}),
+        timeout=timeout,
+        trace_id=trace_id,
+    )
+    return json.loads(printed)
+
+
 async def control(
     target: dict, payload: dict, *, hub=None, trace_id: str | None = None
 ) -> dict:
+    if target.get("relayed_to"):
+        # The scratch of a member's own Claude Code: on the session host, with
+        # no session there to hold its execution config.
+        return await relay(target, "control", payload, hub=hub, trace_id=trace_id)
     if target.get("kind") == "device":
         return await execution.call(
             target, "control", payload, hub=hub, trace_id=trace_id

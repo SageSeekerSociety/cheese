@@ -27,7 +27,7 @@ from app.domain.agent.harness.claude_code.remote_execution import (
     sandbox_host,
 )
 from app.domain.agent.machine_launcher import CHEESE_PREVIEW_UP, toolchain_fetcher
-from app.domain.agent.place import PLATFORM_PYTHON
+from app.domain.agent.place import PLATFORM_PYTHON, session_platform_dirs
 from app.domain.project_skill.service import project_skill_names, session_skill_files
 from app.domain.skill_library import (
     SKILLS_SHIPPED_BEFORE_THE_LIST,
@@ -261,4 +261,37 @@ def private_script(target: dict, env: dict) -> str:
         "from pathlib import Path\n"
         "directory = Path(target['home'].replace('${CHEESE_PROFILE_ROOT:-.cheese}', os.environ.get('CHEESE_PROFILE_ROOT', '.cheese')).replace('$HOME', str(Path.home())))\n"
         "print(json.dumps(scope['ensure'](target, directory, env)))\n"
+    )
+
+
+def relay_script(target: dict, env: dict, *, cap: int) -> str:
+    """The program that makes a member's private chat ready on the session
+    host when the member's own Claude Code runs on their computer and its
+    commands come through the platform (`private_chat.relay_targets`): the
+    oldest of the member's other containers go until this one is one of at
+    most ``cap`` (`private.make_room`), and the container is started, or
+    reused and given ``env`` (`private.ensure`).
+
+    The chat's home there holds nothing but the target and the `private.py`
+    that releases it, where the room's cleanup reads them on that host
+    (`resource_cleanup.target_markers`, `private_helper`): no session runs
+    there, so no launcher writes them. Prints which containers were taken."""
+    source = Path(private.__file__).read_text()
+    return (
+        "import json, os\n"
+        "from pathlib import Path\n"
+        f"source = {source!r}\n"
+        "scope = {'__name__': 'cheese_private_executor'}\nexec(source, scope)\n"
+        f"target = json.loads({json.dumps(target)!r})\n"
+        f"env = json.loads({json.dumps(env)!r})\n"
+        "home = Path(target['home'].replace('${CHEESE_PROFILE_ROOT:-.cheese}', "
+        "os.environ.get('CHEESE_PROFILE_ROOT', '.cheese')).replace('$HOME', "
+        "str(Path.home())))\n"
+        f"installed = home / {session_platform_dirs()[0]!r}\n"
+        "(installed / 'remote-execution').mkdir(parents=True, exist_ok=True, mode=0o700)\n"
+        "(installed / 'remote-execution' / 'private.py').write_text(source)\n"
+        "(installed / 'remote-target.json').write_text(json.dumps(target))\n"
+        f"taken = scope['make_room'](target, {int(cap)})\n"
+        "scope['ensure'](target, home, env)\n"
+        "print(json.dumps({'taken': taken}))\n"
     )
