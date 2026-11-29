@@ -57,7 +57,6 @@ from app.domain.agent.place import (
     CHECKOUT_DIR,
     OWN_KEY,
     PLATFORM_PYTHON,
-    PLATFORM_PYTHON_CHECK,
     SANDBOXES_DIR,
     launcher_path,
     machine_root,
@@ -199,7 +198,7 @@ async def environment_status(
             # could not place it, or of one from before it placed any
             # (`device_hub_rpc._platform_python_unknown`), and no restart is
             # marked for a runner that could not start.
-            f"{PLATFORM_PYTHON_CHECK}; "
+            f": {PLATFORM_PYTHON}; "
             f'release="$(cat "{sandbox}" 2>/dev/null)"; export HOME="{home}"; '
             # The runner finds the room's status under `Path.home()`, which on
             # Windows is USERPROFILE and not HOME. Exported as HOME alone, a
@@ -570,7 +569,7 @@ class DeviceChannel(Channel):
         # (`device_hub.calls.exec`); one reached through an older connection
         # owner says so in the shell's own words (`device_hub_rpc`).
         transfer = (
-            f"{PLATFORM_PYTHON_CHECK} && "
+            f": {PLATFORM_PYTHON} && "
             f'mkdir -p "{DEVICE_ROOT}/launch" && cat > "{path}" && ' + transfer
         )
         started = time.monotonic()
@@ -672,7 +671,7 @@ class DeviceChannel(Channel):
         # on the platform's Python. So the platform's Python is named first, as
         # in the launcher's own shipment: a connector without one stops here
         # and says why, and no screen is asserted on it.
-        transfer = f"{PLATFORM_PYTHON_CHECK} && " + transfer
+        transfer = f": {PLATFORM_PYTHON} && " + transfer
         try:
             result = await self._hub.exec(
                 device_id,

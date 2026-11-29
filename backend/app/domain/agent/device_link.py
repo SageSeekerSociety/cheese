@@ -58,6 +58,9 @@ class LinkMsg:
     # `hello` only: the connector runs an exec of ``PYTHON`` on the Python it
     # placed.
     python: bool = False
+    # `hello` only: why the connector placed no Python of the platform's
+    # (`CHEESE_NO_PYTHON`), in its words; empty where it placed one.
+    no_python: str = ""
     name: str = ""
     value: Any = None
     id: str = ""
@@ -82,6 +85,7 @@ class LinkMsg:
             profiles=m.get("profiles") is True,
             streams=m.get("streams") is True,
             python=m.get("python") is True,
+            no_python=str(m.get("no_python") or ""),
             name=str(m.get("name", "")),
             value=m.get("value"),
             id=str(m.get("id", "")),

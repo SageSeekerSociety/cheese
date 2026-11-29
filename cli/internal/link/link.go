@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"github.com/SageSeekerSociety/cheese/cli/internal/runtimepath"
 )
 
 // Version is the wire-protocol version this build speaks. Both ends announce it
@@ -43,6 +45,10 @@ type Msg struct {
 	// it placed, by path (host.platformPython), and refuses it where it placed
 	// none.
 	Python bool `json:"python,omitempty"`
+	// NoPython, in `hello`, is why this connector placed no Python of the
+	// platform's (runtimepath.Unplaced): it starts no screen then, and the
+	// server tells whoever asks for one this reason instead of sending it.
+	NoPython string `json:"no_python,omitempty"`
 	// Which binary is speaking, sent up in `hello`: Build is the sha256 of this
 	// connector's own executable, Target its `<os>-<arch>`. V cannot carry this
 	// — it moves only for a breaking change, so a build missing a compatibly
@@ -179,7 +185,7 @@ func (c *Conn) runOnce(ctx context.Context, onMsg func(Msg)) (connected bool) {
 		c.mu.Unlock()
 	}()
 
-	_ = c.Send(Hello(c.build, c.target))
+	_ = c.Send(Hello(c.build, c.target, runtimepath.Unplaced()))
 	// Say it heartbeats immediately, not at the first tick. The backend starts
 	// its silence clock only after a heartbeat has been heard
 	// (`DeviceHub.silence_allowed`), so until the first one a machine that went
