@@ -14,8 +14,12 @@ it, lays it into its own config directory before it resumes
 
 The rebuild is the recipe the resume-from-journal probe held to the pinned
 build: what reaches the model when the rebuilt transcript resumes is what
-reached it when the original did, but for text the record scrubbed and one
-prompt-cache miss.
+reached it when the original did, but for one prompt-cache miss. The record is
+read as written (`records.read(as_written=True)`), credentials included: it
+goes back to the same seat's own conversation, which held them already, and
+lands only where ``may_land`` allows. Every other reader of the record gets it
+scrubbed. Records kept before the platform stored them as written carry the
+scrub they were stored with.
 """
 
 from __future__ import annotations
@@ -257,8 +261,8 @@ async def _records(
     token: str,
 ) -> list[dict]:
     """The Claude Code records seat ``agent_handle`` kept of conversation
-    ``token`` (`_of_conversation`), in the order it wrote them, as the
-    platform reads them for itself. Read page by page and kept only when
+    ``token`` (`_of_conversation`), in the order it wrote them, as written:
+    the one reader of the record that is handed its credentials. Read page by page and kept only when
     they are that conversation's: the seat's other conversations in the room
     are neither held nor counted. Raises `TooLarge` once the kept ones are
     past ``MAX_BYTES``."""
@@ -275,6 +279,7 @@ async def _records(
             storage=storage,
             author=agent_handle,
             reader=None,
+            as_written=True,
         )
         for item in page.items:
             if item["harness"] != CLAUDE_CODE or item["agent_handle"] != agent_handle:

@@ -3,8 +3,10 @@
 A session's runner numbers every record its harness writes (Claude Code's
 stream-json lines, Codex's app-server notifications, pi's entries) and the
 backend mirrors that journal (`agent.harness.driven`). This table keeps those
-records the way they came, so that what the agent did can be read after the
-mirror has forgotten it. A sealed run's object is kept in the bucket for good;
+records the way they came, credentials included (NUL, which JSONB cannot hold,
+is the one character replaced; `service.storable`), so that what the agent did
+can be read after the mirror has forgotten it. Readers get them scrubbed
+(`service.read`). A sealed run's object is kept in the bucket for good;
 its row for `RETENTION` below (30 days, `retention.expire`). A permanent
 bucket index keeps sealed runs readable after their database rows expire.
 
@@ -100,7 +102,7 @@ class SessionRecord(UuidPk, Base):
     first_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     last_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     count: Mapped[int] = mapped_column(Integer)
-    # The size of the run's records as stored (scrubbed JSON, before gzip).
+    # The size of the run's records as stored (JSON, before gzip).
     bytes: Mapped[int] = mapped_column(BigInteger)
     # Each entry is {"sequence", "at", "record"}; NULL once sealed.
     records: Mapped[list | None] = mapped_column(

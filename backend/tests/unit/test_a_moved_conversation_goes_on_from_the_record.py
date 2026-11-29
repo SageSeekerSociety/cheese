@@ -99,7 +99,7 @@ def _turn(screen: Screen, text: str, images=None) -> None:
 
 def _recorded(screen: Screen) -> tuple[list[dict], dict[str, bytes]]:
     """The runner's journal as the platform keeps it (`session_record`): its
-    records scrubbed, its images by sha256."""
+    records as kept, its images by sha256."""
     raw = screen.records()
     images = {
         digest: base64.b64decode(encoded)
