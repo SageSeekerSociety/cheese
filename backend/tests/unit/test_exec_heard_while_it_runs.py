@@ -287,6 +287,11 @@ async def test_a_connector_still_updating_is_said_so_across_the_owner(
 
     machine = _Machine()
     await owner_hub.attach_device(machine.device_id, machine)
+    # What a connector from before the platform's Python says first: no
+    # `python` among what it can run.
+    await owner_hub.on_device_message(
+        machine.device_id, {"t": "hello", "v": 1, "executor": True}
+    )
     try:
         with pytest.raises(DeviceCallError) as refused:
             await _backend().exec(
