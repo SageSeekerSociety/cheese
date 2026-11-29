@@ -444,6 +444,7 @@ class MemoryLedger:
                 tokens=tokens,
                 last_dream_at=None if state is None else state.last_dream_at,
                 now=now,
+                failures=await dream.failure_streak(session, project_id),
             )
             if not decision.due:
                 return {

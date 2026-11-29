@@ -17,8 +17,11 @@ from datetime import UTC, datetime, timedelta
 from app.domain.memory.dream import (
     DEFAULT_MIN_INTERVAL,
     DEFAULT_THRESHOLD_OUTPUT_TOKENS,
+    FAILURE_BACKOFF_FIRST,
+    FAILURE_BACKOFF_MAX,
     DreamAnswerError,
     DreamSettings,
+    FailureStreak,
     dream_answer,
     dream_settings,
     due_decision,
@@ -111,6 +114,33 @@ def test_a_second_dream_waits_for_the_interval_even_when_the_tokens_are_there():
     )
     assert not decision.due
     assert decision.reason == "距上次整理还没到间隔"
+
+
+def _due_after_failures(count: int, ago: timedelta) -> bool:
+    return due_decision(
+        DreamSettings(10, timedelta(hours=4)),
+        tokens=10,
+        last_dream_at=None,
+        now=_NOW,
+        failures=FailureStreak(count, _NOW - ago),
+    ).due
+
+
+def test_a_project_that_just_failed_waits_before_trying_again():
+    """失败的那次不算整理过，只看量和间隔它下一轮巡检就会再跑；同一个原因再跑一
+    遍只是再失败一遍。"""
+    assert not _due_after_failures(1, FAILURE_BACKOFF_FIRST - timedelta(seconds=1))
+    assert _due_after_failures(1, FAILURE_BACKOFF_FIRST)
+
+
+def test_each_failure_in_a_row_doubles_the_wait():
+    assert not _due_after_failures(3, FAILURE_BACKOFF_FIRST * 4 - timedelta(seconds=1))
+    assert _due_after_failures(3, FAILURE_BACKOFF_FIRST * 4)
+
+
+def test_however_often_it_failed_it_is_tried_again_within_a_day():
+    assert not _due_after_failures(50, FAILURE_BACKOFF_MAX - timedelta(seconds=1))
+    assert _due_after_failures(50, FAILURE_BACKOFF_MAX)
 
 
 # --- 删得太多就当没删 ------------------------------------------------------

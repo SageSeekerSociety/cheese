@@ -22,14 +22,9 @@ def nothing_to_change(_asked: dict) -> dict:
 
 
 def answer_dream_calls(monkeypatch, answer: Answer = nothing_to_change) -> list[dict]:
-    asked: list[dict] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path != "/v1/chat/completions":
-            return httpx.Response(404)
-        body = json.loads(request.content)
-        asked.append(body)
-        return httpx.Response(
+    return _stand_in(
+        monkeypatch,
+        lambda body: httpx.Response(
             200,
             json={
                 "choices": [
@@ -41,7 +36,24 @@ def answer_dream_calls(monkeypatch, answer: Answer = nothing_to_change) -> list[
                 ],
                 "usage": {"prompt_tokens": 100, "completion_tokens": 10},
             },
-        )
+        ),
+    )
+
+
+def refuse_dream_calls(monkeypatch, status: int, refusal: dict) -> list[dict]:
+    """The gateway refuses every completion with ``status`` and ``refusal``."""
+    return _stand_in(monkeypatch, lambda _body: httpx.Response(status, json=refusal))
+
+
+def _stand_in(monkeypatch, respond: Callable[[dict], httpx.Response]) -> list[dict]:
+    asked: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path != "/v1/chat/completions":
+            return httpx.Response(404)
+        body = json.loads(request.content)
+        asked.append(body)
+        return respond(body)
 
     transport = httpx.MockTransport(handler)
     real = httpx.AsyncClient
