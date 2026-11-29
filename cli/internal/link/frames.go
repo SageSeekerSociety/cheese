@@ -55,9 +55,10 @@ func Heartbeat() Msg {
 
 // Hello is the first frame on a link: which build is speaking and what it can
 // do, which the server reads before it sends anything that needs one
-// (backend `device_hub.inbound`).
-func Hello(build, target string) Msg {
-	return Msg{T: "hello", V: Version, Build: build, Target: target, Executor: true, Profiles: true, Machine: true, Streams: true, Python: true}
+// (backend `device_hub.inbound`). noPython is why this connector placed no
+// Python of the platform's, "" where it did.
+func Hello(build, target, noPython string) Msg {
+	return Msg{T: "hello", V: Version, Build: build, Target: target, Executor: true, Profiles: true, Machine: true, Streams: true, Python: true, NoPython: noPython}
 }
 
 // MachineOpen starts one stream a session's sandbox opened on its platform

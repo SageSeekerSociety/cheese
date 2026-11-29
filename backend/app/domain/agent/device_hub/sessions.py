@@ -26,17 +26,11 @@ from app.domain.agent.device_contract import (
     HubScreen,
     still_updating,
 )
-from app.domain.agent.device_hub import calls
 from app.domain.agent.device_hub.link import (
     HubDevice,
     Reconnected,
     _read_a_failure_nobody_awaited,
 )
-from app.domain.agent.place import PLATFORM_PYTHON_CHECK
-
-#: How long the check of a reconnected connector's Python may take: it
-#: starts a shell and nothing else.
-PYTHON_CHECK_TIMEOUT_S = 10
 
 if TYPE_CHECKING:
     from app.domain.agent import device_hub as pkg
@@ -77,7 +71,6 @@ async def open_screen(
     hub._by_screen_token[screen.token] = screen
     try:
         sent = await _send_launch(
-            hub,
             device,
             device_link.session_create(
                 sid=sid,
@@ -88,9 +81,13 @@ async def open_screen(
                 env={k: device.spelled(v) for k, v in env.items()} if env else env,
             ),
         )
-    except DeviceNotReady:
-        # The connection that replaced the one looked at cannot run it: as
-        # refused before anything was registered.
+    except DeviceOffline:
+        # Nothing reached the machine; kept on the books as below.
+        raise
+    except BaseException:
+        # Refused, or given up on before it went out (the caller's own time
+        # ran out, the connection that replaced the one looked at cannot run
+        # it): no screen was started, so none is listed.
         device.screens.pop(sid, None)
         hub._screens.pop(sid, None)
         hub._by_screen_token.pop(screen.token, None)
@@ -106,73 +103,37 @@ async def open_screen(
 
 
 async def _runs_the_launch(device: HubDevice) -> None:
-    """Refuse a screen's launch to a connector that has not said it runs the
+    """Refuse a screen's launch to a connector that does not run the
     platform's Python. Every launch runs the platform's programs on it
     (`place.PLATFORM_PYTHON`), and the command's script travels on stdin,
     where `calls.exec` cannot see it: a connector without one would start a
     launch that ends at once, and the room would wait for a runner that never
-    comes up. A connection dialled in that has not said what it can run yet,
-    as on a reconnect, where the connector may be one built before the last,
-    is waited for first."""
+    comes up. A connector that has not said it knows of one is still
+    updating; one that says why it could not place one (`no_python`, which it
+    refuses the launch with itself) is refused with its reason. A connection
+    dialled in that has not said what it can run yet, as on a reconnect,
+    where the connector may be another build or have failed to place its
+    Python this time, is waited for first."""
     if device.transport is not None and not device.announced.is_set():
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(RECONNECT_GRACE_S):
                 await device.announced.wait()
     if device.transport is not None and not device.python:
         raise still_updating()
+    if device.transport is not None and device.no_python:
+        raise DeviceNotReady(device.no_python)
 
 
-async def _send_launch(
-    hub: pkg.DeviceHub, device: HubDevice, frame: dict[str, Any]
-) -> bool:
+async def _send_launch(device: HubDevice, frame: dict[str, Any]) -> bool:
     """Send a screen's launch on the connection `_runs_the_launch` looked at
     just before. A connection that replaced it while the frame waited behind
     another is looked at in turn: the frame is held to what the connector it
-    goes to said it can run.
-
-    A connector that knows of the platform's Python may still have failed to
-    place it, which only the check a launch is shipped after answers
-    (`place.PLATFORM_PYTHON_CHECK`, `device_provider`). That check passed on
-    one connection; when the machine has dialled in again since, the launch
-    would go to a connector nobody checked, so the check is made again on the
-    connection the launch goes to, and a connector whose check fails is not
-    sent it."""
+    goes to said it can run."""
     while True:
-        link = device.connection_generation
         try:
-            if (
-                device.transport is not None
-                and device.python_checked is not None
-                and device.python_checked != link
-            ):
-                await _check_python(hub, device, link)
-            return await device.send(frame, connection=link)
+            return await device.send(frame, connection=device.connection_generation)
         except Reconnected:
             await _runs_the_launch(device)
-
-
-async def _check_python(hub: pkg.DeviceHub, device: HubDevice, link: int) -> None:
-    """The platform's Python checked on connection ``link``; raises
-    ``DeviceNotReady`` saying why where the connector there placed none."""
-    result = await calls.exec(
-        hub,
-        device.device_id,
-        ["sh", "-c", PLATFORM_PYTHON_CHECK],
-        timeout=PYTHON_CHECK_TIMEOUT_S,
-        connection=link,
-    )
-    if result.get("exit") == 0:
-        return
-    stopped = [
-        line.split("CHEESE_PYTHON: ", 1)[1]
-        for line in str(result.get("stderr") or "").splitlines()
-        if "CHEESE_PYTHON: " in line
-    ]
-    if not stopped:
-        raise still_updating()
-    # The connector's own words for why it has none (`CHEESE_NO_PYTHON`),
-    # as `device_provider` tells them.
-    raise DeviceNotReady(stopped[-1])
 
 
 async def reassert_screen(
@@ -200,7 +161,6 @@ async def reassert_screen(
     # A connector that lost the screen starts it again from this command.
     await _runs_the_launch(device)
     sent = await _send_launch(
-        hub,
         device,
         device_link.session_create(
             sid=screen.sid,

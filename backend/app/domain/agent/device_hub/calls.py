@@ -30,7 +30,6 @@ from app.domain.agent.device_hub.link import (
     Reconnected,
     _read_a_failure_nobody_awaited,
 )
-from app.domain.agent.place import PLATFORM_PYTHON_CHECK
 
 if TYPE_CHECKING:
     from app.domain.agent import device_hub as pkg
@@ -51,7 +50,6 @@ async def exec(
     timeout: float = 60,
     stdin: str | None = None,
     on_stderr: Callable[[str], None] | None = None,
-    connection: int | None = None,
 ) -> dict[str, Any]:
     """One-shot command on the device → ``{stdout, stderr, exit, truncated}``.
 
@@ -71,12 +69,7 @@ async def exec(
     to update (``_update_if_stale``) and would run the owner's ``python3`` or
     nothing, so the call is ``DeviceNotReady`` until it has. It goes on the
     connection whose ``hello`` said so: one that replaced it while the command
-    waited to be sent is asked in turn, unless ``connection`` names the one
-    it is for: then it raises ``Reconnected`` rather than go to another.
-
-    A shell that got past the check that the platform's Python was placed
-    (`place.PLATFORM_PYTHON_CHECK`) is recorded for the connection it ran on
-    (``HubDevice.python_checked``)."""
+    waited to be sent is asked in turn."""
     device = hub._device(device_id)
     platform = _runs_platform_python(argv)
     while True:
@@ -84,15 +77,7 @@ async def exec(
             raise DeviceOffline(device_id)
         if platform and not device.python:
             raise still_updating()
-        if connection is not None and connection != device.connection_generation:
-            raise Reconnected
-        link = (
-            connection
-            if connection is not None
-            else device.connection_generation
-            if platform
-            else None
-        )
+        connection = device.connection_generation if platform else None
         device.exec_seq += 1
         eid = f"e{device.exec_seq}"
         fut: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
@@ -110,20 +95,10 @@ async def exec(
                     stdin=stdin,
                     stream=on_stderr is not None,
                 ),
-                connection=link,
+                connection=connection,
             )
-            result = await asyncio.wait_for(fut, timeout=timeout + EXEC_REPLY_SLACK_S)
-            if (
-                link is not None
-                and result.get("exit") == 0
-                and argv[:2] == ["sh", "-c"]
-                and argv[-1].startswith(PLATFORM_PYTHON_CHECK)
-            ):
-                device.python_checked = link
-            return result
+            return await asyncio.wait_for(fut, timeout=timeout + EXEC_REPLY_SLACK_S)
         except Reconnected:
-            if connection is not None:
-                raise
             continue
         except TimeoutError:
             await device.send(device_link.exec_cancel(eid))

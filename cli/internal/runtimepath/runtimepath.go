@@ -41,6 +41,19 @@ const Python = "CHEESE_PYTHON"
 // release is not taken for one from before it placed a Python.
 const NoPython = "CHEESE_NO_PYTHON"
 
+// Unplaced says why this connector has no Python of the platform's to run the
+// platform's programs on, in the words a refusal of one of them gives: what
+// NoPython says, or that none was placed at all. "" where Python names one.
+func Unplaced() string {
+	if os.Getenv(Python) != "" {
+		return ""
+	}
+	if why := os.Getenv(NoPython); why != "" {
+		return why
+	}
+	return "this machine has no Python of the platform's placed; restart the connector to place it"
+}
+
 // Put makes dir, one of the connector's own under its `runtime`, the first of
 // the directories the connector hands its sessions, and rebuilds PATH.
 func Put(dir string) {
