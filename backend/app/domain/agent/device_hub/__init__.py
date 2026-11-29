@@ -463,8 +463,13 @@ class DeviceHub:
 
     # -- device -> server (inbound) ----------------------------------------
 
-    async def on_device_message(self, device_id: str, m: dict[str, Any]) -> None:
-        await inbound.on_device_message(self, device_id, m)
+    async def on_device_message(
+        self,
+        device_id: str,
+        m: dict[str, Any],
+        transport: DeviceTransport | None = None,
+    ) -> None:
+        await inbound.on_device_message(self, device_id, m, transport)
 
     def _check_build(self, device: HubDevice) -> None:
         """Ask again, on a connection that stays up, whether the machine's build
