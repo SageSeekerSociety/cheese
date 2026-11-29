@@ -20,6 +20,7 @@ prompt-cache miss.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import copy
 import hashlib
@@ -27,6 +28,7 @@ import io
 import json
 import re
 import tarfile
+import urllib.request
 import uuid
 from dataclasses import dataclass
 
@@ -640,13 +642,29 @@ async def stage(storage, session: SessionRef, body: bytes) -> Staged:
         f"{KEY_PREFIX}/{session.project_id}/{session.conversation_id}/"
         f"{session.agent_handle}/{uuid.uuid4()}.tar.gz"
     )
-    await storage.put(key, body)
+    # By one presigned PUT, the way a machine sends what it keeps: one
+    # request whose length is the body's, through no proxy the environment
+    # names (the bucket client uses none either).
+    sent_to = await storage.presign(key, "put_object", URL_TTL_S)
+    await asyncio.to_thread(_put, sent_to, body)
     return Staged(
         url=await storage.presign(key, "get_object", URL_TTL_S),
         sha256=hashlib.sha256(body).hexdigest(),
         size=len(body),
         key=key,
     )
+
+
+def _put(url: str, body: bytes) -> None:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    request = urllib.request.Request(
+        url,
+        data=body,
+        method="PUT",
+        headers={"Content-Length": str(len(body)), "Content-Type": "application/gzip"},
+    )
+    with opener.open(request, timeout=URL_TTL_S):
+        pass
 
 
 async def forget(storage, key: str) -> None:

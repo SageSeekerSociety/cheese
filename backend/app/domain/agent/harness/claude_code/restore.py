@@ -91,6 +91,7 @@ def fetch(restore: Restore) -> bytes:
     """The rebuilt conversation, checked to be ``restore.size`` bytes with
     ``restore.sha256``."""
     if not 0 < restore.size <= MAX_BYTES:
+        # i18n-exempt: runs on the machine; why a restore was refused, for the runner's log
         raise Refused(f"a restore of {restore.size} bytes")
     digest = hashlib.sha256()
     body = io.BytesIO()
@@ -99,8 +100,10 @@ def fetch(restore: Restore) -> bytes:
             body.write(chunk)
             digest.update(chunk)
             if body.tell() > restore.size:
+                # i18n-exempt: runs on the machine; why a restore was refused, for the runner's log
                 raise Refused("the restore is larger than it was said to be")
     if body.tell() != restore.size or digest.hexdigest() != restore.sha256:
+        # i18n-exempt: runs on the machine; why a restore was refused, for the runner's log
         raise Refused("the restore did not arrive as it was sent")
     return body.getvalue()
 
@@ -113,20 +116,25 @@ def _files(archive: bytes, cwd: str) -> dict[str, bytes]:
     with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as packed:
         for member in packed:
             if not member.isfile() or not _MEMBER.fullmatch(member.name):
+                # i18n-exempt: runs on the machine; why a restore was refused, for the runner's log
                 raise Refused(f"the restore holds {member.name!r}")
             if member.name in files:
+                # i18n-exempt: runs on the machine; why a restore was refused, for the runner's log
                 raise Refused(f"the restore holds {member.name!r} twice")
             total += member.size
             if total > MAX_BYTES:
+                # i18n-exempt: runs on the machine; why a restore was refused, for the runner's log
                 raise Refused("the restore unpacks past its bound")
             source = packed.extractfile(member)
             assert source is not None
             body = source.read(member.size + 1)
             if len(body) != member.size:
+                # i18n-exempt: runs on the machine; why a restore was refused, for the runner's log
                 raise Refused(f"{member.name!r} is not the size it says")
             if member.name.endswith(".jsonl"):
                 lines = [json.loads(line) for line in body.splitlines() if line.strip()]
                 if not all(isinstance(line, dict) for line in lines):
+                    # i18n-exempt: runs on the machine; why a restore was refused, for the runner's log
                     raise Refused(f"{member.name!r} holds a line that is no record")
                 body = "".join(
                     json.dumps({**line, "cwd": cwd}, ensure_ascii=False) + "\n"
@@ -136,6 +144,7 @@ def _files(archive: bytes, cwd: str) -> dict[str, bytes]:
                 json.loads(body)
             files[member.name] = body
     if "main.jsonl" not in files:
+        # i18n-exempt: runs on the machine; why a restore was refused, for the runner's log
         raise Refused("the restore holds no transcript")
     return files
 
@@ -187,6 +196,7 @@ def lay_down(
     replacing whatever of it was there, which is kept under ``state``. Raises
     `Refused`, or what the download raised, with nothing changed."""
     if not _SESSION.fullmatch(session_id):
+        # i18n-exempt: runs on the machine; why a restore was refused, for the runner's log
         raise Refused(f"a conversation named {session_id!r}")
     files = _files(fetch(restore), cwd)
     projects = config / "projects"
@@ -194,6 +204,7 @@ def lay_down(
         projects.mkdir(mode=0o700, parents=True)
     destination = project_dir(config, cwd)
     if not _plain(projects, config) or not _plain(destination, config):
+        # i18n-exempt: runs on the machine; why a restore was refused, for the runner's log
         raise Refused("the seat's transcripts are behind a link")
     # Written beside where it goes, on the same filesystem, and renamed in;
     # outside ``projects``, where nothing takes it for a conversation.
@@ -212,6 +223,7 @@ def lay_down(
         try:
             for piece in _pieces(projects, session_id):
                 if not _plain(piece, projects):
+                    # i18n-exempt: runs on the machine; why a restore was refused, for the runner's log
                     raise Refused(f"{piece} is a link")
                 kept = backup / piece.parent.name / piece.name
                 kept.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
