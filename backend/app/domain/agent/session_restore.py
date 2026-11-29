@@ -662,7 +662,15 @@ async def stage(storage, key: str, body: bytes) -> Staged:
     # request whose length is the body's, through no proxy the environment
     # names (the bucket client uses none either).
     sent_to = await storage.presign(key, "put_object", URL_TTL_S)
-    await asyncio.to_thread(_put, sent_to, body)
+    # The thread sends the body whatever becomes of this start: a start
+    # cancelled meanwhile waits for it to finish, so the delete that follows
+    # (`forget`) comes after the object exists rather than before.
+    upload = asyncio.ensure_future(asyncio.to_thread(_put, sent_to, body))
+    try:
+        await asyncio.shield(upload)
+    except asyncio.CancelledError:
+        await asyncio.gather(upload, return_exceptions=True)
+        raise
     return Staged(
         url=await storage.presign(key, "get_object", URL_TTL_S),
         sha256=hashlib.sha256(body).hexdigest(),

@@ -16,6 +16,8 @@ other conversations before it.
 import asyncio
 import io
 import tarfile
+import threading
+import time
 import urllib.request
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -430,6 +432,63 @@ async def test_a_start_that_fails_before_its_session_is_up_leaves_nothing_in_the
 
     assert _restored_from(bucket) == []
     assert _told(client, topic) == []
+
+
+async def test_a_start_cancelled_while_its_rebuild_uploads_leaves_nothing_in_the_bucket(
+    client, room, bucket, monkeypatch
+):
+    """The start is cancelled while the rebuild is still being sent to the
+    bucket: the upload finishes, and the object is removed after it."""
+    project, topic = room
+    central = _central(client, Hub(CENTER, "laptop"), monkeypatch)
+    await _ran(
+        client,
+        topic,
+        device="laptop",
+        resource=await _generation(client, topic),
+        channel="owner",
+    )
+    await _recorded(
+        client,
+        _seat(project, topic),
+        _said(TOKEN, ["PINEAPPLE"], start=datetime.now(UTC) - timedelta(hours=1)),
+    )
+    sending = threading.Event()
+    put = session_restore._put
+
+    def slow_put(url, body):
+        sending.set()
+        time.sleep(0.6)
+        put(url, body)
+
+    monkeypatch.setattr(session_restore, "_put", slow_put)
+    session = _seat(project, topic)
+
+    async def cancelled_mid_upload():
+        precheck = await central.precheck(session, needs_place=False)
+        token = mint_session_token(
+            session.project_id, session.topic_id, precheck.agent_handle
+        )
+
+        async def start():
+            async with central.prepare_session(
+                session=session, token=token, env={}, precheck=precheck
+            ):
+                await asyncio.sleep(5)
+
+        task = asyncio.create_task(start())
+        while not sending.is_set():
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        # Long enough for an upload left running to land.
+        await asyncio.sleep(1.0)
+
+    client.portal.call(cancelled_mid_upload)
+
+    assert _restored_from(bucket) == []
 
 
 async def test_a_rebuild_that_could_not_be_put_in_the_bucket_starts_anew_and_says_so(
