@@ -120,8 +120,11 @@ the room's machine, included. When it cannot be fetched or does not run, the
 connector still connects (on Windows too) and tries again at the service's
 next start, but until then no session starts on the machine and the server's
 programs are refused, saying why (`CHEESE_NO_PYTHON`), which the connector's
-log also has. Only when the system's python3 is missing or older than 3.11, as
-on every Mac, whose /usr/bin/python3 is 3.9, is that Python also put first on
-PATH, so a room's `python3` is it. That is decided again at every start, an
+log also has. A server that checked the Python on one connection checks it
+again on the connection a screen's launch goes to, when the machine has dialled
+in again since. Only when the system's python3 is missing or older than 3.11,
+as on every Mac, whose /usr/bin/python3 is 3.9, or does not answer within ten
+seconds, is that Python also put first on PATH, so a room's `python3` is it; on
+Windows every other PATH entry is kept as written, quotes included. That is decided again at every start, an
 update in place included, so a machine whose own python3 has become new enough
 finds it by name again.

@@ -194,9 +194,11 @@ func ensure(ctx context.Context, base string, log io.Writer) error {
 	return failed
 }
 
-// pythonRecentEnough reports whether the python3 on PATH runs and is new enough.
+// pythonRecentEnough reports whether the python3 on PATH runs and is new
+// enough; one that does not answer in time is not waited for
+// (`answersInTime`).
 func pythonRecentEnough() bool {
-	return exec.Command("python3", "-c", recentEnough).Run() == nil
+	return answersInTime(exec.Command("python3", "-c", recentEnough))
 }
 
 // muslHost reports whether this Linux machine's programs are linked against
