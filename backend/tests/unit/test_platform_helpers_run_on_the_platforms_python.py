@@ -8,11 +8,15 @@ Python the connector placed (`CHEESE_PYTHON`) whatever that `python3` does, and
 on nothing else where the connector placed none.
 """
 
+import base64
+import json
 import os
+import re
 import shlex
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 import pytest
@@ -163,6 +167,159 @@ def test_the_platform_cli_answers_where_the_launch_named_no_python(
     )
     assert code == 0, said
     assert expected.stdout in said
+
+
+def _from_before_it_named_its_python(source: str) -> str:
+    """The executor's program as the release before shipped it: the same,
+    except that it does not name the Python it runs on."""
+    older = re.sub(
+        r'^ *self\.env\.setdefault\("CHEESE_PYTHON", sys\.executable\)\n',
+        "",
+        source,
+        flags=re.M,
+    )
+    assert older != source, "the executor no longer names its Python that way"
+    return older
+
+
+def _stop(command: list[str], state: Path) -> None:
+    subprocess.run(
+        [*command, "stop", "--state", str(state)], capture_output=True, timeout=30
+    )
+
+
+def test_pi_reads_the_projects_hooks_in_a_room_kept_on_an_executor_from_before(
+    tmp_path, monkeypatch, capsys, nothing_named
+):
+    """A room's executor from the release before, which never named the Python
+    it runs on, is kept running across an update while one of the room's
+    background commands runs. Before a teammate's read, pi asks it whether the
+    project has a hook for it: the question is answered, and the read goes
+    ahead."""
+    from app.domain.agent.harness.claude_code.remote_execution import (
+        bootstrap,
+        runtime,
+    )
+    from app.domain.agent.harness.claude_code.remote_execution.launch import (
+        payload_for,
+    )
+    from app.domain.agent.harness.pi.machine import Machine
+    from tests.pinned_claude import claude_binary
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(bootstrap, "binary", lambda *_: claude_binary())
+    project, resource = uuid.uuid4(), uuid.uuid4()
+    payload = payload_for(
+        project,
+        resource,
+        {"CHEESE_API": "http://unused", "CHEESE_TOKEN": "test"},
+        sandbox=False,
+        platform_machine=False,
+    )
+    home = tmp_path / ".cheese/home" / str(project) / str(resource)
+    state = home / ".cheese/executor"
+    program = home / ".cheese/remote-execution/runtime.py"
+    name = "remote-execution/runtime.py"
+    older = _from_before_it_named_its_python(
+        base64.b64decode(payload["files"][name]).decode()
+    )
+    bootstrap.configure(
+        {
+            **payload,
+            "files": {
+                **payload["files"],
+                name: base64.b64encode(older.encode()).decode(),
+            },
+        }
+    )
+    capsys.readouterr()
+    try:
+        workspace = runtime.request(state, "ping")["workspace"]
+        runtime.request(
+            state,
+            "control",
+            {
+                "subtype": "shell",
+                "operation": "start",
+                "command_id": "kept-running",
+                "kind": "sh",
+                "body": "while [ ! -f release ]; do sleep 0.05; done",
+                "cwd": workspace,
+                "env": {},
+                "merge": True,
+                "stdin": None,
+            },
+        )
+        bootstrap.configure(payload)
+        assert json.loads(capsys.readouterr().out)["upgrade_pending"] is True
+
+        machine = Machine(
+            {
+                "command": [sys.executable, str(program)],
+                "state": str(state),
+                "workspace": workspace,
+                "mcp_servers": [],
+            }
+        )
+        assert machine.has_hooks("PreToolUse", "Read") is False
+    finally:
+        (home / "room/release").touch()
+        _stop([sys.executable, str(program)], state)
+
+
+def test_pi_reads_the_projects_hooks_in_a_private_chat_kept_on_an_executor_from_before(
+    tmp_path, monkeypatch, nothing_named
+):
+    """A teammate's private chat comes back to the container it ran in, whose
+    executor is from the release before and never named the Python it runs
+    on. Before the teammate's read, pi asks it whether the project has a hook
+    for it: the question is answered, and the read goes ahead."""
+    from app.domain.agent.harness.claude_code.remote_execution import private
+    from app.domain.agent.harness.pi.machine import Machine
+
+    release = _release(tmp_path / "image")
+    program = release / "remote-execution/runtime.py"
+    program.write_text(_from_before_it_named_its_python(program.read_text()))
+    command = [sys.executable, str(program)]
+    workspace = tmp_path / "work"
+    workspace.mkdir()
+    state = tmp_path / "work/.runtime"
+    subprocess.run(
+        [*command, "start", "--state", str(state)],
+        input=json.dumps(
+            {"workspace": str(workspace), "env": {}, "private": True, "mcp_servers": {}}
+        ),
+        text=True,
+        capture_output=True,
+        check=True,
+        timeout=30,
+    )
+    topic = uuid.uuid4()
+    # Docker as it answers for a private chat's container that is running on
+    # the chats' own network, and an egress proxy that is up.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    container = {
+        "Config": {"Labels": {private.LABEL: str(topic)}},
+        "State": {"Running": True},
+        "HostConfig": {"NetworkMode": private.NETWORK},
+    }
+    (bin_dir / "docker").write_text(
+        f"#!/bin/sh\nprintf '%s' {shlex.quote(json.dumps([container]))}\n"
+    )
+    (bin_dir / "docker").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(private, "ensure_egress", lambda *_: None)
+    # The image's Python is this one here.
+    monkeypatch.setattr(private, "PYTHON", sys.executable, raising=False)
+    target = {**private.target(topic), "command": command, "state": str(state)}
+    try:
+        private.ensure(target, tmp_path / "chat", {})
+
+        machine = Machine({**target, "workspace": str(workspace)})
+        assert machine.has_hooks("PreToolUse", "Read") is False
+    finally:
+        _stop(command, state)
 
 
 @pytest.mark.parametrize("named", [True, False], ids=["placed", "none placed"])
