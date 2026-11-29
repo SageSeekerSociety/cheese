@@ -276,6 +276,23 @@ catalogue so the model is pickable immediately. Mark a model
 also routes models the platform calls on someone's behalf. The cheese keys under
 `model_info` are listed in `docs/manual/dev/gateway.md`.
 
+Routes change only on that page, or through the audited API behind it
+(`/admin/gateway/...`, `backend/app/api/routes/admin_models.py`). The master
+key is how the backend makes those writes, not a way for a person or an agent
+to edit rows: the proxy refuses every management write that does not come from
+the backend (see "Two things that will bite"). What the proxy cannot see — a
+request from inside a gateway or backend container, a row written straight
+into the gateway database — a backend clock catches after the fact: every five
+minutes it compares when each database route row was created and last changed
+(`GET /cheese/route-rows`, added by `route_rows.py` because the pinned LiteLLM
+puts those times on `/model/info` only for an enterprise licence) with the
+page's `gateway_admin_audit`, and names on the alert channel any row with no
+record beside it (`backend/app/domain/agent/gateway_route_audit.py`). It cannot
+see a row deleted outright, one changed in the database without its
+`updated_at`, or a change past the page that a page save of the same row
+overwrote before a tick judged it (a row keeps only its last change time). A key the page does not write yet gets added to the page, not
+written past it.
+
 A row names its credential as `os.environ/<VAR>`, which the pinned LiteLLM
 resolves from the gateway's environment for database rows
 (`ProxyConfig._resolve_db_litellm_param`), so provider keys stay in
@@ -318,8 +335,8 @@ paused, deleted or unlisted, and a model a platform model role runs on (voice
 input, the default model, ...) cannot be paused or deleted until the role
 points elsewhere. One rule is held by nothing:
 deepseek-flash's `max_input_tokens` must leave 128,000 output tokens inside
-DeepSeek's 1,048,576 window. The page does not write that key, so only a row
-written straight to the gateway can break it; check it there.
+DeepSeek's 1,048,576 window. The page does not write that key; check it on the
+row (`/model/info`) when the row is replaced.
 
 Saving a different model refreshes the native session at the next task
 boundary; the scoped session credential carries the selected model's route.
@@ -504,6 +521,20 @@ models within a minute; check it does.
 `172.17.0.1:4000`: sandbox containers sit on the default bridge and cannot use
 the app network's alias, loopback is unreachable from any container, and
 `0.0.0.0` would put the admin API on the box's LAN.
+
+**Only the backend writes.** The proxy (`deploy/compose/gateway-proxy.cfg`)
+answers 403 to a management write — a route, a price, a credential, a key, a
+budget, a gateway setting — unless it comes from the app network, where the
+backend reaches it as `http://litellm:4000`, and not from the host's own
+address on that network. Everything through `172.17.0.1:4000` (sandboxes, the
+metering proxy, a shell on the box) may call models and read, nothing else.
+The proxy lists the model-call paths it lets through rather than the
+management paths it refuses, because the pinned LiteLLM registers whole groups
+of management routes only on their first request and each upgrade adds more;
+a sandbox that needs another model endpoint gets its path added there. The
+release reads the app network's subnet and the host's address on it from
+Docker (`GATEWAY_APP_SUBNET`, `GATEWAY_APP_HOST`), and a change to the list
+reaches the box as a proxy swap, which drops no connection.
 
 **Image versions.** CI builds from an upstream digest and publishes a commit tag.
 The release workflow verifies main ancestry and a successful build before pulling
