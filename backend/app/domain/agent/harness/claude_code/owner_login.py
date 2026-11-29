@@ -367,9 +367,18 @@ async def revoke(session: AsyncSession, hub, login_id: str) -> None:
     row = await session.get(DeviceClaudeLoginRow, login_id)
     if row is None:
         return
-    device_id, host_id = row.transport_id, row.host_id
     row.revoked_at, row.logged_in, row.name = datetime.now(UTC), False, None
     await session.commit()
+    await settle_removed(session, hub, row.transport_id, row.host_id)
+
+
+async def settle_removed(
+    session: AsyncSession, hub, device_id: str, host_id: str | None
+) -> None:
+    """Once logins on ``device_id`` were removed and that is committed: the
+    machine logs them out now if it is online, or as it next connects, and a
+    credential host ``host_id`` that nothing uses any more loses its
+    connection (`release_host`)."""
     if hub.is_online(device_id):
         try:
             await settle(session, hub, device_id)
@@ -381,6 +390,23 @@ async def revoke(session: AsyncSession, hub, login_id: str) -> None:
             )
     if host_id is not None:
         await release_host(session, hub, host_id)
+
+
+async def let_go(
+    session: AsyncSession, hub, machines: Sequence[tuple[str, str | None]]
+) -> None:
+    """Once a closed account's logins and machines are gone and that is
+    committed (`account.deletion.Closed.machines`): each machine logs those
+    logins out (`settle_removed`), and one nothing connects as any more — no
+    device row, no credential host still holding a token — is hung up on now
+    rather than when its network next drops."""
+    for device_id, host_id in machines:
+        await settle_removed(session, hub, device_id, host_id)
+        device = await session.get(DeviceRow, device_id, populate_existing=True)
+        host = await session.get(ModelCredentialHost, device_id, populate_existing=True)
+        await session.commit()
+        if device is None and (host is None or host.token_digest is None):
+            await hub.disconnect_device(device_id)
 
 
 async def release_host(session: AsyncSession, hub, host_id: str) -> None:

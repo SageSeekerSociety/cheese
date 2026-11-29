@@ -17,6 +17,8 @@ from app.core.deleted_accounts import mark_deleted
 from app.core.errors import BadRequestError, ForbiddenError, NotFoundError
 from app.core.sentences import say
 from app.domain.account.deletion import close_account
+from app.domain.agent.device_hub import device_hub
+from app.domain.agent.harness.claude_code import owner_login
 from app.domain.identity.services import IdentityService
 from app.domain.user.services import user_by_handle
 
@@ -48,4 +50,5 @@ async def close_account_for_owner(
         raise NotFoundError(say("accountNotFound", handle=handle))
     await db.commit()
     await mark_deleted(closed.user_id)
+    await owner_login.let_go(db, device_hub, closed.machines)
     return ok({"closed": True, "handle": closed.handle})

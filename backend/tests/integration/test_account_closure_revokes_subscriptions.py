@@ -1,12 +1,8 @@
 """Closing an account takes the person's subscriptions out of use, and a
 computer they connected only to hold those loses its connection with them."""
 
-from sqlalchemy import select
-
-from app.domain.account.deletion import close_account
 from app.domain.agent.harness.claude_code import owner_login
-from app.domain.user.models import User
-from tests.integration.conftest import session_auth_headers
+from tests.integration.conftest import session_auth_headers, sign_in
 from tests.integration.test_personal_model_resources import personal_team
 from tests.integration.test_team_model_connections import path, setup_team
 
@@ -52,14 +48,18 @@ def _personal_login_shared_into(client, team) -> dict:
     return login
 
 
-def _close(client, handle: str) -> None:
-    async def close():
-        async with client.test_factory() as db:
-            user = await db.scalar(select(User).where(User.username == handle))
-            assert await close_account(db, user.id) is not None
-            await db.commit()
+def _close(client, monkeypatch, handle: str) -> None:
+    """A platform admin closes the account (`DELETE /admin/users/{handle}`)."""
+    from app.core.config import settings
 
-    client.portal.call(close)
+    admin = sign_in(client, "ops-closer")
+    monkeypatch.setattr(settings, "platform_admin_handles", [admin.handle])
+    closed = client.request(
+        "DELETE",
+        f"/admin/users/{handle}",
+        headers={"Authorization": f"Bearer {admin.token}"},
+    )
+    assert closed.status_code == 200, closed.text
 
 
 def _usable_in(client, team) -> set[str]:
@@ -71,16 +71,47 @@ def _usable_in(client, team) -> set[str]:
     }
 
 
-def test_closing_an_account_takes_its_subscriptions_and_their_computer_away(client):
+def test_closing_an_account_takes_its_subscriptions_and_their_computer_away(
+    client, monkeypatch
+):
     _, team, _, _ = setup_team(client)
     login = _personal_login_shared_into(client, team)
     token = {"Authorization": f"Bearer {login['token']}"}
     assert login["login_id"] in _usable_in(client, team)
     assert client.get("/connector/device/me", headers=token).status_code == 200
 
-    _close(client, "carol")
+    _close(client, monkeypatch, "carol")
 
     assert login["login_id"] not in _usable_in(client, team)
     assert client.get("/connector/device/me", headers=token).status_code != 200
     running = client.get("/connector/device/running-sessions", headers=token)
     assert running.status_code == 401
+
+
+def test_closing_an_account_hangs_up_on_its_own_teams_connected_machine(
+    client, monkeypatch
+):
+    from app.domain.agent.device_hub import device_hub
+    from tests.conftest import seed_user
+    from tests.integration.test_a_removed_machine_is_disconnected import (
+        _bearer,
+        _enroll,
+        _no_recovery,
+        _until,
+    )
+
+    _no_recovery(monkeypatch)
+    owner = seed_user(client, "dora")
+    machine = _enroll(client, owner)
+    with client.websocket_connect(
+        "/connector/agent", headers=_bearer(machine["token"])
+    ) as ws:
+        assert ws.receive_json()["t"] == "welcome"
+        assert device_hub.is_online(machine["device_id"])
+
+        _close(client, monkeypatch, "dora")
+
+        assert _until(lambda: not device_hub.is_online(machine["device_id"]))
+        frame = ws.receive()
+        assert frame["type"] == "websocket.close"
+        assert frame["code"] == 1008

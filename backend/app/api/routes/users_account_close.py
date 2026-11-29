@@ -21,6 +21,8 @@ from app.core.deleted_accounts import mark_deleted
 from app.core.errors import NotFoundError, UnprocessableEntityError
 from app.core.sentences import say
 from app.domain.account.deletion import close_account, closed_handles
+from app.domain.agent.device_hub import device_hub
+from app.domain.agent.harness.claude_code import owner_login
 from app.domain.user.services import user_by_id
 
 router = APIRouter(tags=["Users"], dependencies=[ROUTE_DECIDES])
@@ -69,6 +71,7 @@ async def close_my_account(
         raise NotFoundError(say("accountAlreadyClosed"))
     await db.commit()
     await mark_deleted(closed.user_id)
+    await owner_login.let_go(db, device_hub, closed.machines)
     _clear_refresh_cookie(response)
     return ok({"closed": True})
 
