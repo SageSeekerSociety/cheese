@@ -103,7 +103,7 @@ dev 只读计数（2026-11-29）：`device` 85 行，其中云机 57；host 15 �
 | “本人的助理” | 队友用的是个人连接（`owner_user_id` 非空），且是这个人的 | 不改语义；`remove_own_agent` 已经是这样判断 |
 | 添加人 | `OwnAgent.owner_user_id` | 只作审计；列不改名（它是 handle 的一部分） |
 | 进房间问同意、私密频道要求在场 | `own_calls.py` | **不改**，见第 11 节 |
-| 注销账号撤销哪些订阅 | `logged_in_by_user_id` 是此人，或 `owner_user_id` 是此人 | 第 8 节 PR 1、PR 4 |
+| 注销账号撤销哪些订阅 | `owner_user_id` 是此人（PR 1），或 `logged_in_by_user_id` 是此人（PR 4 加列，PR 5 起撤销） | 第 8 节 PR 1、PR 4、PR 5 |
 
 回填 `logged_in_by_user_id`：个人连接取 `owner_user_id`；团队连接在只存订阅的机器上，取不到就留空（dev 上这种行 0 条）；团队连接在执行机上，取执行机主人（推断：同一个 profile 的令牌，通常是同一个人登录的）。留空的行在私人笔记过滤里谁的也不带，与今天一致。
 
