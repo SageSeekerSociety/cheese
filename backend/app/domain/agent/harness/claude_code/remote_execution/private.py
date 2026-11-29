@@ -32,11 +32,6 @@ IMAGE = "cheese-private-executor:2.1.316"
 LABEL = "com.cheese.private-chat"
 SCRATCH_BYTES = 64 * 1024 * 1024
 RUNTIME = "/opt/cheese/runtime.py"
-#: The Python the image's executor runs on (`Dockerfile.private` starts it as
-#: Debian's `python3`), which the platform's programs in a private chat run on
-#: (`CHEESE_PYTHON`). A container kept from an earlier turn may hold an
-#: executor from before it named its own, which learns it only from here.
-PYTHON = "/usr/bin/python3"
 STATE = "/work/.runtime"
 
 NETWORK = "cheese-private-chats"
@@ -381,7 +376,6 @@ def ensure(config, directory, environ):
             HOME="/work/.home",
             TMPDIR="/work/.tmp",
             CHEESE_WORKTREE_ROOT="/work",
-            CHEESE_PYTHON=PYTHON,
             **proxy_env(),
         )
         configuration = {

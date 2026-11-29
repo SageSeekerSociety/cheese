@@ -116,7 +116,8 @@ build on Windows), checks that it runs the platform's programs, and exports its
 path as `CHEESE_PYTHON`: every program of the platform's on the machine runs on
 it by that path, never on a python3 found on PATH — the `cheese` CLI a room
 runs by name and the end-of-turn checkpoint that runs it, and pi's helpers on
-the room's machine, included. When it cannot be fetched or does not run, the
+the room's machine, included (pi's helpers fall back to the room's `python3`
+only in an executor started by an earlier release, which names none). When it cannot be fetched or does not run, the
 connector still connects (on Windows too) and tries again at the service's
 next start, but until then no session starts on the machine and the server's
 programs are refused, saying why (`CHEESE_NO_PYTHON`), which the connector's

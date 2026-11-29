@@ -1477,11 +1477,6 @@ def prepared(
                                 "Executor protocol upgrade is waiting for running work"
                             )
                         refreshed = {**previous.get("env", {}), **payload["env"]}
-                        # The executor kept running may be one from before it
-                        # named the Python the platform's programs run on
-                        # (`runtime.Executor`), and is told it here: this
-                        # one, which is the platform's on this machine.
-                        refreshed.setdefault("CHEESE_PYTHON", sys.executable)
                         runtime["request"](
                             state,
                             "configure",
