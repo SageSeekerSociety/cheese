@@ -369,6 +369,9 @@ async def revoke(session: AsyncSession, hub, login_id: str) -> None:
         return
     device_id, host_id = row.transport_id, row.host_id
     row.revoked_at, row.logged_in, row.name = datetime.now(UTC), False, None
+    # Removed, it no longer keeps its host once its machine has logged it out
+    # and the removal is cleared (`credential_host.HOLD`).
+    row.confirmed_at = None
     await session.commit()
     if hub.is_online(device_id):
         try:
@@ -400,6 +403,16 @@ async def release_host(session: AsyncSession, hub, host_id: str) -> None:
     except Exception:
         logger.warning(
             "credential host %s left to learn of its revocation on its next dial",
+            host_id,
+            exc_info=True,
+        )
+    try:
+        # Its live link goes too, whether or not its connector could remove
+        # itself (one built before `link revoked` cannot).
+        await hub.disconnect_device(host_id)
+    except Exception:
+        logger.warning(
+            "credential host %s still linked after its revocation",
             host_id,
             exc_info=True,
         )
