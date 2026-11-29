@@ -86,7 +86,7 @@ dev 只读计数（2026-11-29）：`device` 85 行，其中云机 57；host 15 �
 
 | | 甲 | 乙 |
 |---|---|---|
-| 要改的读写 | 写门禁卡的地方：`device/service.py`、`sql_repository.py`、`memory_repository.py`、`repository.py`、`credential_login.py`、`owner_reads.py`；把“有没有 host 行”当作事实的 `owner_login.refresh_on_connect`（`:396-399`）和 `room_cleanup/retire._machine_gone`（`:163-170`）；退役 `claude_logins.device_id` 要改的 `owner_login.py`、`turn_speakers.py`、`account/deletion.py`、`agent_instance/own/connections.py`、`agent/model_connections.py`。约 13 个文件 | 乙也要退役 `claude_logins.device_id`，那 5 个文件同样要改；此外读 `DeviceRow.team_id`/`owner_user_id` 的列引用 17 处、7 个文件，`device.team_id`/`.owner_user_id` 属性读取 18 处、14 个文件（权限、MCP、会话恢复、平台统计、算力列表……），`hosted_device` 也要并进登记表 |
+| 要改的读写 | 写门禁卡的地方：`device/service.py`、`sql_repository.py`、`memory_repository.py`、`repository.py`、`credential_login.py`、`owner_reads.py`；把“有没有 host 行”当作事实的 `owner_login.refresh_on_connect`（`:396-399`）和 `room_cleanup/retire._machine_gone`（`:163-170`）；退役 `claude_logins.device_id` 要改的 `owner_login.py`、`turn_speakers.py`、`agent_instance/own/ownership.py`、`agent_instance/own/connections.py`、`agent/model_connections.py`。约 13 个文件 | 乙也要退役 `claude_logins.device_id`，那 5 个文件同样要改；此外读 `DeviceRow.team_id`/`owner_user_id` 的列引用 17 处、7 个文件，`device.team_id`/`.owner_user_id` 属性读取 18 处、14 个文件（权限、MCP、会话恢复、平台统计、算力列表……），`hosted_device` 也要并进登记表 |
 | 随登记授予的东西 | 已经外键到 device，删执行机自动级联 | 外键要改指登记表，或在移除时逐表手删 |
 | 云机 | 加一行连接记录，`team_id` 原样 | `device.team_id` 要放开 NOT NULL，云机的伪团队要处理 |
 | id | twin 已经同 id；其余 device 补一行同 id 的连接记录。没有任何 id 改变 | host 行搬进 device，id 不变 |
