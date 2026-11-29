@@ -60,6 +60,18 @@ from app.domain.common import Timestamps, UuidPk
 # foreign key resolves in a process that never imports `app.models`.
 from app.domain.conversation.models import Conversation  # noqa: F401
 
+#: The key of a recorded place (``AgentSession.runtime_location``) naming
+#: where the session's conversation is, while the session has been placed away
+#: from it and has not yet started there: a [session host, room generation]
+#: pair (`agent.session_move`).
+CONVERSATION_ON = "conversation_on"
+#: The key of a recorded place naming the conversation the platform started
+#: the session on there (its runner's id at the start). The row's conversation
+#: changes only by what the platform decides: a report from any other runner —
+#: the computer the session left, one left over from an earlier stay — names
+#: nothing the room goes on with (`chat_places`).
+STARTED_CONVERSATION = "started_conversation"
+
 
 @dataclass(frozen=True, slots=True)
 class SessionPlace:

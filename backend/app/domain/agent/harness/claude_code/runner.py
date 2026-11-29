@@ -1197,6 +1197,11 @@ class Runner(runner.Runner[Journal]):
         self.marks_file = state / "launch.marks"
         self.greeted = False
         self.launch_told = False
+        #: Whether this launch went on with a conversation (``resume``) or
+        #: began one (``fresh``), told beside ``launch_timing``: only a fresh
+        #: one could have been served by a spare Claude Code started ahead of
+        #: it, which only this runner can tell (``start``).
+        self.launch_start: str | None = None
         self.write_lock = asyncio.Lock()
         self.controls: dict[str, asyncio.Future] = {}
         self.commands: dict[str, asyncio.Future] = {}
@@ -1320,7 +1325,11 @@ class Runner(runner.Runner[Journal]):
     ) -> str:
         """Start Claude Code on ``resume``, else on the conversation this
         runner last ran, else on a new one. ``retired``: a conversation the
-        platform no longer continues, never taken up again from here."""
+        platform no longer continues. Naming one says the platform has no
+        conversation for this seat to go on with, so the start takes up none
+        of this runner's own either: the one it last ran here may be an older
+        conversation the platform gave up on before, as when a session comes
+        back to a computer it left."""
         self.claim()
         self.config_dir = Path(env["CLAUDE_CONFIG_DIR"])
         self.execution = env.get("CHEESE_EXECUTION_CONFIG")
@@ -1336,9 +1345,8 @@ class Runner(runner.Runner[Journal]):
         # seat answers for whichever agent is the room's (`queries._seat_of`),
         # so another agent started here begins its own; a journal that names
         # no agent was written before it did, and is no agent's for certain.
-        if saved and (
-            saved == retired or (self.journal.recall(JOURNAL_AGENT) or None) != agent
-        ):
+        # A start that names a retired conversation takes up none of its own.
+        if saved and (retired or (self.journal.recall(JOURNAL_AGENT) or None) != agent):
             saved = None
         adopt_room_transcripts(
             self.config_dir,
@@ -1364,14 +1372,21 @@ class Runner(runner.Runner[Journal]):
             # names a transcript this build cannot continue, and the next start
             # begins afresh instead of dying on it again (`close`).
             self.journal.remember("resuming", resumed)
+            self.launch_start = "resume"
         else:
             fresh = (
                 saved if saved and transcript(self.config_dir, saved) is None else None
             )
             self.session_id = fresh or str(uuid.uuid4())
             flag = f"--session-id {self.session_id}"
+            # Also when the platform offered a conversation this machine holds
+            # no transcript of: that start is fresh whatever was asked for.
+            self.launch_start = "fresh"
         self.journal.remember("session_id", self.session_id)
         self.journal.remember(JOURNAL_AGENT, agent or "")
+        # What the platform offered it to go on with: a start offered the same
+        # again has nothing new to try (`ClaudeCodeDriver._offered_another`).
+        self.journal.remember("offered", resume or "")
         self.journal.remember(
             "owner",
             json.dumps({"harness": CLAUDE_CODE, "agent_handle": agent_handle}),
@@ -2884,6 +2899,7 @@ class Runner(runner.Runner[Journal]):
                 "launch": self.launch,
                 "worker_epoch": self.outbox.epoch,
                 "session_id": self.session_id,
+                "offered": self.journal.recall("offered") or None,
                 "working": self.working,
                 "work_id": self.work if self.working else None,
                 "endings": list(self.endings),
@@ -2902,6 +2918,7 @@ class Runner(runner.Runner[Journal]):
                     self._mark("greeted")
                 if timing := self.launch_timing():
                     status["launch_timing"] = timing
+                    status["launch_start"] = self.launch_start
             return status
         if method == "apply_hooks":
             # The session's own helper (`executor_transport.register_project_
@@ -3021,4 +3038,8 @@ class Runner(runner.Runner[Journal]):
             # launch as a whole, which the greeting came too early to see.
             self.launch_told = True
             answer["launch_timing"] = self.launch_timing()
+            answer["launch_start"] = self.launch_start
+            # Which start of the runner this was: the greeting's ping and the
+            # turn that started it name it too, so the three lines join.
+            answer["launch"] = self.launch
         return answer

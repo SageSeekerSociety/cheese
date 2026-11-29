@@ -266,6 +266,30 @@ def test_a_request_refused_as_invalid_is_not_offered_again(said):
     assert said in meta["detail"]
 
 
+def test_a_spent_member_quota_is_told_as_a_quota_and_offers_a_retry():
+    """An organisation's gateway refuses the call because the member's monthly
+    quota is spent, with status 400. Nothing in the conversation is wrong, so
+    the card must not say the request was invalid, and a retry is offered: it
+    goes through once an administrator grants more quota. Seen twice on dev."""
+    from app.domain.agent.resumable_failures import classify
+    from app.domain.agent.turn.state.notices import _turn_failure_notice
+
+    said = (
+        "API Error: 400 litellm.BadRequestError: AnthropicException - "
+        '{"error":"本月成员额度已用完，无法继续使用组织付费资源，'
+        '请申请临时额度或调整成员额度后重试。"}'
+    )
+    line, meta = _turn_failure_notice(said, None)
+    assert meta.get("code") == "member_quota_exhausted"
+    assert meta.get("retryable") is True
+    assert "额度" in str(line)
+    assert "无效请求" not in meta["detail"]
+    assert said in meta["detail"]
+    # Waiting does not refill it, so the platform does not start it again by
+    # itself; the retry is the person's, after the administrator acts.
+    assert classify(said) is None
+
+
 def test_a_failure_the_platform_cannot_place_still_offers_a_retry():
     from app.domain.agent.turn.state.notices import _turn_failure_notice
 

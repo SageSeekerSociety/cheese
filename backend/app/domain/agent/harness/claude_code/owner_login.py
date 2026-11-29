@@ -36,7 +36,7 @@ from datetime import UTC, datetime
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.device_failures import DeviceCallError
+from app.core.device_failures import DeviceCallError, DeviceOffline
 from app.core.sentences import say
 from app.domain.agent import device_link
 from app.domain.agent.harness.claude_code.device_launch import CLAUDE_PINNED_VERSION
@@ -399,6 +399,13 @@ async def refresh_on_connect(session_factory, hub, device_id: str) -> None:
             return
     try:
         await refresh(session_factory, hub, device_id)
+    except DeviceOffline:
+        # Its link dropped before it answered: the next connection asks again,
+        # so this is the expected case and not a failure to trace.
+        logger.info(
+            "claude login not checked on %s: it went offline before answering",
+            device_id,
+        )
     except Exception:
         logger.warning("claude login not checked on %s", device_id, exc_info=True)
 

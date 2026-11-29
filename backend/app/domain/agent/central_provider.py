@@ -23,8 +23,10 @@ from app.domain.agent.device_provider import (
 from app.domain.agent.executor_transport import DEFERRED_WORKSPACE
 from app.domain.agent.harness import SessionRef
 from app.domain.agent.harness.channel import Placement, ScreenSetupError
+from app.domain.agent.session_move import end_moved, host_move
 from app.domain.agent_instance.services import agent_stdio_servers, type_of_seat
 from app.domain.agent_session import attachment as attachments
+from app.domain.agent_session.models import CONVERSATION_ON, STARTED_CONVERSATION
 from app.domain.agent_session.services import AgentSessionService
 from app.domain.remote_mcp import local as mcp_local
 from app.domain.remote_mcp import service as remote_mcp
@@ -48,6 +50,9 @@ class PreparedSession:
     topic_id: uuid.UUID
     token: str
     env: dict[str, str]
+    #: The conversation this start must not take up: it stayed on the
+    #: computer the session left (`session_move`).
+    retired: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,6 +141,40 @@ class CentralChannel(DeviceChannel):
         """The machine this session's process runs on: where it already is,
         else the deployment's session host."""
         return place.machine if place else settings.agent_session_device_id
+
+    async def record_started(
+        self,
+        session: SessionRef,
+        conversation: str,
+        *,
+        offered: str | None,
+        retired: str | None,
+    ) -> None:
+        """Record the conversation the platform started this session on where
+        it is placed (``STARTED_CONVERSATION``): only that runner's reports
+        are the room's from now on (`chat_places`). Unless the room was given
+        another conversation on purpose while it started, as by copying one
+        into it: that one stays the room's, and its runner is the one started
+        next (`ClaudeCodeDriver._offered_another`)."""
+        async with (self._session_factory or async_session_factory)() as db:
+            row = await AgentSessionService(db).ensure(
+                session.conversation_id, session.agent_handle, harness=session.harness
+            )
+            row = await AgentSessionService(db).by_id(row.id, lock=True)
+            if row is None or not row.runtime_location:
+                return
+            given = row.runtime_location.get(STARTED_CONVERSATION)
+            if (
+                row.resume_token is not None
+                and given == row.resume_token
+                and row.resume_token not in (offered, retired, conversation)
+            ):
+                return
+            row.runtime_location = {
+                **row.runtime_location,
+                STARTED_CONVERSATION: conversation,
+            }
+            await db.commit()
 
     async def _deferred_target(
         self, target: dict, *, session: SessionRef, center: str, apart: bool
@@ -418,7 +457,7 @@ class CentralChannel(DeviceChannel):
         # publish instead, it left a published lease for a generation that had
         # just been rotated away; checked with it, either the un-archive lands
         # first and this raises before a harness starts, or this lands first and
-        # the un-archive's own `forget_room` deletes the lease again — after
+        # the un-archive's own `reopen_room` deletes the lease again — after
         # which the executor route admits nothing for it (`execution.py` reads
         # that same row) and the screen is retired like any other orphan.
         #
@@ -432,6 +471,29 @@ class CentralChannel(DeviceChannel):
                 # What it held belongs to another generation of the room, or
                 # it works in a scratch area of its own: it holds nothing.
                 await attachments.unattach(db, session_id)
+            # Decided on the row as it stands now, held until the place is
+            # recorded: a turn still on the old computer may have recorded
+            # another conversation while this one waited for its host.
+            row = await AgentSessionService(db).by_id(session_id, lock=True)
+            move = (
+                host_move(row, center=center, resource=str(resource))
+                if row is not None
+                else None
+            )
+            if move is not None:
+                # Where the conversation stays until the session has started
+                # here (`session_move`).
+                location[CONVERSATION_ON] = list(move.origin)
+            elif (
+                row is not None
+                and (row.runtime_location or {}).get("device_id") == center
+                and (row.runtime_location or {}).get("resource_id") == str(resource)
+            ):
+                # The same place as before: the conversation the platform
+                # started there is still the one its runner speaks for.
+                started = (row.runtime_location or {}).get(STARTED_CONVERSATION)
+                if started is not None:
+                    location[STARTED_CONVERSATION] = started
             await AgentSessionService(db).remember_place(
                 conversation_id=session.conversation_id,
                 agent_handle=session.agent_handle,
@@ -450,5 +512,12 @@ class CentralChannel(DeviceChannel):
             topic_id=topic_id,
             token=token,
             env=values,
+            retired=move.token if move is not None else None,
         )
         mark("screen_ready")
+        if move is not None:
+            # Started here: the conversation it left is given up, and the room
+            # is told. A start that failed raised out of the yield above.
+            async with factory() as db:
+                await end_moved(db, session, move)
+                await db.commit()

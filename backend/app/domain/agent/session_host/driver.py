@@ -60,6 +60,12 @@ class Launched:
     name: str | None = None
     #: The worker epoch it was registered under (`lifecycle`); 0 before it is.
     epoch: int = 0
+    #: The conversation the platform offered its runner to go on with when it
+    #: started, for a harness whose runner says (`ClaudeCodeDriver`).
+    offered: str | None = None
+    #: Whether the launch that returned this started the process, or found it
+    #: already running; None from a driver that cannot tell.
+    spawned: bool | None = None
 
 
 @dataclass(frozen=True)
