@@ -435,6 +435,7 @@ def make_room(config, cap):
         "{{.CreatedAt}}\t{{.Names}}",
     )
     if found.returncode:
+        # i18n-exempt: a startup-log diagnostic, never shown to a person
         raise _failed("ps", found)
     own = container_name(config["topic"])
     others = sorted(
@@ -446,6 +447,7 @@ def make_room(config, cap):
     for name in taken:
         removed = _docker("rm", "--force", name)
         if removed.returncode and "No such container" not in removed.stderr:
+            # i18n-exempt: a startup-log diagnostic, never shown to a person
             raise _failed(f"rm {name}", removed)
     return taken
 

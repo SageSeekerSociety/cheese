@@ -424,9 +424,9 @@ def to_machine(text, seen, workspace):
     of its own (``seen``: the placeholder a session starts at before its
     lease, or a member's own Claude Code's directory when its executor is on
     another machine) spelled where the executor holds the project. A Windows
-    session host's shell spells that directory the Git Bash way, so both
-    spellings are."""
-    for spelled in {seen, session_path(seen)}:
+    session host's shell spells that directory the Git Bash way and its file
+    tools with forward slashes (`proxy.js`), so all three spellings are."""
+    for spelled in {seen, session_path(seen), seen.replace("\\", "/")}:
         text = text.replace(spelled, workspace)
     return text
 

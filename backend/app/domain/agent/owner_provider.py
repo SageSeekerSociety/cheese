@@ -84,6 +84,8 @@ from app.domain.device.models import DeviceClaudeLoginRow
 from app.domain.project.reads import load_project
 from app.domain.room_task.models import Task
 from app.domain.topic.services import TopicService
+from app.domain.topic_membership.services import TopicMemberService
+from app.domain.user.services import user_by_handle
 
 logger = logging.getLogger(__name__)
 
@@ -165,18 +167,29 @@ class OwnerChannel(CentralChannel):
         if not host or not self._hub.is_online(host):
             raise ScreenSetupError(say("screenCentralMachineOffline"))
         async with (self._session_factory or async_session_factory)() as db:
-            owned = await owned_by_session(db, project_id, session.agent_handle)
             api = await device_api_base(db, center, settings.connector_public_base)
-        if owned is None:
+            host_api = await device_api_base(db, host, settings.connector_public_base)
+            # Whose chat this is: the person in it, who need not be the agent's
+            # owner (any member of the project may talk with it). The bound on
+            # containers is that person's, so one member opening chats never
+            # takes another's scratch (`private.make_room`).
+            # A chat whose roster is not its two seats any more (one was
+            # revoked) has nobody else in it to count against: its agent's
+            # owner, whose subscription runs it, is the one.
+            seats = await TopicMemberService(db).private_seats(session.conversation_id)
+            person = await user_by_handle(db, seats[0]) if seats else None
+            owned = await owned_by_session(db, project_id, session.agent_handle)
+        if person is None and owned is None:
             raise ScreenSetupError(say("screenAgentIdentityMissing"))
         return private_chat.relay_targets(
             project_id,
             resource,
             session_id=session_id,
             conversation_id=session.conversation_id,
-            member=owned.owner_user_id,
+            member=person.id if person is not None else owned.owner_user_id,
             machine=center,
             api=api,
+            host_api=host_api,
         )
 
     async def _ready_scratch(
@@ -192,12 +205,8 @@ class OwnerChannel(CentralChannel):
         with what a session there would give it: the platform's address as
         that host reaches it, and this session's credential for the `cheese`
         commands run in it. Nothing else of the session's environment goes."""
-        async with (self._session_factory or async_session_factory)() as db:
-            api = await device_api_base(
-                db, scratch["device_id"], settings.connector_public_base
-            )
         env = {
-            "CHEESE_API": api,
+            "CHEESE_API": scratch["api"],
             "CHEESE_TOKEN": token,
             "CHEESE_PROJECT": str(project_id),
             "CHEESE_TOPIC": str(session.conversation_id),

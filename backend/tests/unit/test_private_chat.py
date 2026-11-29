@@ -405,6 +405,7 @@ def test_the_session_host_releases_a_relayed_chats_container_with_its_room(
         member=7,
         machine="bobs-laptop",
         api="https://cheese.example",
+        host_api="http://session-host.internal",
     )
     holding(_members_container(resource, 7, "2026-11-29 10:00:00 +0000 UTC"))
     # Up to where it starts the container, which this docker does not do.

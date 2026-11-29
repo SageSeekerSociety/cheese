@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 import uuid
 from collections.abc import Callable
@@ -215,7 +216,9 @@ async def run(
                     call_id=identifier,
                     command=command,
                     stdin=stdin,
-                    timeout=int(timeout),
+                    # Whole seconds on the wire, never under the wait here: a
+                    # zero is the connector's own default, eleven minutes.
+                    timeout=max(1, math.ceil(timeout)),
                 ),
                 connection=device.connection_generation,
             )

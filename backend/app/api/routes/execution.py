@@ -35,7 +35,6 @@ from app.domain.agent.device_hub import (
     DeviceOffline,
     DeviceUnreachable,
 )
-from app.domain.agent.machine_address import device_api_base
 from app.domain.agent.task_checkout import checkout_steps
 from app.domain.agent_session.attachment import attachment
 from app.domain.device import owner_reads
@@ -175,33 +174,42 @@ async def execute_in_scratch(
         or claims.get("t") != str(topic_id)
         or claims.get("session") != str(session_id)
     ):
+        # i18n-exempt: read by the executor client on a member's computer, never shown in a room
         raise AuthenticationRequiredError("A credential for this session is required")
     room = await execution_room(db, await owner_reads.room_of(db, topic_id))
     if room is None:
         raise NotFoundError(say("topicNotFound"))
     if claims.get("p") != str(room.project_id):
+        # i18n-exempt: read by the executor client on a member's computer, never shown in a room
         raise ForbiddenError("Execution belongs to another project")
     seat = claims.get("a")
     if seat and not await owner_reads.topic_member(db, room.id, seat):
         raise ForbiddenError(say("topicMemberOnly"))
     owned = await owner_reads.session_execution(db, session_id)
     if owned is None or owned.conversation_id != topic_id:
+        # i18n-exempt: read by the executor client on a member's computer, never shown in a room
         raise ForbiddenError("This credential works another conversation")
     location = owned.runtime_location or {}
     scratch = location.get("scratch") or {}
     resource = str(room.resource_id or room.id)
+    # The session is still placed where this scratch was made for it: the same
+    # generation of a room that is not archived, on the computer the scratch is
+    # relayed to. A credential outlives all three (it is the launch's), and a
+    # call after any of them would start a container nobody releases.
     if (
-        not scratch.get("relayed_to")
+        room.archived
+        or not scratch.get("relayed_to")
         or scratch.get("topic") != resource
         or location.get("resource_id") != resource
+        or location.get("session_id") != str(session_id)
+        or location.get("device_id") != scratch["relayed_to"]
         or claims.get("r") != resource
     ):
+        # i18n-exempt: read by the executor client on a member's computer, never shown in a room
         raise ConflictError("Execution generation is no longer current")
     if payload.method not in _SCRATCH_METHODS:
+        # i18n-exempt: read by the executor client on a member's computer, never shown in a room
         raise ForbiddenError("This executor operation is not available to the session")
-    api = await device_api_base(
-        db, scratch["device_id"], settings.connector_public_base
-    )
     await db.commit()
     if not await within_rate(
         f"private-relay:{session_id}",
@@ -220,12 +228,12 @@ async def execute_in_scratch(
             trace_id=trace_id,
         )
     except DeviceCallError as error:
-        if private_chat.NO_CONTAINER not in str(error):
+        if not private_chat.scratch_gone(error):
             raise
     await private_chat.ensure_relay(
         scratch,
         {
-            "CHEESE_API": api,
+            "CHEESE_API": scratch["api"],
             "CHEESE_TOKEN": token,
             "CHEESE_PROJECT": str(room.project_id),
             "CHEESE_TOPIC": str(topic_id),

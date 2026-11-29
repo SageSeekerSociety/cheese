@@ -13,12 +13,27 @@ from app.domain.agent.harness.claude_code import (
     private_execution_target as target,
 )
 from app.domain.agent.harness.claude_code.remote_execution import launch
+from app.domain.agent.harness.claude_code.remote_execution.private import (
+    container_name,
+)
 from app.domain.agent.place import PLATFORM_PYTHON, session_platform_dirs
 
-#: What docker says when the container a call names is not there: taken for
-#: another of its member's chats (`private.make_room`), or gone with its host's
-#: restart. The chat gets an empty one again (`ensure_relay`).
-NO_CONTAINER = "No such container"
+#: How a call to a relayed scratch exits when its container is not there:
+#: taken for another of its member's chats (`private.make_room`), or gone with
+#: its host's restart. Decided on the session host by asking docker for the
+#: container after the call failed (`relay`), never read from what the call
+#: printed, and seen here as the program's exit status (`scratch_gone`). The
+#: chat gets an empty one again (`ensure_relay`).
+SCRATCH_GONE_EXIT = 75
+
+# Run the call; when it failed and docker no longer has the container, say so
+# by the exit status alone. $1 is the container, the rest the call.
+_CALL_IN_SCRATCH = (
+    'name="$1"; shift; "$@"; status=$?; '
+    'if [ "$status" -ne 0 ] && ! docker container inspect "$name" >/dev/null 2>&1; '
+    f"then exit {SCRATCH_GONE_EXIT}; fi; "
+    'exit "$status"'
+)
 
 
 def scratch_target(
@@ -52,6 +67,7 @@ def relay_targets(
     member: int,
     machine: str,
     api: str,
+    host_api: str,
 ) -> tuple[dict, dict]:
     """A member's own Claude Code in a private chat runs on that member's
     computer, where its subscription is (`owner_provider`), and works in the
@@ -72,12 +88,19 @@ def relay_targets(
     false): the scratch is all it holds, nothing on the computer is its, and
     the check on a process that holds its machine whole never asks about it.
     It starts in a directory of its own there (``apart``), whose paths are
-    spelled the container's way on their way to it (`RemoteClient.call`)."""
+    spelled the container's way on their way to it (`RemoteClient.call`).
+    ``api`` is the platform's address as ``machine`` reaches it, ``host_api``
+    as the session host does."""
     host = settings.agent_session_device_id
     scratch = {
         **scratch_target(project_id, resource_id, device_id=str(host)),
         "member": str(member),
         "relayed_to": machine,
+        # The platform's address as the session host reaches it, which the
+        # container's `cheese` commands are given (`ensure_relay`): kept here
+        # so the route, served by the device connection's owner, reads no
+        # device row to start a container again.
+        "api": host_api,
     }
     session = {
         "kind": "private",
@@ -111,7 +134,9 @@ async def ensure_relay(scratch: dict, env: dict, *, hub=None) -> list[str]:
         timeout=120,
     )
     if result.get("exit") != 0 or result.get("truncated"):
-        raise RuntimeError(result.get("stderr") or "Private scratch did not start")
+        raise RuntimeError(  # i18n-exempt: a startup-log diagnostic, classified before a room sees it
+            result.get("stderr") or "Private scratch did not start"
+        )
     output = (result.get("stdout") or "").strip()
     return json.loads(output.splitlines()[-1])["taken"] if output else []
 
@@ -130,12 +155,30 @@ async def relay(
     host would have read from it, whole (`DeviceHub.run`)."""
     printed = await (hub or device_hub).run(
         scratch["device_id"],
-        [*scratch["command"], "request", "--state", scratch["state"]],
+        [
+            "sh",
+            "-c",
+            _CALL_IN_SCRATCH,
+            "sh",
+            container_name(scratch["topic"]),
+            *scratch["command"],
+            "request",
+            "--state",
+            scratch["state"],
+        ],
         stdin=json.dumps({"method": method, "params": params}),
         timeout=timeout,
         trace_id=trace_id,
     )
     return json.loads(printed)
+
+
+def scratch_gone(error: Exception) -> bool:
+    """Whether a relayed call failed because its container is not there
+    (``SCRATCH_GONE_EXIT``): the program's exit status, as the connector
+    words a program that failed (`cli/internal/host/executor.go`,
+    ``programExchange``: ``exit status N: <stderr>``)."""
+    return str(error).startswith(f"exit status {SCRATCH_GONE_EXIT}:")
 
 
 async def control(

@@ -7,51 +7,119 @@ machine).
 """
 
 import json
+import os
+import re
+import subprocess
 import uuid
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
 from urllib.parse import urlsplit
 
 import pytest
+from sqlalchemy import delete
 
 from app.core.config import settings
 from app.core.device_failures import DeviceCallError
-from app.core.sandbox_auth import scoped_token_claims
 from app.domain.agent import private_chat
 from app.domain.agent.device_provider import DeviceChannel, unconfined
 from app.domain.agent.harness import SessionRef
 from app.domain.agent.harness.channel import mint_session_token
 from app.domain.agent.owner_provider import OwnerChannel
 from app.domain.agent_session.services import AgentSessionService
-from app.domain.device import owner_reads
-from app.domain.topic.models import TopicMembership
+from app.domain.topic.models import Topic, TopicMembership, TopicRole, TopicStatus
+from app.domain.user.services import user_by_handle
 from tests.integration.test_own_agent_machine import _own_session
 
 pytestmark = pytest.mark.anyio
 
 HOST = "session-host"
 
+# The session host's docker, for what the platform asks of it: whether a
+# container is there (`container inspect`), and a call run in one (`exec`),
+# which answers which container it ran in. A file named with docker's own
+# words fails the way a missing file does, with the container still there.
+_DOCKER = r"""#!/usr/bin/env python3
+import json, os, sys
+state = json.load(open(os.environ["FAKE_DOCKER_STATE"]))
+args = sys.argv[1:]
+if args[:2] == ["container", "inspect"]:
+    sys.exit(0 if args[2] in state["containers"] else 1)
+if args[:2] == ["exec", "-i"]:
+    name = args[2]
+    if name not in state["containers"]:
+        sys.exit("Error response from daemon: No such container: " + name)
+    call = json.load(sys.stdin)
+    path = (call["params"].get("args") or {}).get("file_path", "")
+    if "No such container" in path:
+        sys.exit("FileNotFoundError: " + path)
+    print(json.dumps({"ran_in": name, "method": call["method"]}))
+    sys.exit(0)
+sys.exit("unsupported: " + " ".join(args))
+"""
 
-def _host(*, taken=()):
-    """The platform's link to the session host and the member's computer: a
-    program run on the host answers what the container start printed."""
 
-    async def run_program(device, argv, **kwargs):
-        return {"exit": 0, "stdout": json.dumps({"taken": list(taken)})}
+class _SessionHost:
+    """The platform's link to the session host and to Bob's laptop. A program
+    the platform runs on the host (`DeviceHub.run`) runs here, against the
+    docker above, and fails as the connector words a failed program; the
+    container start (`hub.exec`) puts the chat's container there."""
 
-    return SimpleNamespace(
-        target=lambda _device: "linux-amd64",
-        is_online=lambda device: True,
-        reconnecting=lambda device: False,
-        exec=AsyncMock(side_effect=run_program),
-        run=AsyncMock(return_value=json.dumps({"workspace": "/work"})),
-        all_online_screens=lambda: [],
-    )
+    def __init__(self, tmp_path):
+        bin_dir = tmp_path / "host-bin"
+        bin_dir.mkdir()
+        (bin_dir / "docker").write_text(_DOCKER)
+        (bin_dir / "docker").chmod(0o755)
+        self.state = tmp_path / "docker.json"
+        self.env = {
+            **os.environ,
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            "FAKE_DOCKER_STATE": str(self.state),
+        }
+        self.containers = []
+        self.started = []
+        self.ran = 0
+
+    def _save(self):
+        self.state.write_text(json.dumps({"containers": self.containers}))
+
+    def target(self, _device):
+        return "linux-amd64"
+
+    def is_online(self, _device):
+        return True
+
+    def reconnecting(self, _device):
+        return False
+
+    def all_online_screens(self):
+        return []
+
+    async def exec(self, device, argv, **kwargs):
+        topic = re.search(r'"topic": "([0-9a-f-]{36})"', kwargs.get("stdin") or "")
+        if device == HOST and topic:
+            name = "cheese-private-" + uuid.UUID(topic.group(1)).hex
+            self.started.append(name)
+            if name not in self.containers:
+                self.containers.append(name)
+            self._save()
+        return {"exit": 0, "stdout": json.dumps({"taken": []})}
+
+    async def run(self, device, command, *, stdin, timeout=660, trace_id=None):
+        assert device == HOST
+        self.ran += 1
+        self._save()
+        done = subprocess.run(
+            command, input=stdin, env=self.env, capture_output=True, text=True
+        )
+        if done.returncode:
+            raise DeviceCallError(
+                f"exit status {done.returncode}: {done.stderr.strip()[-4096:]}"
+            )
+        return done.stdout
 
 
 async def _placed(client, own, hub):
-    """Bob's own Claude Code placed in a private chat, whose turns take no
-    machine (``needs_place=False``): its target and its credential."""
+    """Bob's own Claude Code placed in a private chat with the person the
+    room's roster seats beside it (``needs_place=False``): its target, its
+    credential, and the scratch's record."""
     channel = OwnerChannel(
         DeviceChannel(hub=hub, session_factory=client.test_request_factory)
     )
@@ -62,25 +130,38 @@ async def _placed(client, own, hub):
     async def prepare():
         precheck = await channel.precheck(session, needs_place=False)
         token = mint_session_token(own.project_id, own.topic_id, precheck.agent_handle)
+        # The chat's two seats: Alice, who opened it, and Bob's agent.
+        async with client.test_factory() as db:
+            await db.execute(
+                delete(TopicMembership).where(TopicMembership.topic_id == own.topic_id)
+            )
+            db.add(
+                TopicMembership(
+                    topic_id=own.topic_id, member_handle="alice", role=TopicRole.owner
+                )
+            )
+            db.add(
+                TopicMembership(
+                    topic_id=own.topic_id, member_handle=precheck.agent_handle
+                )
+            )
+            await db.commit()
         async with channel.prepare_session(
             session=session, token=token, env={}, precheck=precheck
         ) as prepared:
             return json.loads(prepared.env["CHEESE_EXECUTION_TARGET"]), prepared.token
 
     target, token = client.portal.call(prepare)
-    # The chat's two seats: Bob and his own Claude Code.
     async with client.test_factory() as db:
-        handle = scoped_token_claims(token)["a"]
-        if not await owner_reads.topic_member(db, own.topic_id, handle):
-            db.add(TopicMembership(topic_id=own.topic_id, member_handle=handle))
-            await db.commit()
-    return target, token
+        row = await AgentSessionService(db).by_id(own.session_id)
+        scratch = row.runtime_location["scratch"]
+    return target, token, scratch
 
 
 @pytest.fixture
-def host(monkeypatch):
+def host(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "agent_session_device_id", HOST)
-    hub = _host()
+    hub = _SessionHost(tmp_path)
     # The route reaches the session host through the process's own hub.
     monkeypatch.setattr(private_chat, "device_hub", hub)
     return hub
@@ -102,49 +183,52 @@ def _call(client, target, token, method="invoke", params=None):
 async def test_its_scratch_is_the_chat_container_on_the_session_host(client, host):
     """The session runs on Bob's laptop; the container its commands run in is
     started on the session host before it does. Nothing of the laptop is the
-    scratch: the session is kept to its own seat there, and the per-turn check
+    scratch: the session holds nothing of the laptop, and the per-turn check
     of a process holding its machine whole (#5441) never applies to it."""
     own = await _own_session(client, environment_on="bob")
-    target, _ = await _placed(client, own, host)
+    target, _, scratch = await _placed(client, own, host)
 
     assert target["relayed"] is True
     assert unconfined(target) is False
     assert target["machine"] == own.bobs_laptop
     # It names its own route and no container or host.
     assert "command" not in target and "device_id" not in target
-    started = [call for call in host.exec.await_args_list if call.args[0] == HOST]
-    assert len(started) == 1
-    async with client.test_factory() as db:
-        row = await AgentSessionService(db).by_id(own.session_id)
-        scratch = row.runtime_location["scratch"]
-    assert row.runtime_location["device_id"] == own.bobs_laptop
+    assert host.started == [f"cheese-private-{uuid.UUID(scratch['topic']).hex}"]
     assert scratch["device_id"] == HOST
     assert scratch["relayed_to"] == own.bobs_laptop
 
 
+async def test_the_bound_on_containers_is_the_person_in_the_chat(client, host):
+    """Any member may talk with Bob's own Claude Code. The containers a chat
+    counts against are its person's, not Bob's: Alice opening chats with it
+    never takes the scratch of Bob's own."""
+    own = await _own_session(client, environment_on="bob")
+    _, _, scratch = await _placed(client, own, host)
+    async with client.test_factory() as db:
+        alice = await user_by_handle(db, "alice")
+        bob = await user_by_handle(db, "bob")
+    assert scratch["member"] == str(alice.id) != str(bob.id)
+
+
 async def test_a_call_runs_in_the_container_the_platform_recorded(client, host):
     own = await _own_session(client, environment_on="bob")
-    target, token = await _placed(client, own, host)
-    async with client.test_factory() as db:
-        row = await AgentSessionService(db).by_id(own.session_id)
-        container = row.runtime_location["scratch"]["command"][3]
+    target, token, scratch = await _placed(client, own, host)
 
     response = _call(client, target, token)
 
     assert response.status_code == 200, response.text
-    assert response.json() == {"workspace": "/work"}
-    device, argv = host.run.await_args.args
-    assert device == HOST
-    assert argv[:4] == ["docker", "exec", "-i", container]
-    assert json.loads(host.run.await_args.kwargs["stdin"])["method"] == "invoke"
+    assert response.json() == {
+        "ran_in": f"cheese-private-{uuid.UUID(scratch['topic']).hex}",
+        "method": "invoke",
+    }
 
 
 async def test_a_session_reaches_no_scratch_but_its_own(client, host):
-    """Another session's credential, even in the same conversation, reaches
-    nothing here; nor does the session itself set its container's
-    environment, which is the platform's to set."""
+    """Its credential reaches no other session's scratch, even in the same
+    conversation; nor does the session set its container's environment,
+    which is the platform's to set."""
     own = await _own_session(client, environment_on="bob")
-    target, token = await _placed(client, own, host)
+    target, token, _ = await _placed(client, own, host)
     path = urlsplit(target["url"]).path
     elsewhere = path.replace(str(own.session_id), str(uuid.uuid4()))
 
@@ -159,25 +243,63 @@ async def test_a_session_reaches_no_scratch_but_its_own(client, host):
 
     assert stranger.status_code in (401, 403)
     assert configured.status_code == 403
-    host.run.assert_not_awaited()
+    assert host.ran == 0
+
+
+async def test_an_archived_chats_credential_starts_no_container(client, host):
+    """A credential outlives its room's archiving; a call after it does not
+    start a container that nothing would release."""
+    own = await _own_session(client, environment_on="bob")
+    target, token, _ = await _placed(client, own, host)
+    host.containers.clear()
+    host.started.clear()
+    async with client.test_factory() as db:
+        room = await db.get(Topic, own.topic_id)
+        room.status = TopicStatus.archived
+        await db.commit()
+
+    response = _call(client, target, token)
+
+    assert response.status_code == 409
+    assert host.started == [] and host.ran == 0
 
 
 async def test_a_container_that_was_taken_is_started_again_empty(client, host):
-    """A container taken to make room for another of the member's chats, or
+    """A container taken to make room for another of the person's chats, or
     gone with its host, is started again and the call made there."""
     own = await _own_session(client, environment_on="bob")
-    target, token = await _placed(client, own, host)
-    host.exec.reset_mock()
-    host.run.side_effect = [
-        DeviceCallError("exit status 1: Error: No such container: x"),
-        json.dumps({"done": True}),
-    ]
+    target, token, _ = await _placed(client, own, host)
+    host.containers.clear()
+    host.started.clear()
 
     response = _call(client, target, token)
 
     assert response.status_code == 200, response.text
-    assert response.json() == {"done": True}
-    assert [call.args[0] for call in host.exec.await_args_list] == [HOST]
+    assert len(host.started) == 1
+    assert response.json()["ran_in"] == host.started[0]
+
+
+async def test_a_failure_that_names_docker_is_not_a_missing_container(client, host):
+    """What a call prints never decides that its container is gone: a file
+    whose name reads like docker's refusal fails as that file, and the
+    scratch is left as it is."""
+    own = await _own_session(client, environment_on="bob")
+    target, token, _ = await _placed(client, own, host)
+    host.started.clear()
+
+    response = _call(
+        client,
+        target,
+        token,
+        params={
+            "id": "2",
+            "tool": "Read",
+            "args": {"file_path": "/work/No such container: x"},
+        },
+    )
+
+    assert response.status_code == 502
+    assert host.started == []
 
 
 async def test_a_session_calling_faster_than_its_rate_is_refused(
@@ -186,7 +308,7 @@ async def test_a_session_calling_faster_than_its_rate_is_refused(
     monkeypatch.setattr(settings, "private_relay_rate_per_s", 0.01)
     monkeypatch.setattr(settings, "private_relay_rate_burst", 2)
     own = await _own_session(client, environment_on="bob")
-    target, token = await _placed(client, own, host)
+    target, token, _ = await _placed(client, own, host)
 
     answered = [_call(client, target, token).status_code for _ in range(3)]
 

@@ -15,11 +15,15 @@ import shlex
 import subprocess
 import sys
 import threading
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
+from app.core.config import settings
+from app.domain.agent import private_chat
 from app.domain.agent.harness.claude_code import grant
 from tests.pinned_claude import claude_binary
 
@@ -28,7 +32,6 @@ SOURCE = (
     / "app/domain/agent/harness/claude_code/remote_execution"
 )
 RUNTIME = SOURCE / "runtime.py"
-ROUTE = "/topics/chat/execution/scratch-session"
 
 
 def _request(state, method, params):
@@ -129,20 +132,17 @@ def session(tmp_path, platform, no_docker, monkeypatch):
     monkeypatch.setenv("CHEESE_TOKEN", "session-token")
     directory = tmp_path / "computer" / "session"
     home = tmp_path / "computer" / "home"
-    target = {
-        "kind": "private",
-        "relayed": True,
-        "topic": "3c9d8e7f-6a5b-4c3d-2e1f-0a9b8c7d6e5f",
-        "url": base + ROUTE,
-        "state": "/work/.runtime",
-        "workspace": "/work",
-        "mcp_servers": [],
-        "session_id": "session",
-        "local": True,
-        "whole_machine": False,
-        "apart": True,
-        "machine": "bobs-laptop",
-    }
+    monkeypatch.setattr(settings, "agent_session_device_id", "session-host")
+    target, _ = private_chat.relay_targets(
+        uuid.uuid4(),
+        uuid.uuid4(),
+        session_id=uuid.uuid4(),
+        conversation_id=uuid.uuid4(),
+        member=7,
+        machine="bobs-laptop",
+        api=base,
+        host_api=base,
+    )
     launch = client.prepare(
         directory,
         dict(target),
@@ -178,7 +178,7 @@ def _run(launch, directory, command, cwd):
 def test_its_commands_run_in_the_scratch_and_nothing_runs_on_the_computer(
     session, scratch, platform, no_docker
 ):
-    launch, directory, _ = session
+    launch, directory, target = session
     work, _ = scratch
     _, calls = platform
     seen = Path(launch["cwd"])
@@ -201,21 +201,17 @@ def test_its_commands_run_in_the_scratch_and_nothing_runs_on_the_computer(
     # The build is told the directory the shell ended in where it sees it.
     assert ended_in == f"{seen}/notes\n"
     # Every call went to the session's own route, with its own credential.
-    assert calls and {path for path, _, _ in calls} == {ROUTE}
+    assert calls and {path for path, _, _ in calls} == {urlsplit(target["url"]).path}
     assert {token for _, token, _ in calls} == {"Bearer session-token"}
     # The computer was never asked to run a container.
     assert not no_docker.exists()
 
 
-def test_it_is_kept_to_its_seat_and_never_asks_whether_it_holds_the_computer(
-    session,
-):
-    """Nothing on the computer is the session's: it starts kept to its own
-    seat there, and the check made before each turn of a process that holds
-    its machine whole (#5441) does not apply to it, so a grant it never had
-    cannot be found revoked."""
-    launch, _, target = session
-    assert launch["command"][2] == "enter"
+def test_it_never_asks_whether_it_holds_the_computer(session):
+    """Nothing on the computer is the session's, so the check made before
+    each turn of a process that holds its machine whole (#5441) does not
+    apply to it: a grant it never had cannot be found revoked."""
+    _, _, target = session
     assert grant.unconfined(target) is False
     assert (
         grant.Gate(

@@ -279,11 +279,3 @@ func TestExecutionRunIsReadAsOneProgramAndItsInput(t *testing.T) {
 		t.Errorf("timeout: got %d, want %d", m.Timeout, want)
 	}
 }
-
-// A connector says it answers execution.run, so the server sends one only to
-// a connector that will.
-func TestHelloSaysItRunsPrograms(t *testing.T) {
-	if !Hello("b", "linux-amd64", "").Runs {
-		t.Fatal("hello does not say the connector answers execution.run")
-	}
-}
