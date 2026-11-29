@@ -42,6 +42,8 @@ OUT_OF_CREDIT = {
                                "details.", "type": "insufficient_quota", "code": "insufficient_quota"}}),
     "anthropic": (400, {"type": "error", "error": {"type": "invalid_request_error", "message":
                                                    "Your credit balance is too low to access the Anthropic API."}}),
+    # The platform's monthly member allowance in its organisation on Moark is spent.
+    "moark": (400, {"error": "本月成员额度已用完，无法继续使用组织付费资源，请申请临时额度或调整成员额度后重试。"}),
 }
 # Refusals that say nothing about the account: the row stays in rotation.
 ORDINARY = {
@@ -124,6 +126,10 @@ async def main():
     )
     # A line switched off on the admin page takes no requests.
     model_list[-2]["model_info"]["blocked"] = True
+    # kimi-k3.1-pro is served this way: Moark first, Moonshot's own API with no
+    # order, which the router reaches only while every ordered row is cooling.
+    model_list += rows(port, "kimi-pro", [("moark2", 1), ("moonshot-api", None)])
+    del model_list[-1]["litellm_params"]["order"]
     for name in [*OUT_OF_CREDIT, *ORDINARY]:
         model_list += rows(port, f"solo-{name}", [(name, 1)])
     # The router's own cooldown is 5 s; shorter here so the test can outwait it.
@@ -176,6 +182,20 @@ async def main():
             assert response.status_code == 200 and CALLS == {"glm-api": 1}, CALLS
             assert NAMED not in response.headers, response.headers
             print("PASS: a request answered past an empty row names it, and the next one skips it")
+
+            # Moark's spent member allowance on the ordered row of a model whose
+            # other row has no order: the caller is told to come back shortly and
+            # Moark is named; the retry is answered by the row without an order,
+            # and Moark is left alone after that.
+            ANSWERS.update(moark2=OUT_OF_CREDIT["moark"], **{"moonshot-api": OK})
+            response = await ask(client, "kimi-pro")
+            assert response.status_code == 429 and "moark2" in response.headers.get(NAMED, ""), (
+                response.status_code, response.text, response.headers)
+            await asyncio.sleep(1.0)
+            for _ in range(2):
+                response = await ask(client, "kimi-pro")
+                assert response.status_code == 200 and CALLS == {"moonshot-api": 1}, (response.text, CALLS)
+            print("PASS: a spent Moark member allowance sends the model to its row without an order")
 
             # Every provider's refusal, as the only row of a model: one 402 that
             # Claude Code does not retry, naming the row; and the next request,

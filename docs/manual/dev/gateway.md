@@ -218,9 +218,9 @@ GATEWAY_KEY=<项目 key> python3 backend/scripts/gateway_conformance.py \
 
 ### 免费、订阅与中转：同一个模型挂多条供给 {#supply-rows}
 
-一个模型组可以有多行（多个 deployment），路由器按 `litellm_params.order` 从小往大用：先用最小 `order` 里健康的，任何错误（配额用完的 429 在内，上下文超长与内容审查除外）都在同一个请求里落到下一档；只有所有带 `order` 的行都不健康时，才会使用没写 `order` 的行。被 429 的行冷却约 5 秒后重试。
+一个模型组可以有多行（多个 deployment），路由器按 `litellm_params.order` 从小往大用：先用最小 `order` 里健康的，任何错误（配额用完的 429 在内，上下文超长与内容审查除外）都在同一个请求里落到下一档；只有所有带 `order` 的行都不健康时，才会使用没写 `order` 的行。被 429 的行冷却多久，路由器按这个顺序取：这一行自己配的 `cooldown_time`；上游回的 `Retry-After`；都没有就是默认的约 5 秒。订阅类上游（如 OpenCode Go）把用量上限的 `Retry-After` 写到额度重置的那一刻，所以这样的行一冷可能就是几周，同一订阅下的几行冷却到同一刻；这是对的，到点前去试也只会再被拒。要看一行还要冷多久，读网关 Redis 里的 `deployment:<部署 id>:cooldown`（`timestamp` 加 `cooldown_time`）。
 
-供应商账户没钱的行（DeepSeek 的 400 `Insufficient Balance`、智谱的 `[1113]`、火山方舟的 `SetLimitExceeded`、Moonshot 停用的账户、OpenAI 的 `insufficient_quota` 等，`provider_credit.py` 里一份判断）冷却 10 分钟，到点后由一个请求再试一次账户，充值后不用动网关；路由器自己对 400 不冷却、对 429 只冷却约 5 秒。冷却期间请求直接走同组的其他行。撞上没钱的行、而同组还有只是暂时忙的行时，调用方收到 429 和那一行的 Retry-After，Claude Code 重试时就落到它上面；整组都没钱时，调用方收到 402，消息以 `cheese_upstream_credit_exhausted` 开头，Claude Code 不重试，后端据此在房间里说「这次没做完：调用的模型出错了」，并告警管理员。网关在响应头 `x-cheese-upstream-out-of-credit` 里点名每一条没钱的行，计量代理逐条报给后端的错误收集，后端按行告警管理员。
+供应商账户没钱的行（DeepSeek 的 400 `Insufficient Balance`、智谱的 `[1113]`、火山方舟的 `SetLimitExceeded`、Moonshot 停用的账户、OpenAI 的 `insufficient_quota`、Moark（模力方舟）的 400「本月成员额度已用完，无法继续使用组织付费资源」等，`provider_credit.py` 里一份判断）冷却 10 分钟，到点后由一个请求再试一次账户，充值或调高额度后不用动网关；路由器自己对 400 不冷却，对没带 `Retry-After` 的 429 只冷却约 5 秒。Moark 这句的意思是：平台是 Moark 上一个组织的成员，组织分给它的本月额度用完了；回应里没有错误码，只能认这句话。冷却期间请求直接走同组的其他行。撞上没钱的行、而同组还有只是暂时忙的行时，调用方收到 429 和那一行的 Retry-After，Claude Code 重试时就落到它上面；整组都没钱时，调用方收到 402，消息以 `cheese_upstream_credit_exhausted` 开头，Claude Code 不重试，后端据此在房间里说「这次没做完：调用的模型出错了」，并告警管理员。网关在响应头 `x-cheese-upstream-out-of-credit` 里点名每一条没钱的行，计量代理逐条报给后端的错误收集，后端按行告警管理员。
 
 新发现可用的免费供给就接入；同一个模型的供给按免费、已购买的订阅额度、按量付费 API 的顺序设置 `order`。`deepseek-flash` 的自建供给（人大）排在最前面，免费供给接在它之后、官方按量付费 API 之前。人大那份只列不带日期的别名，版本核实不了，所以菜单名不写日期版本。
 

@@ -41,8 +41,9 @@ LOGIN_EXPIRED_CODE = "login_expired"
 #: The turn ran on a model connection the project's own people added, and its
 #: account has no money left: theirs to top up (`own_out_of_credit_notice`).
 OWN_OUT_OF_CREDIT_CODE = "own_out_of_credit"
-#: The member's monthly quota for the organisation's paid models is spent: an
-#: administrator grants more, then a retry goes through
+#: The platform's monthly allowance at a model provider is spent, as a member of
+#: an organisation there: the platform's administrators are told, and a retry
+#: goes through once a route with allowance serves the model
 #: (`member_quota_exhausted_notice`).
 MEMBER_QUOTA_EXHAUSTED_CODE = "member_quota_exhausted"
 #: The conversation is bigger than the model's window and the summary that
@@ -125,11 +126,15 @@ def login_expired_notice(text: str | None) -> tuple[str, dict]:
 
 
 def member_quota_exhausted_notice(text: str | None) -> tuple[str, dict]:
-    """The room's line for a call refused because the member's monthly quota
-    for the organisation's paid models is spent. Not the invalid-request card
-    its status 400 used to send it to, which blamed the conversation's content
-    and withheld the retry: here the request is fine, and once an administrator
-    grants temporary quota or raises the member's quota, a retry goes through."""
+    """The room's line for a call refused because the platform's monthly
+    allowance at a model provider is spent: the platform is the member, of an
+    organisation on that provider (Moark's 「本月成员额度已用完」). Not the
+    invalid-request card its status 400 used to send it to, which blamed the
+    conversation's content and withheld the retry. Nobody in the room can act
+    on it, the provider's sentence notwithstanding: the gateway takes the route
+    out of rotation and names it to the platform's administrators
+    (`deploy/gateway/provider_credit.py`), and a later retry reaches another
+    route or the same one once its allowance is back."""
     said = scrub_secrets((text or "").strip())
     hint = say("turnFailedMemberQuotaHint")
     return say("turnFailedMemberQuota"), {
@@ -251,6 +256,10 @@ def _turn_failure_notice(
     if is_login_expired(detail):
         return login_expired_notice(detail)
     if is_member_quota_exhausted(detail):
+        if own:
+            # The allowance is the team's, on a provider they connected
+            # themselves: neither the platform nor its administrators carry it.
+            return own_member_quota_notice(detail, service)
         return member_quota_exhausted_notice(detail)
     out_of_credit = is_provider_out_of_credit(detail)
     if out_of_credit and own:
@@ -306,6 +315,28 @@ def own_out_of_credit_notice(text: str, service: str | None) -> tuple[str, dict]
     where to change it, and a retry for after the top-up."""
     said = scrub_secrets((text or "").strip())
     return say("turnFailedOwnBalance", service=service or "API"), {
+        **notice(
+            EVENT_TURN_FAILED,
+            severity=SEVERITY_ERROR,
+            who=WHO_HUMAN,
+            detail=said or None,
+            detail_label=say("labelServiceWords") if said else None,
+            retryable=True,
+        ),
+        "code": OWN_OUT_OF_CREDIT_CODE,
+    }
+
+
+def own_member_quota_notice(text: str, service: str | None) -> tuple[str, dict]:
+    """The room's line for a turn whose own model connection refused because
+    the monthly allowance the team's organisation on that provider gives it is
+    spent (Moark's 「本月成员额度已用完」 on a connection the project's people
+    added). The platform's administrators are not told and cannot act: the
+    team's administrator at that provider raises it, then a retry goes
+    through, or the room changes the connection. Same code as an own
+    connection out of money, so the card offers the same way to the settings."""
+    said = scrub_secrets((text or "").strip())
+    return say("turnFailedOwnMemberQuota", service=service or "API"), {
         **notice(
             EVENT_TURN_FAILED,
             severity=SEVERITY_ERROR,
