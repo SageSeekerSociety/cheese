@@ -226,6 +226,21 @@ NO_PLATFORM_PYTHON = (
 )
 PLATFORM_PYTHON = '"${CHEESE_PYTHON:?${CHEESE_NO_PYTHON:-' + NO_PLATFORM_PYTHON + '}}"'
 
+#: The same Python in a command a room's executor runs for the platform (pi's
+#: reading of the project, its jobs' relay). An executor of this release always
+#: names it (`runtime.Executor`). One started by an earlier release names none,
+#: and nothing is pushed into it: its sandbox may not even see the Python the
+#: machine has now. These commands run there on the `python3` its PATH finds,
+#: as they always did with it. This is a rollout compatibility path: it keeps
+#: pi working in a room or private chat whose executor stayed running across
+#: the update (a background command still running, a release store too full to
+#: stage the new release, a private chat's container from an earlier turn),
+#: at the cost of those rooms still running pi's helpers on the project's
+#: `python3` until that executor is replaced at its next idle point. It is
+#: removed, leaving `PLATFORM_PYTHON`, once no executor from before this
+#: release can still be running.
+EXECUTOR_PYTHON = '"${CHEESE_PYTHON:-python3}"'
+
 #: A member's own Claude Code on a connection their account holds (#2991): its
 #: session host is the deployment's, and the connection reaches the launch as
 #: these variables of the session it starts. The launch turns them into Claude

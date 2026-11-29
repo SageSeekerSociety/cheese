@@ -188,12 +188,13 @@ class Executor:
         self.env = dict(os.environ, **self.config.get("env", {}))
         # The platform's own programs here (its CLI, pi's reading of the
         # project) run on the Python `CHEESE_PYTHON` names
-        # (`place.PLATFORM_PYTHON`). A connector names the one it placed, and a
-        # private chat its image's (`private.PYTHON`); where nothing named one
-        # (an executor its owner started), it is the Python this executor runs
-        # on, which is the platform's on this machine and has everything those
-        # programs import. One kept running from before this line is named it
-        # when it is configured again (`bootstrap`, `private.ensure`).
+        # (`place.PLATFORM_PYTHON`). A connector names the one it placed; where
+        # nothing named one (a private chat's image, an executor its owner
+        # started), it is the Python this executor runs on, which is the
+        # platform's on this machine and has everything those programs import.
+        # An executor from an earlier release names none and is never told
+        # one; pi's commands there run on its `python3`
+        # (`place.EXECUTOR_PYTHON`).
         self.env.setdefault("CHEESE_PYTHON", sys.executable)
         self.forge_bridge = None
         if sys.platform != "win32":

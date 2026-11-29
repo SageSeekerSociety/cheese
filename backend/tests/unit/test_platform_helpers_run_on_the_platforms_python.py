@@ -11,7 +11,6 @@ on nothing else where the connector placed none.
 import base64
 import json
 import os
-import re
 import shlex
 import subprocess
 import sys
@@ -169,17 +168,38 @@ def test_the_platform_cli_answers_where_the_launch_named_no_python(
     assert expected.stdout in said
 
 
-def _from_before_it_named_its_python(source: str) -> str:
-    """The executor's program as the release before shipped it: the same,
-    except that it does not name the Python it runs on."""
-    older = re.sub(
-        r'^ *self\.env\.setdefault\("CHEESE_PYTHON", sys\.executable\)\n',
-        "",
-        source,
-        flags=re.M,
+def _working_python3_on_path(monkeypatch, directory: Path) -> Path:
+    """A `python3` first on PATH that works, and records each program it was
+    asked to run in the file it returns."""
+    directory.mkdir(parents=True, exist_ok=True)
+    ran = directory / "ran"
+    python = directory / "python3"
+    python.write_text(
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$*" >> {shlex.quote(str(ran))}\n'
+        f'exec {shlex.quote(sys.executable)} "$@"\n'
     )
-    assert older != source, "the executor no longer names its Python that way"
-    return older
+    python.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{directory}{os.pathsep}{os.environ['PATH']}")
+    return ran
+
+
+def _from_before_it_named_its_python(state: Path, machine) -> None:
+    """Make the running executor at ``state`` one of an earlier release, whose
+    environment names no Python of the platform's: it is told, as a configure
+    can tell it, to drop the one it named."""
+    from app.domain.agent.harness.claude_code.remote_execution import runtime
+
+    code, named = machine.run('printf "%s" "$CHEESE_PYTHON"')
+    assert code == 0, named
+    config = json.loads((state / "config.json").read_text())
+    runtime.request(
+        state,
+        "configure",
+        {"env": config.get("env", {}), "env_reset": {"CHEESE_PYTHON": named.decode()}},
+    )
+    code, named = machine.run('printf "%s" "${CHEESE_PYTHON-none}"')
+    assert (code, named) == (0, b"none"), "the executor still names a Python"
 
 
 def _stop(command: list[str], state: Path) -> None:
@@ -188,14 +208,22 @@ def _stop(command: list[str], state: Path) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "kept_because", ["a command runs", "the release store is full"]
+)
 def test_pi_reads_the_projects_hooks_in_a_room_kept_on_an_executor_from_before(
-    tmp_path, monkeypatch, capsys, nothing_named
+    tmp_path, monkeypatch, capsys, kept_because
 ):
-    """A room's executor from the release before, which never named the Python
-    it runs on, is kept running across an update while one of the room's
-    background commands runs. Before a teammate's read, pi asks it whether the
-    project has a hook for it: the question is answered, and the read goes
-    ahead."""
+    """A room's executor from an earlier release, which names no Python of the
+    platform's, is kept running across an update: one of the room's
+    background commands is still running, or the new release cannot be
+    written for want of space. The machine's platform Python is one the room
+    cannot see (its sandbox shows only what it was started with). Before a
+    teammate's read, pi asks the room whether the project has a hook for it:
+    the question is answered on the room's own `python3`, as it was before
+    the update, and the read goes ahead."""
+    import errno
+
     from app.domain.agent.harness.claude_code.remote_execution import (
         bootstrap,
         runtime,
@@ -207,6 +235,8 @@ def test_pi_reads_the_projects_hooks_in_a_room_kept_on_an_executor_from_before(
     from tests.pinned_claude import claude_binary
 
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("CHEESE_PYTHON", raising=False)
+    ran = _working_python3_on_path(monkeypatch, tmp_path / "room-bin")
     monkeypatch.setattr(bootstrap, "binary", lambda *_: claude_binary())
     project, resource = uuid.uuid4(), uuid.uuid4()
     payload = payload_for(
@@ -220,21 +250,25 @@ def test_pi_reads_the_projects_hooks_in_a_room_kept_on_an_executor_from_before(
     state = home / ".cheese/executor"
     program = home / ".cheese/remote-execution/runtime.py"
     name = "remote-execution/runtime.py"
-    older = _from_before_it_named_its_python(
-        base64.b64decode(payload["files"][name]).decode()
-    )
+    earlier = base64.b64decode(payload["files"][name]) + b"\n# the release before\n"
     bootstrap.configure(
         {
             **payload,
-            "files": {
-                **payload["files"],
-                name: base64.b64encode(older.encode()).decode(),
-            },
+            "files": {**payload["files"], name: base64.b64encode(earlier).decode()},
         }
     )
     capsys.readouterr()
+    workspace = runtime.request(state, "ping")["workspace"]
+    machine = Machine(
+        {
+            "command": [sys.executable, str(program)],
+            "state": str(state),
+            "workspace": workspace,
+            "mcp_servers": [],
+        }
+    )
     try:
-        workspace = runtime.request(state, "ping")["workspace"]
+        _from_before_it_named_its_python(state, machine)
         runtime.request(
             state,
             "control",
@@ -250,37 +284,41 @@ def test_pi_reads_the_projects_hooks_in_a_room_kept_on_an_executor_from_before(
                 "stdin": None,
             },
         )
-        bootstrap.configure(payload)
+        with monkeypatch.context() as update:
+            update.setattr(sys, "executable", str(tmp_path / "unseen/bin/python3"))
+            if kept_because == "the release store is full":
+                update.setattr(
+                    bootstrap,
+                    "stage_release",
+                    lambda *_: (_ for _ in ()).throw(
+                        OSError(errno.ENOSPC, "no space left on device")
+                    ),
+                )
+            bootstrap.configure(payload)
         assert json.loads(capsys.readouterr().out)["upgrade_pending"] is True
 
-        machine = Machine(
-            {
-                "command": [sys.executable, str(program)],
-                "state": str(state),
-                "workspace": workspace,
-                "mcp_servers": [],
-            }
-        )
         assert machine.has_hooks("PreToolUse", "Read") is False
+        assert f"- {workspace}" in ran.read_text().splitlines()
     finally:
         (home / "room/release").touch()
         _stop([sys.executable, str(program)], state)
 
 
 def test_pi_reads_the_projects_hooks_in_a_private_chat_kept_on_an_executor_from_before(
-    tmp_path, monkeypatch, nothing_named
+    tmp_path, monkeypatch
 ):
     """A teammate's private chat comes back to the container it ran in, whose
-    executor is from the release before and never named the Python it runs
-    on. Before the teammate's read, pi asks it whether the project has a hook
-    for it: the question is answered, and the read goes ahead."""
+    executor is from an earlier release and names no Python of the
+    platform's. Before the teammate's read, pi asks it whether the project
+    has a hook for it: the question is answered on the container's
+    `python3`, as it was before the update, and the read goes ahead."""
     from app.domain.agent.harness.claude_code.remote_execution import private
     from app.domain.agent.harness.pi.machine import Machine
 
+    monkeypatch.delenv("CHEESE_PYTHON", raising=False)
+    ran = _working_python3_on_path(monkeypatch, tmp_path / "image-bin")
     release = _release(tmp_path / "image")
-    program = release / "remote-execution/runtime.py"
-    program.write_text(_from_before_it_named_its_python(program.read_text()))
-    command = [sys.executable, str(program)]
+    command = [sys.executable, str(release / "remote-execution/runtime.py")]
     workspace = tmp_path / "work"
     workspace.mkdir()
     state = tmp_path / "work/.runtime"
@@ -310,14 +348,14 @@ def test_pi_reads_the_projects_hooks_in_a_private_chat_kept_on_an_executor_from_
     (bin_dir / "docker").chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr(private, "ensure_egress", lambda *_: None)
-    # The image's Python is this one here.
-    monkeypatch.setattr(private, "PYTHON", sys.executable, raising=False)
     target = {**private.target(topic), "command": command, "state": str(state)}
+    machine = Machine({**target, "workspace": str(workspace)})
     try:
+        _from_before_it_named_its_python(state, machine)
         private.ensure(target, tmp_path / "chat", {})
 
-        machine = Machine({**target, "workspace": str(workspace)})
         assert machine.has_hooks("PreToolUse", "Read") is False
+        assert f"- {workspace}" in ran.read_text().splitlines()
     finally:
         _stop(command, state)
 

@@ -51,7 +51,7 @@ async def test_device_route_cleans_up_a_disconnected_link(monkeypatch, failure):
         nonlocal transport
         transport = attached
 
-    async def on_message(device_id, message):
+    async def on_message(device_id, message, transport=None):
         if failure == "handler":
             raise RuntimeError("unexpected handler failure")
         if failure == "send":

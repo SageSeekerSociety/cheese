@@ -116,13 +116,15 @@ build on Windows), checks that it runs the platform's programs, and exports its
 path as `CHEESE_PYTHON`: every program of the platform's on the machine runs on
 it by that path, never on a python3 found on PATH — the `cheese` CLI a room
 runs by name and the end-of-turn checkpoint that runs it, and pi's helpers on
-the room's machine, included. When it cannot be fetched or does not run, the
+the room's machine, included (pi's helpers fall back to the room's `python3`
+only in an executor started by an earlier release, which names none). When it cannot be fetched or does not run, the
 connector still connects (on Windows too) and tries again at the service's
 next start, but until then no session starts on the machine and the server's
 programs are refused, saying why (`CHEESE_NO_PYTHON`), which the connector's
 log also has. The connector says why in the `hello` of every connection, so a
-server sends it no screen's launch, and it refuses one itself, a re-assertion
-of a screen included, answering with that reason. Only when the system's
+server sends it no screen's launch, and it refuses one itself, answering with
+that reason; a screen whose terminal is still running is taken back all the
+same, and only one that would have to be launched again is refused. Only when the system's
 python3 is missing or older than 3.11,
 as on every Mac, whose /usr/bin/python3 is 3.9, or does not answer within ten
 seconds, is that Python also put first on PATH, so a room's `python3` is it; on
