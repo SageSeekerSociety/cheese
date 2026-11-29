@@ -7,7 +7,12 @@ from datetime import UTC, datetime
 from app.core.background import PeriodicJobs
 from app.core.config import settings
 from app.core.db import SessionFactory
-from app.domain.agent import relay_balance, spend_cap_alerts, turn_resume
+from app.domain.agent import (
+    gateway_route_audit,
+    relay_balance,
+    spend_cap_alerts,
+    turn_resume,
+)
 from app.domain.agent.ask import expire_due_questions
 from app.domain.agent.chat import ChatService
 from app.domain.agent.gateway_models import roles as model_roles_store
@@ -62,6 +67,11 @@ def register_periodic_jobs(
         "model spend cap alert",
         settings.model_spend_cap_alert_interval_s,
         lambda: spend_cap_alerts.sweep(),
+    )
+    jobs.register(
+        "gateway route audit",
+        settings.gateway_route_audit_interval_s,
+        lambda: gateway_route_audit.sweep(sessions=sessions),
     )
     jobs.register(
         "relay balance check",

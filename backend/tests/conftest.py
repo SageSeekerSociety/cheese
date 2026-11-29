@@ -202,6 +202,8 @@ settings.closed_task_stop_interval_s = 0
 settings.platform_model_roles_refresh_interval_s = 0
 # Would ask a gateway for its caps behind the test; the tests about it call it.
 settings.model_spend_cap_alert_interval_s = 0
+# Would read the gateway's route rows behind the test; the tests about it call it.
+settings.gateway_route_audit_interval_s = 0
 # Request limits stay on, set far above anything a test does. Their rate state
 # lives in Redis, which no test resets, and across a suite the same handles
 # ("alice") and the same test client address are reused far faster than any

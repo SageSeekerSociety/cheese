@@ -812,6 +812,10 @@ class Settings(BaseSettings, SandboxSettings, MachineSettings, DatabaseSettings)
     # ledger, saying on the alert webhook when one crosses 80% or reaches it
     # (`app.domain.agent.spend_cap_alerts`). 0 turns it off.
     model_spend_cap_alert_interval_s: float = 300.0
+    # Seconds between comparisons of the gateway's route rows with the admin
+    # page's audit, naming on the alert webhook a row created or changed with
+    # no audit row (`app.domain.agent.gateway_route_audit`). 0 turns it off.
+    gateway_route_audit_interval_s: float = 300.0
     # Seconds between passes over the three credit caps (team plan, project
     # budget, member cap), telling the people a nearly spent one will stop
     # (`usage.alerts`, #:credit-warning). A crossing is said once by the
