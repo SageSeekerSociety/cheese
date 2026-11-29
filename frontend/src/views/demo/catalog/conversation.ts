@@ -232,6 +232,21 @@ const MEMBER_QUOTA = failureLine('member-quota', '这次没做完：平台在模
   },
 })
 
+const OWN_MEMBER_QUOTA = failureLine(
+  'own-member-quota',
+  '这次没做完：你们接入的 Moark 本月额度用完了。你们在 Moark 上的管理员调高额度后点「重试」，或者在项目设置的「AI 队友」里换一个。',
+  {
+    retryable: true,
+    code: 'own_out_of_credit',
+    detail: MEMBER_QUOTA_WORDS,
+    detail_label: '服务原话',
+    i18n: {
+      content: { key: 'turnFailedOwnMemberQuota', params: { service: 'Moark' } },
+      detail_label: { key: 'labelServiceWords', params: {} },
+    },
+  }
+)
+
 const TURN_STOPPED = failureLine('stopped', '这次没做完，已停下', {
   event_type: 'turn_timeout',
   severity: 'warn',
@@ -445,6 +460,12 @@ export const CONVERSATION_ENTRIES: CatalogEntry[] = [
         note: '模型服务商以 400 拒收、原话说平台的本月成员额度用完：说是平台在服务商那边的额度，平台管理员已收到通知，不说请求无效；带「重试」，稍后重试就能接着做。',
         props: failureNotice(MEMBER_QUOTA),
         expect: '平台在模型服务商的本月额度已用完',
+      },
+      {
+        name: '没做完：接入的模型连接本月额度用完',
+        note: '项目自己接入的服务以同一句 400 拒收：额度是团队自己的，说出是哪一个、由他们在那边的管理员调高；不说平台管理员已收到通知；带「重试」和「去 AI 队友设置」。',
+        props: failureNotice(OWN_MEMBER_QUOTA),
+        expect: '你们接入的 Moark 本月额度用完了',
       },
       {
         name: '没做完，已停下',

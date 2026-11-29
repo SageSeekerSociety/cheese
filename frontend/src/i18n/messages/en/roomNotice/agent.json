@@ -163,6 +163,7 @@
   "turnFailedRetryLater": "Files already changed are still there. You can retry later.",
   "turnFailedService": "Stopped before finishing",
   "turnFailedModelError": "Stopped before finishing: the call to the model failed",
+  "turnFailedOwnMemberQuota": "Stopped before finishing: this month's allowance on the {service} you connected is used up. Once your administrator at {service} raises it, press Retry, or switch to another one under “AI teammates” in the project settings.",
   "turnFailedOwnBalance": "Stopped before finishing: the {service} you connected has run out of balance. Top it up and press Retry, or switch to another one under “AI teammates” in the project settings.",
   "turnStopped": "Stopped before finishing, and halted",
   "turnFailedWith": "Stopped before finishing: {reason}",

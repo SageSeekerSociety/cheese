@@ -256,6 +256,10 @@ def _turn_failure_notice(
     if is_login_expired(detail):
         return login_expired_notice(detail)
     if is_member_quota_exhausted(detail):
+        if own:
+            # The allowance is the team's, on a provider they connected
+            # themselves: neither the platform nor its administrators carry it.
+            return own_member_quota_notice(detail, service)
         return member_quota_exhausted_notice(detail)
     out_of_credit = is_provider_out_of_credit(detail)
     if out_of_credit and own:
@@ -311,6 +315,28 @@ def own_out_of_credit_notice(text: str, service: str | None) -> tuple[str, dict]
     where to change it, and a retry for after the top-up."""
     said = scrub_secrets((text or "").strip())
     return say("turnFailedOwnBalance", service=service or "API"), {
+        **notice(
+            EVENT_TURN_FAILED,
+            severity=SEVERITY_ERROR,
+            who=WHO_HUMAN,
+            detail=said or None,
+            detail_label=say("labelServiceWords") if said else None,
+            retryable=True,
+        ),
+        "code": OWN_OUT_OF_CREDIT_CODE,
+    }
+
+
+def own_member_quota_notice(text: str, service: str | None) -> tuple[str, dict]:
+    """The room's line for a turn whose own model connection refused because
+    the monthly allowance the team's organisation on that provider gives it is
+    spent (Moark's 「本月成员额度已用完」 on a connection the project's people
+    added). The platform's administrators are not told and cannot act: the
+    team's administrator at that provider raises it, then a retry goes
+    through, or the room changes the connection. Same code as an own
+    connection out of money, so the card offers the same way to the settings."""
+    said = scrub_secrets((text or "").strip())
+    return say("turnFailedOwnMemberQuota", service=service or "API"), {
         **notice(
             EVENT_TURN_FAILED,
             severity=SEVERITY_ERROR,
