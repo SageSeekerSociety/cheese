@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/SageSeekerSociety/cheese/cli/internal/runtimepath"
 )
@@ -27,6 +28,31 @@ var recentEnough = fmt.Sprintf("import sys; sys.exit(0 if sys.version_info >= %s
 // every runner on import.
 var runsThePlatform = "import asyncio, ctypes, hashlib, json, sqlite3, ssl, zlib; " + recentEnough
 
+// probeDeadline is how long a machine's own python3 is given to say whether
+// it is new enough. The probe runs before the connector opens its link, and a
+// python3 that hangs as it starts (a sitecustomize waiting on something, a
+// shim prompting) would otherwise keep the machine away for as long as it
+// hangs. A variable so a test need not wait it out.
+var probeDeadline = 10 * time.Second
+
+// answersInTime reports whether cmd, a probe, exits 0 within probeDeadline.
+// One still running then is stopped and counts as a no.
+func answersInTime(cmd *exec.Cmd) bool {
+	if err := cmd.Start(); err != nil {
+		return false
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		return err == nil
+	case <-time.After(probeDeadline):
+		_ = cmd.Process.Kill()
+		<-done
+		return false
+	}
+}
+
 // starts reports why python cannot run the platform's scripts, or nil if it
 // can: it starts, and has what they import (`runsThePlatform`). A Linux
 // program whose loader is missing fails to start with "no such file or
@@ -37,8 +63,10 @@ func starts(python string) error {
 	if err == nil {
 		return nil
 	}
-	if said := strings.TrimSpace(string(out)); said != "" {
-		err = fmt.Errorf("%w: %s", err, said)
+	// What failed is the last thing it printed: a traceback ends with the
+	// error it is about (`ModuleNotFoundError: No module named '_sqlite3'`).
+	if lines := strings.Split(strings.TrimSpace(string(out)), "\n"); lines[len(lines)-1] != "" {
+		err = fmt.Errorf("%w: %s", err, strings.TrimSpace(lines[len(lines)-1]))
 	}
 	if interp := interpreter(python); interp != "" {
 		if _, missing := os.Stat(interp); missing != nil {
@@ -96,22 +124,32 @@ func placePython(ctx context.Context, base, root, platform string, t tool, pytho
 	return fetched, try()
 }
 
+// unplaced is why the placed Python does not run (runs, from `placePython`),
+// nil where it does: the fetch's failure first where there was one, since a
+// Python that could not be fetched is then missing or the one from before.
+func unplaced(fetched, runs error) error {
+	if runs == nil || fetched == nil {
+		return runs
+	}
+	return fmt.Errorf("fetching it failed: %w; and %w", fetched, runs)
+}
+
 // name names python as the one the platform's programs run on
-// (`runtimepath.Python`), or, where it does not run, names none and says why
-// (`runtimepath.NoPython`): a command of the server's that needs it then
-// stops saying so, and is not taken for one sent to a connector from before
-// it placed a Python.
-func name(python string, runs error) {
-	if runs == nil {
+// (`runtimepath.Python`), or, where why says it cannot be, names none and
+// says why on one line (`runtimepath.NoPython`): a command of the server's
+// that needs it then stops saying so, and is not taken for one sent to a
+// connector from before it placed a Python.
+func name(python string, why error) {
+	if why == nil {
 		os.Setenv(runtimepath.Python, python)
 		os.Unsetenv(runtimepath.NoPython)
 		return
 	}
-	why := strings.SplitN(runs.Error(), "\n", 2)[0]
-	if len(why) > 300 {
-		why = why[:300]
+	said := []rune(strings.Join(strings.Fields(why.Error()), " "))
+	if len(said) > 300 {
+		said = said[:300]
 	}
 	os.Unsetenv(runtimepath.Python)
 	os.Setenv(runtimepath.NoPython, fmt.Sprintf(
-		"the connector could not place its Python on this machine (%s); it tries again when the connector restarts", why))
+		"the connector could not place its Python on this machine (%s); it tries again when the connector restarts", string(said)))
 }

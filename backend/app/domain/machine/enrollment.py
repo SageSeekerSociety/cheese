@@ -274,6 +274,18 @@ def sandbox_disk_gb(output: str) -> int:
     return int(found[-1]) // 10**9
 
 
+#: What the connector's Python has to do before the platform's programs can run
+#: on it, asked here as the connector asks it before it names one
+#: (`cli/internal/devenv.runsThePlatform`): start, be new enough, and import the
+#: standard library's compiled modules they load as they start. A copy that
+#: lost one of them is a file that is there and runs, and every runner on it
+#: fails on its import.
+PLATFORM_PYTHON_TRIAL = (
+    "import asyncio, ctypes, hashlib, json, sqlite3, ssl, sys, zlib; "
+    "sys.exit(0 if sys.version_info >= (3, 11) else 1)"
+)
+
+
 def bootstrap_script(
     *,
     origin: str,
@@ -423,8 +435,8 @@ for tool in tmux git; do
   PATH="$runtime/$tool/bin:$PATH" command -v "$tool" >/dev/null 2>&1 \\
     || {{ echo "$tool is missing and cheesehost could not place it" >&2; exit 1; }}
 done
-[ -x "$runtime/python/bin/python3" ] \\
-  || {{ echo "python3 is missing and cheesehost could not place it" >&2; exit 1; }}
+"$runtime/python/bin/python3" -I -c {shlex.quote(PLATFORM_PYTHON_TRIAL)} \\
+  || {{ echo "python3 is missing or cannot run the platform's programs, and cheesehost could not place one that can" >&2; exit 1; }}
 {data_disk}
 {prewarm}
 # A retried enrollment writes a new device identity. Starting an active service

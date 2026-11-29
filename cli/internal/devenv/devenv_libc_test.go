@@ -5,6 +5,7 @@ package devenv
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +16,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/SageSeekerSociety/cheese/cli/internal/runtimepath"
 )
 
 // The toolchain route with a Python for each C library: the glibc build under
@@ -170,5 +173,85 @@ func TestAPlacedPythonWithoutWhatTheRunnerImportsIsNamedNowhere(t *testing.T) {
 	}
 	if asked.Load() < 2 {
 		t.Errorf("the Python was asked for %d times; a broken one is placed again", asked.Load())
+	}
+}
+
+// A connector whose Python could not be placed says why in CHEESE_NO_PYTHON,
+// in words a person can act on, whatever stopped it: the download failing
+// (and not the missing file that follows from it), a runtime directory it
+// could not make before anything was downloaded, and a Python that starts
+// but fails on an import (the error the traceback ends with, not its first
+// line).
+func TestWhyThePythonCouldNotBePlacedIsSaid(t *testing.T) {
+	refused := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(refused.Close)
+	traceback := "#!/bin/sh\nprintf '%s\\n' 'Traceback (most recent call last):' '  File \"<string>\", line 1, in <module>' \"ModuleNotFoundError: No module named '_sqlite3'\" >&2\nexit 1\n"
+	broken := pythonArchive(t, map[string]string{"python/bin/python3": traceback})
+	var asked atomic.Int32
+	for _, c := range []struct {
+		what, says string
+		base       func(home string) string
+	}{
+		{"the download is refused", "HTTP 503", func(string) string { return refused.URL + "/connector" }},
+		{"the runtime directory cannot be made", "not a directory", func(home string) string {
+			os.MkdirAll(filepath.Join(home, ".cheese"), 0o700)
+			os.WriteFile(filepath.Join(home, ".cheese", "runtime"), []byte("a file"), 0o600)
+			return toolchainServer(t, nil, "", &asked)
+		}},
+		{"the Python cannot import what the runner needs", "No module named '_sqlite3'", func(string) string {
+			return toolchainServer(t, broken, digest(broken), &asked)
+		}},
+	} {
+		home := machine(t, true)
+		t.Setenv("CHEESE_PYTHON", "/somewhere/else/python3")
+		t.Setenv("CHEESE_NO_PYTHON", "")
+		if err := Ensure(context.Background(), c.base(home), io.Discard); err == nil {
+			t.Errorf("%s: not reported", c.what)
+		}
+		if got, set := os.LookupEnv("CHEESE_PYTHON"); set {
+			t.Errorf("%s: CHEESE_PYTHON names %q", c.what, got)
+		}
+		why := os.Getenv("CHEESE_NO_PYTHON")
+		if !strings.Contains(why, "could not place its Python") || !strings.Contains(why, c.says) {
+			t.Errorf("%s: CHEESE_NO_PYTHON does not say %q: %q", c.what, c.says, why)
+		}
+	}
+}
+
+// A machine whose own python3 was too old when the connector placed its
+// Python, and is new enough by the time the connector updates itself in
+// place, finds its own python3 by name again: the update hands the new
+// connector the environment the old one built (`host.handOff`), which here is
+// this same process's.
+func TestAMachinesPython3ThatBecameNewEnoughIsFoundByNameAfterAnUpdate(t *testing.T) {
+	home := machine(t, false)
+	var asked atomic.Int32
+	server := toolchainServer(t, nil, "", &asked)
+	if err := Ensure(context.Background(), server, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	placed := filepath.Join(home, ".cheese", "runtime", "python", "bin")
+	if found, _ := exec.LookPath("python3"); found != filepath.Join(placed, "python3") {
+		t.Fatalf("with the machine's python3 too old, python3 by name is %q", found)
+	}
+	system := filepath.Join(runtimepath.System()[0], "python3")
+	if err := os.WriteFile(system, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Ensure(context.Background(), server, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+
+	if found, err := exec.LookPath("python3"); err != nil || found != system {
+		t.Errorf("python3 by name is %q (%v), not the machine's %q", found, err, system)
+	}
+	if strings.Contains(os.Getenv("CHEESE_RUNTIME_PATH"), placed) {
+		t.Errorf("a session is still handed the placed Python's directory: %s", os.Getenv("CHEESE_RUNTIME_PATH"))
+	}
+	if got := os.Getenv("CHEESE_PYTHON"); got != filepath.Join(placed, "python3") {
+		t.Errorf("CHEESE_PYTHON: %q", got)
 	}
 }

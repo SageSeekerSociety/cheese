@@ -292,21 +292,37 @@ def end_left_agent(state: Path) -> None:
 
 
 #: Beside the seats in a room's seats directory, what only the runner writes:
-#: which seat took up which of the room's conversations (`_claim`), and which
+#: which agent took up which of the room's conversations (`_claim`), and which
 #: agents each seat was launched for (`_record_agent`). No session's sandbox
 #: can write there: the room's sees an empty read-only directory in its place
 #: (`confinement`), and a seat's sees its own seat alone (`namespace._keep_only`).
 #: Neither is a seat's name, which is hex (`place.seat_name`).
 CLAIMS_DIR = ".claimed"
+#: Beside a claim, that the conversation was taken up whole (`_from_room`):
+#: what the room's directory holds of it is not looked at again. The room's
+#: sandbox can write there, and nothing it writes later reaches a seat. No
+#: session id has a dot in it (`_SESSION_NAME`).
+TAKEN = ".taken"
 AGENTS_DIR = ".agents"
 #: A copy of `place.SEATS_DIR`: this module travels in the runner archive.
 SEATS_DIR = "seats"
 #: The agent a session is launched for, by its instance id
 #: (`gateway_usage._model_kwargs`): one agent under every seat it has had.
 AGENT_ENV = "CHEESE_AGENT_INSTANCE"
+#: The journal's record of the agent its runner last started for: the
+#: conversation the journal names is that agent's (`Runner.start`).
+JOURNAL_AGENT = "agent"
 _SESSION_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 # Windows has no links an account makes without being granted it, and no flag.
 _NO_FOLLOW = getattr(os, "O_NOFOLLOW", 0)
+
+
+def agent_id(value: str | None) -> str | None:
+    """The agent instance id ``value`` names (`AGENT_ENV`), or None."""
+    try:
+        return str(uuid.UUID(value)) if value else None
+    except ValueError:
+        return None
 
 
 def adopt_room_transcripts(
@@ -322,16 +338,17 @@ def adopt_room_transcripts(
     A seat keeps its own transcripts (`device_launch`), and its session sees
     nothing of the room's directory (`client._seat_only`), where the seats'
     transcripts were all kept before. Only the conversations this seat goes on
-    with are taken from there, each by one agent: it is claimed for this seat
-    before anything of it moves (`_claim`), so a seat of another agent offered
-    the same one leaves it, and this seat's next start finishes a move that
-    stopped.
+    with are taken from there, each by one agent: it is claimed for that agent
+    before anything of it is taken (`_claim`), so another agent offered the
+    same one leaves it, under another seat or under this one, and a take that
+    stopped is finished at the agent's next start.
 
     ``agent`` is the agent this seat is launched for (`AGENT_ENV`), recorded
     for the seat. An agent that comes to a seat of its own after acting under
     the room's seat (`queries._seat_of`) goes on with the conversation it had
-    there: the seat it had is recorded for it, and the conversation is copied
-    from there. A seat recorded for another agent, or for none, gives nothing.
+    there, and one that comes back to a seat goes on with what it said since
+    under another (`_from_own_seat`). A seat recorded for another agent, or
+    for none, gives nothing.
 
     Only what the seat lacks is brought in (`_take`), and nothing is followed
     through a link, at any level, on either side."""
@@ -348,18 +365,14 @@ def adopt_room_transcripts(
         for session_id in dict.fromkeys(filter(None, session_ids))
         if _SESSION_NAME.fullmatch(session_id)
     ]
-    try:
-        agent = str(uuid.UUID(agent)) if agent else None
-    except ValueError:
-        agent = None
+    agent = agent_id(agent)
     if agent is not None:
         _record_agent(seats, seat, agent)
     if room and Path(room).is_dir():
         _from_room(Path(room), projects, seats, seat, agent, wanted)
     if agent is not None:
         for session_id in wanted:
-            if transcript(config_dir, session_id) is None:
-                _from_own_seat(seats, seat, agent, session_id, projects)
+            _from_own_seat(seats, seat, agent, session_id, projects)
 
 
 def _from_room(
@@ -378,27 +391,122 @@ def _from_room(
         return
     for session_id in wanted:
         pieces = _pieces(room_dir, session_id)
-        if pieces and _claim(seats, session_id, seat, agent):
-            for piece in pieces:
-                _take(piece, room_dir, projects, seats, keep=False)
+        if not pieces or not _claim(seats, session_id, seat, agent):
+            continue
+        taken = seats / CLAIMS_DIR / f"{session_id}{TAKEN}"
+        if os.path.lexists(taken):
+            continue
+        # Its transcript last: until it is there, the seat does not have the
+        # conversation (`transcript`), and the next start takes it up again.
+        for piece in sorted(pieces, key=lambda piece: not piece.is_dir()):
+            _take(piece, room_dir, projects, seats)
+        with contextlib.suppress(FileExistsError):
+            os.close(
+                os.open(taken, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NO_FOLLOW, 0o600)
+            )
 
 
 def _from_own_seat(
     seats: Path, seat: str, agent: str, session_id: str, projects: Path
 ) -> None:
-    """Copy the conversation from another seat recorded for this agent, the
-    first that holds its transcript."""
+    """Bring this seat the conversation as another seat recorded for this
+    agent holds it, when that one holds it further on: everything this seat
+    holds of it and more, because the agent went on with it there. Of
+    several, the one that holds the most.
+
+    The conversation comes whole or this seat's transcript stays as it was:
+    its subagents and saved results come first, each file written aside and
+    renamed into place, and its transcript last, so a copy that stopped is
+    taken again at the next start, which still finds the other seat's further
+    on. Two seats that went separate ways, each holding what the other lacks,
+    leave this seat's as it is: nothing it holds is replaced by what lacks it."""
+    own = _conversation(projects, session_id)
+    further: tuple[int, Path, set] | None = None
     for other in sorted(seats.iterdir()):
         if other.name == seat or not _serves(seats, other.name, agent):
             continue
         source = other / ".claude/projects"
         if not _plain_below(source, seats) or not source.is_dir():
             continue
-        pieces = _pieces(source, session_id)
-        if any(piece.suffix == ".jsonl" for piece in pieces):
-            for piece in pieces:
-                _take(piece, source, projects, seats, keep=True)
-            return
+        if not any(
+            _plain_below(piece, source)
+            for piece in source.glob(f"*/{session_id}.jsonl")
+        ):
+            continue
+        held = _conversation(source, session_id)
+        if held > own and (further is None or len(held) > further[0]):
+            further = (len(held), source, held)
+    if further is None:
+        return
+    _, source, held = further
+    pieces = _pieces(source, session_id)
+    for piece in (piece for piece in pieces if piece.is_dir()):
+        for file in sorted(piece.rglob("*")):
+            if not (_plain_below(file, source) and file.is_file()):
+                continue
+            relative = file.relative_to(piece.parent).as_posix()
+            kept = [
+                path
+                for path in projects.glob(f"*/{relative}")
+                if _plain_below(path, projects) and path.is_file()
+            ]
+            if any(_holds(path, file) for path in kept):
+                continue
+            _install(
+                file,
+                kept[0] if kept else projects / piece.parent.name / relative,
+                projects,
+            )
+    lines = {line for where, line in held if where == ""}
+    if lines <= {line for where, line in own if where == ""}:
+        return
+    mains = [piece for piece in pieces if not piece.is_dir()]
+    arriving = {projects / piece.parent.name / piece.name for piece in mains}
+    # A piece of this seat's transcript somewhere the copy does not go, every
+    # line of it in the copy, would be joined in again at the launch
+    # (`release.carry_conversation`).
+    for path in projects.glob(f"*/{session_id}.jsonl"):
+        if (
+            path not in arriving
+            and _plain_below(path, projects)
+            and path.is_file()
+            and set(_lines(path)) <= lines
+        ):
+            path.unlink()
+    for piece in mains:
+        _install(piece, projects / piece.parent.name / piece.name, projects)
+
+
+def _conversation(root: Path, session_id: str) -> set[tuple[str, bytes]]:
+    """What ``root`` holds of the conversation, to compare two seats' by:
+    each line of its transcript, in all its pieces, under ``""``; each line
+    of a subagent's transcript, and the digest of each other file beside it,
+    under its path in the conversation's directory."""
+    held: set[tuple[str, bytes]] = set()
+    for piece in _pieces(root, session_id):
+        if not piece.is_dir():
+            held.update(("", line) for line in _lines(piece))
+            continue
+        for file in piece.rglob("*"):
+            if not (_plain_below(file, root) and file.is_file()):
+                continue
+            where = file.relative_to(piece).as_posix()
+            if file.suffix == ".jsonl":
+                held.update((where, line) for line in _lines(file))
+            else:
+                held.add((where, hashlib.sha256(file.read_bytes()).digest()))
+    return held
+
+
+def _install(source: Path, destination: Path, root: Path) -> None:
+    """``source``'s bytes at ``destination``, whole: written beside it and
+    renamed over it, into a directory reached from ``root`` through no
+    link."""
+    if not _make(destination.parent, root):
+        return
+    staged = destination.with_name(f".{destination.name}.{os.getpid()}.incoming")
+    shutil.copy2(source, staged, follow_symlinks=False)
+    os.replace(staged, destination)
 
 
 def _pieces(root: Path, session_id: str) -> list[Path]:
@@ -419,6 +527,15 @@ def _pieces(root: Path, session_id: str) -> list[Path]:
     ]
 
 
+def _is_link(path: Path) -> bool:
+    """Whether ``path`` is a symbolic link or a Windows directory junction,
+    which Python reports apart from links (`Path.is_junction`, 3.12 on): the
+    launch that shared the room's transcripts made a junction on Windows
+    (`device_launch`). The connector's Python is newer; one without the method
+    has no junction to report."""
+    return path.is_symlink() or getattr(path, "is_junction", lambda: False)()
+
+
 def _plain_below(path: Path, root: Path) -> bool:
     """Whether ``path`` is ``root`` or below it with no link at any level from
     ``root`` down, ``root`` included: a link anywhere on the way would put a
@@ -432,17 +549,20 @@ def _plain_below(path: Path, root: Path) -> bool:
     current = root
     for part in ("", *relative.parts):
         current = current / part if part else current
-        if current.is_symlink():
+        if _is_link(current):
             return False
     return True
 
 
 def _claim(seats: Path, session_id: str, seat: str, agent: str | None) -> bool:
-    """Claim the room's conversation for ``seat``; whether this seat may take
-    it up: its claim is this seat's, or a seat's recorded for the same agent.
-    The claim is made whole or not at all (a hard link of a file already
-    written), one already made stands, and it is read and written through no
-    link."""
+    """Claim the room's conversation for ``agent`` under ``seat``; whether
+    this seat may take it up for this agent. The claim names the agent: a
+    seat is the room's agent's whichever agent that is (`queries._seat_of`),
+    so another agent's start under the same seat takes nothing of it, and the
+    same agent's under any of its seats does. Without an agent, only the seat
+    that claimed it so does. The claim is made whole or not at all (a hard
+    link of a file already written), one already made stands, and it is read
+    and written through no link."""
     claims = seats / CLAIMS_DIR
     if not _make(claims, seats):
         return False
@@ -454,7 +574,7 @@ def _claim(seats: Path, session_id: str, seat: str, agent: str | None) -> bool:
             written, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NO_FOLLOW, 0o600
         )
         with os.fdopen(descriptor, "w") as out:
-            out.write(seat)
+            out.write(f"{seat}\n{agent or ''}")
         try:
             os.link(written, claim)
         except FileExistsError:
@@ -462,9 +582,12 @@ def _claim(seats: Path, session_id: str, seat: str, agent: str | None) -> bool:
         finally:
             written.unlink(missing_ok=True)
     holder = _read_plain(claim, seats)
-    return holder == seat or (
-        agent is not None and holder is not None and _serves(seats, holder, agent)
-    )
+    if holder is None:
+        return False
+    held_seat, _, held_agent = holder.partition("\n")
+    if agent is not None:
+        return held_agent == agent
+    return not held_agent and held_seat == seat
 
 
 def _read_plain(path: Path, root: Path) -> str | None:
@@ -508,20 +631,34 @@ def _make(directory: Path, root: Path) -> bool:
     return _plain_below(directory, root) and directory.is_dir()
 
 
-def _take(piece: Path, source: Path, projects: Path, seats: Path, *, keep) -> None:
-    """Bring what this seat lacks of one piece of a conversation under
-    ``source`` into the seat's ``projects``, beside the directory its cwd
-    named: moved, or copied when ``keep``.
+def _take(piece: Path, source: Path, projects: Path, seats: Path) -> None:
+    """Bring what this seat lacks of one piece of a room's conversation into
+    the seat's ``projects``, beside the directory its cwd named, as a copy;
+    the room's directory keeps every file it had.
+
+    Kept for a rollback: the release before seats kept their own transcripts
+    archives a room's transcripts from the room's directory alone when it
+    removes the room's home (`resource_cleanup.retain_transcripts` there), and
+    a file moved out of it would go unarchived with the home. It protects the
+    conversations people had in rooms before seats kept their own, should the
+    platform go back to that release. It costs the disk of a second copy of
+    each conversation a seat takes up, and keeps those transcripts where the
+    room's own sandbox can read them, as they were before this release; what a
+    seat's session writes since is in the seat's copy alone, and nothing
+    written to the room's after the take reaches the seat (`TAKEN`). It goes
+    once every release a deployment can still go back to archives the seats'
+    own transcripts: the release after that removes from each room's
+    directory the conversations a seat has taken up, and moves rather than
+    copies.
 
     A transcript's lines the seat holds in any of its directories are left
     out — the launch gathers a conversation into the directory its cwd names
-    now (`release.carry_conversation`) — and the rest is a piece of
-    its own, kept where it was in the order the launch joins pieces by. A
-    piece the seat holds wholly is dropped. A directory of subagents and saved
-    results is taken file by file: a file the seat has is never replaced, a
-    later version of it being the seat's, and only the files it lacks come
-    in. Where anything would go is checked before anything is compared or
-    dropped."""
+    now (`release.carry_conversation`) — and the rest is a piece of its own,
+    kept where it was in the order the launch joins pieces by. A piece the
+    seat holds wholly is left. A directory of subagents and saved results is
+    taken file by file: a file the seat has is never replaced, a later version
+    of it being the seat's, and only the files it lacks come in. Where
+    anything would go is checked before anything is compared."""
     into = projects / piece.parent.name
     if not _plain_below(into, seats):
         return
@@ -529,13 +666,14 @@ def _take(piece: Path, source: Path, projects: Path, seats: Path, *, keep) -> No
         for file in sorted(piece.rglob("*")):
             if _plain_below(file, source) and file.is_file():
                 relative = file.relative_to(piece.parent)
-                _take_file(file, relative, into, projects, seats, keep)
-        if not keep:
-            # What is left is what the seat has a version of its own of.
-            for directory in sorted(piece.rglob("*"), reverse=True) + [piece]:
-                if directory.is_dir() and not directory.is_symlink():
-                    with contextlib.suppress(OSError):
-                        directory.rmdir()
+                if any(
+                    _plain_below(kept, seats) and kept.is_file()
+                    for kept in projects.glob(f"*/{relative.as_posix()}")
+                ):
+                    continue
+                destination = into / relative
+                if not os.path.lexists(destination):
+                    _install(file, destination, seats)
         return
     lines = _lines(piece)
     held = set()
@@ -544,8 +682,6 @@ def _take(piece: Path, source: Path, projects: Path, seats: Path, *, keep) -> No
             held.update(_lines(kept))
     missing = [line for line in lines if line not in held]
     if not missing:
-        if not keep:
-            piece.unlink()
         return
     destination = into / piece.name
     if os.path.lexists(destination):
@@ -553,31 +689,13 @@ def _take(piece: Path, source: Path, projects: Path, seats: Path, *, keep) -> No
     if os.path.lexists(destination) or not _make(destination.parent, seats):
         return
     if len(missing) == len(lines):
-        _bring(piece, destination, keep)
+        _install(piece, destination, seats)
         return
-    destination.write_bytes(b"".join(line + b"\n" for line in missing))
+    staged = destination.with_name(f".{destination.name}.{os.getpid()}.incoming")
+    staged.write_bytes(b"".join(line + b"\n" for line in missing))
     written = piece.stat()
-    os.utime(destination, ns=(written.st_atime_ns, written.st_mtime_ns))
-    if not keep:
-        piece.unlink()
-
-
-def _take_file(
-    file: Path, relative: Path, into: Path, projects: Path, seats: Path, keep: bool
-) -> None:
-    held = [
-        kept
-        for kept in projects.glob(f"*/{relative.as_posix()}")
-        if _plain_below(kept, seats) and kept.is_file()
-    ]
-    if held:
-        if not keep and any(_holds(kept, file) for kept in held):
-            file.unlink()
-        return
-    destination = into / relative
-    if os.path.lexists(destination) or not _make(destination.parent, seats):
-        return
-    _bring(file, destination, keep)
+    os.utime(staged, ns=(written.st_atime_ns, written.st_mtime_ns))
+    os.replace(staged, destination)
 
 
 def _holds(kept: Path, file: Path) -> bool:
@@ -590,13 +708,6 @@ def _holds(kept: Path, file: Path) -> bool:
 
 def _lines(path: Path) -> list[bytes]:
     return [line for line in path.read_bytes().splitlines() if line.strip()]
-
-
-def _bring(source: Path, destination: Path, keep: bool) -> None:
-    if keep:
-        shutil.copy2(source, destination, follow_symlinks=False)
-    else:
-        os.replace(source, destination)
 
 
 def transcript(config_dir: Path, session_id: str) -> Path | None:
@@ -1191,13 +1302,18 @@ class Runner(runner.Runner[Journal]):
                 # last conversation is the platform's: a new one.
                 retired = resume
         saved = self.journal.recall("session_id")
-        if retired:
+        agent = agent_id(env.get(AGENT_ENV))
+        # The conversation this runner last ran is the agent's it ran for. One
+        # seat answers for whichever agent is the room's (`queries._seat_of`),
+        # so another agent started here begins its own; a journal that names
+        # no agent was written before it did, and is no agent's for certain.
+        if retired or (saved and (self.journal.recall(JOURNAL_AGENT) or None) != agent):
             saved = None
         adopt_room_transcripts(
             self.config_dir,
             env.get("CHEESE_ROOM_TRANSCRIPTS"),
             [resume, saved],
-            env.get(AGENT_ENV),
+            agent,
         )
         failed = self.journal.recall("resume_failed")
         resumed = next(
@@ -1231,6 +1347,7 @@ class Runner(runner.Runner[Journal]):
         # What the platform offered it to go on with: a start offered the same
         # again has nothing new to try (`ClaudeCodeDriver._offered_another`).
         self.journal.remember("offered", resume or "")
+        self.journal.remember(JOURNAL_AGENT, agent or "")
         self.journal.remember(
             "owner",
             json.dumps({"harness": CLAUDE_CODE, "agent_handle": agent_handle}),

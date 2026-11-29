@@ -25,6 +25,7 @@ from pathlib import Path
 
 import pytest
 
+from app.core.device_failures import DeviceCallError
 from app.domain.agent import machine_launcher
 from app.domain.agent.device_provider import (
     ENVIRONMENT_RUNNER_PATHS,
@@ -192,6 +193,40 @@ async def test_reset_still_leaves_the_restart_marker(tmp_path):
     await _probe(place, action="reset")
 
     assert (place.home / ".cheese" / "environment-restart").exists()
+
+
+@pytest.mark.parametrize("shipped_by", [(".cheese",), ()], ids=["runner", "none"])
+@pytest.mark.parametrize(
+    "why",
+    [
+        "the connector could not place its Python on this machine (download: HTTP"
+        " 503); it tries again when the connector restarts",
+        None,
+    ],
+    ids=["could not place one", "connector from before"],
+)
+async def test_a_machine_without_the_platforms_python_is_not_read_as_pending(
+    tmp_path, monkeypatch, shipped_by, why
+):
+    """A machine whose connector has no Python of the platform's — it could not
+    place one and says why, or it is a build from before it placed any — runs
+    no environment: whether or not the room has a runner yet, its status and
+    its reset are refused, in the connector's words where it gave any, and no
+    restart is marked."""
+    place = _place(tmp_path, shipped_by=shipped_by)
+    monkeypatch.delenv("CHEESE_PYTHON", raising=False)
+    if why:
+        monkeypatch.setenv("CHEESE_NO_PYTHON", why)
+    else:
+        monkeypatch.delenv("CHEESE_NO_PYTHON", raising=False)
+
+    for action in ("status", "reset"):
+        with pytest.raises(DeviceCallError) as refused:
+            await _probe(place, action=action)
+        if why:
+            assert "HTTP 503" in str(refused.value)
+
+    assert not list(tmp_path.rglob("environment-restart"))
 
 
 async def test_probe_asks_the_runner_for_the_action_it_was_given(tmp_path):

@@ -11,6 +11,12 @@ session left still holds what its seats wrote in the room's home there. A
 room's cleanup keeps the transcripts on every machine named here. A new
 table, which the release still serving during the deploy never reads; the
 lock is taken on `conversations`, which its foreign key points at.
+
+Each session's place when the migration runs is recorded as one of its
+machines: the release before kept that place alone, and a session that moves
+after the deploy would otherwise leave the machine it ran on unrecorded, with
+what its seats wrote in the room's home there. One row per session at most,
+into the new table, which nothing else writes yet.
 """
 
 from collections.abc import Sequence
@@ -41,6 +47,20 @@ def upgrade() -> None:
             name="fk_agent_session_machines_conversation_id_conversations",
         ),
         sa.PrimaryKeyConstraint("conversation_id", "resource_id", "device_id"),
+    )
+    op.execute(
+        """
+        INSERT INTO agent_session_machines
+            (conversation_id, resource_id, device_id, placed_at)
+        SELECT conversation_id,
+               runtime_location->>'resource_id',
+               runtime_location->>'device_id',
+               COALESCE(placed_at, now())
+        FROM agent_sessions
+        WHERE length(runtime_location->>'device_id') BETWEEN 1 AND 64
+          AND length(runtime_location->>'resource_id') BETWEEN 1 AND 64
+        ON CONFLICT DO NOTHING
+        """
     )
 
 

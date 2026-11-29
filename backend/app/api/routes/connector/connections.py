@@ -28,6 +28,7 @@ from app.api.routes.connector.schemas import (
     RenameDeviceRequest,
 )
 from app.api.write_access import ROUTE_DECIDES
+from app.core.device_failures import DeviceOffline
 from app.core.errors import (
     ForbiddenError,
     NotFoundError,
@@ -379,12 +380,20 @@ async def remove_account_connection(
 
 
 async def _ask_again(db: DbSession, device_id: str) -> None:
+    """Ask the machine again. A removal it fails to carry out is left for its
+    next connection, as on connecting. A machine that cannot run the question
+    — its connector still updating, or unable to place the platform's Python
+    — answers the page with why (``DeviceCallError``): what it said last is
+    not what it says now."""
     if not device_hub.is_online(device_id):
         return
     try:
         await owner_login.settle(db, device_hub, device_id)
-        logins = await owner_login.ask(device_hub, device_id)
     except Exception:
+        logger.warning("claude logout not carried out on %s", device_id, exc_info=True)
+    try:
+        logins = await owner_login.ask(device_hub, device_id)
+    except (DeviceOffline, TimeoutError):
         # Gone or slow to answer: what it said last still stands.
         logger.warning("claude login not checked on %s", device_id, exc_info=True)
         return

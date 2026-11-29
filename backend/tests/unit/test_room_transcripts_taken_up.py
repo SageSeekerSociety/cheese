@@ -9,6 +9,7 @@ import asyncio
 import json
 import os
 import shlex
+import shutil
 import sys
 import tarfile
 import uuid
@@ -70,23 +71,66 @@ def test_a_conversation_offered_to_two_seats_is_taken_whole_by_one(tmp_path):
     assert _held(bob) == []
 
 
-def test_a_move_that_stopped_is_finished_by_its_seat_not_taken_by_another(tmp_path):
-    """Alice's start moved the transcript and stopped before the subagents.
-    Bob, offered the same conversation, takes none of it; Alice's next start
-    takes the rest."""
+def test_a_take_that_stopped_is_finished_by_its_seat_not_taken_by_another(tmp_path):
+    """Alice's start failed partway through taking the conversation up. Bob,
+    offered the same conversation, takes none of it; Alice's next start takes
+    it whole."""
     room, alice, bob = _room(tmp_path)
     _conversation(room, "c1")
-    adopt_room_transcripts(alice, str(room), ["c1"])
-    # As though the start had stopped after the transcript.
-    (room / "-work/c1").mkdir(parents=True)
-    (alice / "projects/-work/c1").rename(room / "-work/c1-moved")
-    (room / "-work/c1-moved").replace(room / "-work/c1")
+    # Where the subagents would go, something else is in the way.
+    (alice / "projects/-work").mkdir()
+    (alice / "projects/-work/c1").write_text("in the way")
+    with pytest.raises(OSError):
+        adopt_room_transcripts(alice, str(room), ["c1"])
+    (alice / "projects/-work/c1").unlink()
 
     adopt_room_transcripts(bob, str(room), ["c1"])
     adopt_room_transcripts(alice, str(room), ["c1"])
 
     assert _held(bob) == []
     assert _held(alice) == WHOLE
+
+
+def test_the_rooms_directory_keeps_every_conversation_a_seat_took_up(tmp_path):
+    """The release before seats kept their own transcripts archives a room's
+    transcripts from the room's directory alone. A conversation a seat took
+    up is still all there, so that release, run again, would archive it."""
+    room, alice, _bob = _room(tmp_path)
+    _conversation(room, "c1")
+    before = {
+        path.relative_to(room).as_posix(): path.read_bytes()
+        for path in room.rglob("*")
+        if path.is_file()
+    }
+
+    adopt_room_transcripts(alice, str(room), ["c1"], str(uuid.uuid4()))
+
+    assert _held(alice) == WHOLE
+    assert {
+        path.relative_to(room).as_posix(): path.read_bytes()
+        for path in room.rglob("*")
+        if path.is_file()
+    } == before
+
+
+def test_what_the_room_writes_after_a_seat_took_a_conversation_never_reaches_it(
+    tmp_path,
+):
+    """The room's own sandbox can write the room's directory. Once a seat has
+    taken a conversation up, nothing written there of it afterwards comes
+    into the seat: not a line added to its transcript, nor a file beside it."""
+    room, alice, _bob = _room(tmp_path)
+    _conversation(room, "c1")
+    agent = str(uuid.uuid4())
+    adopt_room_transcripts(alice, str(room), ["c1"], agent)
+    with (room / "-work/c1.jsonl").open("a") as forged:
+        forged.write('{"said": "written by the room"}\n')
+    (room / "-work/c1/subagents/agent-z.jsonl").write_text('{"said": "forged"}\n')
+
+    adopt_room_transcripts(alice, str(room), ["c1"], agent)
+
+    assert _held(alice) == WHOLE
+    assert "written by the room" not in (alice / "projects/-work/c1.jsonl").read_text()
 
 
 def test_nothing_is_taken_through_a_link(tmp_path):
@@ -196,7 +240,7 @@ def test_no_claim_is_written_or_read_through_a_link(tmp_path):
     assert _held(alice) == []
 
 
-async def _start(state: Path, config: Path, room: Path, agent: str, resume: str):
+async def _start(state: Path, config: Path, room: Path, agent: str, resume: str | None):
     """One start of the real runner on this seat, with a stand-in `claude`
     that records how it was started; its argv."""
     stand_in = state.parent / "claude.py"
@@ -255,3 +299,103 @@ async def test_an_agent_given_its_own_seat_goes_on_with_its_conversation(tmp_pat
     )
     assert transcript(own, theirs) is None
     assert transcript(other, theirs) is not None
+
+
+@pytest.mark.anyio
+async def test_another_agent_under_the_same_seat_begins_its_own_conversation(
+    tmp_path,
+):
+    """A room seated before agents had seats of their own answers under one
+    seat for whichever agent is the room's. Its agent changed, the new one is
+    started there with no conversation of its own to go on with: it begins a
+    new one, not the one the seat last ran for the agent before it."""
+    room, seat, _other = _room(tmp_path)
+    earlier = str(uuid.uuid4())
+    _conversation(room, earlier)
+    state = tmp_path / "states/seat"
+    state.parent.mkdir()
+
+    first = await _start(state, seat, room, str(uuid.uuid4()), earlier)
+    after = await _start(state, seat, room, str(uuid.uuid4()), None)
+
+    assert first == ["--resume", earlier]
+    assert after[0] == "--session-id" and after[1] != earlier
+
+
+def _seats_of_one_agent(tmp_path) -> tuple[Path, Path, Path, str, str]:
+    """A room whose agent took its conversation up under seat ``a``, and a
+    second seat ``b`` for the same agent."""
+    room, a, b = _room(tmp_path)
+    session_id, agent = str(uuid.uuid4()), str(uuid.uuid4())
+    _conversation(room, session_id)
+    adopt_room_transcripts(a, str(room), [session_id], agent)
+    return room, a, b, session_id, agent
+
+
+def test_a_copy_between_an_agents_seats_that_stopped_is_finished(tmp_path):
+    """The agent comes to seat ``b`` and its conversation is copied there
+    from ``a``. A copy that fails partway leaves ``b`` without the
+    conversation rather than with part of it, and the next start brings it
+    whole."""
+    room, a, b, session_id, agent = _seats_of_one_agent(tmp_path)
+    # Where the subagents would go, something else is in the way.
+    (b / "projects/-work").mkdir()
+    (b / f"projects/-work/{session_id}").write_text("in the way")
+
+    with pytest.raises(OSError):
+        adopt_room_transcripts(b, str(room), [session_id], agent)
+    assert transcript(b, session_id) is None
+
+    (b / f"projects/-work/{session_id}").unlink()
+    adopt_room_transcripts(b, str(room), [session_id], agent)
+
+    assert _held(b) == [
+        f"-work/{session_id}.jsonl",
+        f"-work/{session_id}/subagents/agent-a.jsonl",
+    ]
+
+
+def test_an_agent_back_at_a_seat_goes_on_with_what_it_said_under_another(tmp_path):
+    """The agent went on with its conversation under seat ``b``, then came
+    back to seat ``a``: ``a`` takes what it said under ``b``, a subagent's
+    file included, and keeps what it had."""
+    room, a, b, session_id, agent = _seats_of_one_agent(tmp_path)
+    adopt_room_transcripts(b, str(room), [session_id], agent)
+    with (b / f"projects/-work/{session_id}.jsonl").open("a") as went_on:
+        went_on.write('{"said": "under b"}\n')
+    later = b / f"projects/-work/{session_id}/subagents/agent-b.jsonl"
+    later.write_text('{"said": "sub under b"}\n')
+
+    adopt_room_transcripts(a, str(room), [session_id], agent)
+
+    assert (a / f"projects/-work/{session_id}.jsonl").read_text() == (
+        '{"said": "main"}\n{"said": "under b"}\n'
+    )
+    assert _held(a) == _held(b)
+
+
+def test_a_seat_still_joined_to_the_rooms_directory_is_no_seat_of_its_own(
+    tmp_path, monkeypatch
+):
+    """On Windows the launch that shared the room's transcripts joined each
+    seat's directory to the room's with a junction, which Python reports
+    apart from a symbolic link. Such a seat holds nothing of its own: it
+    claims none of the room's conversations, so the seat that goes on with
+    one takes it whole, and the room's archive does not hold the room's
+    transcripts again as that seat's."""
+    room, alice, bob = _room(tmp_path)
+    _conversation(room, "c1")
+    joined = bob / "projects"
+    shutil.rmtree(joined)
+    shutil.copytree(room, joined)
+    monkeypatch.setattr(Path, "is_junction", lambda path: path == joined, raising=False)
+
+    adopt_room_transcripts(bob, str(room), ["c1"], str(uuid.uuid4()))
+    adopt_room_transcripts(alice, str(room), ["c1"], str(uuid.uuid4()))
+    archive = tmp_path / "kept.tar.gz"
+    retain_transcripts(room.parent.parent, archive)
+
+    assert _held(alice) == WHOLE
+    with tarfile.open(archive) as bundle:
+        names = [member.name for member in bundle.getmembers() if member.isfile()]
+    assert not [name for name in names if name.startswith("seats/bob/")]

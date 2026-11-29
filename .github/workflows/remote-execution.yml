@@ -33,6 +33,9 @@ jobs:
       - name: The connector updates itself without filling the disk
         working-directory: cli
         run: go test ./internal/update/...
+      - name: The connector's Python neither holds its link back nor takes the machine's python3
+        working-directory: cli
+        run: go test -run '^TestOnWindows' ./internal/devenv/...
       - name: The runner and the session's helpers
         working-directory: backend
         env:
