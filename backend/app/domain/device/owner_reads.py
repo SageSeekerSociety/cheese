@@ -96,6 +96,21 @@ async def device_for_token(session: AsyncSession, token: str) -> DeviceIdentity 
     return DeviceIdentity(row.device_id, row.name, row.credential_host)
 
 
+async def credential_revoked(session: AsyncSession, token: str) -> bool:
+    """Whether ``token`` is one the platform revoked on purpose: a credential
+    host's, once nothing used it (`device.credential_host`)."""
+    if not token:
+        return False
+    return (
+        await session.scalar(
+            select(ModelCredentialHost.id).where(
+                ModelCredentialHost.revoked_token_digest == digest_token(token)
+            )
+        )
+        is not None
+    )
+
+
 async def execution_device_authorized(
     session: AsyncSession, device_id: str, project_id: uuid.UUID
 ) -> bool:

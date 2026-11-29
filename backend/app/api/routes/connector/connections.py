@@ -399,6 +399,7 @@ async def _ask_again(db: DbSession, device_id: str) -> None:
         return
     await owner_login.remember(db, device_id, logins)
     await db.commit()
+    await owner_login.release_if_wanted(db, device_hub, device_id)
 
 
 # The handler requires an administrator of the login's team.

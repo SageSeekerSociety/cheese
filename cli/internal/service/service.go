@@ -10,6 +10,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -359,8 +360,11 @@ func Status(cfgPath string) (string, error) {
 		return "unknown", nil
 	}
 	st, err := s.Status()
-	if err != nil {
+	if errors.Is(err, ksvc.ErrNotInstalled) {
 		return "not installed", nil
+	}
+	if err != nil {
+		return "unknown", nil
 	}
 	switch st {
 	case ksvc.StatusRunning:

@@ -47,7 +47,7 @@ from app.domain.agent.place import (
     footprint_root,
 )
 from app.domain.agent_instance.own import rename_for_connection
-from app.domain.device import claude_login
+from app.domain.device import claude_login, credential_host
 from app.domain.device.login_kind import FIRST_LOGIN, LOGIN_ID
 from app.domain.device.models import (
     DeviceClaudeLoginRow,
@@ -247,6 +247,10 @@ async def remember(
             setattr(row, key, value)
         if row.revoked_at is not None:
             row.logged_in = False
+        elif row.logged_in:
+            # Keeps its host for a while if the machine later cannot say
+            # (`credential_host.HOLD`).
+            row.confirmed_at = now
         login_id = row.id
         if login.logged_in:
             # The own agents on this connection are named after it (its plan
@@ -354,21 +358,49 @@ async def revoke(session: AsyncSession, hub, login_id: str) -> None:
     """Its owner removes one of their logins, from wherever they are. It is
     out of use from this moment — no session starts with it — and its machine
     logs it out now if it is online, or as it next connects. The name its owner
-    gave it goes with it: a login made there later is another connection."""
+    gave it goes with it: a login made there later is another connection.
+
+    A computer connected only to hold logins (a ``ModelCredentialHost``) whose
+    last one this was, and that nothing else uses, loses its connection with
+    it (`credential_host.release`): its connector is told to stop and remove
+    itself now if it is online, or learns it on its next dial."""
     row = await session.get(DeviceClaudeLoginRow, login_id)
     if row is None:
         return
-    device_id = row.transport_id
+    device_id, host_id = row.transport_id, row.host_id
     row.revoked_at, row.logged_in, row.name = datetime.now(UTC), False, None
     await session.commit()
-    if not hub.is_online(device_id):
+    if hub.is_online(device_id):
+        try:
+            await settle(session, hub, device_id)
+        except Exception:
+            logger.warning(
+                "claude logout left for the next connection of %s",
+                device_id,
+                exc_info=True,
+            )
+    if host_id is not None:
+        await release_host(session, hub, host_id)
+
+
+async def release_host(session: AsyncSession, hub, host_id: str) -> None:
+    """Revoke a credential host nothing uses any more
+    (`credential_host.release`) and tell its connector to stop and remove
+    itself if it is online; one that misses this learns it on its next dial."""
+    if not await credential_host.release(session, host_id):
+        return
+    logger.info("credential host %s revoked: nothing uses it any more", host_id)
+    if not hub.is_online(host_id):
         return
     try:
-        await settle(session, hub, device_id)
+        # The connector checks with the server that its credential is revoked
+        # before it stops and removes its service (`cheesehost link revoked`);
+        # one that misses this learns it on its next dial.
+        await _run(hub, host_id, ["link", "revoked"], timeout=60)
     except Exception:
         logger.warning(
-            "claude logout left for the next connection of %s",
-            device_id,
+            "credential host %s left to learn of its revocation on its next dial",
+            host_id,
             exc_info=True,
         )
 
@@ -386,6 +418,15 @@ async def refresh(session_factory, hub, device_id: str) -> None:
     async with session_factory() as session:
         await remember(session, device_id, logins)
         await session.commit()
+        await release_if_wanted(session, hub, device_id)
+
+
+async def release_if_wanted(session: AsyncSession, hub, host_id: str) -> None:
+    """Once the machine has answered for its logins, check again a credential
+    host that a removal left held only by a recent login
+    (`credential_host.release_wanted`)."""
+    if await credential_host.release_wanted(session, host_id):
+        await release_host(session, hub, host_id)
 
 
 async def refresh_on_connect(session_factory, hub, device_id: str) -> None:

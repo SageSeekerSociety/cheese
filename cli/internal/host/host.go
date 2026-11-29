@@ -68,10 +68,15 @@ type Host struct {
 	machine machineRelay // streams a session's sandbox opened (machine.go)
 	streams streamRelay  // streams the server opened to an executor (stream.go)
 
-	updating    atomic.Bool // guards against concurrent / re-entrant self-updates
-	sleepMu     sync.Mutex
-	sleepCancel context.CancelFunc
-	sleepDone   chan struct{}
+	updating atomic.Bool // guards against concurrent / re-entrant self-updates
+	revoking atomic.Bool // its removal after a revocation has been started (revoked.go)
+	// When a removal that failed may be tried again (revoked.go); read and
+	// written only on the link's dial loop and the removal it starts, which
+	// holds `revoking` meanwhile.
+	retryRemovalAt time.Time
+	sleepMu        sync.Mutex
+	sleepCancel    context.CancelFunc
+	sleepDone      chan struct{}
 }
 
 type sess struct {
@@ -103,7 +108,7 @@ func New(cfg *config.Config, cfgPath string) (*Host, error) {
 	// on a half-answer rather than re-exec this machine on every reconnect.
 	build, _ := update.SelfDigest()
 	target, _ := update.PlatformDir()
-	return &Host{
+	h := &Host{
 		conn:     link.New(ctrlURL, cfg.Token, build, target),
 		tm:       tm,
 		cfgPath:  cfgPath,
@@ -111,7 +116,9 @@ func New(cfg *config.Config, cfgPath string) (*Host, error) {
 		token:    cfg.Token,
 		sessions: map[string]*sess{},
 		execs:    map[string]context.CancelFunc{},
-	}, nil
+	}
+	h.conn.OnRefused = h.onRefused
+	return h, nil
 }
 
 // Run connects and serves screens until ctx is cancelled, then LETS GO of them:

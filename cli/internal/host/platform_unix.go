@@ -4,11 +4,17 @@ package host
 
 import (
 	"os"
+	"os/exec"
 	"syscall"
 	"time"
 
 	"github.com/SageSeekerSociety/cheese/cli/internal/terminal"
 )
+
+// detachProcess puts cmd in a session of its own, so the service manager
+// stopping this connector does not take it down too: launchd ends a job's
+// whole process group when the job is unloaded.
+func detachProcess(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
 
 // CanHostScreens reports whether the service will find the tmux it does not
 // start without.

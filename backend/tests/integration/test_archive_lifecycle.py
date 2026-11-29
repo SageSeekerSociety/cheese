@@ -1250,7 +1250,8 @@ async def test_a_machine_a_session_left_is_passed_over_once_its_record_is_gone(
 ):
     """Nothing can connect as a machine whose record was removed, so nothing
     of the room is left there to keep; one that still has its record, or
-    holds Claude Code logins only, may come back."""
+    holds Claude Code logins only, may come back — until the platform revokes
+    that record's credential."""
     cleanup_id, (project, resource), _homes = await _moved_seat(
         client, monkeypatch, tmp_path, ["gone", "logins", "center"]
     )
@@ -1260,14 +1261,17 @@ async def test_a_machine_a_session_left_is_passed_over_once_its_record_is_gone(
         operation = await db.get(RoomCleanup, cleanup_id)
         entries = await retire._inventory(db, operation, inventory)
         assert {entry["device_id"] for entry in entries} == {"center"}
-        db.add(
-            ModelCredentialHost(
-                id="logins", token_digest=digest_token("logins"), name="logins"
-            )
+        host = ModelCredentialHost(
+            id="logins", token_digest=digest_token("logins"), name="logins"
         )
+        db.add(host)
         await db.flush()
         with pytest.raises(RuntimeError, match="offline"):
             await retire._inventory(db, operation, inventory)
+        host.revoked_token_digest, host.token_digest = host.token_digest, None
+        await db.flush()
+        entries = await retire._inventory(db, operation, inventory)
+        assert {entry["device_id"] for entry in entries} == {"center"}
 
 
 async def test_a_machine_whose_home_held_no_transcripts_keeps_none(
