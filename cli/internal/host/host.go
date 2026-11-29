@@ -370,15 +370,6 @@ func (h *Host) createSession(m link.Msg) {
 		_ = h.conn.Send(link.Msg{T: "session.error", Sid: m.Sid, Error: errNoScreens.Error()})
 		return
 	}
-	// A screen's launch runs the platform's programs on the Python this
-	// connector placed, and so does one an adopt starts again where its screen
-	// is gone. Where none was placed, no screen starts here, whoever asks: a
-	// server that read this connector's `hello` (`link.Msg.NoPython`) does not
-	// send the frame, and one that did not is answered with the reason.
-	if why := runtimepath.Unplaced(); why != "" {
-		_ = h.conn.Send(link.Msg{T: "session.error", Sid: m.Sid, Error: "cheese: " + why})
-		return
-	}
 	if h.session(m.Sid) != nil {
 		// Same-process reconnect: the screen is already live locally, and every
 		// way of reaching it is per-message, so there is nothing to re-establish.
@@ -430,6 +421,18 @@ func (h *Host) createSession(m link.Msg) {
 		m = birth
 		term = h.tm.Adopt(m.Sid)
 	} else {
+		// A launch runs the platform's programs on the Python this connector
+		// placed, an adopt whose screen is gone included, since it starts the
+		// launch again. Where none was placed, no launch starts here, whoever
+		// asks: a server that read this connector's `hello`
+		// (`link.Msg.NoPython`) does not send a fresh one, and one that did not
+		// is answered with the reason. A screen whose program is still running
+		// is adopted above all the same: keeping a terminal reachable runs
+		// nothing of the platform's.
+		if why := runtimepath.Unplaced(); why != "" {
+			_ = h.conn.Send(link.Msg{T: "session.error", Sid: m.Sid, Error: "cheese: " + why})
+			return
+		}
 		var err error
 		term, err = h.tm.Spawn(m.Sid, m.Command, env, m.Cols, m.Rows)
 		if err != nil {

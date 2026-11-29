@@ -122,8 +122,9 @@ connector still connects (on Windows too) and tries again at the service's
 next start, but until then no session starts on the machine and the server's
 programs are refused, saying why (`CHEESE_NO_PYTHON`), which the connector's
 log also has. The connector says why in the `hello` of every connection, so a
-server sends it no screen's launch, and it refuses one itself, a re-assertion
-of a screen included, answering with that reason. Only when the system's
+server sends it no screen's launch, and it refuses one itself, answering with
+that reason; a screen whose terminal is still running is taken back all the
+same, and only one that would have to be launched again is refused. Only when the system's
 python3 is missing or older than 3.11,
 as on every Mac, whose /usr/bin/python3 is 3.9, or does not answer within ten
 seconds, is that Python also put first on PATH, so a room's `python3` is it; on
