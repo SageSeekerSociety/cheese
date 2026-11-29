@@ -61,7 +61,7 @@ def _register(client, team, transport_token: str = "", *, report: bool = True) -
 
 
 def _remove(client, team, login: dict) -> None:
-    """「解除」 on 「模型连接」, with the computer offline."""
+    """「解除」 on 「模型连接」."""
     response = client.delete(
         f"/connector/teams/{team}/claude-logins/{login['login_id']}",
         headers=session_auth_headers("bob"),
