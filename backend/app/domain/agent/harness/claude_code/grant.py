@@ -24,16 +24,18 @@ the build's own 30 seconds blocks it. The question goes to the platform with
 the session's own credential, which answers from the database whether the
 session still holds that machine
 (``GET /topics/{conversation}/sessions/{session}/machine-grant``). A no, or no
-answer to the question asked twice, ``runner.GRANT_WAIT_S`` each, blocks the
-turn and ends the session's process group at once, without the grace a release gives it; the runner then
-exits as it does when its session ends, and the input it was asked to write
-is reported never read, so the platform offers it again to a process started
-as the session may run now. The build asks before the turn's input is echoed
-as read (pinned 2.1.316: ``hook_callback``, then the ``isReplay`` echo only
-once the answer allows the turn), so a turn the hook refuses leaves its input
-unread, and the input is reported never read when the process ends. Until the
-build has confirmed the hook, no input is written; a build that refuses it is
-ended, and one that has not answered yet is waited for while it lives.
+answer to the question asked twice, ``runner.GRANT_WAIT_S`` each, ends the
+session's process group at once, without the grace a release gives it; the
+runner then exits as it does when its session ends, and the input it was asked
+to write is reported never read, so the platform offers it again to a process
+started as the session may run now. The build's question is never answered
+then: answered with a block, the pinned build (2.1.316) still echoes the turn's
+input as read (``isReplay``) and ends the turn as a success a few milliseconds
+later, so an answer could reach the build before the end does and the input
+would be held as read. Unanswered, the build reads nothing more before its
+process group is gone. Until the build has confirmed the hook, no input is
+written; a build that refuses it is ended, and one that has not answered yet
+is waited for while it lives.
 
 Only a process started unconfined asks: its target is a member's own
 (``local``) and does not say ``whole_machine: false``; a target from before
@@ -178,31 +180,23 @@ class Gate:
         return True
 
     async def _answer(self, request_id) -> None:
-        held = await self.holds()
-        verdict = (
-            {}
-            if held
-            else {
-                "continue": False,
-                "decision": "block",
-                # i18n-exempt: runner bundle, read by the build and its logs
-                "stopReason": "This session no longer holds its machine",
+        if not await self.holds():
+            # Never answered: the pinned build, told to block, still echoes
+            # the turn's input as read and ends the turn as a success, so the
+            # input would be held as delivered. Waiting on its question, it
+            # reads nothing more before its process group is gone.
+            self.end()
+            return
+        await self.runner._write(
+            {
+                "type": "control_response",
+                "response": {
+                    "subtype": "success",
+                    "request_id": request_id,
+                    "response": {},
+                },
             }
         )
-        try:
-            await self.runner._write(
-                {
-                    "type": "control_response",
-                    "response": {
-                        "subtype": "success",
-                        "request_id": request_id,
-                        "response": verdict,
-                    },
-                }
-            )
-        finally:
-            if not held:
-                self.end()
 
     # --- before an input of the platform's ------------------------------------
 

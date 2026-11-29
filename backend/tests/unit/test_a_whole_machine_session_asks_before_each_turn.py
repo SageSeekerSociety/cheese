@@ -433,6 +433,22 @@ async def test_a_compaction_asked_mid_turn_is_not_run_once_the_machine_is_gone(
         await runner.close()
 
 
+def _kills_land_late(monkeypatch, delay_s: float = 0.3) -> None:
+    """Every signal sent to a process group from here on lands ``delay_s``
+    late, as on a loaded machine or after whatever else the runner does
+    first: the build goes on meanwhile with whatever it was already told."""
+    real = os.killpg
+
+    def deliver(pid: int, sig: int) -> None:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            real(pid, sig)
+
+    def late(pid: int, sig: int) -> None:
+        threading.Timer(delay_s, deliver, (pid, sig)).start()
+
+    monkeypatch.setattr(os, "killpg", late)
+
+
 @pytest.mark.parametrize("answer", [False, None], ids=["no", "no_answer"])
 async def test_a_message_the_turn_hook_refuses_is_offered_again(
     machine,  # noqa: F811
@@ -445,8 +461,10 @@ async def test_a_message_the_turn_hook_refuses_is_offered_again(
     turn that message begins, or the platform does not answer that question.
     The turn does not run, and the message is reported never read, so the
     platform offers it again to a process started as the session may run
-    now: it is not lost as one the session read."""
+    now: it is not lost as one the session read, however late the end of
+    the session's process lands."""
     runner = await _started(machine, monkeypatch, platform)
+    _kills_land_late(monkeypatch)
     platform.answers = [True]
     platform.holds = answer
     message = str(uuid.uuid4())
