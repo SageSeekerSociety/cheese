@@ -2,8 +2,9 @@
 
 The sweep comes every ten minutes, and a failed dream does not count as one,
 so without a wait the same refusal is fetched six times an hour, all day: on
-dev, 2,451 identical failures while the platform's allowance at a model
-provider was spent. After a failure the project waits, longer after each
+dev, one project failed 312 dreams in a row in two and a half days (one call
+for the team and one per person each time) while the platform's allowance at
+a model provider was spent. After a failure the project waits, longer after each
 failure in a row, until a dream goes through.
 """
 
