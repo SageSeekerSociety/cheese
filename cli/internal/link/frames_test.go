@@ -279,3 +279,12 @@ func TestExecutionRunIsReadAsOneProgramAndItsInput(t *testing.T) {
 		t.Errorf("timeout: got %d, want %d", m.Timeout, want)
 	}
 }
+
+// The server sends an execution.run only to a connector whose hello says it
+// answers one (backend `device_hub.calls.run`): the hello this connector
+// writes says so.
+func TestHelloSaysItRunsPrograms(t *testing.T) {
+	if !Hello("b", "linux-amd64", "").Runs {
+		t.Fatal("hello does not say the connector answers execution.run")
+	}
+}

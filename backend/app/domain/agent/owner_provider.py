@@ -179,14 +179,18 @@ class OwnerChannel(CentralChannel):
             seats = await TopicMemberService(db).private_seats(session.conversation_id)
             person = await user_by_handle(db, seats[0]) if seats else None
             owned = await owned_by_session(db, project_id, session.agent_handle)
-        if person is None and owned is None:
+        if person is not None:
+            member = person.id
+        elif owned is not None:
+            member = owned.owner_user_id
+        else:
             raise ScreenSetupError(say("screenAgentIdentityMissing"))
         return private_chat.relay_targets(
             project_id,
             resource,
             session_id=session_id,
             conversation_id=session.conversation_id,
-            member=person.id if person is not None else owned.owner_user_id,
+            member=member,
             machine=center,
             api=api,
             host_api=host_api,

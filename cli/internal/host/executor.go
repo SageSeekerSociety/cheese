@@ -99,6 +99,10 @@ const programStderrTail = 4 << 10
 // fails the exchange with the end of its stderr.
 func programExchange(ctx context.Context, name string, args []string, input string, send func([]byte) error) error {
 	cmd := exec.CommandContext(ctx, name, args...)
+	ownGroup(cmd)
+	// Once cancelled, the answer is not waited for longer than this, whatever
+	// still holds the program's output open.
+	cmd.WaitDelay = 5 * time.Second
 	cmd.Env = append(os.Environ(), place.ProfileRootEnv+"="+place.CurrentRoot())
 	cmd.Stdin = strings.NewReader(input)
 	stderr := &tailBuffer{limit: programStderrTail}

@@ -10,11 +10,13 @@ from app.domain.agent.device_hub import device_hub
 from app.domain.agent.device_provider import device_home_dir
 from app.domain.agent.executor_transport import RemoteClient
 from app.domain.agent.harness.claude_code import (
-    private_execution_target as target,
+    executor_launch as launch,
 )
-from app.domain.agent.harness.claude_code.remote_execution import launch
-from app.domain.agent.harness.claude_code.remote_execution.private import (
-    container_name,
+from app.domain.agent.harness.claude_code import (
+    private_container_name as container_name,
+)
+from app.domain.agent.harness.claude_code import (
+    private_execution_target as target,
 )
 from app.domain.agent.place import PLATFORM_PYTHON, session_platform_dirs
 
@@ -74,8 +76,9 @@ def relay_targets(
     chat's own scratch all the same (结论 19): the bounded, disposable
     container on the platform's session host a chat with a project's agent
     has, its network the egress proxy's only. Its commands reach it through
-    the platform (`routes/execution.py`, ``scratch-{session}``), which runs
-    each one there with `docker exec` (`relay`).
+    the platform, at the route a session's machine is reached by
+    (`routes/execution.py`), which runs each one there with `docker exec`
+    (`relay`).
 
     Answers (the session's own target, the scratch's record). The record is
     the container's target as the session host holds it (``relayed_to`` the
@@ -106,8 +109,11 @@ def relay_targets(
         "kind": "private",
         "relayed": True,
         "topic": scratch["topic"],
+        # The route a session's machine is reached by, which answers a session
+        # holding none from its scratch (`routes/execution.py`).
         "url": (
-            f"{api.rstrip('/')}/topics/{conversation_id}/execution/scratch-{session_id}"
+            f"{api.rstrip('/')}/topics/{conversation_id}/execution/"
+            f"session-{scratch['topic']}"
         ),
         "state": scratch["state"],
         "workspace": scratch["workspace"],

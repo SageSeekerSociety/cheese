@@ -18,6 +18,7 @@ from sqlalchemy import delete
 
 from app.core.config import settings
 from app.core.device_failures import DeviceCallError
+from app.core.sandbox_auth import bind_resource_token, scoped_token_claims
 from app.domain.agent import private_chat
 from app.domain.agent.device_provider import DeviceChannel, unconfined
 from app.domain.agent.harness import SessionRef
@@ -224,24 +225,24 @@ async def test_a_call_runs_in_the_container_the_platform_recorded(client, host):
 
 
 async def test_a_session_reaches_no_scratch_but_its_own(client, host):
-    """Its credential reaches no other session's scratch, even in the same
-    conversation; nor does the session set its container's environment,
-    which is the platform's to set."""
+    """Another session's credential, even in the same conversation and room
+    generation, reaches nothing of this scratch; nor does the session set its
+    container's environment, which is the platform's to set."""
     own = await _own_session(client, environment_on="bob")
-    target, token, _ = await _placed(client, own, host)
-    path = urlsplit(target["url"]).path
-    elsewhere = path.replace(str(own.session_id), str(uuid.uuid4()))
-
-    stranger = client.post(
-        elsewhere,
-        headers={"Authorization": f"Bearer {token}"},
-        json={"method": "ping", "params": {}},
+    target, token, scratch = await _placed(client, own, host)
+    claims = scoped_token_claims(token)
+    another = bind_resource_token(
+        mint_session_token(own.project_id, own.topic_id, claims["a"]),
+        scratch["topic"],
+        session_id=str(uuid.uuid4()),
     )
+
+    stranger = _call(client, target, another, "ping", {})
     configured = _call(
         client, target, token, "configure_private", {"env": {"PATH": "/evil"}}
     )
 
-    assert stranger.status_code in (401, 403)
+    assert stranger.status_code in (401, 403, 409)
     assert configured.status_code == 403
     assert host.ran == 0
 

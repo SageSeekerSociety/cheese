@@ -27,6 +27,9 @@ from app.domain.agent.harness.claude_code.remote_execution import (
     release as resident_release,
 )
 from app.domain.agent.harness.claude_code.remote_execution.private import (
+    container_name as private_container_name,
+)
+from app.domain.agent.harness.claude_code.remote_execution.private import (
     target as private_execution_target,
 )
 from app.domain.agent.harness.claude_code.restore import Restore
@@ -45,6 +48,7 @@ __all__ = [
     "ended",
     "executor_launch",
     "owner_login",
+    "private_container_name",
     "private_execution_target",
     "resident_release",
 ]

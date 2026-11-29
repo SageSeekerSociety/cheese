@@ -75,9 +75,14 @@ async def execution_room(
     """
     row = (
         await session.execute(
-            select(Topic.id, Topic.project_id, Topic.resource_id, Topic.status).where(
-                Topic.id == room_id
-            )
+            select(
+                Topic.id,
+                Topic.project_id,
+                Topic.resource_id,
+                # Compared in SQL: the owner's image never loads a status
+                # value a later release may add.
+                (Topic.status == TopicStatus.archived).label("archived"),
+            ).where(Topic.id == room_id)
         )
     ).one_or_none()
     if row is None:
@@ -86,5 +91,5 @@ async def execution_room(
         row.id,
         row.project_id,
         row.resource_id,
-        archived=row.status == TopicStatus.archived,
+        archived=bool(row.archived),
     )

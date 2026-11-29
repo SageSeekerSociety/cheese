@@ -1149,9 +1149,7 @@ async def _private_chat_target(client, own):
     return client.portal.call(prepare)
 
 
-async def test_an_own_agent_in_a_private_chat_hears_each_message(
-    client, monkeypatch
-):
+async def test_an_own_agent_in_a_private_chat_hears_each_message(client, monkeypatch):
     """Bob talks with his own Claude Code in a private chat. Its process runs
     on his laptop kept to its own seat, and its commands in the chat's scratch
     container on the session host, so it has nothing a move could take from

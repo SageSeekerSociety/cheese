@@ -266,3 +266,32 @@ func TestProgramFailureCarriesItsStatusAndTheEndOfItsStderr(t *testing.T) {
 		t.Fatalf("stderr is not bounded: %d bytes", len(failure))
 	}
 }
+
+// A cancelled program ends with everything it started: a call the server gave
+// up on (`exec.cancel`) leaves no process of it behind on the machine.
+func TestACancelledProgramLeavesNothingRunning(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "survived")
+	server := hostOnAFakeServer(t, nil)
+	// A shell around a child, as `sh -c '… docker exec …'` is.
+	server.send(t, link.Msg{
+		T:       "execution.run",
+		ID:      "cancelled",
+		Command: []string{"sh", "-c", `sh -c 'sleep 2; touch "$1"' sh "$1"; true`, "sh", marker},
+		Timeout: 30,
+	})
+	time.Sleep(300 * time.Millisecond)
+	server.send(t, link.Msg{T: "exec.cancel", ID: "cancelled"})
+	deadline := time.After(10 * time.Second)
+	for done := false; !done; {
+		select {
+		case message := <-server.in:
+			done = message.T == "execution.result" && message.ID == "cancelled"
+		case <-deadline:
+			t.Fatal("no execution.result after the cancel")
+		}
+	}
+	time.Sleep(3 * time.Second)
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("a process the cancelled program started ran on after the cancel")
+	}
+}

@@ -137,58 +137,36 @@ _SCRATCH_METHODS = frozenset(
 )
 
 
-# Before the routes below, whose ``{resource_id}`` would take this path too.
-@router.post(
-    "/topics/{topic_id}/execution/scratch-{session_id}",
-    include_in_schema=False,
-    dependencies=[ROUTE_DECIDES],
-)
-async def execute_in_scratch(
+async def _in_scratch(
+    *,
     topic_id: uuid.UUID,
     session_id: uuid.UUID,
-    request: Request,
+    token: str,
+    claims: dict,
+    room,
+    owned,
     payload: ExecutionRequest,
-    db: Annotated[AsyncSession, Depends(get_db)],
+    db: AsyncSession,
 ) -> dict:
     """One call of a member's own Claude Code, on its computer, to its private
     chat's scratch: the container on the platform's session host
-    (`private_chat.relay_targets`), run there with `docker exec`.
+    (`private_chat.relay_targets`), run there with `docker exec`. Reached by
+    the same route as a session's machine (`execute`), once the credential
+    has been checked: a session that holds no machine and whose scratch is
+    relayed executes there.
 
     Which container is read from where the session runs
     (``runtime_location["scratch"]``), which the platform wrote when it
-    placed the session; nothing in the call names one. The credential is the
-    session's own, for this conversation and this generation of its room.
-    A session calls at most ``private_relay_rate_per_s`` a second, with
+    placed the session; nothing in the call names one. A session calls at
+    most ``private_relay_rate_per_s`` a second, with
     ``private_relay_rate_burst`` on top: each call is a process on the
     session host every other session shares.
 
     A container that is not there — taken to make room for another of its
-    member's chats (`private.make_room`), or gone with its host's restart —
+    person's chats (`private.make_room`), or gone with its host's restart —
     is started again, empty, and the call made in it: the scratch is
     disposable and always the session's to have."""
-    token = credentials.presented(request.headers)
-    claims = scoped_token_claims(token)
-    if (
-        not claims
-        or held_by_a_machine(claims)
-        or claims.get("t") != str(topic_id)
-        or claims.get("session") != str(session_id)
-    ):
-        # i18n-exempt: read by the executor client on a member's computer, never shown in a room
-        raise AuthenticationRequiredError("A credential for this session is required")
-    room = await execution_room(db, await owner_reads.room_of(db, topic_id))
-    if room is None:
-        raise NotFoundError(say("topicNotFound"))
-    if claims.get("p") != str(room.project_id):
-        # i18n-exempt: read by the executor client on a member's computer, never shown in a room
-        raise ForbiddenError("Execution belongs to another project")
     seat = claims.get("a")
-    if seat and not await owner_reads.topic_member(db, room.id, seat):
-        raise ForbiddenError(say("topicMemberOnly"))
-    owned = await owner_reads.session_execution(db, session_id)
-    if owned is None or owned.conversation_id != topic_id:
-        # i18n-exempt: read by the executor client on a member's computer, never shown in a room
-        raise ForbiddenError("This credential works another conversation")
     location = owned.runtime_location or {}
     scratch = location.get("scratch") or {}
     resource = str(room.resource_id or room.id)
@@ -289,6 +267,7 @@ async def execute(
         if await owner_reads.personal_owner(db, topic_id) != claims["u"]:
             raise NotFoundError.for_resource("conversation", str(topic_id))
         room_id, place_resource, project_id = topic_id, topic_id, None
+        room = None
     else:
         # `topic_id` is the conversation the credential works — a room or a
         # task; the machine, roster and dispatch log are its room's.
@@ -317,8 +296,11 @@ async def execute(
     if "session" in claims:
         try:
             session_id = uuid.UUID(claims["session"])
-            lease_generation = uuid.UUID(claims["lease"])
-        except (KeyError, TypeError, ValueError):
+            # A session that holds no machine (a private chat's) was given a
+            # credential with no lease: it is answered by its scratch below,
+            # and refused as no longer current anywhere else.
+            lease_generation = uuid.UUID(claims["lease"]) if "lease" in claims else None
+        except (TypeError, ValueError):
             raise AuthenticationRequiredError(
                 "An execution session is required"
             ) from None
@@ -328,6 +310,25 @@ async def execute(
             raise ForbiddenError("This credential works another conversation")
     held = attachment(owned) if owned is not None else None
     lease = held.environment if held is not None else None
+    if (
+        room is not None
+        and owned is not None
+        and session_id is not None
+        and not lease
+        and ((owned.runtime_location or {}).get("scratch") or {}).get("relayed_to")
+    ):
+        # A member's own Claude Code in a private chat holds no machine: it
+        # executes in its chat's scratch on the session host.
+        return await _in_scratch(
+            topic_id=topic_id,
+            session_id=session_id,
+            token=token,
+            claims=claims,
+            room=room,
+            owned=owned,
+            payload=payload,
+            db=db,
+        )
     # Its sandbox was destroyed or parked since: the environment is still
     # this session's, and nothing on it answers.
     released = held is not None and held.released
