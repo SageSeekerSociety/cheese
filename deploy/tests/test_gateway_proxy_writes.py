@@ -38,6 +38,7 @@ MODEL_CALLS = [
     ("POST", "/v1/audio/transcriptions"),
     ("POST", "/v1beta/models/gemini-4-argon:generateContent"),
     ("POST", "/api/event_logging/batch"),
+    ("POST", "/v1/search/tavily"),
 ]
 READS = [
     ("GET", "/v1/models"),
@@ -70,6 +71,9 @@ WRITES = [
     ("POST", "/config_overrides/hashicorp_vault"),
     ("POST", "/v1/mcp/server"),
     ("POST", "/access_group/new"),
+    # Begins like a model call (/search) and is not one.
+    ("POST", "/search_tools"),
+    ("DELETE", "/search_tools/tavily"),
     # The same write spelled so that only decoding shows what it is.
     ("POST", "/model%2Fnew"),
 ]
