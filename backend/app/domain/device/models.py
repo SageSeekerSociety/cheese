@@ -236,12 +236,6 @@ class DeviceClaudeLoginRow(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    # When its owner removed it there. Unlike ``revoked_at`` it stays once the
-    # machine has logged it out, so a login its owner removed is told apart
-    # from one that only lapsed on the machine (`credential_host.release`).
-    removed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
 
     @property
     def transport_id(self) -> str:

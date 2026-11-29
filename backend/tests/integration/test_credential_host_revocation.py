@@ -2,10 +2,12 @@
 the last of them, and only when nothing else on the platform uses it."""
 
 import uuid
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 
 from app.domain.agent.harness.claude_code import owner_login
+from app.domain.device.models import DeviceClaudeLoginRow
 from app.domain.device.wiring import sql_device_service
 from app.domain.environment.models import READY, Environment
 from app.domain.topic.models import Topic
@@ -13,10 +15,10 @@ from tests.integration.conftest import session_auth_headers
 from tests.integration.test_team_model_connections import path, setup_team
 
 
-def _register(client, team, transport_token: str = "") -> dict:
+def _register(client, team, transport_token: str = "", *, report: bool = True) -> dict:
     """Bob adds a subscription login for the team on a computer, as
-    `cheesehost claude login --ticket` does, and the computer reports it
-    logged in."""
+    `cheesehost claude login --ticket` does, and (``report``) the computer
+    reports it logged in once he has signed in."""
     start = client.post(
         f"/connector/teams/{team}/claude-login", headers=session_auth_headers("bob")
     ).json()
@@ -30,8 +32,10 @@ def _register(client, team, transport_token: str = "") -> dict:
     )
     assert registered.status_code == 200, registered.text
     login = registered.json()
+    if not report:
+        return login
 
-    async def report():
+    async def reported():
         async with client.test_factory() as db:
             await owner_login.remember(
                 db,
@@ -48,7 +52,7 @@ def _register(client, team, transport_token: str = "") -> dict:
             )
             await db.commit()
 
-    client.portal.call(report)
+    client.portal.call(reported)
     return login
 
 
@@ -114,14 +118,15 @@ def test_removing_one_of_two_logins_keeps_the_connection_until_the_other_goes(
     assert _asked_who(client, first["token"]) == 410
 
 
-def test_a_lapsed_login_its_owner_did_not_remove_keeps_the_connection(client):
+def test_a_login_that_lapsed_on_the_computer_does_not_hold_its_connection(client):
+    """A login the computer no longer reports logged in is not on 「模型连接」,
+    so its owner could never remove it: it does not keep the connection."""
     _, team, _, _ = setup_team(client)
     lapsed = _register(client, team)
     kept = _register(client, team, transport_token=lapsed["token"])
 
     async def lapse():
-        # The computer now reports only `kept` logged in: `lapsed` expired
-        # there, which its owner may log in again.
+        # The computer now reports only `kept` logged in: `lapsed` expired.
         async with client.test_factory() as db:
             await owner_login.remember(
                 db,
@@ -138,8 +143,36 @@ def test_a_lapsed_login_its_owner_did_not_remove_keeps_the_connection(client):
             await db.commit()
 
     client.portal.call(lapse)
+    assert lapsed["login_id"] not in _listed(client, team)
     _remove(client, team, kept)
-    assert _asked_who(client, lapsed["token"]) == 200
+    assert _asked_who(client, lapsed["token"]) == 410
+
+
+def test_a_login_being_signed_in_now_keeps_the_connection(client):
+    """Its owner is still in the browser signing in a second login on the same
+    computer when the first is removed: the computer stays connected for it."""
+    _, team, _, _ = setup_team(client)
+    first = _register(client, team)
+    _register(client, team, transport_token=first["token"], report=False)
+
+    _remove(client, team, first)
+    assert _asked_who(client, first["token"]) == 200
+
+
+def test_a_sign_in_that_never_finished_does_not_hold_the_connection(client):
+    _, team, _, _ = setup_team(client)
+    first = _register(client, team)
+    abandoned = _register(client, team, transport_token=first["token"], report=False)
+
+    async def long_ago():
+        async with client.test_factory() as db:
+            row = await db.get(DeviceClaudeLoginRow, abandoned["login_id"])
+            row.checked_at = datetime.now(UTC) - timedelta(days=1)
+            await db.commit()
+
+    client.portal.call(long_ago)
+    _remove(client, team, first)
+    assert _asked_who(client, first["token"]) == 410
 
 
 def test_a_computer_an_environment_is_placed_on_keeps_its_connection(client):

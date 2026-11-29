@@ -371,13 +371,16 @@ async def device_me(
     if request.headers.get(REVOCABLE_HEADER) and await owner_reads.credential_revoked(
         db, token
     ):
-        return Response(status_code=410, content="device credential revoked")
+        return Response(status_code=410, content=REVOKED_BODY)
     raise UnauthorizedError("unknown or missing device token")
 
 
 #: Sent by a connector that tells a revoked credential from an unknown one
 #: (`auth.RevocableHeader`, `cli/internal/auth/auth.go`).
 REVOCABLE_HEADER = "x-cheese-revocable"
+#: What the 410 says; the connector acts only on these words
+#: (`auth.RevokedBody`), so a proxy's 410 page is not taken for it.
+REVOKED_BODY = "device credential revoked"
 
 
 @router.websocket("/agent")

@@ -70,11 +70,14 @@ async def register(db, ticket: str, transport_token: str, computer_name: str):
         if digest
         else None
     )
+    # Locked until the login is in: a host whose last login is being removed
+    # right now (`device.credential_host.release`) is either revoked first, and
+    # then no longer found by its digest here, or sees this login and stays.
     host = (
         await db.scalar(
-            select(ModelCredentialHost).where(
-                ModelCredentialHost.token_digest == digest
-            )
+            select(ModelCredentialHost)
+            .where(ModelCredentialHost.token_digest == digest)
+            .with_for_update()
         )
         if digest
         else None

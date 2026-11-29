@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -437,30 +438,32 @@ func linkCmd(cfgPath *string, withConfig func(*cobra.Command) *cobra.Command) *c
 			"the background service and stops it. Files and logins on disk stay.",
 		Args: cobra.NoArgs,
 		RunE: func(_ *cobra.Command, _ []string) error {
+			if detached {
+				return removeRevoked(*cfgPath)
+			}
 			cfg, err := config.Load(*cfgPath)
 			if err != nil || cfg.Token == "" {
 				fmt.Println("This connector holds no credential; nothing to remove.")
 				return nil
 			}
-			if !detached {
-				if !auth.Revoked(context.Background(), cfg.Base, cfg.Token) {
-					return fmt.Errorf("the server has not revoked this connector's credential; nothing was changed")
-				}
-				// Stopping the service may end whatever it started, this
-				// command included, so the removal runs on in a process of its own.
-				self, err := os.Executable()
-				if err != nil {
-					return err
-				}
-				cmd := exec.Command(self, "link", "revoked", "--detached", "--config", *cfgPath)
-				detach(cmd)
-				if err := cmd.Start(); err != nil {
-					return err
-				}
-				fmt.Println("The platform revoked this connector's credential; stopping and removing its service.")
-				return cmd.Process.Release()
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			if !auth.Revoked(ctx, cfg.Base, cfg.Token) {
+				return fmt.Errorf("the server has not revoked this connector's credential; nothing was changed")
 			}
-			return removeRevoked(*cfgPath, cfg)
+			// Stopping the service may end whatever it started, this command
+			// included, so the removal runs on in a process of its own.
+			self, err := os.Executable()
+			if err != nil {
+				return err
+			}
+			cmd := exec.Command(self, "link", "revoked", "--detached", "--config", *cfgPath)
+			detach(cmd)
+			if err := cmd.Start(); err != nil {
+				return err
+			}
+			fmt.Println("The platform revoked this connector's credential; stopping and removing its service.")
+			return cmd.Process.Release()
 		},
 	})
 	revoked.Flags().BoolVar(&detached, "detached", false, "already confirmed with the server; remove now")
@@ -471,19 +474,29 @@ func linkCmd(cfgPath *string, withConfig func(*cobra.Command) *cobra.Command) *c
 	return group
 }
 
-// removeRevoked takes a connector whose credential the platform revoked off
-// this machine: the credential first, so a service that somehow starts again
-// has nothing to dial with, then the autostart entry, then the running
-// process. Files and the platform's model logins on disk are left; `cheesehost
-// uninstall` removes those.
-func removeRevoked(cfgPath string, cfg *config.Config) error {
-	cfg.Token, cfg.DeviceID = "", ""
-	if err := config.Save(cfgPath, cfg); err != nil {
-		return err
+// removeRevoked takes a connector whose credential the platform revoked (the
+// caller has confirmed it with the server) off this machine: the autostart
+// entry, then the running process, and once the autostart entry is gone the
+// credential. Kept until then, so a removal that failed partway is asked for
+// again on the next refused dial; repeated over a removal that already got
+// that far, it finishes the rest. Files and the platform's model logins on
+// disk are left; `cheesehost uninstall` removes those.
+func removeRevoked(cfgPath string) error {
+	if err := controlService(cfgPath, "uninstall"); err != nil {
+		return fmt.Errorf("remove the autostart entry: %w", err)
 	}
-	uninstallErr := controlService(cfgPath, "uninstall")
-	stopErr := controlService(cfgPath, "stop")
-	return errors.Join(uninstallErr, stopErr)
+	// launchd's uninstall has already unloaded the agent, and a connector run
+	// by hand has no service to stop: either way the stop's error is no
+	// reason to keep the credential.
+	if err := controlService(cfgPath, "stop"); err != nil {
+		fmt.Fprintf(os.Stderr, "stop the connector: %v\n", err)
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil || cfg.Token == "" {
+		return nil
+	}
+	cfg.Token, cfg.DeviceID = "", ""
+	return config.Save(cfgPath, cfg)
 }
 
 // controlService is service.Control, a variable so a test can see what the

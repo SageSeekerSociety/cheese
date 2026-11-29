@@ -364,8 +364,7 @@ async def revoke(session: AsyncSession, hub, login_id: str) -> None:
     if row is None:
         return
     device_id, host_id = row.transport_id, row.host_id
-    now = datetime.now(UTC)
-    row.revoked_at, row.removed_at, row.logged_in, row.name = now, now, False, None
+    row.revoked_at, row.logged_in, row.name = datetime.now(UTC), False, None
     await session.commit()
     if hub.is_online(device_id):
         try:
