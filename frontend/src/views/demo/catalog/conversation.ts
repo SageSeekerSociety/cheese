@@ -205,7 +205,7 @@ const MEMBER_QUOTA_WORDS =
 const MEMBER_QUOTA = failureLine('member-quota', '这次没做完：本月成员额度已用完', {
   retryable: true,
   code: 'member_quota_exhausted',
-  detail: `组织付费模型的本月成员额度已经用完，这次请求本身没有问题。请管理员发放临时额度或调高成员额度，之后点「重试」就能接着做。\n\n服务原话：\n${MEMBER_QUOTA_WORDS}`,
+  detail: `组织付费模型的本月成员额度已经用完，这次请求本身没有问题。需要管理员发放临时额度或调高成员额度，之后点「重试」就能接着做。\n\n服务原话：\n${MEMBER_QUOTA_WORDS}`,
   detail_label: '详细说明',
   i18n: {
     content: { key: 'turnFailedMemberQuota', params: {} },
