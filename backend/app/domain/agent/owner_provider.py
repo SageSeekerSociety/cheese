@@ -167,18 +167,26 @@ class OwnerChannel(CentralChannel):
         the conversation they run for, a task's own and not its room's.
 
         A process the platform holds no record of — none of this seat's
-        screens is known, its machine reconnecting, or its screen's target
-        names no session — may be one started before its runner asked
-        before each turn, and nothing here can tell whether it holds its
-        machine: it is given no input (False) until it is started again."""
+        screens is known, its machine reconnecting, or its unconfined
+        screen's target names no session — may be one started before its
+        runner asked before each turn, and nothing here can tell whether it
+        holds its machine: it is given no input (False) until it is started
+        again. A kept screen that names no session, a private chat's scratch
+        container, holds nothing it could lose and takes its input."""
         revoked = []
         known = False
         async with (self._session_factory or async_session_factory)() as db:
             for screen in self._hub.screens_for_topic(session.conversation_id):
                 target = screen.execution_target or {}
                 if not target.get("session_id"):
+                    # A target that names no session: a private chat's
+                    # scratch container, kept from the machine and so known
+                    # to hold nothing it could lose, or a member's own from a
+                    # release before targets named their session.
                     if screen.agent_handle == session.agent_handle:
-                        revoked.append(screen)
+                        known = True
+                        if unconfined(target):
+                            revoked.append(screen)
                     continue
                 row = await AgentSessionService(db).by_id(
                     uuid.UUID(str(target["session_id"]))

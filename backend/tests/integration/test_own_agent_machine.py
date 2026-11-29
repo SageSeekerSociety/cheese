@@ -1116,6 +1116,64 @@ async def test_a_process_the_platform_holds_no_record_of_takes_no_words(client, 
     assert closed == ([] if record == "none" else ["bobs"])
 
 
+async def _private_chat_target(client, own):
+    """The execution target Bob's own Claude Code is started with in a
+    private chat, whose turns take no machine (``needs_place=False``)."""
+    channel = OwnerChannel(
+        DeviceChannel(hub=_hub(), session_factory=client.test_request_factory)
+    )
+    session = SessionRef(
+        own.project_id, own.topic_id, own.handle, harness="claude-code"
+    )
+
+    async def prepare():
+        precheck = await channel.precheck(session, needs_place=False)
+        token = mint_session_token(own.project_id, own.topic_id, precheck.agent_handle)
+        async with channel.prepare_session(
+            session=session, token=token, env={}, precheck=precheck
+        ) as prepared:
+            return json.loads(prepared.env["CHEESE_EXECUTION_TARGET"])
+
+    return client.portal.call(prepare)
+
+
+async def test_an_own_agent_in_a_private_chat_hears_each_message(client):
+    """Bob talks with his own Claude Code in a private chat. Its process runs
+    in the chat's scratch container, kept from his laptop, so it has nothing a
+    move could take from it: each message he sends reaches that process, and
+    the process keeps running."""
+    own = await _own_session(client, environment_on="bob")
+    target = await _private_chat_target(client, own)
+    screen = SimpleNamespace(
+        sid="private",
+        device_id=own.bobs_laptop,
+        agent_handle=own.handle,
+        execution_target=target,
+    )
+    closed = []
+
+    async def close_screen(device_id, sid):
+        closed.append(sid)
+        return True
+
+    channel = OwnerChannel(
+        DeviceChannel(
+            hub=SimpleNamespace(
+                screens_for_topic=lambda key: [screen] if key == own.topic_id else [],
+                close_screen=close_screen,
+            ),
+            session_factory=client.test_request_factory,
+        )
+    )
+    host, inputs, runtime, seat, live = _bobs_room(own, channel)
+
+    assert client.portal.call(_steered(runtime, own, inputs))
+    assert host.heard == [("bobs", "one more thing")]
+    assert inputs.withdrawn == []
+    assert closed == []
+    assert runtime.live.get(seat) is live
+
+
 def _bobs_room(own, channel):
     """Bob's seat in the room, its process mid-turn."""
     session = SessionRef(
@@ -1192,3 +1250,62 @@ async def test_a_move_its_old_process_was_not_confirmed_off_leaves_the_session_p
     async with client.test_factory() as db:
         stored = await AgentSessionService(db).environment(own.topic_id, own.handle)
     assert stored is not None and stored.environment == laptop
+
+
+async def test_a_move_off_a_machine_that_is_offline_happens_and_its_old_process_gets_no_turn(
+    client, monkeypatch
+):
+    """Bob's laptop is offline, perhaps for good, when an administrator moves
+    his session off it to a sandbox. The move happens: refusing it would keep
+    the session on a dead laptop. The process left on the laptop, if it still
+    runs, starts no turn: its runner asks before each one and is told the
+    session no longer holds the laptop, and no message reaches it once the
+    laptop is back."""
+    own = await _own_session(client, environment_on="bob")
+    laptop = {"kind": "self_hosted", "device_id": own.bobs_laptop}
+    async with client.test_factory() as db:
+        await AgentSessionService(db).set_environment(
+            own.topic_id, own.handle, laptop, chosen_by=None
+        )
+        await db.commit()
+    screen = SimpleNamespace(
+        sid="whole",
+        device_id=own.bobs_laptop,
+        agent_handle=own.handle,
+        execution_target={
+            "local": True,
+            "whole_machine": True,
+            "session_id": str(own.session_id),
+        },
+    )
+
+    async def offline(device_id, sid):
+        raise DeviceOffline(device_id)
+
+    hub = SimpleNamespace(
+        screens_for_topic=lambda key: [screen] if key == own.topic_id else [],
+        close_screen=offline,
+    )
+    monkeypatch.setattr(work_lease, "device_hub", hub)
+
+    async with client.test_factory() as db:
+        await work_lease.switch_environment(
+            db,
+            topic_id=own.topic_id,
+            session_id=own.session_id,
+            actor=Actor(handle="bob", user_id=None, via="token"),
+            environment=parse_environment({"kind": "sandbox", "spec": "standard"}),
+        )
+
+    async with client.test_factory() as db:
+        stored = await AgentSessionService(db).environment(own.topic_id, own.handle)
+    assert stored is not None and stored.environment["kind"] == "sandbox"
+    answer = _asked_whether_it_holds(client, own, own.session_id)
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["data"] == {"holds": False}
+    channel = OwnerChannel(
+        DeviceChannel(hub=hub, session_factory=client.test_request_factory)
+    )
+    host, inputs, runtime, seat, _live = _bobs_room(own, channel)
+    assert not client.portal.call(_steered(runtime, own, inputs))
+    assert host.heard == []
