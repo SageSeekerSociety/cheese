@@ -298,7 +298,7 @@ async def execute(
             session_id = uuid.UUID(claims["session"])
             # A session that holds no machine (a private chat's) was given a
             # credential with no lease: it is answered by its scratch below,
-            # and refused as no longer current anywhere else.
+            # and refused as naming no execution session anywhere else.
             lease_generation = uuid.UUID(claims["lease"]) if "lease" in claims else None
         except (TypeError, ValueError):
             raise AuthenticationRequiredError(
@@ -329,6 +329,9 @@ async def execute(
             payload=payload,
             db=db,
         )
+    if session_id is not None and lease_generation is None:
+        # i18n-exempt: read by the executor client, never shown in a room
+        raise AuthenticationRequiredError("An execution session is required")
     # Its sandbox was destroyed or parked since: the environment is still
     # this session's, and nothing on it answers.
     released = held is not None and held.released
