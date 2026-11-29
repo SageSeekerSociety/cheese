@@ -421,6 +421,18 @@ func (h *Host) createSession(m link.Msg) {
 		m = birth
 		term = h.tm.Adopt(m.Sid)
 	} else {
+		// A launch runs the platform's programs on the Python this connector
+		// placed, an adopt whose screen is gone included, since it starts the
+		// launch again. Where none was placed, no launch starts here, whoever
+		// asks: a server that read this connector's `hello`
+		// (`link.Msg.NoPython`) does not send a fresh one, and one that did not
+		// is answered with the reason. A screen whose program is still running
+		// is adopted above all the same: keeping a terminal reachable runs
+		// nothing of the platform's.
+		if why := runtimepath.Unplaced(); why != "" {
+			_ = h.conn.Send(link.Msg{T: "session.error", Sid: m.Sid, Error: "cheese: " + why})
+			return
+		}
 		var err error
 		term, err = h.tm.Spawn(m.Sid, m.Command, env, m.Cols, m.Rows)
 		if err != nil {
@@ -687,19 +699,13 @@ const selfCommand = "cheesehost"
 // would look it up on PATH.
 const platformPython = "cheese-python"
 
-var errNoPython = errors.New("cheese: this machine has no Python of the platform's placed; restart the connector to place it")
-
 func (h *Host) execArgv(command []string) (string, []string, error) {
 	switch command[0] {
 	case platformPython:
-		python := os.Getenv(runtimepath.Python)
-		if python == "" {
-			if why := os.Getenv(runtimepath.NoPython); why != "" {
-				return "", nil, errors.New("cheese: " + why)
-			}
-			return "", nil, errNoPython
+		if why := runtimepath.Unplaced(); why != "" {
+			return "", nil, errors.New("cheese: " + why)
 		}
-		return python, command[1:], nil
+		return os.Getenv(runtimepath.Python), command[1:], nil
 	case selfCommand:
 		self, err := os.Executable()
 		if err != nil {

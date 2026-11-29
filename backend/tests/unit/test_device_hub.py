@@ -4,8 +4,6 @@ import asyncio
 import base64
 import hashlib
 import json
-import os
-import sys
 import uuid
 
 import pytest
@@ -178,80 +176,90 @@ async def test_a_screen_is_not_started_again_by_a_connector_without_the_platform
     assert not [frame for frame in again.sent if frame["t"] == "session.create"]
 
 
-class _ConnectorShell(FakeDeviceTransport):
-    """A connection whose connector runs the commands it is sent in a real
-    shell, with the environment that connector gives them: ``CHEESE_PYTHON``
-    where it placed the platform's Python, ``CHEESE_NO_PYTHON`` where it
-    could not."""
-
-    def __init__(self, hub: DeviceHub, env: dict[str, str]) -> None:
-        super().__init__()
-        self.hub, self.env = hub, env
-
-    async def send_json(self, msg: dict) -> None:
-        await super().send_json(msg)
-        if msg["t"] != "exec":
-            return
-        done = await asyncio.create_subprocess_exec(
-            *msg["command"],
-            env={"PATH": os.defpath, **self.env},
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        out, err = await done.communicate()
-        asyncio.get_running_loop().call_soon(
-            asyncio.ensure_future,
-            self.hub.on_device_message(
-                "dev",
-                {
-                    "t": "exec.result",
-                    "id": msg["id"],
-                    "stdout": out.decode(),
-                    "stderr": err.decode(),
-                    "exit": done.returncode,
-                },
-            ),
-        )
-
-
-async def test_a_screen_checked_on_one_connection_is_not_started_by_the_next():
-    """A room's screen is checked on its machine's connection before it is
-    asserted again: the platform's Python is there. The machine dials in again
-    before the assertion goes out, on a connector that says it knows of the
-    platform's Python but could not place it. The screen is not asserted on
-    that connector, which would start a launch that stops at once, and the
-    room is told the connector's own reason; on the next connector, which
-    placed it, the screen is asserted."""
-    from app.domain.agent.place import PLATFORM_PYTHON
-
+async def test_a_connector_that_could_not_place_its_python_is_sent_no_launch():
+    """A machine dials in to a connection service that has never looked at it
+    (it restarted since the machine's Python was last checked), on a
+    connector that knows of the platform's Python but could not place it this
+    time and says why. A room's screen is not opened there, which would start
+    a launch that stops at once: the room is told the connector's own reason
+    and no screen is listed. On a connector that placed one the screen opens;
+    when the machine comes back once more on one that could not, the screen
+    is not asserted again there either, and goes to the next that placed one."""
     hub = DeviceHub()
-    first = _ConnectorShell(hub, {"CHEESE_PYTHON": sys.executable})
-    await hub.attach_device("dev", first)
+    unplaced = FakeDeviceTransport()
+    await hub.attach_device("dev", unplaced)
+    await hub.on_device_message("dev", NO_PYTHON_HELLO)
+
+    with pytest.raises(DeviceNotReady) as refused:
+        await hub.open_screen(
+            "dev", ["bash", "-lc", "launch"], agent_user_id=1, agent_handle="a"
+        )
+    assert "missing sqlite3" in str(refused.value)
+    assert hub.all_online_screens() == []
+    assert not [f for f in unplaced.sent if f["t"] == "session.create"]
+
+    placed = FakeDeviceTransport()
+    await hub.attach_device("dev", placed)
     await hub.on_device_message("dev", CONNECTOR_HELLO)
     screen = await hub.open_screen(
         "dev", ["bash", "-lc", "launch"], agent_user_id=1, agent_handle="a"
     )
-    checked = await hub.exec("dev", ["sh", "-c", f": {PLATFORM_PYTHON} && true"])
-    assert checked["exit"] == 0, checked
-    replacement = _ConnectorShell(
-        hub, {"CHEESE_NO_PYTHON": "placed Python missing sqlite3"}
-    )
-    await hub.attach_device("dev", replacement)
-    await hub.on_device_message("dev", CONNECTOR_HELLO)
+    again = FakeDeviceTransport()
+    await hub.attach_device("dev", again)
+    await hub.on_device_message("dev", NO_PYTHON_HELLO)
 
     with pytest.raises(DeviceNotReady) as refused:
         await hub.reassert_screen(screen, command=["bash", "-lc", "launch"])
+    assert "missing sqlite3" in str(refused.value)
+    assert not [f for f in again.sent if f["t"] == "session.create"]
 
-    assert "placed Python missing sqlite3" in str(refused.value)
-    assert not [f for f in replacement.sent if f["t"] == "session.create"]
-
-    healthy = _ConnectorShell(hub, {"CHEESE_PYTHON": sys.executable})
+    healthy = FakeDeviceTransport()
     await hub.attach_device("dev", healthy)
     await hub.on_device_message("dev", CONNECTOR_HELLO)
     await hub.reassert_screen(screen, command=["bash", "-lc", "launch"])
     assert [f["sid"] for f in healthy.sent if f["t"] == "session.create"] == [
         screen.sid
     ]
+
+
+class _LaunchWriteTimesOut(FakeDeviceTransport):
+    """A link whose write of a screen's launch fails with a timeout, while the
+    machine stays connected."""
+
+    async def send_json(self, msg: dict) -> None:
+        if msg["t"] == "session.create":
+            raise TimeoutError
+        await super().send_json(msg)
+
+
+@pytest.mark.parametrize("failure", ["write_timed_out", "caller_stopped_waiting"])
+async def test_a_screen_whose_launch_did_not_go_out_is_not_listed(failure):
+    """A connected machine's screen list shows a screen only once its launch
+    went out: a launch whose write failed, or whose caller stopped waiting
+    while it was held behind another frame, leaves no screen listed."""
+    hub = DeviceHub()
+    link = (
+        _LaunchWriteTimesOut() if failure == "write_timed_out" else _BlockedTransport()
+    )
+    await hub.attach_device("dev", link)
+    await hub.on_device_message("dev", CONNECTOR_HELLO)
+    if isinstance(link, _BlockedTransport):
+        busy = asyncio.create_task(hub._device("dev").send({"t": "busy"}))
+        await link.writing.wait()
+
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(
+            hub.open_screen(
+                "dev", ["bash", "-lc", "launch"], agent_user_id=1, agent_handle="a"
+            ),
+            timeout=0.2,
+        )
+
+    assert hub.is_online("dev")
+    assert hub.all_online_screens() == []
+    if isinstance(link, _BlockedTransport):
+        link.let_go.set()
+        await busy
 
 
 @pytest.mark.parametrize("arrived", ["raised_here", "relayed_as_words"])
@@ -1231,6 +1239,52 @@ def test_a_connector_that_never_heartbeats_is_not_judged_by_silence(monkeypatch)
         assert _online_after(hub, 1)
 
 
+def test_a_late_hello_from_a_replaced_connection_says_nothing_about_the_current_one(
+    monkeypatch,
+):
+    """A machine dials in twice with the dials overlapping. The second
+    connection says hello first, on a connector that placed the platform's
+    Python, and a room's screen opens on it. The first connection's hello
+    arrives only then, from a connector that could not place one. The machine
+    is still served by the second connection, so the next screen opens there
+    too."""
+    import functools
+    import threading
+
+    from fastapi.testclient import TestClient
+
+    hub = DeviceHub()
+    heard = {name: threading.Event() for name in ("current", "replaced")}
+    receive = hub.on_device_message
+
+    async def observed(device_id, message, *args):
+        await receive(device_id, message, *args)
+        if message.get("build") in heard:
+            heard[message["build"]].set()
+
+    monkeypatch.setattr(hub, "on_device_message", observed)
+    uri, headers = "/connector/agent", {"Authorization": "Bearer fixture"}
+    with (
+        TestClient(_socket_app(monkeypatch, hub)) as client,
+        client.websocket_connect(uri, headers=headers) as replaced,
+    ):
+        assert replaced.receive_json()["t"] == "welcome"
+        with client.websocket_connect(uri, headers=headers) as current:
+            assert current.receive_json()["t"] == "welcome"
+            current.send_json({**CONNECTOR_HELLO, "build": "current"})
+            assert heard["current"].wait(3)
+            open_room = functools.partial(
+                hub.open_screen, "dev", ["true"], agent_user_id=1, agent_handle="a"
+            )
+            first = client.portal.call(open_room)
+            assert current.receive_json()["sid"] == first.sid
+
+            replaced.send_json({**NO_PYTHON_HELLO, "build": "replaced"})
+            assert heard["replaced"].wait(3)
+            second = client.portal.call(open_room)
+            assert current.receive_json()["sid"] == second.sid
+
+
 @pytest.mark.parametrize(
     "argv",
     [
@@ -1297,3 +1351,9 @@ async def test_a_launch_waits_for_a_connector_that_has_placed_the_platforms_pyth
 #: what it can run, the platform's Python, without which no launch is opened
 #: (`device_hub.sessions.open_screen`).
 CONNECTOR_HELLO = {"t": "hello", "v": 1, "python": True}
+#: What a connector of this release says first where it could not place the
+#: platform's Python: why, in its words (`CHEESE_NO_PYTHON`).
+NO_PYTHON_HELLO = {
+    **CONNECTOR_HELLO,
+    "no_python": "the connector could not place its Python (missing sqlite3)",
+}

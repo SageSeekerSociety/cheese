@@ -43,6 +43,7 @@
   "unarchiveBeforeEnvironmentChange": "Unarchive the channel before changing its environment",
   "warmMachineLinkExpired": "The environment's connection has expired. Try again later",
   "workComputerJustSwitched": "The environment was just switched. Refresh and try again",
+  "environmentOldProcessNotStopped": "The machine did not confirm that this agent's running process stopped, so the environment was not changed. Try again shortly",
   "workComputerPreparing": "The environment is still being prepared. Chat and platform tools are still available",
   "specTeamDevices": "Team devices",
   "specTeamDevicesAbout": "The environment runs on devices the team has connected, free of charge. A team admin connects them under Devices in the team's settings.",

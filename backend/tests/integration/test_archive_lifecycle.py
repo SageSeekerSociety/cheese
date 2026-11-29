@@ -961,6 +961,38 @@ async def test_transcripts_of_a_machine_removed_after_it_sent_them_still_expire(
         assert (await session.get(RoomCleanup, room.cleanup_id)).state == "complete"
 
 
+async def test_transcripts_of_a_machine_removed_before_it_sent_them_end_with_it(
+    client, session_host_room, monkeypatch
+):
+    """The bucket refused the machine's copy, and the machine was then
+    removed: nothing can connect as it again, so its copy is never sent.
+    The cleanup completes at its next sweep, without waiting out the
+    retention, instead of trying that machine on every sweep for ever."""
+    from app.domain.device.models import DeviceRow
+
+    room = session_host_room
+    room.bucket.refusing = True
+    _sweep(client)
+    async with client.test_factory() as session:
+        assert (await session.get(RoomCleanup, room.cleanup_id)).state == "retained"
+        await session.delete(await session.get(DeviceRow, "center"))
+        operation = await session.get(RoomCleanup, room.cleanup_id)
+        operation.due_at = datetime.now(UTC) - timedelta(seconds=1)
+        await session.commit()
+
+    async def unreachable(device_id, argv, **kwargs):
+        raise DeviceOffline(device_id)
+
+    monkeypatch.setattr(retire.device_hub, "exec", unreachable)
+    _sweep(client)
+
+    async with client.test_factory() as session:
+        operation = await session.get(RoomCleanup, room.cleanup_id)
+        assert operation.state == "complete"
+        assert operation.last_error is None
+    assert room.bucket.transcripts() == {}
+
+
 @pytest.mark.parametrize("failure", ["upload", "verification", "missing_bucket"])
 async def test_transcript_failure_alerts_once_and_backs_off(
     client, session_host_room, monkeypatch, caplog, failure

@@ -27,7 +27,9 @@ CLEANUP = AGENT / "resource_cleanup.py"
 CLIENT = AGENT / "harness/claude_code/remote_execution/client.py"
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="the session's namespace is Linux's")
+@pytest.mark.skipif(
+    sys.platform != "linux", reason="the session's namespace is Linux's"
+)
 def test_no_rooms_session_can_open_the_transcripts_another_room_left(tmp_path):
     machine = tmp_path / "machine"
     homes = machine / ".cheese/home"
@@ -40,7 +42,15 @@ def test_no_rooms_session_can_open_the_transcripts_another_room_left(tmp_path):
     (own / "mine.txt").write_text("own room\n")
 
     removed = subprocess.run(
-        [sys.executable, str(CLEANUP), "remove", project, gone, str(uuid.uuid4()), room],
+        [
+            sys.executable,
+            str(CLEANUP),
+            "remove",
+            project,
+            gone,
+            str(uuid.uuid4()),
+            room,
+        ],
         env={**os.environ, "HOME": str(machine), "CHEESE_KEEP_URL": "-"},
         capture_output=True,
         text=True,
@@ -63,8 +73,8 @@ def test_no_rooms_session_can_open_the_transcripts_another_room_left(tmp_path):
                 "central_config": str(session / "config"),
                 "central_tmp": str(session / "tmp"),
                 "seat_only": [
-                    [str(own / ".cheese/seats"), str(own / ".cheese/seats/b")],
-                    [str(homes), str(own)],
+                    [str(own / ".cheese/seats"), [str(own / ".cheese/seats/b")]],
+                    [str(homes), [str(own)]],
                 ],
             }
         )

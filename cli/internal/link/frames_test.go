@@ -136,7 +136,8 @@ func TestConnectorWritesTheAnswerFramesInTheFixtures(t *testing.T) {
 			case "heartbeat":
 				built = Heartbeat()
 			case "hello":
-				built = Hello(f.Meaning["build"].(string), f.Meaning["target"].(string))
+				noPython, _ := f.Meaning["no_python"].(string)
+				built = Hello(f.Meaning["build"].(string), f.Meaning["target"].(string), noPython)
 			case "exec.output":
 				built = ExecOutput(f.Meaning["exec_id"].(string), f.Meaning["line"].(string))
 			case "machine.open":

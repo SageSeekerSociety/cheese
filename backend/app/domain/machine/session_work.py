@@ -19,7 +19,12 @@ from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.errors import ConflictError, ForbiddenError, NotFoundError
+from app.core.errors import (
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+    UpstreamUnavailableError,
+)
 from app.core.sandbox_auth import (
     bind_resource_token,
     for_a_machine,
@@ -32,8 +37,15 @@ from app.domain.agent.device_hub import DeviceCallError, DeviceOffline, device_h
 from app.domain.agent.device_provider import (
     device_home_dir,
     environment_status,
+    unconfined,
 )
-from app.domain.agent.environment import VM, Sandbox, SelfHosted, spec_of
+from app.domain.agent.environment import (
+    VM,
+    Sandbox,
+    SelfHosted,
+    environment_of,
+    spec_of,
+)
 from app.domain.agent.environment import parse as parse_environment
 from app.domain.agent.environment_failures import tell_failed
 from app.domain.agent.harness.channel import ScreenSetupError, mint_session_token
@@ -58,7 +70,7 @@ from app.domain.environment.models import Environment, EnvironmentAttachment
 from app.domain.identity.actor import Actor
 from app.domain.machine import holder as holders
 from app.domain.machine import lease_claim, occupants, root_snapshots
-from app.domain.machine.environments import device_for_spec, environment_of
+from app.domain.machine.environments import device_for_spec
 from app.domain.machine.infra_records import keep_prepared, keep_refusal
 from app.domain.machine.install_progress import InstallProgress, downloaded
 from app.domain.machine.lease_claim import still_preparing
@@ -803,6 +815,11 @@ async def switch_environment(
     # A person's machine keeps the session's directories; the room's cleanup
     # finds them there by this lease.
     kept = [] if old is None or on_platform else [old]
+    # Only a member's own Claude Code runs unconfined (`owner_provider`). Its
+    # process is ended before the move is written: one its machine does not
+    # confirm stopped leaves the session where it was, to be moved again.
+    if (row.runtime_location or {}).get("channel") == OWNER_CHANNEL:
+        await _end_unconfined(row.conversation_id, session_id, environment)
     await sessions.set_environment(
         row.conversation_id,
         row.agent_handle,
@@ -820,6 +837,42 @@ async def switch_environment(
         another=current is not None and current.environment == environment.model_dump(),
     )
     await db.commit()
+
+
+async def _end_unconfined(conversation_id, session_id, environment) -> None:
+    """End this session's process that nothing on its machine is kept from,
+    unless it is still to hold that machine: a member's own Claude Code
+    started while its session held the machine whole. It is found under the
+    conversation it runs for, a task's own and not its room's.
+
+    Done now rather than left to its next turn, whose start is held to the
+    same (`OwnerChannel.grant_holds`, and its runner's own question before
+    each turn, `claude_code.grant`). A process on a machine that cannot be
+    told now ends when its runner next asks; one on a machine that is
+    reached but does not confirm the stop raises, and nothing has moved."""
+    for screen in device_hub.screens_for_topic(conversation_id):
+        target = screen.execution_target or {}
+        if target.get("session_id") != str(session_id) or not unconfined(target):
+            continue
+        if (
+            isinstance(environment, SelfHosted)
+            and environment.device_id == screen.device_id
+        ):
+            continue
+        logger.info(
+            "unconfined_session_ended conversation=%s device=%s sid=%s",
+            conversation_id,
+            screen.device_id,
+            screen.sid,
+        )
+        try:
+            await device_hub.close_screen(screen.device_id, screen.sid)
+        except DeviceOffline:
+            continue
+        except Exception as error:
+            raise UpstreamUnavailableError(
+                say("environmentOldProcessNotStopped")
+            ) from error
 
 
 # A tool that arrives while its session's machine is still being prepared

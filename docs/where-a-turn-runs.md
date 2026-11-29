@@ -133,7 +133,7 @@ typst 退出码 0、PDF 大小正常、每个中文字是空心方框。
 
 ## 二、没人选过时用哪个
 
-一位队友第一次要手时，平台按 任务的默认（`tasks.default_environment`）→ 房间的默认（`topics.default_environment`）→ 项目的默认（`settings.execution_environment`）→ 标准沙箱 取一份，写成它自己的（`machine/environments.py` 的 `environment_of`）。之后默认再改，已经有环境的队友一个也不动。
+一位队友第一次要手时，平台按 任务的默认（`tasks.default_environment`）→ 房间的默认（`topics.default_environment`）→ 项目的默认（`settings.execution_environment`）→ 标准沙箱 取一份，写成它自己的（`agent/environment.py` 的 `environment_of`）。之后默认再改，已经有环境的队友一个也不动。
 
 能选的规格就是 `GET /topics/{id}/environment` 的 `specs`（`environments.offered_specs`）：配了云平台的部署有 `standard`，配了虚拟机规格的还有 `vm`，项目所属团队有能提供沙箱的电脑时，列出一个 `team_devices`。每一种都带一句它是什么、怎么收费（`description`），项目设置里选默认环境时就写在那一项旁边。平台的两种写的是每小时多少点，数取自计费本身用的价格（`usage.compute.hourly_price`，即 `CLOUD_SANDBOX_CREDITS_PER_HOUR`，和 `CLOUD_VM_CREDITS_PER_HOUR` 里配置的虚拟机创建规格 `cloud_vm_cores` / `cloud_vm_memory_mb`），虚拟机还写出它的核数和内存；没定价的规格照实说它暂时无法启动。
 
@@ -205,6 +205,8 @@ own. A seat takes up the conversation it goes on
 with from there, claimed for its agent where no session's sandbox can write, as
 a copy that leaves the room's directory every file it had: the release before
 archives the room's directory alone, and still finds them after a rollback.
+No room's command reads the room's directory: the room's sandbox hides it as it
+hides the seats (`confinement.ROOM_TRANSCRIPTS`).
 Once a conversation is taken up, nothing written to the room's directory of it
 afterwards reaches a seat. Another agent under the same seat takes nothing of
 it, and a runner resumes the conversation its journal names only for the agent
@@ -227,6 +229,9 @@ gone; the migration that added the table recorded where each session was then.
 The machine's archive is deleted 30 days later
 (`TRANSCRIPT_RETENTION` in `room_cleanup/retire.py`), and only once the bucket is
 found to hold it as sent; a machine whose record is gone by then is not asked.
+A machine whose record is gone before the bucket holds its archive can never
+send it: the next sweep ends that machine's retention, the archive lost with the
+machine, and logs a warning.
 
 Before cleanup takes ownership of deletion, unarchive cancels it and reuses the
 room's resources. If a stop or worktree move has an unresolved outcome, unarchive reports

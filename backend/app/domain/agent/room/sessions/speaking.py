@@ -103,19 +103,23 @@ async def send(
         work=work_id,
     ) as mark:
         seat = svc._seat_of(session)
-        live = await svc.ensure(
-            session,
-            system_prompt=system_prompt,
-            resume_token=resume_token,
-            retired_token=retired_token,
-            model=model,
-            env=env,
-            acting=acting,
-            needs_place=needs_place,
-            keeps_nothing=keeps_nothing,
-            phases=mark.phases,
-            notes=mark.notes,
-        )
+
+        async def ensure() -> Live:
+            return await svc.ensure(
+                session,
+                system_prompt=system_prompt,
+                resume_token=resume_token,
+                retired_token=retired_token,
+                model=model,
+                env=env,
+                acting=acting,
+                needs_place=needs_place,
+                keeps_nothing=keeps_nothing,
+                phases=mark.phases,
+                notes=mark.notes,
+            )
+
+        live = await ensure()
         mark.lap()
         said = message
         message = svc._with_project_state(
@@ -177,23 +181,48 @@ async def send(
         )
         await register_input(identity)
         mark("register")
+        prompt = Prompt(
+            work_id,
+            message,
+            images=pictures,
+            owes_reply=owes_reply,
+            cold=cold,
+            cold_text=cold_text,
+            private=private,
+            cold_private=cold_private,
+        )
         try:
-            took = await svc._submit(
-                live,
-                identity,
-                Prompt(
-                    work_id,
-                    message,
-                    images=pictures,
-                    owes_reply=owes_reply,
-                    cold=cold,
-                    cold_text=cold_text,
-                    private=private,
-                    cold_private=cold_private,
-                ),
-                steer=False,
-                register_input=register_input,
-            )
+            try:
+                took = await svc._submit(
+                    live,
+                    identity,
+                    prompt,
+                    steer=False,
+                    register_input=register_input,
+                )
+            except Ungranted:
+                # The process this was for was stopped (`_submit`): the
+                # message goes to the one started in its place, as it is now
+                # allowed to run, on the same conversation. One that cannot
+                # be started has been given nothing either.
+                try:
+                    live = await ensure()
+                except BaseException:
+                    await register_input.withdraw(identity)
+                    raise
+                try:
+                    took = await svc._submit(
+                        live,
+                        identity,
+                        prompt,
+                        steer=False,
+                        register_input=register_input,
+                    )
+                except Ungranted as again:
+                    # Nothing reached either process: the message waits for
+                    # the next turn.
+                    await register_input.withdraw(identity)
+                    raise InputNotSent(identity, str(again)) from again
             mark("submit")
             # The runner's own share of the submit, as it said it
             # (`claude_code.runner.Runner.send`): absent from a runner that
@@ -277,13 +306,19 @@ async def steer(
     )
     pictures = tuple(images or ())
     await register_input(identity)
-    await svc._submit(
-        live,
-        identity,
-        Prompt(identity.input_id, text, images=pictures, owes_reply=owes_reply),
-        steer=True,
-        register_input=register_input,
-    )
+    try:
+        await svc._submit(
+            live,
+            identity,
+            Prompt(identity.input_id, text, images=pictures, owes_reply=owes_reply),
+            steer=True,
+            register_input=register_input,
+        )
+    except Ungranted:
+        # The process at work was stopped: no seat here is working now, and
+        # the words wait for the turn that starts one as it is allowed to run.
+        await register_input.withdraw(identity)
+        return False
     return True
 
 
@@ -297,7 +332,23 @@ async def _submit(
     register_input: InputRegistrar,
 ) -> dict[str, float | bool]:
     """Hand ``prompt`` to the host; what the runner said its own side of
-    taking it cost, {} when it said nothing (a steer, an older runner)."""
+    taking it cost, {} when it said nothing (a steer, an older runner).
+
+    Every input to a session's process comes through here, so here is where
+    the process is held to what it was started with: one that no longer holds
+    it (`CentralChannel.grant_holds`) is stopped, the seat let go, and
+    ``Ungranted`` raised before anything is written to it. A check that
+    cannot finish — a stop its machine does not acknowledge — has written
+    nothing either: the input's registration is withdrawn, so the message is
+    offered again rather than held as if delivered."""
+    try:
+        held = await svc.channel.grant_holds(live.session)
+    except Exception as exc:
+        await register_input.withdraw(identity)
+        raise InputNotSent(identity, str(exc) or type(exc).__name__) from exc
+    if not held:
+        await svc.close(live.session)
+        raise Ungranted(identity)
     accepted = False
     try:
         say_it = svc.host.steer if steer else svc.host.send
@@ -323,6 +374,11 @@ async def _submit(
         # Even a transport error can follow admission at the remote end.
         # Keep the committed identity; the caller must not queue a new UUID.
         raise InputOutcomeUnconfirmed(identity, accepted=accepted) from exc
+
+
+class Ungranted(Exception):
+    """The process an input was for was started with what its session no
+    longer holds, and was stopped before the input reached it."""
 
 
 def _steer_seat(svc: pkg.RoomSessions, topic_id, agent_handle) -> Seat | None:

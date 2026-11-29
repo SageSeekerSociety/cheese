@@ -122,8 +122,17 @@ def _backend(screen: _Screen, tmp_path) -> tuple[SessionHost, RoomSessions]:
     return host, room
 
 
-async def _register(identity) -> None:
-    return None
+class _Register:
+    """Registers the room's input; one withdrawn is offered again."""
+
+    async def __call__(self, identity) -> None:
+        return None
+
+    async def withdraw(self, identity) -> None:
+        return None
+
+
+_register = _Register()
 
 
 async def _send(room: RoomSessions) -> None:

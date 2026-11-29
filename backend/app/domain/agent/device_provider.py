@@ -57,8 +57,8 @@ from app.domain.agent.place import (
     CHECKOUT_DIR,
     OWN_KEY,
     PLATFORM_PYTHON,
-    PLATFORM_PYTHON_CHECK,
     SANDBOXES_DIR,
+    WORK_DIR,
     launcher_path,
     machine_root,
     seat_dir,
@@ -111,7 +111,7 @@ async def _false() -> bool:
 # connector's `uninstall` are all naming one directory.
 DEVICE_ROOT = machine_root()
 DEVICE_HOME_ROOT = f"{DEVICE_ROOT}/home"
-DEVICE_WORK_ROOT = f"{DEVICE_ROOT}/work"
+DEVICE_WORK_ROOT = f"{DEVICE_ROOT}/{WORK_DIR}"
 # Where a PROJECT's rooms share the packages they install, on the machine they
 # share. Per project rather than per room because every room of a project
 # installs the same lockfile, while a room's home is its own — and uv and pnpm
@@ -199,7 +199,7 @@ async def environment_status(
             # could not place it, or of one from before it placed any
             # (`device_hub_rpc._platform_python_unknown`), and no restart is
             # marked for a runner that could not start.
-            f"{PLATFORM_PYTHON_CHECK}; "
+            f": {PLATFORM_PYTHON}; "
             f'release="$(cat "{sandbox}" 2>/dev/null)"; export HOME="{home}"; '
             # The runner finds the room's status under `Path.home()`, which on
             # Windows is USERPROFILE and not HOME. Exported as HOME alone, a
@@ -233,6 +233,16 @@ async def environment_status(
             raise DeviceNotReady(stopped[-1])
         raise ScreenSetupError(say("screenSetupStateUnreadable"))
     return json.loads(result.get("stdout") or '{"state":"pending"}')
+
+
+def unconfined(target: dict | None) -> bool:
+    """Whether the process started with ``target`` was kept from nothing on its
+    machine: a member's own Claude Code (``local``) whose session held the
+    machine whole. A target says so either way (`owner_provider`); one from
+    before it said, which only says ``local``, started unconfined, as every
+    member's own did then."""
+    target = target or {}
+    return bool(target.get("local")) and target.get("whole_machine", True) is not False
 
 
 def _another_session(running: dict | None, wanted: dict | None) -> bool:
@@ -445,6 +455,13 @@ class DeviceChannel(Channel):
 
     # --- device / screen resolution ----------------------------------------
 
+    async def grant_holds(self, session: SessionRef) -> bool:
+        """Whether the processes this session runs still hold what they were
+        started with, asked before each input reaches one (`room.sessions`).
+        A session the platform runs is kept as every one is, so nothing it was
+        started with can be taken back; a member's own can (`OwnerChannel`)."""
+        return True
+
     async def _retire_screen(
         self, screen: HubScreen, *, topic_id: uuid.UUID, reason: str
     ) -> None:
@@ -570,7 +587,7 @@ class DeviceChannel(Channel):
         # (`device_hub.calls.exec`); one reached through an older connection
         # owner says so in the shell's own words (`device_hub_rpc`).
         transfer = (
-            f"{PLATFORM_PYTHON_CHECK} && "
+            f": {PLATFORM_PYTHON} && "
             f'mkdir -p "{DEVICE_ROOT}/launch" && cat > "{path}" && ' + transfer
         )
         started = time.monotonic()
@@ -672,7 +689,7 @@ class DeviceChannel(Channel):
         # on the platform's Python. So the platform's Python is named first, as
         # in the launcher's own shipment: a connector without one stops here
         # and says why, and no screen is asserted on it.
-        transfer = f"{PLATFORM_PYTHON_CHECK} && " + transfer
+        transfer = f": {PLATFORM_PYTHON} && " + transfer
         try:
             result = await self._hub.exec(
                 device_id,
@@ -1074,6 +1091,9 @@ class DeviceChannel(Channel):
         # (``screen_ledger``). A relaunch or a release put off for running work
         # leaves it behind.
         settled = True
+        # What the screen is recorded as started with: this launch's target,
+        # unless the process kept running is not this launch's.
+        recorded = execution_target
         if existing is not None and existing.agent_configuration != configuration:
             # Asked only now: what a session was started with is not fully
             # known until the harness has been asked. Closing the session ends
@@ -1084,7 +1104,18 @@ class DeviceChannel(Channel):
             # so refusing turns until it ends is not waiting. A runner that
             # cannot be asked has nothing left running to lose.
             status = await self._runner(device_id, place.state, "ping")
-            if status is not None and (status.get("working") or status.get("tasks")):
+            # Except a process started holding the machine whole that holds it
+            # no longer (`owner_provider._holds_machine`): nothing on the
+            # machine is kept from it, so the revocation cannot wait for its
+            # work, and the next input goes to a process that is kept.
+            revoked = unconfined(existing.execution_target) and not unconfined(
+                execution_target
+            )
+            if (
+                not revoked
+                and status is not None
+                and (status.get("working") or status.get("tasks"))
+            ):
                 logger.info(
                     "device_screen_relaunch_deferred topic=%s sid=%s working=%s "
                     "tasks=%s",
@@ -1093,8 +1124,13 @@ class DeviceChannel(Channel):
                     bool(status.get("working")),
                     sorted((status.get("tasks") or {}).values()),
                 )
-                # Still what the running process was started with.
+                # Still what the running process was started with: its
+                # configuration, and what it may reach on the machine, which
+                # the launch recorded for it says (`unconfined`).
                 screen_env["CHEESE_AGENT_CONFIG"] = existing.agent_configuration
+                recorded = existing.execution_target
+                if recorded is not None:
+                    screen_env["CHEESE_EXECUTION_TARGET"] = json.dumps(recorded)
                 settled = False
             else:
                 await self._retire_screen(
@@ -1205,11 +1241,11 @@ class DeviceChannel(Channel):
             # reaches the running process). It stays as the reuse gate's truth.
             await self._hub.reassert_screen(existing, command=command, env=screen_env)
             mark("screen_reasserted")
-            existing.execution_target = execution_target
+            existing.execution_target = recorded
             updated = self._hub.update_screen(
                 existing.sid,
                 resource_id=existing.resource_id,
-                execution_target=execution_target,
+                execution_target=recorded,
             )
             if inspect.isawaitable(updated):
                 existing = await updated

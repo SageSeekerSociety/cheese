@@ -41,6 +41,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -51,7 +52,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from app.domain.agent.harness import CLAUDE_CODE
-from app.domain.agent.harness.claude_code import compaction, restore, stuck
+from app.domain.agent.harness.claude_code import compaction, grant, restore, stuck
 from app.domain.agent.harness.claude_code.journal import Journal
 from app.domain.agent.harness.claude_code.processes import (
     end,
@@ -102,6 +103,20 @@ COMMAND_TIMEOUT_S = 120.0
 # How long a new turn waits to see the project's context as it is now before it
 # starts on what the session already has.
 CATCH_UP_TIMEOUT_S = 30.0
+# How long a session started holding its machine whole waits to hear it still
+# does before a turn starts (`grant`): well inside the 30 s the build waits for
+# its turn hook's answer before it blocks the turn itself.
+GRANT_WAIT_S = 5.0
+# How long a session started holding its machine whole waits for the build to
+# take its turn hook before it ends the session (`grant.Gate.register`): the
+# waits a launch itself allows before the build reads its input, a platform
+# endpoint waited out while a deploy recreates it
+# (`executor_transport.CONNECT_RETRY_WINDOW_S`, 180 s) and the build's servers
+# coming up (`mcp_gateway.STARTUP_S`, 300 s), end to end. It is inside
+# the 660 s the platform waits for a send (`device_hub.call_executor`), so a
+# build that lives on without answering has its input reported never read
+# before the platform gives up on the send.
+HOOK_WAIT_S = 480.0
 TAIL_POLL_S = 0.5
 # How long the runner keeps what it recorded, and how often it looks.
 RETENTION_S = 7 * 24 * 3600
@@ -316,6 +331,10 @@ _SESSION_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 # Windows has no links an account makes without being granted it, and no flag.
 _NO_FOLLOW = getattr(os, "O_NOFOLLOW", 0)
 
+# A file of a conversation being written aside before it is renamed into place
+# (`_staged`): none of the conversation's until then.
+_STAGED = re.compile(r"\..+\.[0-9]+\.incoming")
+
 
 def agent_id(value: str | None) -> str | None:
     """The agent instance id ``value`` names (`AGENT_ENV`), or None."""
@@ -368,6 +387,8 @@ def adopt_room_transcripts(
     agent = agent_id(agent)
     if agent is not None:
         _record_agent(seats, seat, agent)
+    for session_id in wanted:
+        _drop_staged(projects, session_id)
     if room and Path(room).is_dir():
         _from_room(Path(room), projects, seats, seat, agent, wanted)
     if agent is not None:
@@ -442,7 +463,9 @@ def _from_own_seat(
     pieces = _pieces(source, session_id)
     for piece in (piece for piece in pieces if piece.is_dir()):
         for file in sorted(piece.rglob("*")):
-            if not (_plain_below(file, source) and file.is_file()):
+            if _STAGED.fullmatch(file.name) or not (
+                _plain_below(file, source) and file.is_file()
+            ):
                 continue
             relative = file.relative_to(piece.parent).as_posix()
             kept = [
@@ -481,14 +504,17 @@ def _conversation(root: Path, session_id: str) -> set[tuple[str, bytes]]:
     """What ``root`` holds of the conversation, to compare two seats' by:
     each line of its transcript, in all its pieces, under ``""``; each line
     of a subagent's transcript, and the digest of each other file beside it,
-    under its path in the conversation's directory."""
+    under its path in the conversation's directory. A file still being
+    written aside (`_staged`) is not yet any of it."""
     held: set[tuple[str, bytes]] = set()
     for piece in _pieces(root, session_id):
         if not piece.is_dir():
             held.update(("", line) for line in _lines(piece))
             continue
         for file in piece.rglob("*"):
-            if not (_plain_below(file, root) and file.is_file()):
+            if _STAGED.fullmatch(file.name) or not (
+                _plain_below(file, root) and file.is_file()
+            ):
                 continue
             where = file.relative_to(piece).as_posix()
             if file.suffix == ".jsonl":
@@ -504,9 +530,32 @@ def _install(source: Path, destination: Path, root: Path) -> None:
     link."""
     if not _make(destination.parent, root):
         return
-    staged = destination.with_name(f".{destination.name}.{os.getpid()}.incoming")
+    staged = _staged(destination)
     shutil.copy2(source, staged, follow_symlinks=False)
     os.replace(staged, destination)
+
+
+def _staged(destination: Path) -> Path:
+    """Where ``destination`` is written aside before it is renamed into place."""
+    return destination.with_name(f".{destination.name}.{os.getpid()}.incoming")
+
+
+def _drop_staged(projects: Path, session_id: str) -> None:
+    """Remove what a start that stopped left written aside of this seat's
+    conversation (`_staged`): the rename that would have put it in place
+    never came, and the take or copy it belonged to is made again from the
+    start. Only this seat's runner writes in its directory, one start at a
+    time."""
+    for path in (
+        *projects.glob(f"*/.{session_id}.jsonl.*.incoming"),
+        *projects.glob(f"*/{session_id}/**/.*.incoming"),
+    ):
+        if (
+            _STAGED.fullmatch(path.name)
+            and _plain_below(path, projects)
+            and path.is_file()
+        ):
+            path.unlink()
 
 
 def _pieces(root: Path, session_id: str) -> list[Path]:
@@ -527,13 +576,25 @@ def _pieces(root: Path, session_id: str) -> list[Path]:
     ]
 
 
+# The reparse tag of a Windows directory junction (IO_REPARSE_TAG_MOUNT_POINT),
+# which `stat` names only on Windows.
+JUNCTION_REPARSE_TAG = 0xA0000003
+
+
 def _is_link(path: Path) -> bool:
     """Whether ``path`` is a symbolic link or a Windows directory junction,
-    which Python reports apart from links (`Path.is_junction`, 3.12 on): the
-    launch that shared the room's transcripts made a junction on Windows
-    (`device_launch`). The connector's Python is newer; one without the method
-    has no junction to report."""
-    return path.is_symlink() or getattr(path, "is_junction", lambda: False)()
+    which Python reports apart from links: the launch that shared the room's
+    transcripts made a junction on Windows (`device_launch`). Read from the
+    reparse tag, as `Path.is_junction` does from 3.12 on: the connector's
+    Python may be 3.11."""
+    try:
+        status = os.lstat(path)
+    except OSError:
+        return False
+    return (
+        stat.S_ISLNK(status.st_mode)
+        or getattr(status, "st_reparse_tag", 0) == JUNCTION_REPARSE_TAG
+    )
 
 
 def _plain_below(path: Path, root: Path) -> bool:
@@ -642,9 +703,9 @@ def _take(piece: Path, source: Path, projects: Path, seats: Path) -> None:
     a file moved out of it would go unarchived with the home. It protects the
     conversations people had in rooms before seats kept their own, should the
     platform go back to that release. It costs the disk of a second copy of
-    each conversation a seat takes up, and keeps those transcripts where the
-    room's own sandbox can read them, as they were before this release; what a
-    seat's session writes since is in the seat's copy alone, and nothing
+    each conversation a seat takes up, kept in the room's directory, which the
+    room's sandbox hides as it hides the seats (`confinement.ROOM_TRANSCRIPTS`);
+    what a seat's session writes since is in the seat's copy alone, and nothing
     written to the room's after the take reaches the seat (`TAKEN`). It goes
     once every release a deployment can still go back to archives the seats'
     own transcripts: the release after that removes from each room's
@@ -691,7 +752,7 @@ def _take(piece: Path, source: Path, projects: Path, seats: Path) -> None:
     if len(missing) == len(lines):
         _install(piece, destination, seats)
         return
-    staged = destination.with_name(f".{destination.name}.{os.getpid()}.incoming")
+    staged = _staged(destination)
     staged.write_bytes(b"".join(line + b"\n" for line in missing))
     written = piece.stat()
     os.utime(staged, ns=(written.st_atime_ns, written.st_mtime_ns))
@@ -1184,6 +1245,7 @@ class Runner(runner.Runner[Journal]):
         # and the turn it asked in has not ended yet: `/compact` is written
         # when it has.
         self.compact_when_idle = False
+        self.grant = grant.Gate(self, {}, wait_s=GRANT_WAIT_S, hook_s=HOOK_WAIT_S)
         # What the build said of the work under way that its ``result`` does
         # not: the API's refusal, and the account's rate-limit window.
         self.api_error = ""
@@ -1289,6 +1351,7 @@ class Runner(runner.Runner[Journal]):
         self.claim()
         self.config_dir = Path(env["CLAUDE_CONFIG_DIR"])
         self.execution = env.get("CHEESE_EXECUTION_CONFIG")
+        self.grant = grant.Gate(self, env, wait_s=GRANT_WAIT_S, hook_s=HOOK_WAIT_S)
         if sys.platform == "win32":
             end_left_agent(self.state)
         else:
@@ -1307,7 +1370,8 @@ class Runner(runner.Runner[Journal]):
         # seat answers for whichever agent is the room's (`queries._seat_of`),
         # so another agent started here begins its own; a journal that names
         # no agent was written before it did, and is no agent's for certain.
-        if retired or (saved and (self.journal.recall(JOURNAL_AGENT) or None) != agent):
+        # A start that names a retired conversation takes up none of its own.
+        if saved and (retired or (self.journal.recall(JOURNAL_AGENT) or None) != agent):
             saved = None
         adopt_room_transcripts(
             self.config_dir,
@@ -1344,10 +1408,10 @@ class Runner(runner.Runner[Journal]):
             # no transcript of: that start is fresh whatever was asked for.
             self.launch_start = "fresh"
         self.journal.remember("session_id", self.session_id)
+        self.journal.remember(JOURNAL_AGENT, agent or "")
         # What the platform offered it to go on with: a start offered the same
         # again has nothing new to try (`ClaudeCodeDriver._offered_another`).
         self.journal.remember("offered", resume or "")
-        self.journal.remember(JOURNAL_AGENT, agent or "")
         self.journal.remember(
             "owner",
             json.dumps({"harness": CLAUDE_CODE, "agent_handle": agent_handle}),
@@ -1397,6 +1461,8 @@ class Runner(runner.Runner[Journal]):
             runner.watched(self._tail()),
             runner.watched(self._expire()),
         ]
+        # Once its output is read: the build's answer comes there.
+        self.grant.register()
         await self.listen(LINE_LIMIT)
         self._mark("runner_listening")
         return self.session_id
@@ -1758,9 +1824,13 @@ class Runner(runner.Runner[Journal]):
                     future.set_result(response)
                 continue
             if kind == "control_request":
-                # Nothing asks the driver anything under its flags: permissions
-                # are bypassed and the question tool is not offered. A request
-                # left unanswered would hold the work for ever, so it is refused.
+                if self.grant.answer(record):
+                    # Whether the turn it starts may run (`grant`).
+                    continue
+                # Nothing else asks the driver anything under its flags:
+                # permissions are bypassed and the question tool is not
+                # offered. A request left unanswered would hold the work for
+                # ever, so it is refused.
                 await self._write(
                     {
                         "type": "control_response",
@@ -2731,6 +2801,10 @@ class Runner(runner.Runner[Journal]):
                     said = compact_if_cold["text"]  # type: ignore[index]
                     told = compact_if_cold.get("private")  # type: ignore[union-attr]
                     private_said = told or private
+            # Asked right before the write, after all that preparing: a
+            # compaction can take half an hour, and the machine can be taken
+            # from the session meanwhile (`grant`).
+            await self.grant.before(identifier, work_id)
             await self._put(identifier, work_id, said, images or [], how, private_said)
             return {"input_id": identifier, **({"timing": timing} if timing else {})}
 
@@ -2796,7 +2870,9 @@ class Runner(runner.Runner[Journal]):
             )
             return None
 
-    async def control(self, request: dict, timeout: float = CONTROL_TIMEOUT_S) -> dict:
+    async def control(
+        self, request: dict, timeout: float | None = CONTROL_TIMEOUT_S
+    ) -> dict:
         identifier = f"cheese-{uuid.uuid4().hex}"
         future = asyncio.get_running_loop().create_future()
         self.controls[identifier] = future
@@ -2818,6 +2894,7 @@ class Runner(runner.Runner[Journal]):
         future = asyncio.get_running_loop().create_future()
         self.commands[identifier] = future
         try:
+            await self.grant.before(None, None)
             await self._put(identifier, None, text, [], "internal")
             record = await asyncio.wait_for(future, timeout)
         finally:
