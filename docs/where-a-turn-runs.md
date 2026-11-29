@@ -205,6 +205,8 @@ own. A seat takes up the conversation it goes on
 with from there, claimed for its agent where no session's sandbox can write, as
 a copy that leaves the room's directory every file it had: the release before
 archives the room's directory alone, and still finds them after a rollback.
+No room's command reads the room's directory: the room's sandbox hides it as it
+hides the seats (`confinement.ROOM_TRANSCRIPTS`).
 Once a conversation is taken up, nothing written to the room's directory of it
 afterwards reaches a seat. Another agent under the same seat takes nothing of
 it, and a runner resumes the conversation its journal names only for the agent
@@ -227,6 +229,9 @@ gone; the migration that added the table recorded where each session was then.
 The machine's archive is deleted 30 days later
 (`TRANSCRIPT_RETENTION` in `room_cleanup/retire.py`), and only once the bucket is
 found to hold it as sent; a machine whose record is gone by then is not asked.
+A machine whose record is gone before the bucket holds its archive can never
+send it: the next sweep ends that machine's retention, the archive lost with the
+machine, and logs a warning.
 
 Before cleanup takes ownership of deletion, unarchive cancels it and reuses the
 room's resources. If a stop or worktree move has an unresolved outcome, unarchive reports

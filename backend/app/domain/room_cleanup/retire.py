@@ -790,6 +790,25 @@ async def _expire_transcripts(session, operation: RoomCleanup) -> None:
     for entry in operation.resources:
         if not entry.get("retained") or entry.get("expired"):
             continue
+        # A machine whose record is gone is never connected to again, and its
+        # copy went with it.
+        gone = await _machine_gone(session, entry["device_id"])
+        if gone and not entry.get("sent"):
+            # Never sent, and now never can be: nothing is left to wait for,
+            # so it ends here, recorded as expired with no key in the bucket.
+            logger.warning(
+                "retained transcripts gone with their machine unsent "
+                "operation=%s resource=%s device=%s",
+                operation.id,
+                entry["resource_id"],
+                entry["device_id"],
+            )
+            operation.resources = [
+                {**item, "expired": True} if item == entry else item
+                for item in operation.resources
+            ]
+            await session.commit()
+            continue
         if not entry.get("sent"):
             # Not in the bucket yet (a send that failed, or a cleanup from
             # before transcripts were sent): sent first. One that fails raises,
@@ -807,9 +826,9 @@ async def _expire_transcripts(session, operation: RoomCleanup) -> None:
             if deadline > datetime.now(UTC):
                 waiting.append(deadline)
                 continue
-        if not await _machine_gone(session, entry["device_id"]):
-            # A machine whose record is gone is never connected to again, and
-            # its copy went with it; the bucket holds the one it sent.
+        if not gone:
+            # A gone machine's copy went with it; the bucket holds the one it
+            # sent.
             await _device_action(
                 entry["device_id"],
                 operation.project_id,

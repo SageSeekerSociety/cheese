@@ -355,6 +355,36 @@ def test_a_copy_between_an_agents_seats_that_stopped_is_finished(tmp_path):
     ]
 
 
+class _Killed(BaseException):
+    """The process ended where it stood: nothing after it runs."""
+
+
+def test_a_copy_between_an_agents_seats_killed_midway_is_finished(
+    tmp_path, monkeypatch
+):
+    """The copy to seat ``b`` is killed after a subagent's file was written
+    aside and before it was renamed into place. The next start brings the
+    conversation whole, and nothing written aside is left in the seat."""
+    room, a, b, session_id, agent = _seats_of_one_agent(tmp_path)
+    replace = os.replace
+
+    def killed_once(source, destination):
+        monkeypatch.setattr(os, "replace", replace)
+        raise _Killed
+
+    monkeypatch.setattr(os, "replace", killed_once)
+    with pytest.raises(_Killed):
+        adopt_room_transcripts(b, str(room), [session_id], agent)
+    assert transcript(b, session_id) is None
+
+    adopt_room_transcripts(b, str(room), [session_id], agent)
+
+    assert _held(b) == [
+        f"-work/{session_id}.jsonl",
+        f"-work/{session_id}/subagents/agent-a.jsonl",
+    ]
+
+
 def test_an_agent_back_at_a_seat_goes_on_with_what_it_said_under_another(tmp_path):
     """The agent went on with its conversation under seat ``b``, then came
     back to seat ``a``: ``a`` takes what it said under ``b``, a subagent's
@@ -379,16 +409,34 @@ def test_a_seat_still_joined_to_the_rooms_directory_is_no_seat_of_its_own(
 ):
     """On Windows the launch that shared the room's transcripts joined each
     seat's directory to the room's with a junction, which Python reports
-    apart from a symbolic link. Such a seat holds nothing of its own: it
-    claims none of the room's conversations, so the seat that goes on with
-    one takes it whole, and the room's archive does not hold the room's
-    transcripts again as that seat's."""
+    apart from a symbolic link, and on 3.11 has no `Path.is_junction` for.
+    Such a seat holds nothing of its own: it claims none of the room's
+    conversations, so the seat that goes on with one takes it whole, and the
+    room's archive does not hold the room's transcripts again as that seat's.
+
+    The junction is a directory whose reparse tag Windows reports as a
+    junction's, as `os.lstat` there gives it; the rest of the machine is this
+    one's."""
     room, alice, bob = _room(tmp_path)
     _conversation(room, "c1")
     joined = bob / "projects"
     shutil.rmtree(joined)
     shutil.copytree(room, joined)
-    monkeypatch.setattr(Path, "is_junction", lambda path: path == joined, raising=False)
+    lstat = os.lstat
+
+    class _OnWindows:
+        def __init__(self, status):
+            self._status = status
+            self.st_reparse_tag = 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT
+
+        def __getattr__(self, name):
+            return getattr(self._status, name)
+
+    def windows_lstat(path, *args, **kwargs):
+        status = lstat(path, *args, **kwargs)
+        return _OnWindows(status) if Path(path) == joined else status
+
+    monkeypatch.setattr(os, "lstat", windows_lstat)
 
     adopt_room_transcripts(bob, str(room), ["c1"], str(uuid.uuid4()))
     adopt_room_transcripts(alice, str(room), ["c1"], str(uuid.uuid4()))

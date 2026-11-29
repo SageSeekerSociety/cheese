@@ -41,6 +41,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -307,6 +308,10 @@ _SESSION_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 # Windows has no links an account makes without being granted it, and no flag.
 _NO_FOLLOW = getattr(os, "O_NOFOLLOW", 0)
 
+# A file of a conversation being written aside before it is renamed into place
+# (`_staged`): none of the conversation's until then.
+_STAGED = re.compile(r"\..+\.[0-9]+\.incoming")
+
 
 def agent_id(value: str | None) -> str | None:
     """The agent instance id ``value`` names (`AGENT_ENV`), or None."""
@@ -359,6 +364,8 @@ def adopt_room_transcripts(
     agent = agent_id(agent)
     if agent is not None:
         _record_agent(seats, seat, agent)
+    for session_id in wanted:
+        _drop_staged(projects, session_id)
     if room and Path(room).is_dir():
         _from_room(Path(room), projects, seats, seat, agent, wanted)
     if agent is not None:
@@ -433,7 +440,9 @@ def _from_own_seat(
     pieces = _pieces(source, session_id)
     for piece in (piece for piece in pieces if piece.is_dir()):
         for file in sorted(piece.rglob("*")):
-            if not (_plain_below(file, source) and file.is_file()):
+            if _STAGED.fullmatch(file.name) or not (
+                _plain_below(file, source) and file.is_file()
+            ):
                 continue
             relative = file.relative_to(piece.parent).as_posix()
             kept = [
@@ -472,14 +481,17 @@ def _conversation(root: Path, session_id: str) -> set[tuple[str, bytes]]:
     """What ``root`` holds of the conversation, to compare two seats' by:
     each line of its transcript, in all its pieces, under ``""``; each line
     of a subagent's transcript, and the digest of each other file beside it,
-    under its path in the conversation's directory."""
+    under its path in the conversation's directory. A file still being
+    written aside (`_staged`) is not yet any of it."""
     held: set[tuple[str, bytes]] = set()
     for piece in _pieces(root, session_id):
         if not piece.is_dir():
             held.update(("", line) for line in _lines(piece))
             continue
         for file in piece.rglob("*"):
-            if not (_plain_below(file, root) and file.is_file()):
+            if _STAGED.fullmatch(file.name) or not (
+                _plain_below(file, root) and file.is_file()
+            ):
                 continue
             where = file.relative_to(piece).as_posix()
             if file.suffix == ".jsonl":
@@ -495,9 +507,32 @@ def _install(source: Path, destination: Path, root: Path) -> None:
     link."""
     if not _make(destination.parent, root):
         return
-    staged = destination.with_name(f".{destination.name}.{os.getpid()}.incoming")
+    staged = _staged(destination)
     shutil.copy2(source, staged, follow_symlinks=False)
     os.replace(staged, destination)
+
+
+def _staged(destination: Path) -> Path:
+    """Where ``destination`` is written aside before it is renamed into place."""
+    return destination.with_name(f".{destination.name}.{os.getpid()}.incoming")
+
+
+def _drop_staged(projects: Path, session_id: str) -> None:
+    """Remove what a start that stopped left written aside of this seat's
+    conversation (`_staged`): the rename that would have put it in place
+    never came, and the take or copy it belonged to is made again from the
+    start. Only this seat's runner writes in its directory, one start at a
+    time."""
+    for path in (
+        *projects.glob(f"*/.{session_id}.jsonl.*.incoming"),
+        *projects.glob(f"*/{session_id}/**/.*.incoming"),
+    ):
+        if (
+            _STAGED.fullmatch(path.name)
+            and _plain_below(path, projects)
+            and path.is_file()
+        ):
+            path.unlink()
 
 
 def _pieces(root: Path, session_id: str) -> list[Path]:
@@ -518,13 +553,25 @@ def _pieces(root: Path, session_id: str) -> list[Path]:
     ]
 
 
+# The reparse tag of a Windows directory junction (IO_REPARSE_TAG_MOUNT_POINT),
+# which `stat` names only on Windows.
+JUNCTION_REPARSE_TAG = 0xA0000003
+
+
 def _is_link(path: Path) -> bool:
     """Whether ``path`` is a symbolic link or a Windows directory junction,
-    which Python reports apart from links (`Path.is_junction`, 3.12 on): the
-    launch that shared the room's transcripts made a junction on Windows
-    (`device_launch`). The connector's Python is newer; one without the method
-    has no junction to report."""
-    return path.is_symlink() or getattr(path, "is_junction", lambda: False)()
+    which Python reports apart from links: the launch that shared the room's
+    transcripts made a junction on Windows (`device_launch`). Read from the
+    reparse tag, as `Path.is_junction` does from 3.12 on: the connector's
+    Python may be 3.11."""
+    try:
+        status = os.lstat(path)
+    except OSError:
+        return False
+    return (
+        stat.S_ISLNK(status.st_mode)
+        or getattr(status, "st_reparse_tag", 0) == JUNCTION_REPARSE_TAG
+    )
 
 
 def _plain_below(path: Path, root: Path) -> bool:
@@ -633,9 +680,9 @@ def _take(piece: Path, source: Path, projects: Path, seats: Path) -> None:
     a file moved out of it would go unarchived with the home. It protects the
     conversations people had in rooms before seats kept their own, should the
     platform go back to that release. It costs the disk of a second copy of
-    each conversation a seat takes up, and keeps those transcripts where the
-    room's own sandbox can read them, as they were before this release; what a
-    seat's session writes since is in the seat's copy alone, and nothing
+    each conversation a seat takes up, kept in the room's directory, which the
+    room's sandbox hides as it hides the seats (`confinement.ROOM_TRANSCRIPTS`);
+    what a seat's session writes since is in the seat's copy alone, and nothing
     written to the room's after the take reaches the seat (`TAKEN`). It goes
     once every release a deployment can still go back to archives the seats'
     own transcripts: the release after that removes from each room's
@@ -682,7 +729,7 @@ def _take(piece: Path, source: Path, projects: Path, seats: Path) -> None:
     if len(missing) == len(lines):
         _install(piece, destination, seats)
         return
-    staged = destination.with_name(f".{destination.name}.{os.getpid()}.incoming")
+    staged = _staged(destination)
     staged.write_bytes(b"".join(line + b"\n" for line in missing))
     written = piece.stat()
     os.utime(staged, ns=(written.st_atime_ns, written.st_mtime_ns))
