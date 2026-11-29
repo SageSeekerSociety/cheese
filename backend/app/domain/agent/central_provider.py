@@ -177,12 +177,10 @@ class CentralChannel(DeviceChannel):
             else settings.agent_session_device_id
         )
 
-    async def _restore(
-        self, session: SessionRef, move: HostMove
-    ) -> session_restore.Staged | str:
-        """The conversation ``move`` names, rebuilt from the platform's record
-        and put where the session's runner fetches it, or why not
-        (`session_restore`)."""
+    async def _restore(self, session: SessionRef, move: HostMove) -> bytes | str:
+        """The conversation ``move`` names, rebuilt from the platform's
+        record, or why not (`session_restore`). Put in the bucket only as the
+        session starts (`_stage`)."""
         if session.harness != CLAUDE_CODE:
             # Only Claude Code's transcript is rebuilt from the record.
             return session_restore.FAILED
@@ -208,7 +206,7 @@ class CentralChannel(DeviceChannel):
                 return session_restore.NO_RECORDS
             if storage is None:
                 return session_restore.FAILED
-            return await session_restore.stage(storage, session, body)
+            return body
         except session_restore.TooLarge:
             return session_restore.TOO_LARGE
         except Exception:  # every failure is the same new conversation, and logged
@@ -219,16 +217,28 @@ class CentralChannel(DeviceChannel):
             )
             return session_restore.FAILED
 
-    async def _forget(self, staged: session_restore.Staged) -> None:
+    async def _stage(self, key: str, body: bytes) -> session_restore.Staged | None:
+        """``body`` in the bucket under ``key``, where the session's runner
+        fetches it; None when it could not be put there."""
+        storage = record_bucket()
+        if storage is None:
+            return None
+        try:
+            return await session_restore.stage(storage, key, body)
+        except Exception:  # the same new conversation as any failed restore, and logged
+            logger.exception("session_restore_not_staged key=%s", key)
+            return None
+
+    async def _forget(self, key: str) -> None:
         """The start is over: its runner has laid the rebuild down, or will
         not. The record keeps the conversation."""
         storage = record_bucket()
         if storage is None:
             return
         try:
-            await session_restore.forget(storage, staged.key)
+            await session_restore.forget(storage, key)
         except Exception:  # a kept object holds the turn up for nothing
-            logger.exception("session_restore_not_forgotten key=%s", staged.key)
+            logger.exception("session_restore_not_forgotten key=%s", key)
 
     async def record_started(
         self,
@@ -421,7 +431,7 @@ class CentralChannel(DeviceChannel):
         # Rebuilt before the new place is recorded, and outside the room's
         # lock: reading a long record takes a while.
         rebuilt = await self._restore(session, prior) if prior is not None else None
-        staged = rebuilt if isinstance(rebuilt, session_restore.Staged) else None
+        body = rebuilt if isinstance(rebuilt, bytes) else None
         await self._wait_for_session_host(center, session)
         values = {**(env or {}), "CHEESE_RESOURCE_ID": str(resource)}
         # Every room's session shares this machine's kernel: each runs under a
@@ -573,16 +583,16 @@ class CentralChannel(DeviceChannel):
                 else None
             )
             restoring = None
+            restore_from = None
             not_restored = None
             if move is not None:
                 # Where the conversation was until the session has started
                 # here (`session_move`).
                 location[CONVERSATION_ON] = list(move.origin)
                 location[CONVERSATION_ON_SESSION_HOST] = move.from_session_host
-                if move == prior and staged is not None:
-                    restoring = Restoring(
-                        move.token, Restore(staged.url, staged.sha256, staged.size)
-                    )
+                if move == prior and body is not None:
+                    # Put in the bucket below, as the session starts.
+                    restore_from = move.token
                 else:
                     not_restored = (
                         rebuilt
@@ -609,7 +619,20 @@ class CentralChannel(DeviceChannel):
         mark("placement_committed")
         values.pop("CHEESE_ENVIRONMENT", None)
         values["CHEESE_EXECUTION_TARGET"] = json.dumps(target)
+        # Put in the bucket only now, and taken out again however the start
+        # ends: nothing before this leaves an object behind, and a retried
+        # start finds none of an earlier one's.
+        key = None
         try:
+            if restore_from is not None and body is not None:
+                key = session_restore.key_for(session)
+                staged = await self._stage(key, body)
+                if staged is None:
+                    not_restored = session_restore.FAILED
+                else:
+                    restoring = Restoring(
+                        restore_from, Restore(staged.url, staged.sha256, staged.size)
+                    )
             yield PreparedSession(
                 device_id=center,
                 agent_user_id=agent_user_id,
@@ -622,8 +645,8 @@ class CentralChannel(DeviceChannel):
                 restoring=restoring,
             )
         finally:
-            if staged is not None:
-                await self._forget(staged)
+            if key is not None:
+                await self._forget(key)
         mark("screen_ready")
         if move is None:
             return

@@ -52,7 +52,7 @@ const UPGRADE_TURN_FAILED: Block = {
   },
 }
 
-/** 队友换到另一台电脑上运行，之前的对话留在原来那台上（`conversation_not_carried`）：频道里居中一行。 */
+/** 队友之前的对话没能接着说，这次从新对话开始（`conversation_not_carried`）：频道里居中一行，按原因措辞。 */
 function notCarried(key: string, content: string): Block {
   return {
     id: `catalog-${key}`,
@@ -76,6 +76,11 @@ function notCarried(key: string, content: string): Block {
 const NOT_CARRIED_REOPENED = notCarried(
   'conversationNotCarriedReopened',
   '重新打开后，<@cheese>之前的对话没能接上，这次从新对话开始。之前的消息都还在，它会自己查看'
+)
+
+const NOT_CARRIED_TOO_LARGE = notCarried(
+  'conversationNotCarriedTooLarge',
+  '<@cheese>换到另一台电脑上运行，之前的对话太长，没能带过去，这次从新对话开始。之前的消息都还在，它会自己查看'
 )
 
 const CONVERSATION_NOT_CARRIED: Block = {
@@ -429,9 +434,15 @@ export const CONVERSATION_ENTRIES: CatalogEntry[] = [
       },
       {
         name: '换到另一台电脑：从新对话开始',
-        note: '运行队友的电脑换了一台，之前的对话留在原来那台上：居中一行说清它从新对话开始、之前的消息都在。',
+        note: '运行队友的电脑换了一台，之前的对话不能或没能在新电脑上接着说：居中一行说清它从新对话开始、之前的消息都在。',
         props: upgradeNotice(CONVERSATION_NOT_CARRIED),
         expect: '这次从新对话开始',
+      },
+      {
+        name: '换到另一台电脑：对话太长',
+        note: '之前的对话超过能在新电脑上恢复的大小：同一行，说明是因为太长。',
+        props: upgradeNotice(NOT_CARRIED_TOO_LARGE),
+        expect: '之前的对话太长',
       },
       {
         name: '重新打开后接不上之前的对话',

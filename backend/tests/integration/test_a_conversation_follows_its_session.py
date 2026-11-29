@@ -23,11 +23,11 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.core.config import settings
-from app.domain.agent import session_restore
+from app.domain.agent import central_provider, session_restore
 from app.domain.agent.central_provider import CentralChannel
 from app.domain.agent.device_provider import DeviceChannel
 from app.domain.agent.harness import SessionRef
-from app.domain.agent.harness.channel import mint_session_token
+from app.domain.agent.harness.channel import ScreenSetupError, mint_session_token
 from app.domain.agent_session.models import CONVERSATION_ON
 from app.domain.agent_session.services import AgentSessionService
 from app.domain.session_record import service as records
@@ -364,6 +364,102 @@ async def test_a_conversation_over_the_bound_starts_anew_and_says_it_was_too_lon
 
     assert started.prepared.retired == TOKEN
     assert _told(client, topic) == ["conversationNotCarriedTooLarge"]
+    assert _restored_from(bucket) == []
+
+
+async def test_only_this_conversation_counts_against_the_bound(
+    client, room, bucket, monkeypatch
+):
+    """The seat had a long conversation in the room before this short one:
+    only the one moving counts against the bound, and it goes on."""
+    project, topic = room
+    central = _central(client, Hub(CENTER, "laptop"), monkeypatch)
+    await _ran(
+        client,
+        topic,
+        device="laptop",
+        resource=await _generation(client, topic),
+        channel="owner",
+    )
+    earlier = datetime.now(UTC) - timedelta(hours=3)
+    await _recorded(
+        client, _seat(project, topic), _said(OTHER, ["y" * 8192], start=earlier)
+    )
+    await _recorded(
+        client,
+        _seat(project, topic),
+        _said(TOKEN, ["PINEAPPLE"], start=earlier + timedelta(hours=1)),
+    )
+    monkeypatch.setattr(session_restore, "MAX_BYTES", 4096)
+
+    started = _start(client, central, _seat(project, topic))
+
+    assert started.prepared.restoring is not None
+    assert started.prepared.retired is None
+    assert _told(client, topic) == []
+
+
+async def test_a_start_that_fails_before_its_session_is_up_leaves_nothing_in_the_bucket(
+    client, room, bucket, monkeypatch
+):
+    """The conversation was rebuilt, and the start then failed before the
+    session came up, three times over: nothing of it is left in the bucket,
+    and nothing is told until a start succeeds."""
+    project, topic = room
+    central = _central(client, Hub(CENTER, "laptop"), monkeypatch)
+    await _ran(
+        client,
+        topic,
+        device="laptop",
+        resource=await _generation(client, topic),
+        channel="owner",
+    )
+    await _recorded(
+        client,
+        _seat(project, topic),
+        _said(TOKEN, ["PINEAPPLE"], start=datetime.now(UTC) - timedelta(hours=1)),
+    )
+
+    async def unreachable(*_args, **_kwargs):
+        raise ScreenSetupError("session host offline")
+
+    monkeypatch.setattr(central_provider.remote_mcp, "session_target", unreachable)
+    for _ in range(3):
+        with pytest.raises(ScreenSetupError):
+            _start(client, central, _seat(project, topic))
+
+    assert _restored_from(bucket) == []
+    assert _told(client, topic) == []
+
+
+async def test_a_rebuild_that_could_not_be_put_in_the_bucket_starts_anew_and_says_so(
+    client, room, bucket, monkeypatch
+):
+    project, topic = room
+    central = _central(client, Hub(CENTER, "laptop"), monkeypatch)
+    await _ran(
+        client,
+        topic,
+        device="laptop",
+        resource=await _generation(client, topic),
+        channel="owner",
+    )
+    await _recorded(
+        client,
+        _seat(project, topic),
+        _said(TOKEN, ["PINEAPPLE"], start=datetime.now(UTC) - timedelta(hours=1)),
+    )
+
+    async def refused(*_args, **_kwargs):
+        raise OSError("the bucket refused it")
+
+    monkeypatch.setattr(session_restore, "stage", refused)
+
+    started = _start(client, central, _seat(project, topic))
+
+    assert started.prepared.restoring is None
+    assert started.prepared.retired == TOKEN
+    assert _told(client, topic) == ["conversationNotCarried"]
     assert _restored_from(bucket) == []
 
 
