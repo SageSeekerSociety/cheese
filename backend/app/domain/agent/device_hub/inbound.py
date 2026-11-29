@@ -3,8 +3,9 @@
 ``on_device_message`` 是这条链路唯一的读入口。它先记下「这台机器还活着」（任何一
 帧都算），再按 ``t`` 认：``hello`` 是这一条链路重新立起来的时刻（认识它自报的
 build/target/executor，唤醒在等重连的调用，顺手看看它的 build 是不是我们发布的
-那个）；``exec.result``/``execution.*``/``session.result``/``localfs.*`` 各自去
-``HubDevice`` 上那张对应的 future 表里找 ``id``，找到就设结果或异常；``machine.*`` 是
+那个；已被新连接替换的旧连接迟到的 ``hello`` 不算，丢掉）；``exec.result``/
+``execution.*``/``session.result``/``localfs.*`` 各自去 ``HubDevice`` 上那张对应
+的 future 表里找 ``id``，找到就设结果或异常；``machine.*`` 是
 沙箱从平台 socket 发起的流，交给 ``machine``；``screen.data``
 是屏幕的原始字节，转发给观看端。认不出来的帧就这样丢掉——连接器也是这么对待它不认
 识的帧的（见 ``_update_if_stale`` 的说明）。
@@ -25,6 +26,7 @@ from app.core.device_failures import EXECUTOR_UNREACHABLE
 from app.domain.agent import device_link
 from app.domain.agent.device_contract import DeviceCallError, HubScreen, ViewerTransport
 from app.domain.agent.device_hub import machine, streams
+from app.domain.agent.device_hub.link import DeviceTransport
 
 if TYPE_CHECKING:
     from app.domain.agent import device_hub as pkg
@@ -37,9 +39,13 @@ logger = logging.getLogger("app.domain.agent.device_hub")
 
 
 async def on_device_message(
-    hub: pkg.DeviceHub, device_id: str, m: dict[str, Any]
+    hub: pkg.DeviceHub,
+    device_id: str,
+    m: dict[str, Any],
+    transport: DeviceTransport | None = None,
 ) -> None:
-    """Dispatch one inbound ``link.Msg`` from the device."""
+    """Dispatch one inbound ``link.Msg`` from the device. ``transport`` is the
+    connection it came on, where the caller knows it."""
     device = hub._device(device_id)
     # Any inbound frame is a liveness signal (heartbeats included) — monotonic.
     device.last_seen = asyncio.get_event_loop().time()
@@ -47,6 +53,13 @@ async def on_device_message(
     screen = device.screens.get(msg.sid)
 
     if msg.t == "hello":
+        if transport is not None and transport is not device.transport:
+            # What a connection says about itself describes that connection,
+            # and the device's record is its current one's: a hello that
+            # arrives late on a connection already replaced (two dials
+            # overlapping) would otherwise put the old connector's build and
+            # Python on the one now serving the device.
+            return
         device.proto = msg.v
         device.build = msg.build
         device.target = msg.target

@@ -1239,6 +1239,52 @@ def test_a_connector_that_never_heartbeats_is_not_judged_by_silence(monkeypatch)
         assert _online_after(hub, 1)
 
 
+def test_a_late_hello_from_a_replaced_connection_says_nothing_about_the_current_one(
+    monkeypatch,
+):
+    """A machine dials in twice with the dials overlapping. The second
+    connection says hello first, on a connector that placed the platform's
+    Python, and a room's screen opens on it. The first connection's hello
+    arrives only then, from a connector that could not place one. The machine
+    is still served by the second connection, so the next screen opens there
+    too."""
+    import functools
+    import threading
+
+    from fastapi.testclient import TestClient
+
+    hub = DeviceHub()
+    heard = {name: threading.Event() for name in ("current", "replaced")}
+    receive = hub.on_device_message
+
+    async def observed(device_id, message, *args):
+        await receive(device_id, message, *args)
+        if message.get("build") in heard:
+            heard[message["build"]].set()
+
+    monkeypatch.setattr(hub, "on_device_message", observed)
+    uri, headers = "/connector/agent", {"Authorization": "Bearer fixture"}
+    with (
+        TestClient(_socket_app(monkeypatch, hub)) as client,
+        client.websocket_connect(uri, headers=headers) as replaced,
+    ):
+        assert replaced.receive_json()["t"] == "welcome"
+        with client.websocket_connect(uri, headers=headers) as current:
+            assert current.receive_json()["t"] == "welcome"
+            current.send_json({**CONNECTOR_HELLO, "build": "current"})
+            assert heard["current"].wait(3)
+            open_room = functools.partial(
+                hub.open_screen, "dev", ["true"], agent_user_id=1, agent_handle="a"
+            )
+            first = client.portal.call(open_room)
+            assert current.receive_json()["sid"] == first.sid
+
+            replaced.send_json({**NO_PYTHON_HELLO, "build": "replaced"})
+            assert heard["replaced"].wait(3)
+            second = client.portal.call(open_room)
+            assert current.receive_json()["sid"] == second.sid
+
+
 @pytest.mark.parametrize(
     "argv",
     [

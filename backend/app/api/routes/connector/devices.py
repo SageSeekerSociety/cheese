@@ -407,7 +407,7 @@ async def agent_socket(
                 websocket.receive_json(),
                 device_hub.silence_allowed(device.device_id),
             )
-            await device_hub.on_device_message(device.device_id, message)
+            await device_hub.on_device_message(device.device_id, message, transport)
             if time.monotonic() - noted_at >= SEEN_EVERY_S:
                 await _note_seen(db, device.device_id)
                 noted_at = time.monotonic()
