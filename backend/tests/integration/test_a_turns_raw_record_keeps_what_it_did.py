@@ -670,7 +670,7 @@ def test_a_turn_keeps_its_thinking_whole_output_and_subagent_scrubbed(
     # Apart from the credentials, and the NUL PostgreSQL cannot store, the
     # records are the ones the harness wrote.
     assert [item["record"] for item in kept] == [
-        _as_stored(record) for record in written
+        _as_shown(record) for record in written
     ]
 
     # Moved to the bucket, the record reads back the same.
@@ -754,7 +754,7 @@ def test_a_record_nested_deep_is_kept_and_read_back(client, tmp_path):
     session = _Session(client, tmp_path, CLAUDE_CODE, _room_for(client))
     work = str(uuid.uuid4())
     records = _claude_records(work)
-    expected = [_as_stored(r) for r in records]
+    expected = [_as_shown(r) for r in records]
     deep: dict = {"leaf": "bottom"}
     for _ in range(1200):
         deep = {"child": deep}
@@ -885,16 +885,16 @@ def test_who_may_not_read_the_room_may_not_read_its_record(client, tmp_path):
     assert record.status_code == site.status_code, record.text
 
 
-def _as_stored(value):
+def _as_shown(value):
     """What a record should read back as: every credential masked, NUL replaced."""
     if isinstance(value, str):
         if value == FIELD_SECRET:
             return "***"
         return value.replace(SECRET, "***").replace(KEY, "***").replace("\x00", "�")
     if isinstance(value, dict):
-        return {k: _as_stored(v) for k, v in value.items()}
+        return {k: _as_shown(v) for k, v in value.items()}
     if isinstance(value, list):
-        return [_as_stored(v) for v in value]
+        return [_as_shown(v) for v in value]
     return value
 
 
@@ -952,7 +952,7 @@ def test_a_record_is_kept_as_written_and_every_reader_but_its_resume_reads_it_sc
 
     # The room's raw view, page by page.
     shown = session.read(turn_id=work)
-    assert [item["record"] for item in shown] == [_as_stored(r) for r in written]
+    assert [item["record"] for item in shown] == [_as_shown(r) for r in written]
     # One record by its cursor.
     output = shown[3]
     cursor = service.encode_cursor(
@@ -966,7 +966,7 @@ def test_a_record_is_kept_as_written_and_every_reader_but_its_resume_reads_it_sc
     one = client.get(f"/topics/{room}/session-records/{cursor}")
     assert one.status_code == 200, one.text
     assert _credentials_in(one.text) == []
-    assert one.json()["data"]["record"] == _as_stored(written[3])
+    assert one.json()["data"]["record"] == _as_shown(written[3])
     # The channel view and the transcript rows.
     for params in ({"channel": True, "limit": 500}, {"lines": True, "limit": 500}):
         r = client.get(f"/topics/{room}/session-records", params=params)
@@ -982,6 +982,14 @@ def test_a_record_is_kept_as_written_and_every_reader_but_its_resume_reads_it_sc
         found = client.get(f"/topics/{room}/session-records", params={"q": probe})
         assert found.status_code == 200, found.text
         assert found.json()["data"]["items"] == []
+    # What was put in their place is shown, so it is found.
+    masked = client.get(
+        f"/topics/{room}/session-records", params={"q": "***", "limit": 500}
+    )
+    assert masked.status_code == 200, masked.text
+    assert [item["record"] for item in masked.json()["data"]["items"]] == [
+        _as_shown(r) for r in written if _credentials_in(json.dumps(r))
+    ]
 
     async def platform_read() -> list[dict]:
         async with client.test_request_factory() as db:
@@ -1011,7 +1019,7 @@ def test_a_record_is_kept_as_written_and_every_reader_but_its_resume_reads_it_sc
                 "FIELD_SECRET",
             ]
             assert session.read(turn_id=work) == shown
-        assert client.portal.call(platform_read) == [_as_stored(r) for r in written]
+        assert client.portal.call(platform_read) == [_as_shown(r) for r in written]
         assert client.portal.call(resumed) == [_as_written(r) for r in written]
 
 

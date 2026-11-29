@@ -27,7 +27,7 @@ journal 里的每一行，不管房间读没读：放了太久没落进房间的
 | `GET /topics/{id}/session-records`（列表、`lines=true`、`channel=true`）和 `/session-records/{cursor}` | 去掉凭据 |
 | `GET /topics/{id}/transcript`（现场） | 去掉凭据 |
 | `memory.reads.body_reads`（管理后台的记忆正文读取次数） | 去掉凭据 |
-| `session_record.tail`（卡住判断里的未答工具调用，只带工具名） | 工具名去掉凭据 |
+| `session_record.tail`（卡住判断里的未答工具调用，只带工具名、调用 id 和时间） | 工具名和调用 id 去掉凭据 |
 | `agent.session_restore`（同一席位接着原对话） | 原样 |
 
 平台开始原样存储之前存下的记录已经去掉了凭据，留着原样：行不许 UPDATE，封存对象不再改动。
@@ -43,6 +43,7 @@ journal 里的每一行，不管房间读没读：放了太久没落进房间的
 - 一页现场会跨好几个轮，也就跨好几个封存对象；这些对象并行取，取回来的块在进程内留一份（对象不可变，容量有上限），所以打开后每 3 秒一次的兜底刷新不再重新下载历史。gzip 不能从中间读，块的大小因此按一页来定：一页要的是最后那一小段，不是整轮。
 - 没配私有桶的部署（本地开发）不封存，记录一直留在行里。
 - 表上有触发器，拒绝任何 UPDATE。封存是删短段、写长段，记录内容不变。
+- 读取时取回的封存块在进程内和 Redis（`cheesex:sealed-body:*`，一小时）各留一份，和桶里一样是原样、带凭据的；它们只给 `service.read` 用，交出去之前照样去掉凭据。
 
 Codex 和 pi 的镜像保留（`RETENTION_S`）只删原始记录已经留下的行：镜像在 `state` 里记着 `recorded` 游标，第一次记录时从落地游标起步，平台开始记录之前房间已经读过的那些不补。Claude Code 没有镜像，runner 自己记着记录交到了哪里。
 

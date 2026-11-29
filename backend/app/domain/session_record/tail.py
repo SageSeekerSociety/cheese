@@ -123,10 +123,10 @@ async def _open_call(
                 elif part["kind"] == "tool" and part["call_id"] not in answered:
                     return OpenCall(
                         # The stall summary is shown to the room, which does
-                        # not hold the session's keys: the name is the only
-                        # record text it carries.
+                        # not hold the session's keys: the name and the id are
+                        # the record text it carries.
                         tool=scrub_secrets(part["name"]),
-                        call_id=part["call_id"],
+                        call_id=scrub_secrets(part["call_id"]),
                         at=datetime.fromisoformat(entry["at"]),
                     )
     return None
