@@ -12,12 +12,14 @@
     "machine": true,
     "streams": true,
     "python": true,
+    "runs": true,
     "no_python": "the connector could not place its Python on this machine (missing sqlite3); it tries again when the connector restarts"
   },
   "meaning": {
     "build": "d41d8cd98f00b204e9800998ecf8427ed41d8cd98f00b204e9800998ecf8427e",
     "target": "linux-amd64",
     "python": true,
+    "runs": true,
     "no_python": "the connector could not place its Python on this machine (missing sqlite3); it tries again when the connector restarts"
   }
 }

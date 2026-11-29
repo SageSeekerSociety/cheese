@@ -194,3 +194,43 @@ func executionCallFixture(t *testing.T) link.Msg {
 	}
 	return m
 }
+
+// A program the server runs (execution.run) answers with everything it
+// printed, however large: a private chat's executor read through `docker
+// exec` hands back a file of several MiB, which the one-shot exec's 1 MiB cap
+// would clip.
+func TestProgramAnswerArrivesWholeAndInBoundedFrames(t *testing.T) {
+	var got bytes.Buffer
+	// Echo the request back, then three MiB more.
+	script := `cat; head -c 3145728 /dev/zero | tr '\0' x`
+	err := programExchange(context.Background(), "sh", []string{"-c", script}, `{"method":"ping"}`, func(chunk []byte) error {
+		if len(chunk) > programChunk {
+			t.Errorf("oversized frame: %d", len(chunk))
+		}
+		_, err := got.Write(chunk)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"method":"ping"}` + strings.Repeat("x", 3<<20)
+	if got.String() != want {
+		t.Fatalf("answer corrupted or truncated: %d bytes, want %d", got.Len(), len(want))
+	}
+}
+
+// A program that fails says why, in the end of its stderr, and is a failed
+// exchange however much it printed first.
+func TestProgramFailureCarriesTheEndOfItsStderr(t *testing.T) {
+	script := `echo partial; head -c 10000 /dev/zero | tr '\0' e >&2; echo "No such container: x" >&2; exit 3`
+	err := programExchange(context.Background(), "sh", []string{"-c", script}, "", func([]byte) error { return nil })
+	if err == nil {
+		t.Fatal("a program that exits non-zero must fail the exchange")
+	}
+	if !strings.Contains(err.Error(), "No such container: x") {
+		t.Fatalf("the reason is lost: %q", err.Error())
+	}
+	if len(err.Error()) > programStderrTail+64 {
+		t.Fatalf("stderr is not bounded: %d bytes", len(err.Error()))
+	}
+}

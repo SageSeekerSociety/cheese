@@ -45,6 +45,10 @@ type Msg struct {
 	// it placed, by path (host.platformPython), and refuses it where it placed
 	// none.
 	Python bool `json:"python,omitempty"`
+	// Runs: this connector answers an execution.run, a program whose standard
+	// output comes back whole as execution.data frames, as an execution.call's
+	// answer does, with no cap on its size (host/executor.go).
+	Runs bool `json:"runs,omitempty"`
 	// NoPython, in `hello`, is why this connector placed no Python of the
 	// platform's (runtimepath.Unplaced): it starts no screen then, and the
 	// server tells whoever asks for one this reason instead of sending it.

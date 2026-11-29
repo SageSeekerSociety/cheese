@@ -180,6 +180,7 @@ class DeviceHub:
         device.profiles = False
         device.streams = False
         device.python = False
+        device.runs = False
         if name:
             device.name = name
         device.update_pushed = ""
@@ -426,6 +427,19 @@ class DeviceHub:
             params,
             timeout=timeout,
             trace_id=trace_id,
+        )
+
+    async def run(
+        self,
+        device_id: str,
+        command: list[str],
+        *,
+        stdin: str,
+        timeout: float = 660,
+        trace_id: str | None = None,
+    ) -> str:
+        return await calls.run(
+            self, device_id, command, stdin=stdin, timeout=timeout, trace_id=trace_id
         )
 
     # -- streams (server <-> an executor, held open) -----------------------

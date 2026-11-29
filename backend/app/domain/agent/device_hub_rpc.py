@@ -615,6 +615,26 @@ class RemoteDeviceHub:
             _name_gone_runner_asker(device_id, state, method, error)
             raise
 
+    async def run(
+        self,
+        device_id: str,
+        command: list[str],
+        *,
+        stdin: str,
+        timeout: float = 660,
+        trace_id: str | None = None,
+    ) -> str:
+        return await self._call(
+            "run",
+            {
+                "device_id": device_id,
+                "command": command,
+                "stdin": stdin,
+                "timeout": timeout,
+                "trace_id": trace_id or "execution-" + uuid.uuid4().hex,
+            },
+        )
+
 
 def _jsonable(value: dict[str, Any]) -> dict[str, Any]:
     return {

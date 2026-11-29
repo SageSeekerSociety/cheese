@@ -255,3 +255,35 @@ func only(t *testing.T, frameType string) fixture {
 	}
 	return found[0]
 }
+
+// The program the backend asks for, read the way host.go reads it: the
+// program by name, what goes to its standard input, and how long it may take.
+func TestExecutionRunIsReadAsOneProgramAndItsInput(t *testing.T) {
+	f := only(t, "execution.run")
+	var m Msg
+	decodeFrame(t, f.Frame, &m)
+	if want := f.Meaning["call_id"].(string); m.ID != want {
+		t.Errorf("id: got %q, want %q", m.ID, want)
+	}
+	var command []string
+	for _, word := range f.Meaning["command"].([]any) {
+		command = append(command, word.(string))
+	}
+	if !reflect.DeepEqual(m.Command, command) {
+		t.Errorf("command: got %v, want %v", m.Command, command)
+	}
+	if want := f.Meaning["input"].(string); m.Stdin != want {
+		t.Errorf("stdin: got %q, want %q", m.Stdin, want)
+	}
+	if want := int(f.Meaning["timeout_seconds"].(float64)); m.Timeout != want {
+		t.Errorf("timeout: got %d, want %d", m.Timeout, want)
+	}
+}
+
+// A connector says it answers execution.run, so the server sends one only to
+// a connector that will.
+func TestHelloSaysItRunsPrograms(t *testing.T) {
+	if !Hello("b", "linux-amd64", "").Runs {
+		t.Fatal("hello does not say the connector answers execution.run")
+	}
+}
