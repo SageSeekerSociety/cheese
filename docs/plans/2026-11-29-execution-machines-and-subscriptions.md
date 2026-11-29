@@ -1,0 +1,171 @@
+# 执行机与订阅：两个独立概念，一条内部连接记录
+
+状态：设计已定（产品负责人 2026-11-29 裁定），按第 8 节的 PR 系列实施。本文的 `file:line` 指 `main` 的 `c82c11d00`。
+
+## 1. 裁定
+
+用户只看到两个互不依赖的概念：
+
+- **执行机**：登记进某个团队、接活、跑命令的机器，在「算力」页。主人是登记它的人。
+- **订阅 / 模型连接**：一个模型账号，在「模型」页。订阅登录存放在某台电脑上，这台电脑只作为一个属性显示（“存放在：…”）；它不必是执行机，也不出现在执行机列表里。平台加密保存的 key 不在任何电脑上。订阅的主人是登录它的人。
+
+**电脑只在内部存在**：每个连接器一条连接记录（机器身份 + 唯一的一张门禁卡摘要），被执行机和/或这台机器上的订阅登录引用，平台由此知道两者是不是同一台机器。没有电脑页面，没有“电脑”概念，也没有“电脑主人”。连接记录的生灭全自动：既没有执行机、也没有订阅登录引用它时，门禁卡吊销，在线连接立刻断开。
+
+由主人决定的行为跟着可见的主人走：
+
+- 私人笔记过滤（`turn_speakers.py`）按会话所在的订阅或执行机的主人判断；只存订阅的机器，主人就是订阅的主人。
+- “本人的助理”= 用个人连接添加的队友。添加人只用于审计。
+- 团队连接的队友进房间是否还要问添加人同意、私密频道里是否还要求添加人在场（`own_calls.py`），**没有裁定**，行为保持不变，见第 11 节。
+
+其余裁定：
+
+- 移除执行机不影响这台机器上的订阅（两者独立），只撤掉登记和随登记授予的东西（目录授权、机器技能、MCP 批准、沙箱探测），然后跑一次生命周期检查。
+- 离线机器上最后一份订阅被移除时，给一个“不等上线，立即吊销”的操作。
+- 注销账号时，撤销这个人的订阅和执行机，并跑生命周期检查。
+- 只存订阅的机器以后可以用同一个连接器、同一张门禁卡登记成执行机。
+- 同一台机器可以同时服务两个团队（现状，保留）。
+- 老的只存订阅的机器，主人从其登录的主人回填。
+- 放置规则仍按凭据类型：订阅的模型进程跟着存放它的电脑，key 在平台会话机上。
+
+## 2. 现状（证据）
+
+### 2.1 同一台机器有两份身份
+
+| 东西 | 位置 | 说明 |
+|---|---|---|
+| 执行机登记 | `device`（`DeviceRow`，`device/models.py:35-82`） | 有 `token_digest`、`team_id`、`owner_user_id`、`supply` |
+| 订阅存放机 | `model_credential_hosts`（`ModelCredentialHost`，`device/models.py:245-254`） | 只有 `id`、`token_digest`、`name` |
+| 订阅登录 | `claude_logins`（`DeviceClaudeLoginRow`，`device/models.py:157-242`） | `device_id`（SET NULL）、`host_id`（CASCADE）、`team_id`、`owner_user_id`（空 = 团队连接） |
+
+- 在一台执行机上登录订阅时，`credential_login.register` 会**新建一行 host，id 和门禁卡摘要都照抄 device**（`agent/credential_login.py:84-92`）。同一张门禁卡在两张表里各存一份。
+- 认卡时 `owner_reads.token_holders` 把两张表 `UNION ALL`，device 优先（`device/owner_reads.py:66-96`）；`credential_login.refresh` 又各查一遍（`credential_login.py:115-125`）。
+- 登录指向哪台机器要写 `coalesce(host_id, device_id)`（`models.py:240-242` 的 `transport_id`；`owner_login.py` 里 `or_(device_id==x, host_id==x)` 出现多次）。
+
+dev 只读计数（2026-11-29）：`device` 85 行，其中云机 57；host 15 行，其中 11 行与某台 device 同 id（twin），twin 的摘要全部一致（分叉 0），摘要被另一个 id 的 device 共用的 0；**没有 device 的 host 4 行，全部仍有有效门禁卡，且上面没有任何在用或待登出的登录**；`claude_logins` 15 行，全部有 `host_id`，团队连接 1 行，当前登录态 0。
+
+### 2.2 生命周期缺口
+
+1. **注销账号后，这个人的订阅照样能用、机器照样连着。** `account/deletion.py:208-222` 的注释说删 device 行会“级联删掉 Claude 登录”，实际上：用户是软删除，`claude_logins.owner_user_id` 的 CASCADE 不会触发；`claude_logins.device_id` 是 SET NULL；只删了个人团队的 device 和 `AccountConnection`（`deletion.py:216-230`），`claude_logins` 和 host 都没动。所以 host 上的门禁卡继续有效，个人订阅通过 `personal_model_resources` 共享到别的团队后仍为 `logged_in=True`。别的团队里由此人登记的执行机也不受影响。
+2. **移除执行机时，门禁卡可能还有效。** `DeviceService.remove` 只删 device 行（`device/service.py:222-225`），不碰同 id 的 host（`connections.py:500-507` 的接口说明写着 “its durable token stops working”）。这台机器上还有订阅时这是对的（裁定：两者独立）；**上面已经没有订阅时就是漏洞**：`token_holders` 落到 host 分支，连接器照常上线，hub 照常能 `exec`。
+3. **吊销门禁卡不会断开在线连接。** `DeviceHub`（`agent/device_hub/__init__.py`）和跨进程 RPC 没有断开某台机器的方法；`/connector/agent` 建连后不再复查门禁卡（`api/routes/connector/devices.py:360-448`）。连接一直活到网络断开或连接 owner 进程重启。
+4. **只存订阅的机器无法登记成执行机。** `cheesehost link connect` 的 `doLogin` 看到 profile 里已有令牌、`/device/me` 回 200，就直接返回，不走登记（`cli/internal/daemoncmd/daemoncmd.go:212-226`）；`/device/me` 对 host 也回 200（`devices.py:348-357`）。改跑 `auth login` 则另开一个 profile、拿第二张门禁卡，同一台机器成了两个身份。
+5. host 的门禁卡在 main 上从不吊销。在途的第 0 步（第 8 节）补上“最后一份登录被移除”这一种情况。
+
+### 2.3 主人
+
+- 执行机主人：`device.owner_user_id`，批准登记的人（`device/service.py:135-141`）。
+- 订阅主人：个人连接的 `claude_logins.owner_user_id` 就是本人；**团队连接（`owner_user_id` 为空）不记录是谁登录的**。登录票据里有 `user`（发起登录的人，`credential_login.py:29-40`），register 没有存。
+- `turn_speakers` 只读 `DeviceRow.owner_user_id`（`agent/turn_speakers.py:61-69,85-91`）。会话在只存订阅的机器上时 `machine is None`，谁的私人笔记都不带，连登录订阅的本人也不带。
+- 队友的 `OwnAgent.owner_user_id` 是添加人（`api/routes/projects_own_agents.py:221-229`）。`own_calls.py:61-72,96-123` 用它决定问谁同意、私密频道要求谁在场。
+
+## 3. 目标模型
+
+```
+连接记录（内部）  id · token_digest · revoked_token_digest · name
+   ▲                         ▲
+   │ device_id = 连接 id      │ claude_logins.host_id
+执行机 device                 订阅登录 claude_logins
+ team_id · owner_user_id      team_id · owner_user_id（个人/团队） · logged_in_by_user_id（主人）
+ supply · 健康 · 沙箱 · 授权
+```
+
+- **连接记录**：每个连接器一行，唯一的门禁卡表。认卡只查这一张表。被一台执行机（`device.device_id` = 连接 id）和/或若干订阅登录（`claude_logins.host_id`）引用。没有主人列。平台云机也有一行，由它的执行机引用。
+- **执行机**：`device` 行，不再存门禁卡。主人 `owner_user_id` 不变。健康、沙箱、目录授权、机器技能、MCP 批准都外键到 device，删 device 时随之级联删除（今天就是这样）。
+- **订阅登录**：`claude_logins.host_id` 是它唯一的机器引用，`device_id` 列退役。新增 `logged_in_by_user_id`：登录它的人，即订阅的主人。`owner_user_id` 保留原义（非空 = 个人连接，决定“本人的助理”和谁能管理）。
+- 平台加密保存的 key（`account_model_connections`）不动。
+
+## 4. 表形状：扩展 `model_credential_hosts`，不复用 `device`
+
+两个候选：
+
+- **甲（选定）**：把 `model_credential_hosts` 扩成所有连接器的连接记录，每台 device 补一行同 id 的连接记录，device 不再存门禁卡。
+- **乙**：把 `device` 当连接记录，把 `team_id`、`owner_user_id` 挪到新的登记表，host 并进 device。
+
+按 `main` 计数，改动面：
+
+| | 甲 | 乙 |
+|---|---|---|
+| 要改的读写 | 写门禁卡的地方：`device/service.py`、`sql_repository.py`、`memory_repository.py`、`repository.py`、`credential_login.py`、`owner_reads.py`，共 6 个文件 | 读 `DeviceRow.team_id`/`owner_user_id` 的列引用 31 处、12 个文件，另有 `device.team_id`/`.owner_user_id` 属性读取 21 处、15 个文件（权限、MCP、会话恢复、平台统计、算力列表……） |
+| 随登记授予的东西 | 已经外键到 device，删执行机自动级联 | 外键要改指登记表，或在移除时逐表手删 |
+| 云机 | 加一行连接记录，`team_id` 原样 | `device.team_id` 要放开 NOT NULL，云机的伪团队要处理 |
+| id | twin 已经同 id；其余 device 补一行同 id 的连接记录。没有任何 id 改变 | host 行搬进 device，id 不变 |
+
+甲改的地方少一个数量级，而且形状和裁定一一对应：device 就是执行机，连接记录就是“内部的电脑”。乙会把执行机页面、权限检查全部改成读一张联表，换来的只是表名好看。表名 `model_credential_hosts` 不改（改表名要两个版本，收益为零），类名改为 `MachineConnection`，文档和代码里统一叫“连接记录”。
+
+“一张表放一种东西”：host 行今天装的就是“一个连接器和它的门禁卡”，扩展后装的还是这一种东西，只是不再限于只存订阅的机器。
+
+## 5. 主人与跟着主人走的行为
+
+| 行为 | 依据 | 改动 |
+|---|---|---|
+| 私人笔记过滤 | 会话所在机器有执行机：执行机主人；没有执行机：会话所用订阅的 `logged_in_by_user_id` | `turn_speakers.private_memory_for` / `talk_notes_for` 改读这两个事实 |
+| “本人的助理” | 队友用的是个人连接（`owner_user_id` 非空），且是这个人的 | 不改语义；`remove_own_agent` 已经是这样判断 |
+| 添加人 | `OwnAgent.owner_user_id` | 只作审计；列不改名（它是 handle 的一部分） |
+| 进房间问同意、私密频道要求在场 | `own_calls.py` | **不改**，见第 11 节 |
+| 注销账号撤销哪些订阅 | `logged_in_by_user_id` 是此人，或 `owner_user_id` 是此人 | 第 8 节 PR 1、PR 4 |
+
+回填 `logged_in_by_user_id`：个人连接取 `owner_user_id`；团队连接在只存订阅的机器上，取不到就留空（dev 上这种行 0 条）；团队连接在执行机上，取执行机主人（推断：同一个 profile 的令牌，通常是同一个人登录的）。留空的行在私人笔记过滤里谁的也不带，与今天一致。
+
+## 6. 生命周期
+
+“引用”指：一台执行机（device 行）、或一份主人没有移除的订阅登录，或一个还没释放、或仍有会话挂着的环境（第 0 步的 `credential_host.in_use`）。
+
+| 事件 | 动作 |
+|---|---|
+| 设备流批准登记 | 新连接器：建连接记录 + 执行机，签发门禁卡。带着已有门禁卡来的（只存订阅的机器）：在原连接记录上建执行机，复用 id 和门禁卡 |
+| 订阅登录 register | 带来的门禁卡认得：复用连接记录。认不得或没带：建连接记录，签发门禁卡（不建执行机） |
+| 平台开云机 | 建连接记录 + `supply=cloud` 的执行机，`bootstrap_token` 写连接记录的摘要 |
+| 移除执行机 | 删 device（级联授权、技能、MCP、沙箱），推送空目录授权，跑生命周期检查 |
+| 移除订阅，机器在线 | 机器登出这份登录，然后跑生命周期检查 |
+| 移除订阅，机器离线 | 登录立即停用，等机器下次上线登出后跑生命周期检查；同时给“不等上线，立即吊销”：作废待登出的状态，跑生命周期检查 |
+| 注销账号 | 撤销此人的订阅（个人连接 + 由他登录的团队连接）、删除他登记的 self_hosted 执行机，对受影响的连接记录逐一跑生命周期检查 |
+| 平台回收云机 | 删执行机 + 连接记录，断开连接 |
+| 生命周期检查 | 仍有引用：什么都不做。没有引用：清空 `token_digest`、存进 `revoked_token_digest`（连接器据此卸载自己）、hub 立刻断开这台机器 |
+
+第 0 步现在的做法是：最后一份登录被移除时，无论机器在不在线都立刻吊销（离线时机器上的 Claude 登录不会被登出）。裁定要的是离线时默认等它上线登出，另给“立即吊销”。PR 3 按裁定调整。
+
+## 7. 页面
+
+- **「算力」**：只列执行机，同今天。“移除”确认框写明“这台机器上的订阅不受影响”（有订阅时）。
+- **「模型」**：同今天，“存放在：…”读连接记录的名字（执行机的名字优先，同今天）。移除离线机器上的订阅后，这一行显示“等待这台电脑上线后登出”，并给“立即吊销”。
+- **桌面「这台设备」**：只存订阅的机器显示“还没有登记为执行机”，可以直接登记。
+- 不新增任何电脑页面。
+
+文案和控件的改动按 `product-ui-review` 出前后对比，先提方案再实现。
+
+## 8. PR 系列
+
+读比写早一个版本迁移，旧列再晚一个版本删除（连接 owner 进程跨版本运行旧镜像，`device/owner_reads.py:1-31`）。每个 PR 单独可上线。
+
+| # | PR | 内容 | 数据 |
+|---|---|---|---|
+| 0 | 在途（`fix/revoke-idle-credential-host`，另一位 agent） | 最后一份登录被移除且没有别的引用时吊销 host 门禁卡；`/device/me` 对吊销的卡回 410，新连接器据此卸载自己 | 加 `removed_at`、`revoked_token_digest` |
+| 1 | 注销账号撤销订阅和执行机 | 撤销此人的个人订阅（停用 + 在线时登出），删除他登记的 self_hosted 执行机（任何团队），对受影响的连接记录跑生命周期检查。先写测试复现 | 无 schema；PR 前在 dev 数已注销用户的残留 |
+| 2 | 吊销即断开 | hub 和跨进程 RPC 加“断开这台机器”；生命周期检查吊销时、平台回收云机时调用 | 无 |
+| 3 | 移除执行机跑生命周期检查；离线等待登出 + 立即吊销 | `DeviceService.remove` 后跑检查；第 0 步的离线行为按第 6 节调整，加“立即吊销”接口；一次性迁移：吊销已经没有任何引用的连接记录（dev 上 4 行） | 数据迁移，走部署 |
+| 4 | 连接记录覆盖所有连接器（扩展） | 每台 device 补同 id 的连接记录；签发门禁卡的地方同时写两处；`claude_logins.logged_in_by_user_id` 加列、register 写入、回填；注销账号也撤销由他登录的团队连接 | 加列 + 回填 |
+| 5 | 读迁到连接记录 | 认卡、refresh、`in_use` 只读连接记录；登录只读 `host_id`；`turn_speakers` 按第 5 节读主人 | 无 |
+| 6 | 停写旧列 | 不再写 `device.token_digest`、`claude_logins.device_id`，去掉映射 | 先放开 NOT NULL（若有） |
+| 7 | 删旧列 | `drop_column` | 收缩迁移 |
+| 8 | 只存订阅的机器登记成执行机 | 后端：设备流接受携带的已有门禁卡，批准时在原连接记录上建执行机；`/device/me` 返回是否已登记。连接器：`doLogin` 在未登记时带着现有令牌走登记 | 无 |
+| 9 | 页面 | 第 7 节的文案和控件 | 无 |
+
+PR 1、2、3 依赖第 0 步合并。PR 4→5→6→7 有先后，各隔一个版本。PR 8 依赖 PR 5。PR 9 依赖 PR 3、8，先给方案。
+
+## 9. 兼容
+
+- 已安装的连接器不用改：门禁卡的值、`/connector/agent`、`/device/me`、`/model-login/*` 都不变，变的只是服务端查哪张表。
+- id 一个都不变：twin 本来同 id；其余 device 补一行同 id 的连接记录；老的第一份登录 `claude_logins.id == device_id` 只是一个主键值，不动。
+- PR 4 的双写是这次的设计决定：连接 owner 进程跨版本，读先迁才能在中间版本两种形状都读得到。它保护所有已连接的机器不在部署窗口里掉线；代价是一个版本里门禁卡写两处；PR 6 删掉它。
+- 被吊销的老连接器收到 401，按退避重拨（第 0 步之前就是这样），是噪音不是故障；新连接器收到 410 自行卸载。
+
+## 10. 风险
+
+1. PR 5 漏掉一个签发门禁卡的地方，会让那类机器连不上。PR 4 的测试覆盖每条签发路径（设备流、订阅 register、云机 bootstrap、换卡），并断言连接记录与 device 的摘要一致。
+2. 回填 `logged_in_by_user_id` 猜错，会让错误的人的私人笔记进会话。猜不准的留空（谁的也不带），dev 计数写进 PR。
+3. PR 1 改变了注销账号的效果：别的团队里由此人登记的执行机也会被移除。这是裁定要求的，发布说明里写清楚。
+4. PR 3 的一次性迁移吊销没有引用的连接记录：这些机器上的连接器下次拨号被拒（新版卸载自己）。dev 上 4 行，都没有在用的登录。
+
+## 11. 未裁定
+
+- **团队连接的队友进房间是否还向添加人要同意？私密频道里是否还要求添加人在场？**（`own_calls.py:61-72,96-123`）现状：任何自带连接的队友都按添加人处理。这个系列不改它。倾向：不再要同意，私密频道里按项目自己的 agent 处理，因为添加人只用于审计；但这会改变现有行为，等产品负责人决定。
