@@ -16,9 +16,11 @@ getting its record. Where judging stopped is kept in Redis; without it the
 clock looks back `FIRST_LOOKBACK`, and `alerting.send`'s key, which is the set
 of rows named, keeps the same finding from being said every tick.
 
-What it cannot see: a row deleted outright leaves no time behind, and a row
+What it cannot see: a row deleted outright leaves no time behind; a row
 written straight into the database without touching `updated_at` keeps its old
-time.
+time; and a row keeps only its last change, so one changed past the page and
+then saved on the page before a tick judged the first change reads as the
+page's.
 """
 
 import hashlib

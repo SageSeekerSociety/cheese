@@ -288,8 +288,9 @@ minutes it compares when each database route row was created and last changed
 puts those times on `/model/info` only for an enterprise licence) with the
 page's `gateway_admin_audit`, and names on the alert channel any row with no
 record beside it (`backend/app/domain/agent/gateway_route_audit.py`). It cannot
-see a row deleted outright, or one changed in the database without its
-`updated_at`. A key the page does not write yet gets added to the page, not
+see a row deleted outright, one changed in the database without its
+`updated_at`, or a change past the page that a page save of the same row
+overwrote before a tick judged it (a row keeps only its last change time). A key the page does not write yet gets added to the page, not
 written past it.
 
 A row names its credential as `os.environ/<VAR>`, which the pinned LiteLLM

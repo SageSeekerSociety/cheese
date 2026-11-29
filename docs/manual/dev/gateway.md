@@ -126,7 +126,7 @@ Dockerfile 从上游镜像的 digest 派生，打补丁前先核对被改文件�
 
 在管理页加。`deploy/gateway/config.yaml` 不声明任何模型：网关路由的每一个模型，连同只用来计价、从不路由的那几个，都是网关数据库里的一行（`STORE_MODEL_IN_DB` 打开），改模型、改价格都不用发布。管理员增删改停运行时模型，每次写都记审计（谁做的），写成功后刷新目录，模型立刻可选。数据库因此是模型与价格唯一的来源，定时备份见 `deploy/gateway/README.md`。
 
-**路由只在管理页改**，或者用它背后的后台接口（`/admin/gateway/...`，`backend/app/api/routes/admin_models.py`），两者都记审计。master key 是后端用来做这些写的，不是给人或智能体改路由的：HAProxy 拒绝后端以外的管理写（见[独立的一摞](#stack)），进到网关容器或后端容器里、或者直接写网关数据库，HAProxy 看不见，由一个每 5 分钟的时钟补上：它读网关里每条数据库路由行的创建和最后修改时间（网关的 `/cheese/route-rows`，`deploy/gateway/route_rows.py`；LiteLLM 只在企业版 `/model/info` 里给这两个时间），跟 `gateway_admin_audit` 同一时刻的记录对，对不上的行在告警渠道点名（`gateway_route_audit.py`）。它看不见整行被删掉的，也看不见直接改库又没动 `updated_at` 的。管理页缺哪个键，就先给管理页加上，不绕过去直接写网关。
+**路由只在管理页改**，或者用它背后的后台接口（`/admin/gateway/...`，`backend/app/api/routes/admin_models.py`），两者都记审计。master key 是后端用来做这些写的，不是给人或智能体改路由的：HAProxy 拒绝后端以外的管理写（见[独立的一摞](#stack)），进到网关容器或后端容器里、或者直接写网关数据库，HAProxy 看不见，由一个每 5 分钟的时钟补上：它读网关里每条数据库路由行的创建和最后修改时间（网关的 `/cheese/route-rows`，`deploy/gateway/route_rows.py`；LiteLLM 只在企业版 `/model/info` 里给这两个时间），跟 `gateway_admin_audit` 同一时刻的记录对，对不上的行在告警渠道点名（`gateway_route_audit.py`）。它看不见整行被删掉的，看不见直接改库又没动 `updated_at` 的，也看不见绕过去改了之后、在时钟判它之前又被管理页存过一次的（一行只留最后一次修改时间）。管理页缺哪个键，就先给管理页加上，不绕过去直接写网关。
 
 一行的上游凭据写成 `os.environ/<变量名>`（例如 `os.environ/ZHIPU_API_KEY`），LiteLLM 对数据库行同样从网关的环境里解析它，所以这些变量仍放在网关的 `.env` 里，凭据本身不进数据库。
 
