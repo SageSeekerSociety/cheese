@@ -236,11 +236,6 @@ NO_PLATFORM_PYTHON = (
     " restart the connector to place it"
 )
 PLATFORM_PYTHON = '"${CHEESE_PYTHON:?${CHEESE_NO_PYTHON:-' + NO_PLATFORM_PYTHON + '}}"'
-#: A shell command that begins with this has stopped before anything else
-#: unless the connector placed the platform's Python: what a launch is sent
-#: after (`device_provider`), and what the hub reads a passed check from
-#: (`device_hub.sessions`).
-PLATFORM_PYTHON_CHECK = f": {PLATFORM_PYTHON}"
 
 #: A member's own Claude Code on a connection their account holds (#2991): its
 #: session host is the deployment's, and the connection reaches the launch as

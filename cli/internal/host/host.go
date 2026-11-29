@@ -370,6 +370,15 @@ func (h *Host) createSession(m link.Msg) {
 		_ = h.conn.Send(link.Msg{T: "session.error", Sid: m.Sid, Error: errNoScreens.Error()})
 		return
 	}
+	// A screen's launch runs the platform's programs on the Python this
+	// connector placed, and so does one an adopt starts again where its screen
+	// is gone. Where none was placed, no screen starts here, whoever asks: a
+	// server that read this connector's `hello` (`link.Msg.NoPython`) does not
+	// send the frame, and one that did not is answered with the reason.
+	if why := runtimepath.Unplaced(); why != "" {
+		_ = h.conn.Send(link.Msg{T: "session.error", Sid: m.Sid, Error: "cheese: " + why})
+		return
+	}
 	if h.session(m.Sid) != nil {
 		// Same-process reconnect: the screen is already live locally, and every
 		// way of reaching it is per-message, so there is nothing to re-establish.
@@ -687,19 +696,13 @@ const selfCommand = "cheesehost"
 // would look it up on PATH.
 const platformPython = "cheese-python"
 
-var errNoPython = errors.New("cheese: this machine has no Python of the platform's placed; restart the connector to place it")
-
 func (h *Host) execArgv(command []string) (string, []string, error) {
 	switch command[0] {
 	case platformPython:
-		python := os.Getenv(runtimepath.Python)
-		if python == "" {
-			if why := os.Getenv(runtimepath.NoPython); why != "" {
-				return "", nil, errors.New("cheese: " + why)
-			}
-			return "", nil, errNoPython
+		if why := runtimepath.Unplaced(); why != "" {
+			return "", nil, errors.New("cheese: " + why)
 		}
-		return python, command[1:], nil
+		return os.Getenv(runtimepath.Python), command[1:], nil
 	case selfCommand:
 		self, err := os.Executable()
 		if err != nil {
