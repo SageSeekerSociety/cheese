@@ -161,6 +161,19 @@ def test_exit_targets_live_pane_after_the_original_pane_has_exited(terminal_reso
         cleanup.request_exit(home, work, lock.fileno())
 
 
+def _opened(pid: int, path: str) -> bool:
+    """Whether process ``pid`` has ``path`` open. A descriptor it closes while
+    its list is read (Python opens and closes files as it starts) is one it
+    does not hold."""
+    for fd in os.scandir(f"/proc/{pid}/fd"):
+        try:
+            if os.readlink(fd.path) == path:
+                return True
+        except FileNotFoundError:
+            continue
+    return False
+
+
 def wait_for(predicate):
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
@@ -540,12 +553,7 @@ def test_a_room_too_deep_to_walk_is_never_taken_for_one_nothing_holds(tmp_path):
     holding = _sleeper(tmp_path, f"f = open({leaf!r}); import time; time.sleep(300)")
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
     try:
-        wait_for(
-            lambda: any(
-                os.readlink(fd.path) == leaf
-                for fd in os.scandir(f"/proc/{holding.pid}/fd")
-            )
-        )
+        wait_for(lambda: _opened(holding.pid, leaf))
         resource.setrlimit(
             resource.RLIMIT_NOFILE, (len(os.listdir("/proc/self/fd")) + 100, hard)
         )
