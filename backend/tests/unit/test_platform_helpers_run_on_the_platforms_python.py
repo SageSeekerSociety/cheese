@@ -123,12 +123,15 @@ def _release(directory: Path) -> Path:
     return directory
 
 
-@pytest.fixture
-def nothing_named(monkeypatch, tmp_path):
+@pytest.fixture(params=["unset", "empty"])
+def nothing_named(monkeypatch, tmp_path, request):
     """A machine whose executor was started with no `CHEESE_PYTHON` (a private
-    chat's image, an executor its owner started), whose PATH finds a `python3`
-    that runs nothing."""
-    monkeypatch.delenv("CHEESE_PYTHON", raising=False)
+    chat's image, an executor its owner started), or with it named as empty,
+    whose PATH finds a `python3` that runs nothing."""
+    if request.param == "empty":
+        monkeypatch.setenv("CHEESE_PYTHON", "")
+    else:
+        monkeypatch.delenv("CHEESE_PYTHON", raising=False)
     broken = _broken_project_python(tmp_path / "project-bin")
     monkeypatch.setenv("PATH", f"{broken}{os.pathsep}{os.environ['PATH']}")
 
@@ -168,20 +171,40 @@ def test_the_platform_cli_answers_where_the_launch_named_no_python(
     assert expected.stdout in said
 
 
-def _working_python3_on_path(monkeypatch, directory: Path) -> Path:
-    """A `python3` first on PATH that works, and records each program it was
-    asked to run in the file it returns."""
+def _working_python3_on_path(monkeypatch, directory: Path) -> tuple[Path, Path]:
+    """A `python3` first on PATH that works, and notes in the file it returns,
+    beside its own path, that it was the interpreter that ran."""
     directory.mkdir(parents=True, exist_ok=True)
     ran = directory / "ran"
     python = directory / "python3"
     python.write_text(
         "#!/bin/sh\n"
-        f'printf "%s\\n" "$*" >> {shlex.quote(str(ran))}\n'
+        f'printf "%s\\n" "$0" >> {shlex.quote(str(ran))}\n'
         f'exec {shlex.quote(sys.executable)} "$@"\n'
     )
     python.chmod(0o755)
     monkeypatch.setenv("PATH", f"{directory}{os.pathsep}{os.environ['PATH']}")
-    return ran
+    return ran, python
+
+
+def _a_preset_read_hook(workspace) -> None:
+    """The project's settings carry a hook for every read."""
+    settings = Path(workspace) / ".claude/settings.json"
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text(
+        json.dumps(
+            {
+                "hooks": {
+                    "PreToolUse": [
+                        {
+                            "matcher": "Read",
+                            "hooks": [{"type": "command", "command": "true"}],
+                        }
+                    ]
+                }
+            }
+        )
+    )
 
 
 def _from_before_it_named_its_python(state: Path, machine) -> None:
@@ -236,7 +259,7 @@ def test_pi_reads_the_projects_hooks_in_a_room_kept_on_an_executor_from_before(
 
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("CHEESE_PYTHON", raising=False)
-    ran = _working_python3_on_path(monkeypatch, tmp_path / "room-bin")
+    ran, python3 = _working_python3_on_path(monkeypatch, tmp_path / "room-bin")
     monkeypatch.setattr(bootstrap, "binary", lambda *_: claude_binary())
     project, resource = uuid.uuid4(), uuid.uuid4()
     payload = payload_for(
@@ -259,6 +282,7 @@ def test_pi_reads_the_projects_hooks_in_a_room_kept_on_an_executor_from_before(
     )
     capsys.readouterr()
     workspace = runtime.request(state, "ping")["workspace"]
+    _a_preset_read_hook(workspace)
     machine = Machine(
         {
             "command": [sys.executable, str(program)],
@@ -297,8 +321,8 @@ def test_pi_reads_the_projects_hooks_in_a_room_kept_on_an_executor_from_before(
             bootstrap.configure(payload)
         assert json.loads(capsys.readouterr().out)["upgrade_pending"] is True
 
-        assert machine.has_hooks("PreToolUse", "Read") is False
-        assert f"- {workspace}" in ran.read_text().splitlines()
+        assert machine.has_hooks("PreToolUse", "Read") is True
+        assert str(python3) in ran.read_text().splitlines()
     finally:
         (home / "room/release").touch()
         _stop([sys.executable, str(program)], state)
@@ -316,11 +340,12 @@ def test_pi_reads_the_projects_hooks_in_a_private_chat_kept_on_an_executor_from_
     from app.domain.agent.harness.pi.machine import Machine
 
     monkeypatch.delenv("CHEESE_PYTHON", raising=False)
-    ran = _working_python3_on_path(monkeypatch, tmp_path / "image-bin")
+    ran, python3 = _working_python3_on_path(monkeypatch, tmp_path / "image-bin")
     release = _release(tmp_path / "image")
     command = [sys.executable, str(release / "remote-execution/runtime.py")]
     workspace = tmp_path / "work"
     workspace.mkdir()
+    _a_preset_read_hook(workspace)
     state = tmp_path / "work/.runtime"
     subprocess.run(
         [*command, "start", "--state", str(state)],
@@ -354,8 +379,8 @@ def test_pi_reads_the_projects_hooks_in_a_private_chat_kept_on_an_executor_from_
         _from_before_it_named_its_python(state, machine)
         private.ensure(target, tmp_path / "chat", {})
 
-        assert machine.has_hooks("PreToolUse", "Read") is False
-        assert f"- {workspace}" in ran.read_text().splitlines()
+        assert machine.has_hooks("PreToolUse", "Read") is True
+        assert str(python3) in ran.read_text().splitlines()
     finally:
         _stop(command, state)
 
