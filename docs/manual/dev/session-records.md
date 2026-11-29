@@ -1,7 +1,7 @@
 ---
 title: 原始记录
 kind: 参考
-summary: 每个会话的 harness 记下的每一条记录，原样保存、写入时去掉凭据、只增不改；最近几分钟在表里，更早的封存进私有桶，桶里的对象永久保留，表里的行留 30 天。
+summary: 每个会话的 harness 记下的每一条记录，原样保存（凭据也在）、读出时去掉凭据、只增不改；最近几分钟在表里，更早的封存进私有桶，桶里的对象永久保留，表里的行留 30 天。
 covers:
   - backend/app/domain/session_record/
   - backend/app/api/routes/topics_session_records.py
@@ -15,11 +15,22 @@ covers:
 
 ## 存什么 {#what}
 
-journal 里的每一行，不管房间读没读：放了太久没落进房间的、房间一直拒收的、第一条输入之前的，都在。存储前做以下处理：
+journal 里的每一行，不管房间读没读：放了太久没落进房间的、房间一直拒收的、第一条输入之前的，都在。记录按 runner 写下的样子存，凭据也原样存着。存储前只做以下处理：
 
-- 凭据按 `core.obs.scrub_secrets` 的规则替换成 `***`，在写入之前做；字段名像凭据的（`{"password": ...}`），整个值换成 `***`，不管值是字符串、数字还是列表（几个词的字段名按最后一个词判断，“Admin password”算，“Basic usage”不算）；空值和 null 照旧。
-- JSONB 存不下的 NUL（二进制输出里会有）换成 U+FFFD。
+- JSONB 存不下的 NUL（二进制输出里会有）换成 U+FFFD（`service.storable`），这是记录进库时唯一的改动。
 - Claude Code 的图片独立存入私有桶，记录里保留 SHA-256、MIME 和字节数。单张最多 10 MiB（界面标作 10 MB）；超过上限只保留大小说明。图片先上传并回读校验，引用它的记录才写入；图片没存成，这一页下次再交。图片按需鉴权读取，点击缩略图可以打开原图。
+
+凭据在读出时去掉（`service.scrubbed`）：按 `core.obs.scrub_secrets` 的规则替换成 `***`；字段名像凭据的（`{"password": ...}`），整个值换成 `***`，不管值是字符串、数字还是列表（几个词的字段名按最后一个词判断，“Admin password”算，“Basic usage”不算）；空值和 null 照旧。读记录的人——房间成员、他们让芝士去查的、平台自己做统计的——手里没有会话拿到的那些密钥，所以 `service.read` 交出的每一条都先去掉凭据，`q` 搜索也只搜去掉之后的内容。只有一处读到原样：同一个席位换电脑接着原对话时，从记录重建对话（`agent.session_restore`，`read(as_written=True)`），重建出的对话只落在 `may_land` 允许的地方。各读取路径：
+
+| 读取路径 | 拿到 |
+|---|---|
+| `GET /topics/{id}/session-records`（列表、`lines=true`、`channel=true`）和 `/session-records/{cursor}` | 去掉凭据 |
+| `GET /topics/{id}/transcript`（现场） | 去掉凭据 |
+| `memory.reads.body_reads`（管理后台的记忆正文读取次数） | 去掉凭据 |
+| `session_record.tail`（卡住判断里的未答工具调用，只带工具名、调用 id 和时间） | 工具名和调用 id 去掉凭据 |
+| `agent.session_restore`（同一席位接着原对话） | 原样 |
+
+平台开始原样存储之前存下的记录已经去掉了凭据，留着原样：行不许 UPDATE，封存对象不再改动。
 
 一行的身份是它在 journal 里的位置：runner 的序号加 runner 写下它的时刻。同一页读两遍、换一个后端进程从头再读，都只落一次。
 
@@ -32,6 +43,7 @@ journal 里的每一行，不管房间读没读：放了太久没落进房间的
 - 一页现场会跨好几个轮，也就跨好几个封存对象；这些对象并行取，取回来的块在进程内留一份（对象不可变，容量有上限），所以打开后每 3 秒一次的兜底刷新不再重新下载历史。gzip 不能从中间读，块的大小因此按一页来定：一页要的是最后那一小段，不是整轮。
 - 没配私有桶的部署（本地开发）不封存，记录一直留在行里。
 - 表上有触发器，拒绝任何 UPDATE。封存是删短段、写长段，记录内容不变。
+- 读取时取回的封存块在进程内和 Redis（`cheesex:sealed-body:*`，一小时）各留一份，和桶里一样是原样、带凭据的；它们只给 `service.read` 用，交出去之前照样去掉凭据。
 
 Codex 和 pi 的镜像保留（`RETENTION_S`）只删原始记录已经留下的行：镜像在 `state` 里记着 `recorded` 游标，第一次记录时从落地游标起步，平台开始记录之前房间已经读过的那些不补。Claude Code 没有镜像，runner 自己记着记录交到了哪里。
 
