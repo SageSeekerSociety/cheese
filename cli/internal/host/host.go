@@ -69,6 +69,7 @@ type Host struct {
 	streams streamRelay  // streams the server opened to an executor (stream.go)
 
 	updating    atomic.Bool // guards against concurrent / re-entrant self-updates
+	revoking    atomic.Bool // its removal after a revocation has been started (revoked.go)
 	sleepMu     sync.Mutex
 	sleepCancel context.CancelFunc
 	sleepDone   chan struct{}
@@ -103,7 +104,7 @@ func New(cfg *config.Config, cfgPath string) (*Host, error) {
 	// on a half-answer rather than re-exec this machine on every reconnect.
 	build, _ := update.SelfDigest()
 	target, _ := update.PlatformDir()
-	return &Host{
+	h := &Host{
 		conn:     link.New(ctrlURL, cfg.Token, build, target),
 		tm:       tm,
 		cfgPath:  cfgPath,
@@ -111,7 +112,9 @@ func New(cfg *config.Config, cfgPath string) (*Host, error) {
 		token:    cfg.Token,
 		sessions: map[string]*sess{},
 		execs:    map[string]context.CancelFunc{},
-	}, nil
+	}
+	h.conn.OnRefused = h.onRefused
+	return h, nil
 }
 
 // Run connects and serves screens until ctx is cancelled, then LETS GO of them:

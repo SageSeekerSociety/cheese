@@ -1,0 +1,187 @@
+"""A computer connected only for subscription logins loses its connection with
+the last of them, and only when nothing else on the platform uses it."""
+
+import uuid
+
+from sqlalchemy import select
+
+from app.domain.agent.harness.claude_code import owner_login
+from app.domain.device.wiring import sql_device_service
+from app.domain.environment.models import READY, Environment
+from app.domain.topic.models import Topic
+from tests.integration.conftest import session_auth_headers
+from tests.integration.test_team_model_connections import path, setup_team
+
+
+def _register(client, team, transport_token: str = "") -> dict:
+    """Bob adds a subscription login for the team on a computer, as
+    `cheesehost claude login --ticket` does, and the computer reports it
+    logged in."""
+    start = client.post(
+        f"/connector/teams/{team}/claude-login", headers=session_auth_headers("bob")
+    ).json()
+    registered = client.post(
+        "/connector/model-login/register",
+        json={
+            "ticket": start["ticket"],
+            "computer_name": "laptop",
+            "transport_token": transport_token,
+        },
+    )
+    assert registered.status_code == 200, registered.text
+    login = registered.json()
+
+    async def report():
+        async with client.test_factory() as db:
+            await owner_login.remember(
+                db,
+                login["device_id"],
+                [
+                    owner_login.ClaudeLogin(
+                        installed=True,
+                        logged_in=True,
+                        auth_method="claude.ai",
+                        subscription_type="max",
+                        local_id=login["login_id"],
+                    )
+                ],
+            )
+            await db.commit()
+
+    client.portal.call(report)
+    return login
+
+
+def _remove(client, team, login: dict) -> None:
+    """「解除」 on 「模型连接」, with the computer offline."""
+    response = client.delete(
+        f"/connector/teams/{team}/claude-logins/{login['login_id']}",
+        headers=session_auth_headers("bob"),
+    )
+    assert response.status_code == 200, response.text
+
+
+def _asked_who(client, token: str, *, understands_revoked: bool = True) -> int:
+    """What the server answers the connector holding ``token`` when it asks
+    whether its credential still stands; one built before revocation existed
+    does not say it understands the answer."""
+    headers = {"Authorization": f"Bearer {token}"}
+    if understands_revoked:
+        headers["X-Cheese-Revocable"] = "1"
+    return client.get("/connector/device/me", headers=headers).status_code
+
+
+def _listed(client, team) -> set[str]:
+    connections = client.get(path(team), headers=session_auth_headers("bob")).json()
+    return {c["id"] for c in connections["connections"]}
+
+
+def test_removing_the_last_login_revokes_the_computers_connection(client):
+    _, team, _, _ = setup_team(client)
+    login = _register(client, team)
+    assert login["credential_host"] is True
+    assert _asked_who(client, login["token"]) == 200
+
+    _remove(client, team, login)
+
+    # Told apart from a token the server simply does not know.
+    assert _asked_who(client, login["token"]) == 410
+    assert _asked_who(client, "a-token-nobody-issued") == 401
+    # An older connector is answered what it already reads as "approve again".
+    assert _asked_who(client, login["token"], understands_revoked=False) == 401
+    # Its link is turned away, and nothing of it is left on the page.
+    response = client.get(
+        "/connector/device/running-sessions",
+        headers={"Authorization": f"Bearer {login['token']}"},
+    )
+    assert response.status_code == 401
+    assert login["login_id"] not in _listed(client, team)
+
+
+def test_removing_one_of_two_logins_keeps_the_connection_until_the_other_goes(
+    client,
+):
+    _, team, _, _ = setup_team(client)
+    first = _register(client, team)
+    second = _register(client, team, transport_token=first["token"])
+    assert second["device_id"] == first["device_id"]
+
+    _remove(client, team, first)
+    assert _asked_who(client, first["token"]) == 200
+    assert second["login_id"] in _listed(client, team)
+
+    _remove(client, team, second)
+    assert _asked_who(client, first["token"]) == 410
+
+
+def test_a_lapsed_login_its_owner_did_not_remove_keeps_the_connection(client):
+    _, team, _, _ = setup_team(client)
+    lapsed = _register(client, team)
+    kept = _register(client, team, transport_token=lapsed["token"])
+
+    async def lapse():
+        # The computer now reports only `kept` logged in: `lapsed` expired
+        # there, which its owner may log in again.
+        async with client.test_factory() as db:
+            await owner_login.remember(
+                db,
+                lapsed["device_id"],
+                [
+                    owner_login.ClaudeLogin(
+                        installed=True,
+                        logged_in=True,
+                        auth_method="claude.ai",
+                        local_id=kept["login_id"],
+                    )
+                ],
+            )
+            await db.commit()
+
+    client.portal.call(lapse)
+    _remove(client, team, kept)
+    assert _asked_who(client, lapsed["token"]) == 200
+
+
+def test_a_computer_an_environment_is_placed_on_keeps_its_connection(client):
+    project, team, _, _ = setup_team(client)
+    login = _register(client, team)
+
+    async def place():
+        async with client.test_factory() as db:
+            room = await db.scalar(
+                select(Topic).where(Topic.project_id == uuid.UUID(project)).limit(1)
+            )
+            db.add(
+                Environment(
+                    id=uuid.uuid4(),
+                    topic_id=room.id,
+                    project_id=room.project_id,
+                    device_id=login["device_id"],
+                    resource_id=str(uuid.uuid4()),
+                    room_resource_id=str(room.resource_id or room.id),
+                    choice={"kind": "self_hosted", "device_id": login["device_id"]},
+                    status=READY,
+                )
+            )
+            await db.commit()
+
+    client.portal.call(place)
+    _remove(client, team, login)
+    assert _asked_who(client, login["token"]) == 200
+
+
+def test_a_login_removed_on_an_enrolled_machine_leaves_its_enrollment(client):
+    _, team, device, _ = setup_team(client)
+
+    async def token():
+        async with client.test_factory() as db:
+            issued = await sql_device_service(db).issue_token(device)
+            await db.commit()
+            return issued
+
+    device_token = client.portal.call(token)
+    login = _register(client, team, transport_token=device_token)
+    assert login["credential_host"] is False
+
+    _remove(client, team, login)
+    assert _asked_who(client, device_token) == 200

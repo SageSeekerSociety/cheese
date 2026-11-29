@@ -236,6 +236,12 @@ class DeviceClaudeLoginRow(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # When its owner removed it there. Unlike ``revoked_at`` it stays once the
+    # machine has logged it out, so a login its owner removed is told apart
+    # from one that only lapsed on the machine (`credential_host.release`).
+    removed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     @property
     def transport_id(self) -> str:
@@ -252,6 +258,11 @@ class ModelCredentialHost(Base):
         String(64), nullable=True, unique=True, index=True
     )
     name: Mapped[str] = mapped_column(String(255))
+    # The digest ``token_digest`` held before the platform revoked the host,
+    # its last login removed and nothing else using it (`credential_host`).
+    # ``token_digest`` is cleared then, so nothing connects with that token
+    # again; this lets its connector be told it was revoked, not unknown.
+    revoked_token_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class DeviceSandboxRow(Base):

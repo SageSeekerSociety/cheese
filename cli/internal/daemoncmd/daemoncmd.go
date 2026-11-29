@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -424,10 +425,70 @@ func linkCmd(cfgPath *string, withConfig func(*cobra.Command) *cobra.Command) *c
 	})
 	noAutoConnect.Flags().BoolVar(&force, "force", false, "proceed even if screens are running")
 
+	var detached bool
+	revoked := withConfig(&cobra.Command{
+		Use:    "revoked",
+		Short:  "Stop and remove this connector once the platform has revoked its credential",
+		Hidden: true,
+		Long: "Run by the connector itself, and by the server, when the platform has revoked\n" +
+			"this computer's credential: it held only subscription logins, and its owner\n" +
+			"removed the last of them. Asks the server first and changes nothing unless the\n" +
+			"server says the credential was revoked; then forgets the credential, removes\n" +
+			"the background service and stops it. Files and logins on disk stay.",
+		Args: cobra.NoArgs,
+		RunE: func(_ *cobra.Command, _ []string) error {
+			cfg, err := config.Load(*cfgPath)
+			if err != nil || cfg.Token == "" {
+				fmt.Println("This connector holds no credential; nothing to remove.")
+				return nil
+			}
+			if !detached {
+				if !auth.Revoked(context.Background(), cfg.Base, cfg.Token) {
+					return fmt.Errorf("the server has not revoked this connector's credential; nothing was changed")
+				}
+				// Stopping the service may end whatever it started, this
+				// command included, so the removal runs on in a process of its own.
+				self, err := os.Executable()
+				if err != nil {
+					return err
+				}
+				cmd := exec.Command(self, "link", "revoked", "--detached", "--config", *cfgPath)
+				detach(cmd)
+				if err := cmd.Start(); err != nil {
+					return err
+				}
+				fmt.Println("The platform revoked this connector's credential; stopping and removing its service.")
+				return cmd.Process.Release()
+			}
+			return removeRevoked(*cfgPath, cfg)
+		},
+	})
+	revoked.Flags().BoolVar(&detached, "detached", false, "already confirmed with the server; remove now")
+	_ = revoked.Flags().MarkHidden("detached")
+
 	group := &cobra.Command{Use: "link", Short: "Manage this machine's connection to the server"}
-	group.AddCommand(connect, disconnect, autoConnect, noAutoConnect)
+	group.AddCommand(connect, disconnect, autoConnect, noAutoConnect, revoked)
 	return group
 }
+
+// removeRevoked takes a connector whose credential the platform revoked off
+// this machine: the credential first, so a service that somehow starts again
+// has nothing to dial with, then the autostart entry, then the running
+// process. Files and the platform's model logins on disk are left; `cheesehost
+// uninstall` removes those.
+func removeRevoked(cfgPath string, cfg *config.Config) error {
+	cfg.Token, cfg.DeviceID = "", ""
+	if err := config.Save(cfgPath, cfg); err != nil {
+		return err
+	}
+	uninstallErr := controlService(cfgPath, "uninstall")
+	stopErr := controlService(cfgPath, "stop")
+	return errors.Join(uninstallErr, stopErr)
+}
+
+// controlService is service.Control, a variable so a test can see what the
+// removal asked of the service manager without touching the real one.
+var controlService = service.Control
 
 // statusCmd is the top-level `cheese status`: a compact, colored overview of
 // login, connection, and the screens this machine is hosting.

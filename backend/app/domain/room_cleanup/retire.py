@@ -164,10 +164,12 @@ async def _machine_gone(session, device_id: str) -> bool:
     """Whether nothing can connect as this machine again: it has no device
     record, and no record of Claude Code logins either, a machine holding only
     those having no device record and still connecting as itself, its rooms'
-    homes and transcripts on it."""
+    homes and transcripts on it — unless the platform revoked that record's
+    credential (`device.credential_host`), after which it never connects."""
     if await sql_device_service(session).get_device(device_id) is not None:
         return False
-    return await session.get(ModelCredentialHost, device_id) is None
+    host = await session.get(ModelCredentialHost, device_id)
+    return host is None or host.token_digest is None
 
 
 async def _device_action(

@@ -345,16 +345,39 @@ async def _update_a_connector_too_old(websocket: WebSocket, db: DbSession) -> bo
     return True
 
 
-@router.get("/device/me")
-async def device_me(db: DbSession, token: PresentedCredential) -> dict[str, Any]:
+@router.get(
+    "/device/me",
+    response_model=None,
+    responses={410: {"description": "The platform revoked this credential."}},
+)
+async def device_me(
+    request: Request, db: DbSession, token: PresentedCredential
+) -> dict[str, Any] | Response:
     """Which device a machine's stored token still names. A machine unbound
     since its approval keeps the token on disk, and `link connect` asks here
     before trusting it, rather than installing a connector the server will
-    turn away on every dial."""
+    turn away on every dial.
+
+    410 when the platform revoked the token on purpose — a computer connected
+    only for subscription logins, the last of which its owner removed
+    (`device.credential_host`): its connector stops and removes its service on
+    that answer alone, never on a 401, which says only that the server does not
+    know the token. Only a connector that says it understands 410
+    (``REVOCABLE_HEADER``) is told it; one built before is answered 401, which
+    it already reads as an approval to make again."""
     device = await owner_reads.device_for_token(db, token)
-    if device is None:
-        raise UnauthorizedError("unknown or missing device token")
-    return {"device_id": device.device_id, "name": device.name}
+    if device is not None:
+        return {"device_id": device.device_id, "name": device.name}
+    if request.headers.get(REVOCABLE_HEADER) and await owner_reads.credential_revoked(
+        db, token
+    ):
+        return Response(status_code=410, content="device credential revoked")
+    raise UnauthorizedError("unknown or missing device token")
+
+
+#: Sent by a connector that tells a revoked credential from an unknown one
+#: (`auth.RevocableHeader`, `cli/internal/auth/auth.go`).
+REVOCABLE_HEADER = "x-cheese-revocable"
 
 
 @router.websocket("/agent")

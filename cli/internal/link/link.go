@@ -123,6 +123,12 @@ type Conn struct {
 	mu      sync.Mutex
 	conn    *websocket.Conn
 	writeMu sync.Mutex
+
+	// OnRefused, when set before Run, is called with the HTTP status each time
+	// the server answers a dial with a 4xx instead of opening the link, so the
+	// caller can ask why (a revoked credential stops the connector). Run keeps
+	// dialling either way.
+	OnRefused func(status int)
 }
 
 // New builds a Conn dialing url, authenticating with token, announcing itself as
@@ -168,8 +174,11 @@ func (c *Conn) runOnce(ctx context.Context, onMsg func(Msg)) (connected bool) {
 	if c.token != "" {
 		header.Set("Authorization", "Bearer "+c.token)
 	}
-	conn, _, err := websocket.DefaultDialer.DialContext(ctx, c.url, header)
+	conn, resp, err := websocket.DefaultDialer.DialContext(ctx, c.url, header)
 	if err != nil {
+		if resp != nil && resp.StatusCode/100 == 4 && c.OnRefused != nil {
+			c.OnRefused(resp.StatusCode)
+		}
 		return false
 	}
 	defer conn.Close()

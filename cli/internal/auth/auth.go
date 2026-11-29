@@ -136,22 +136,47 @@ func postJSON(ctx context.Context, url string, body, out any) error {
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
-// Forgotten reports whether the server no longer knows the device token
-// names: the machine was unbound, or the token was replaced, after this
-// machine stored it. Only the server's own refusal counts; a server that
-// cannot be reached, or answers anything else, says nothing about the token,
-// and the caller goes on as before.
+// Forgotten reports whether the server no longer accepts the device token:
+// the machine was unbound, or the token was replaced, after this machine
+// stored it, or the platform revoked it (Revoked). Only the server's own
+// refusal counts; a server that cannot be reached, or answers anything else,
+// says nothing about the token, and the caller goes on as before.
 func Forgotten(ctx context.Context, base, token string) bool {
+	status := deviceMe(ctx, base, token)
+	return status == http.StatusUnauthorized || status == http.StatusGone
+}
+
+// Revoked reports whether the platform revoked the token on purpose: a
+// computer connected only to hold subscription logins, the last of which its
+// owner removed. The server says so with 410 and nothing else does; a 401
+// (a token it does not know), an error page from something in between, or no
+// answer at all is not a revocation, and the connector keeps dialling.
+func Revoked(ctx context.Context, base, token string) bool {
+	return token != "" && deviceMe(ctx, base, token) == http.StatusGone
+}
+
+// RevocableHeader is the request header by which a connector asking
+// `GET /device/me` says it understands 410 (the backend's
+// `REVOCABLE_HEADER`, `app/api/routes/connector/devices.py`).
+const RevocableHeader = "X-Cheese-Revocable"
+
+// deviceMe is the status the server answers `GET /device/me` with for token;
+// 0 when it could not be asked.
+func deviceMe(ctx context.Context, base, token string) int {
 	base = strings.TrimRight(base, "/")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/device/me", nil)
 	if err != nil {
-		return false
+		return 0
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	// Says this connector tells a revoked credential (410) from an unknown one;
+	// a connector built before it is answered 401, which it already reads as
+	// a credential to approve again.
+	req.Header.Set(RevocableHeader, "1")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return false
+		return 0
 	}
 	resp.Body.Close()
-	return resp.StatusCode == http.StatusUnauthorized
+	return resp.StatusCode
 }
