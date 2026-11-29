@@ -48,6 +48,8 @@ class Platform:
 
     def __init__(self) -> None:
         self.holds: bool | None = True
+        # Answers given, in order, before ``holds`` is: one per question.
+        self.answers: list[bool | None] = []
         self.released = threading.Event()
         # Set once the platform has been asked anything.
         self.asked = threading.Event()
@@ -65,10 +67,11 @@ class Platform:
 
             def do_GET(self):
                 platform.asked.set()
-                if platform.holds is None:
+                holds = platform.answers.pop(0) if platform.answers else platform.holds
+                if holds is None:
                     platform.released.wait(30)
                     return
-                body = json.dumps({"data": {"holds": platform.holds}}).encode()
+                body = json.dumps({"data": {"holds": holds}}).encode()
                 asked = (
                     self.path.startswith(
                         f"/topics/{CONVERSATION}/sessions/{SESSION}/machine-grant?"
@@ -426,5 +429,96 @@ async def test_a_compaction_asked_mid_turn_is_not_run_once_the_machine_is_gone(
             entry["record"].get("status") == "compacting"
             for entry in runner.journal.read(0)
         )
+    finally:
+        await runner.close()
+
+
+@pytest.mark.parametrize("answer", [False, None], ids=["no", "no_answer"])
+async def test_a_message_the_turn_hook_refuses_is_offered_again(
+    machine,  # noqa: F811
+    monkeypatch,
+    platform,
+    answer,
+):
+    """The laptop is taken from the session between the runner's check
+    before writing a message and the build's question at the start of the
+    turn that message begins, or the platform does not answer that question.
+    The turn does not run, and the message is reported never read, so the
+    platform offers it again to a process started as the session may run
+    now: it is not lost as one the session read."""
+    runner = await _started(machine, monkeypatch, platform)
+    platform.answers = [True]
+    platform.holds = answer
+    message = str(uuid.uuid4())
+    try:
+        with contextlib.suppress(Exception):
+            await runner.send(
+                message, "MESSAGE_AT_TURN_START", work_id=str(uuid.uuid4())
+            )
+        await _ended(runner)
+        # Once the runner has told the process's ending.
+        async with asyncio.timeout(30):
+            while not any(e["kind"] == "exited" for e in runner.outbox.pending()):
+                await asyncio.sleep(0.1)
+
+        assert not _said(machine, "MESSAGE_AT_TURN_START")
+        reported = [
+            e["status"]
+            for e in runner.outbox.pending()
+            if e["kind"] == "input" and e["input_id"] == message
+        ]
+        assert reported[-1:] == ["dropped"]
+        assert "read" not in reported
+    finally:
+        await runner.close()
+
+
+async def test_a_slow_launch_does_not_cost_the_first_message(
+    machine,  # noqa: F811
+    monkeypatch,
+    platform,
+):
+    """The launch takes longer to bring Claude Code up than the build is ever
+    given to answer the runner (a machine being prepared, a slow context
+    sync). The session's first message waits for the build and starts its
+    turn: it is not refused as if the build had refused to ask before each
+    turn."""
+    # Every request the runner makes of the build is given a second; the
+    # launch takes three before the build starts reading.
+    monkeypatch.setattr(Runner.control, "__defaults__", (1.0,))
+    slow = f"sleep 3; exec {machine.command}"
+    runner = await _started(
+        machine, monkeypatch, platform, command=f"sh -c {shlex.quote(slow)}"
+    )
+    try:
+        await runner.send(
+            str(uuid.uuid4()), "AFTER_SLOW_LAUNCH", work_id=str(uuid.uuid4())
+        )
+        await _results(runner, 1)
+
+        assert _said(machine, "AFTER_SLOW_LAUNCH")
+        assert runner.alive()
+    finally:
+        await runner.close()
+
+
+async def test_one_unanswered_question_does_not_end_a_session_that_holds_its_machine(
+    machine,  # noqa: F811
+    monkeypatch,
+    platform,
+):
+    """The platform's answer to the runner's question before a message is
+    lost once; asked again, it says the session still holds its laptop. The
+    message starts its turn and the session goes on running."""
+    runner = await _started(machine, monkeypatch, platform)
+    platform.answers = [None]
+    try:
+        await runner.send(
+            str(uuid.uuid4()), "AFTER_ONE_LOST", work_id=str(uuid.uuid4())
+        )
+        await _results(runner, 1)
+
+        assert _said(machine, "AFTER_ONE_LOST")
+        assert runner.alive()
     finally:
         await runner.close()

@@ -2751,7 +2751,9 @@ class Runner(runner.Runner[Journal]):
             )
             return None
 
-    async def control(self, request: dict, timeout: float = CONTROL_TIMEOUT_S) -> dict:
+    async def control(
+        self, request: dict, timeout: float | None = CONTROL_TIMEOUT_S
+    ) -> dict:
         identifier = f"cheese-{uuid.uuid4().hex}"
         future = asyncio.get_running_loop().create_future()
         self.controls[identifier] = future

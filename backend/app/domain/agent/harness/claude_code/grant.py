@@ -24,12 +24,16 @@ the build's own 30 seconds blocks it. The question goes to the platform with
 the session's own credential, which answers from the database whether the
 session still holds that machine
 (``GET /topics/{conversation}/sessions/{session}/machine-grant``). A no, or no
-answer within ``runner.GRANT_WAIT_S``, blocks the turn and ends the session's
-process group at once, without the grace a release gives it; the runner then
+answer to the question asked twice, ``runner.GRANT_WAIT_S`` each, blocks the
+turn and ends the session's process group at once, without the grace a release gives it; the runner then
 exits as it does when its session ends, and the input it was asked to write
 is reported never read, so the platform offers it again to a process started
-as the session may run now. Until the build has confirmed the hook, no input
-is written; a build that refuses it is ended.
+as the session may run now. The build asks before the turn's input is echoed
+as read (pinned 2.1.316: ``hook_callback``, then the ``isReplay`` echo only
+once the answer allows the turn), so a turn the hook refuses leaves its input
+unread, and the input is reported never read when the process ends. Until the
+build has confirmed the hook, no input is written; a build that refuses it is
+ended, and one that has not answered yet is waited for while it lives.
 
 Only a process started unconfined asks: its target is a member's own
 (``local``) and does not say ``whole_machine: false``; a target from before
@@ -57,6 +61,13 @@ from app.domain.agent.harness.driven import runner as driven
 REVOKED = "grant_revoked"
 #: The id the runner's ``UserPromptSubmit`` hook is registered under.
 CALLBACK = "cheese-machine-grant"
+#: How many times the platform is asked before no answer counts as a no.
+ASKS = 2
+
+
+class Refused(RuntimeError):
+    """The platform answered that the session does not hold its machine, or
+    the launch gives nothing to ask about: asking again changes nothing."""
 
 
 def unconfined(target: dict | None) -> bool:
@@ -101,7 +112,11 @@ class Gate:
 
     def register(self) -> None:
         """Have the build ask before every turn it starts; called once its
-        output is being read."""
+        output is being read. Its answer is waited for as long as the process
+        lives (`_hooked`), not for a set time: the launch can take longer than
+        any such bound before the build reads it (a machine being prepared,
+        the project's context synchronized), and the build answers as soon as
+        it does."""
         if self.asks:
             self.registered = driven.watched(
                 self.runner.control(
@@ -112,7 +127,8 @@ class Gate:
                                 {"matcher": None, "hookCallbackIds": [CALLBACK]}
                             ]
                         },
-                    }
+                    },
+                    timeout=None,
                 )
             )
             self.runner.helpers.append(self.registered)
@@ -120,6 +136,22 @@ class Gate:
     async def _hooked(self) -> bool:
         if self.registered is None:
             return not self.asks
+        process = self.runner.process
+        if not self.registered.done() and process is not None:
+            ended = asyncio.ensure_future(process.wait())
+            try:
+                await asyncio.wait(
+                    {self.registered, ended}, return_when=asyncio.FIRST_COMPLETED
+                )
+            finally:
+                ended.cancel()
+            if not self.registered.done():
+                print(
+                    "the session ended before it took its turn hook",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                return False
         try:
             answer = await asyncio.shield(self.registered)
         except Exception as error:
@@ -198,23 +230,39 @@ class Gate:
 
     async def holds(self) -> bool:
         """Whether the session may start a turn here; True without asking for
-        a process that never asks."""
+        a process that never asks.
+
+        A question that got no answer is asked once more before the session
+        is ended: one lost request should not cost a session that still holds
+        its machine its process and whatever it runs in the background. The
+        build starts nothing while it waits, and two waits fit well inside the
+        30 seconds it gives the hook. A no is final."""
         if not self.asks:
             return True
-        try:
-            return await asyncio.wait_for(asyncio.to_thread(self._ask), self.wait_s)
-        except Exception as error:  # no answer is not a yes
-            print(
-                f"machine grant not confirmed, ending the session: {error!r}",
-                file=sys.stderr,
-                flush=True,
-            )
-            return False
+        for attempt in range(ASKS):
+            try:
+                return await asyncio.wait_for(asyncio.to_thread(self._ask), self.wait_s)
+            except Refused as error:
+                reason = error
+                break
+            except Exception as error:  # no answer is not a yes
+                reason = error
+                print(
+                    f"machine grant not answered (attempt {attempt + 1}): {error!r}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+        print(
+            f"machine grant not confirmed, ending the session: {reason!r}",
+            file=sys.stderr,
+            flush=True,
+        )
+        return False
 
     def _ask(self) -> bool:
         if not self.url:
             # i18n-exempt: runner bundle, read by the platform's logs
-            raise RuntimeError("the launch names no machine or session to ask about")
+            raise Refused("the launch names no machine or session to ask about")
         request = urllib.request.Request(
             self.url, headers={"Authorization": f"Bearer {self.token}"}
         )
@@ -222,7 +270,7 @@ class Gate:
             data = json.loads(answer.read()).get("data") or {}
         if data.get("holds") is not True:
             # i18n-exempt: runner bundle, read by the platform's logs
-            raise RuntimeError("the platform says it no longer holds its machine")
+            raise Refused("the platform says it no longer holds its machine")
         return True
 
     def end(self) -> None:
