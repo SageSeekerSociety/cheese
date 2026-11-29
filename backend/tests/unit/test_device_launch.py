@@ -402,25 +402,28 @@ def _stand_in_claude(path: Path, *, version: str = PIN) -> Path:
     return path
 
 
-def _bootstrap_passthrough(bindir: Path) -> None:
-    """A `python3` whose executor-client `bootstrap` runs the command it wraps.
+def _platform_python(owner: Path) -> Path:
+    """The Python the connector places for the platform's programs, where it
+    places it (`cli/internal/devenv`), whose executor-client `bootstrap` runs
+    the command it wraps; each run's arguments are kept beside it in `ran`.
 
     Every launch hands `claude` to the executor client, which needs an executor
     to prepare against; this one passes the command straight through, so what the
     launcher decided is what the stand-in receives. Everything else reaches the
     real interpreter.
     """
-    bindir.mkdir(parents=True, exist_ok=True)
-    python = shutil.which("python3")
-    client = bindir / "python3"
+    client = owner / ".cheese/runtime/python/bin/python3"
+    client.parent.mkdir(parents=True, exist_ok=True)
     client.write_text(
         "#!/bin/sh\n"
+        f'printf "%s\\n" "$*" >> {shlex.quote(str(client.parent.parent / "ran"))}\n'
         'case "$1" in */remote-execution/client.py)\n'
         '  [ "$2" = bootstrap ] && shift 3 && exec "$@" ;;\n'
         "esac\n"
-        f'exec {shlex.quote(python)} "$@"\n'
+        f'exec {shlex.quote(sys.executable)} "$@"\n'
     )
     client.chmod(0o755)
+    return client
 
 
 def _prepare_script(
@@ -467,12 +470,11 @@ def _run_prepare(
     owner = tmp_path / "owner"
     session = owner / ".cheese/home/room"
     session.mkdir(parents=True, exist_ok=True)
-    bindir = tmp_path / "bin"
-    _bootstrap_passthrough(bindir)
     script, _seat = _prepare_script(session, system_prompt=system_prompt, handle=handle)
     env = {
         **_clean_environ(),
-        "PATH": f"{bindir}:/usr/bin:/bin",
+        "PATH": "/usr/bin:/bin",
+        "CHEESE_PYTHON": str(_platform_python(owner)),
         "HOME": str(session),
         "REAL_HOME": str(owner),
         "CHEESE_EXECUTION_TARGET": json.dumps(target or {"kind": "deferred"}),
@@ -489,12 +491,14 @@ def _run_prepare(
     return owner, session, result
 
 
-def _argv(command: str, *, cwd: Path) -> list[str]:
-    """What the runner's `sh -c "exec <command>"` would hand exec."""
+def _argv(command: str, *, cwd: Path, python: Path | None = None) -> list[str]:
+    """What the runner's `sh -c "exec <command>"` would hand exec. The command
+    names the launch's Python by its variable, which ``python`` sets."""
     return subprocess.check_output(
         ["sh", "-c", 'eval "set -- $1"; printf "%s\\n" "$@"', "sh", command],
         text=True,
         cwd=cwd,
+        env={**os.environ, **({"CHEESE_PYTHON": str(python)} if python else {})},
     ).splitlines()
 
 
@@ -505,9 +509,14 @@ def test_the_runner_is_handed_the_pinned_build_behind_the_executor_client(tmp_pa
 
     assert result.returncode == 0, result.stderr
     seat = seat_of(session)
-    argv = _argv((session / "command").read_text().strip(), cwd=tmp_path)
+    argv = _argv(
+        (session / "command").read_text().strip(),
+        cwd=tmp_path,
+        python=owner / ".cheese/runtime/python/bin/python3",
+    )
     assert argv[:4] == [
-        "python3",
+        # The Python the connector placed, by path (`place.PLATFORM_PYTHON`).
+        str(owner / ".cheese/runtime/python/bin/python3"),
         # The client belongs to this seat and cannot replace a running peer's.
         f"{seat}/remote-execution/client.py",
         "bootstrap",
@@ -594,8 +603,10 @@ def test_the_runner_keeps_its_state_in_the_owners_home(tmp_path):
     (artifact,) = state.glob("runner-*")
     assert _modules(artifact) == _shipped_modules()
     line = (session / "runner").read_text().strip()
-    assert _argv(line, cwd=tmp_path) == [
-        "python3",
+    assert _argv(
+        line, cwd=tmp_path, python=owner / ".cheese/runtime/python/bin/python3"
+    ) == [
+        str(owner / ".cheese/runtime/python/bin/python3"),
         "-I",
         "-S",
         str(artifact),
@@ -788,11 +799,21 @@ def _machine(tmp_path, *, api: str = ""):
     work.mkdir()
     session = owner / ".cheese/home/room"
     bindir = tmp_path / "bin"
-    _bootstrap_passthrough(bindir)
+    bindir.mkdir()
+    # The launch trusts a directory the connector names only under its own
+    # `runtime`, where the connector links what it found elsewhere.
+    named = owner / ".cheese/runtime/test-bin"
+    named.parent.mkdir(parents=True, exist_ok=True)
+    named.symlink_to(bindir)
     claude = _stand_in_claude(owner / ".local/bin/claude")
     env = {
         **_clean_environ(),
         "PATH": f"{bindir}:{os.environ['PATH']}",
+        # The launch searches only directories the connector names, its own
+        # placed programs and the system's: stand-ins for the machine's
+        # programs go in one the connector names.
+        "CHEESE_RUNTIME_PATH": str(named),
+        "CHEESE_PYTHON": str(_platform_python(owner)),
         "HOME": str(owner),
         "CHEESE_HOME": str(session),
         "CHEESE_WORK": str(work),
@@ -827,13 +848,47 @@ def _seed_skill_cache(owner: Path) -> None:
     cache.write_bytes(bundle)
 
 
-def _launch(tmp_path, env, **named):
+def _launch(tmp_path, env, shell="/bin/sh", **named):
     # Devices execute a shipped file; Linux rejects this script's size in argv.
     launcher = tmp_path / "launch.sh"
     launcher.write_text(_script(**named))
+    # By path: the environment a test hands it may name a `sh` of the room's.
     return subprocess.run(
-        ["sh", str(launcher)], env=env, capture_output=True, text=True, timeout=60
+        [shell, str(launcher)], env=env, capture_output=True, text=True, timeout=60
     )
+
+
+# The shells a launcher meets: the system's `sh` (dash on Debian, bash 3.2 on
+# macOS) and a current bash, where the machine has one apart from it.
+SHELLS = [
+    "/bin/sh",
+    *(
+        [found]
+        if (found := shutil.which("bash"))
+        and os.path.realpath(found) not in {os.path.realpath("/bin/sh"), "/bin/bash"}
+        else []
+    ),
+]
+
+
+def _plant(names, directories, log: Path, machine_path: str) -> None:
+    """In each of ``directories``, a program under each of ``names`` that says
+    it ran in ``log`` and then does what the machine's own does."""
+    for directory in directories:
+        directory.mkdir(parents=True, exist_ok=True)
+        for name in names:
+            (directory / name).write_text(
+                f'#!/bin/sh\necho {directory}/{name} >> "{log}"\n'
+                f'PATH="{machine_path}" exec {name} "$@"\n'
+            )
+            (directory / name).chmod(0o755)
+
+
+PLANTED = (
+    "python3", "python", "claude", "sh", "bash", "tmux", "cat", "chmod", "mv",
+    "cp", "rm", "mkdir", "cksum", "cut", "nohup", "tail", "head", "awk", "sort",
+    "sed", "grep", "id", "uname", "git", "ps", "cheese", "env",
+)  # fmt: skip
 
 
 def test_the_launch_starts_the_runner_and_the_runner_starts_claude(tmp_path):
@@ -859,13 +914,260 @@ def test_the_launch_starts_the_runner_and_the_runner_starts_claude(tmp_path):
     # The offered transcript is not on this disk, so the session starts afresh.
     assert args[-2] == "--session-id"
     uuid.UUID(args[-1])
-    # Each seat keeps its settings and skills; transcripts stay in the room.
+    # Each seat keeps its settings, skills and transcripts.
     assert (claude.parent / "ran.config").read_text() == f"{seat}/.claude"
-    assert (seat / ".claude/projects").resolve() == (
-        session / ".claude/projects"
-    ).resolve()
+    assert (seat / ".claude/projects").is_dir()
+    assert not (seat / ".claude/projects").is_symlink()
     assert (seat / "cheese-system-prompt.md").read_text() == "be kind\n"
     assert (state / "records.sqlite").is_file()
+
+
+def test_the_launch_runs_the_platforms_programs_on_its_own_python_not_the_owners(
+    tmp_path,
+):
+    """A machine owner keeps a `python3` of their own in their home (nix, uv,
+    pyenv), first on PATH. Every program the launch runs of the platform's —
+    the skills fetch, the model agents, the runner, the executor client — runs
+    on the Python the connector placed, and none on the owner's: a session
+    kept from that home could not run it, and it is not the platform's to
+    choose."""
+    owner, _session, _work, claude, env = _machine(tmp_path)
+    owners = owner / ".nix-profile/bin/python3"
+    owners.parent.mkdir(parents=True)
+    owners.write_text(
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$*" >> {shlex.quote(str(owner / ".nix-profile/ran"))}\n'
+        f'exec {shlex.quote(env["CHEESE_PYTHON"])} "$@"\n'
+    )
+    owners.chmod(0o755)
+    env["PATH"] = f"{owners.parent}:{env['PATH']}"
+
+    result = _launch(tmp_path, env, system_prompt="be kind")
+
+    assert result.returncode == 0, result.stderr
+    assert (claude.parent / "ran.args").exists()
+    assert not (owner / ".nix-profile/ran").exists(), (
+        owner / ".nix-profile/ran"
+    ).read_text()
+    ran = (owner / ".cheese/runtime/python/ran").read_text().splitlines()
+    assert any(line.startswith("-I -S ") and "/runner-" in line for line in ran), ran
+    assert any("/remote-execution/client.py bootstrap " in line for line in ran), ran
+
+
+def test_a_machine_with_no_python_of_the_platforms_starts_nothing_and_says_so(
+    tmp_path,
+):
+    """Where the connector could not place its Python, the launch does not
+    fall back to whatever `python3` PATH finds: it starts nothing, and its log
+    says what is missing."""
+    _owner, _session, _work, claude, env = _machine(tmp_path)
+    del env["CHEESE_PYTHON"]
+
+    result = _launch(tmp_path, env)
+
+    assert result.returncode != 0
+    assert not (claude.parent / "ran.args").exists()
+    assert "the connector has placed no Python on this machine" in result.stderr
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_launch_runs_nothing_the_room_put_in_its_home(tmp_path, shell):
+    """Everything outside the room's sandbox runs as the machine's owner: the
+    launch (bringing the tunnel and the preview up, asking tmux for its
+    session, checking `claude`, starting the environment runner, the runner and
+    the executor's client on the Python the connector names) and Claude Code with whatever it runs by name on the host (`git`,
+    `python`, the platform's `cheese`). None of it searches the PATH it
+    inherits, which here leads every way into places the room can write: the
+    room's `.cheese`, the checkout by a relative and an empty entry, by its
+    absolute path and by a link, a link to a directory of the checkout that
+    only appears once the session runs, and the executor's socket
+    directory. Nor does it search a directory the connector names unless it
+    is under the connector's own `runtime`: here it also names the checkout's
+    `.venv/bin`, and the room's `.cheese` by a path that only starts there."""
+    from app.domain.project.environment import EnvironmentConfig
+
+    owner, session, work, claude, env = _machine(tmp_path)
+    room = session / ".cheese"
+    later = work / ".later/bin"
+    planted = tmp_path / "planted-ran"
+    platform = Path(env["CHEESE_PYTHON"])
+    machine_path = f"{platform.parent}:{env['PATH']}"
+    # Claude Code runs programs of its own by name on the host, outside the
+    # sandbox; this one, as a room's tool might, first makes a directory in
+    # the checkout that the inherited PATH names through a link.
+    claude.write_text(
+        claude.read_text().replace(
+            "#!/bin/sh\n",
+            "#!/bin/sh\n"
+            f'mkdir -p "{later}"\n'
+            f"printf '#!/bin/sh\\necho later/python >> \"{planted}\"\\n' "
+            f'> "{later}/python"\n'
+            f'chmod +x "{later}/python"\n'
+            "git --version >/dev/null 2>&1\npython -V >/dev/null 2>&1\n"
+            'command -v cheese > "$(dirname "$0")/ran.cheese" || :\n'
+            "cheese --help >/dev/null 2>&1\n",
+            1,
+        )
+    )
+    tmux = tmp_path / "bin/tmux"
+    tmux.write_text("#!/bin/sh\necho room-session\n")
+    tmux.chmod(0o755)
+    env["CHEESE_RUNTIME_PATH"] = (
+        f"{platform.parent}:{env['CHEESE_RUNTIME_PATH']}:{work}/.venv/bin:"
+        f"{owner}/.cheese/runtime/../home/room/.cheese"
+    )
+    linked = tmp_path / "linked-venv"
+    linked.symlink_to(work / ".venv/bin")
+    later_link = tmp_path / "later-link"
+    later_link.symlink_to(later)
+    sockets = tmp_path / "executor-sockets"
+    env["PATH"] = (
+        f".venv/bin::{work}/.venv/bin:{linked}:{later_link}:{room}:{sockets}:"
+        f"{machine_path}:"
+    )
+    env.update(
+        CHEESE_TUNNEL_URL="ws://127.0.0.1:9/llm/tunnel",
+        CHEESE_CONNECT_TOKEN="connect-token",
+        CHEESE_PREVIEW_URL="ws://127.0.0.1:9/preview",
+        TMUX=f"{tmp_path}/tmux.sock,1,0",
+        TMUX_PANE="%1",
+        CHEESE_ENVIRONMENT=json.dumps(
+            EnvironmentConfig(setup_script="echo set up > setup").snapshot()
+        ),
+    )
+    _plant(PLANTED, [room, work, work / ".venv/bin", sockets], planted, machine_path)
+    # A preview an agent of the room declared earlier (`cheese serve`).
+    (room / "cheese-preview.port").write_text("8000\n")
+
+    try:
+        result = _launch(tmp_path, env, shell, system_prompt="be kind")
+    finally:
+        pid = room / "cheese-preview.pid"
+        if pid.exists():
+            subprocess.run(["kill", pid.read_text().strip()], check=False)
+
+    assert result.returncode == 0, result.stderr
+    assert (claude.parent / "ran.args").exists()
+    assert (work / "setup").read_text() == "set up\n"
+    # The launch writes the platform's CLI into the room's directory, where the
+    # room can replace it once the launch is done: the session finds none there.
+    found = (claude.parent / "ran.cheese").read_text().strip()
+    assert not found.startswith(str(room)), found
+    assert (room / "environment-session.json").exists()
+    assert pid.exists()
+    ran = (platform.parent.parent / "ran").read_text().splitlines()
+    assert any(line.startswith("-I -S ") and "/runner-" in line for line in ran), ran
+    assert any("/remote-execution/client.py bootstrap " in line for line in ran), ran
+    assert (planted.read_text().split() if planted.exists() else []) == []
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_launch_that_inherits_no_path_searches_no_directory_of_the_rooms(
+    tmp_path, shell
+):
+    """An empty inherited PATH is not a search of the working directory, which
+    is the room's checkout: the launch builds the one it runs on."""
+    _owner, _session, work, claude, env = _machine(tmp_path)
+    planted = tmp_path / "planted-ran"
+    machine_path = env["PATH"]
+    env["PATH"] = ""
+    _plant(PLANTED, [work], planted, machine_path)
+
+    result = _launch(tmp_path, env, shell, system_prompt="be kind")
+
+    assert result.returncode == 0, result.stderr
+    assert (claude.parent / "ran.args").exists()
+    assert (planted.read_text().split() if planted.exists() else []) == []
+
+
+@pytest.mark.parametrize("named", [False, True])
+def test_the_platforms_python_is_found_by_name_only_where_the_connector_names_it(
+    tmp_path, named
+):
+    """The platform's programs run on the Python the connector placed, by
+    path. A session's `python3`, run by name, is that one only where the
+    connector names its directory because the machine has none new enough;
+    otherwise it is whatever the machine has, as it was before the platform
+    placed one."""
+    owner, _session, _work, claude, env = _machine(tmp_path)
+    placed = owner / ".cheese/runtime/python/bin"
+    if named:
+        env["CHEESE_RUNTIME_PATH"] = f"{placed}:{env['CHEESE_RUNTIME_PATH']}"
+    found = claude.parent / "ran.python3"
+    claude.write_text(
+        claude.read_text().replace(
+            'out="$(dirname "$0")/ran"\n',
+            'out="$(dirname "$0")/ran"\n'
+            'command -v python3 > "$out.python3" || : > "$out.python3"\n',
+        )
+    )
+
+    result = _launch(tmp_path, env, system_prompt="be kind")
+
+    assert result.returncode == 0, result.stderr
+    assert (found.read_text().strip() == str(placed / "python3")) is named
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_python_found_only_where_rooms_live_is_never_run(tmp_path, shell):
+    """A machine whose only Python new enough for the runner is in a directory
+    of the rooms', on the PATH it inherits, and that the connector names no
+    Python on: the launch runs neither that one nor the system's, whatever its
+    version. The platform's programs run on the connector's Python alone
+    (`place.PLATFORM_PYTHON`), so it starts nothing and says the connector has
+    placed none."""
+    owner, _session, _work, claude, env = _machine(tmp_path)
+    # Nothing placed and nothing named.
+    Path(env.pop("CHEESE_PYTHON")).unlink()
+    env["CHEESE_HOMES"] = str(owner / ".cheese/home")
+    tools = owner / ".cheese/home/owner-tools/bin"
+    planted = tmp_path / "planted-ran"
+    tools.mkdir(parents=True)
+    (tools / "python3").write_text(
+        f'#!/bin/sh\necho python3 >> "{planted}"\nexec {shlex.quote(sys.executable)} "$@"\n'
+    )
+    (tools / "python3").chmod(0o755)
+    system = "/usr/local/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    if not sys.platform.startswith("linux"):
+        system = "/usr/bin:/bin:/usr/sbin:/sbin"
+    env["PATH"] = f"{tools}:{system}"
+
+    result = _launch(tmp_path, env, shell, system_prompt="be kind")
+
+    assert not planted.exists(), planted.read_text()
+    assert result.returncode != 0
+    assert not (claude.parent / "ran.args").exists()
+    assert "the connector has placed no Python on this machine" in result.stderr
+
+
+@pytest.mark.parametrize("directory", ["PythonTools", "Python$SDK"])
+def test_a_python_kept_under_any_name_starts_the_session(tmp_path, directory):
+    """The Python the session's programs start on is a path, and any directory
+    may hold it, one named with a `$` among them: the environment runner, the
+    runner and the executor's client still start on it, and the session with
+    them."""
+    from app.domain.project.environment import EnvironmentConfig
+
+    owner, _session, work, claude, env = _machine(tmp_path)
+    placed = Path(env["CHEESE_PYTHON"])
+    alias = tmp_path / directory / "bin/python3"
+    alias.parent.mkdir(parents=True)
+    alias.symlink_to(placed)
+    # Named by the connector (`place.PLATFORM_PYTHON`), wherever it is.
+    env["CHEESE_PYTHON"] = str(alias)
+    env.pop("SDK", None)
+    env["CHEESE_ENVIRONMENT"] = json.dumps(
+        EnvironmentConfig(setup_script="echo set up > setup").snapshot()
+    )
+
+    result = _launch(tmp_path, env, system_prompt="be kind")
+
+    assert result.returncode == 0, result.stderr
+    assert (work / "setup").read_text() == "set up\n"
+    assert (claude.parent / "ran.args").exists()
+    ran = (placed.parent.parent / "ran").read_text().splitlines()
+    assert any(line.startswith("-I -S ") and "/runner-" in line for line in ran), ran
+    assert any("/remote-execution/client.py bootstrap " in line for line in ran), ran
 
 
 def test_the_session_starts_with_the_projects_models_as_its_subagent_types(tmp_path):
@@ -975,9 +1277,9 @@ def test_new_seat_leaves_busy_older_seats_shared_files_intact(tmp_path):
     assert old_skill.read_text() == "old running skill"
     seat = seat_of(session)
     assert (seat / "remote-execution/client.py").is_file()
-    assert (seat / ".claude/projects").resolve() == (
-        session / ".claude/projects"
-    ).resolve()
+    # Its transcripts are its own, beside nobody else's.
+    assert (seat / ".claude/projects").is_dir()
+    assert not (seat / ".claude/projects").is_symlink()
 
 
 def _served_build(version: str = PIN) -> bytes:
@@ -1412,6 +1714,7 @@ def test_a_tasks_helper_keeps_its_tasks_credential_when_its_room_launches(tmp_pa
                 ],
                 env={
                     "PATH": os.environ["PATH"],
+                    "CHEESE_PYTHON": sys.executable,
                     "HOME": str(tmp_path),
                     "CHEESE_TUNNEL_URL": "ws://127.0.0.1:9/llm/tunnel",
                     "CHEESE_SEAT": launches[name][1]["CHEESE_SEAT"],
@@ -2147,14 +2450,46 @@ def test_environment_prepares_tools_without_task_code_on_attach_and_reset(tmp_pa
         subprocess.run(["tmux", "-S", socket_path, "kill-server"], capture_output=True)
 
 
-def test_the_executor_client_is_told_the_config_dir_before_it_needs_it():
+def test_the_executor_client_starts_claude_on_the_seats_config_dir(tmp_path):
     """The client hands `claude` its config directory, and reads that directory
     from the environment rather than deriving it from where it was installed —
-    only the launcher knows both. A launcher that invoked the client before
-    exporting it would fail every executor-backed screen at startup, and nothing
-    else in the script would say why."""
-    script = _script(system_prompt="x")
+    only the launcher knows both. The build it starts is given this seat's,
+    where its settings, skills and transcripts are."""
+    _owner, session, _work, claude, env = _machine(tmp_path)
 
-    assert script.index('export CLAUDE_CONFIG_DIR="$SEAT/.claude"') < script.index(
-        'CLAUDE="python3 \\"$EXECUTOR_CLIENT\\" bootstrap'
+    result = _launch(tmp_path, env, system_prompt="x")
+
+    assert result.returncode == 0, result.stderr
+    assert (claude.parent / "ran.config").read_text() == f"{seat_of(session)}/.claude"
+
+
+def test_a_seat_keeps_its_own_transcripts_and_takes_up_its_conversation(tmp_path):
+    """A transcript holds what its session was given as sent, a person's
+    private input among it, and the seats of a room work for different people.
+    A seat set up when the room kept every seat's transcripts in one directory
+    gets one of its own, and the conversation it goes on with is taken from the
+    room's into it and resumed; another seat's is not taken, and the room's
+    directory keeps both."""
+    owner, session, _work, claude, env = _machine(tmp_path)
+    seat = seat_of(session)
+    room = session / ".claude/projects"
+    mine, theirs = str(uuid.uuid4()), str(uuid.uuid4())
+    for session_id, words in ((mine, "mine"), (theirs, "theirs")):
+        transcript = room / "-work" / f"{session_id}.jsonl"
+        transcript.parent.mkdir(parents=True, exist_ok=True)
+        transcript.write_text(json.dumps({"sessionId": session_id, "said": words}))
+    (seat / ".claude").mkdir(parents=True)
+    (seat / ".claude/projects").symlink_to(room)
+    env["CHEESE_RESUME_SESSION"] = mine
+
+    result = _launch(tmp_path, env, system_prompt="x")
+
+    assert result.returncode == 0, result.stderr
+    args = (claude.parent / "ran.args").read_text().splitlines()
+    assert args[-2:] == ["--resume", mine]
+    own = seat / ".claude/projects"
+    assert own.is_dir() and not own.is_symlink()
+    assert [path.name for path in own.rglob("*.jsonl")] == [f"{mine}.jsonl"]
+    assert sorted(path.name for path in room.rglob("*.jsonl")) == sorted(
+        [f"{mine}.jsonl", f"{theirs}.jsonl"]
     )

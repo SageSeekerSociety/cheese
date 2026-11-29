@@ -561,7 +561,8 @@ def _tool_check_block() -> str:
         sandbox_disk=False, origin="http://cheese.test", token="tok", device_id="dev"
     )
     start = script.index('runtime="$HOME/.cheese/runtime"')
-    return script[start : script.index("\ndone", start) + len("\ndone")]
+    end = script.index("python3 is missing", start)
+    return script[start : script.index("\n", end)]
 
 
 def _run_tool_check(home, system):
@@ -612,6 +613,33 @@ def test_a_tool_cheesehost_placed_is_as_good_as_the_systems(tmp_path):
     done = _run_tool_check(tmp_path, set())
 
     assert done.returncode == 0, done.stderr
+
+
+def test_a_placed_python_that_cannot_run_the_platforms_programs_refuses_to_enrol(
+    tmp_path,
+):
+    """A Python cheesehost placed that starts but lacks a module the platform's
+    programs load as they start — a partial unpack, a repair that failed — is
+    no Python for them: every runner on the machine would fail on its import.
+    The machine is refused while somebody reads the output."""
+    for tool, directory in (("tmux", "tmux"), ("git", "git")):
+        placed = tmp_path / ".cheese/runtime" / directory / "bin" / tool
+        placed.parent.mkdir(parents=True)
+        placed.write_text("#!/bin/sh\n")
+        placed.chmod(0o755)
+    python = tmp_path / ".cheese/runtime/python/bin/python3"
+    python.parent.mkdir(parents=True)
+    python.write_text(
+        "#!/bin/sh\n"
+        'case "$*" in *sqlite3*) echo "ModuleNotFoundError: No module named'
+        " '_sqlite3'\" >&2; exit 1 ;; esac\n"
+    )
+    python.chmod(0o755)
+
+    done = _run_tool_check(tmp_path, set())
+
+    assert done.returncode == 1, "a Python that cannot run them must not do"
+    assert "python3" in done.stderr and "_sqlite3" in done.stderr
 
 
 def _format_block() -> str:
@@ -988,6 +1016,11 @@ def test_enrollment_runs_with_the_identity_it_just_wrote(tmp_path, already_runni
         f"#!/bin/sh\n{installs}[ -f {active_path} ] || cp {config_path} {active_path}\n"
     )
     connector.chmod(0o755)
+    # `link connect` places the platform's Python, as the real connector does.
+    python = tmp_path / ".cheese/runtime/python/bin/python3"
+    python.parent.mkdir(parents=True)
+    python.write_text("#!/bin/sh\n")
+    python.chmod(0o755)
     script = enrollment.bootstrap_script(
         sandbox_disk=False,
         origin="https://cheese.test",

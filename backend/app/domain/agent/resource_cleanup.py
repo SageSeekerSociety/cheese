@@ -59,8 +59,16 @@ SANDBOX_HOST = "/usr/local/libexec/cheese-sandbox"
 
 # Where an archived room's session transcripts wait under FOOTPRINT_ROOT until
 # their copy in the private bucket is confirmed and their retention is over
-# (room_cleanup/retire.py).
-TRANSCRIPTS_ROOT = "transcripts"
+# (room_cleanup/retire.py): inside the directory of the machine's rooms' homes
+# (`resource_paths`), beside them and in none of them. A session is left only
+# its own room's home of that directory (`client` `seat_only`,
+# `namespace._keep_only`), so no model process of any room can open an
+# archive, though it runs as the account that wrote it. A dot name, which the
+# listing of the rooms' homes passes over (`device_storage.list_device_storage`).
+TRANSCRIPTS_ROOT = "home/.transcripts"
+# Where the release before kept them, beside the rooms' homes, where a session
+# running as the machine's account could read them (`kept_transcripts`).
+FORMER_TRANSCRIPTS_ROOT = "transcripts"
 
 # Where a resource's harness sessions keep their state under FOOTPRINT_ROOT — a
 # copy of the directory `machine_launcher.state_dir` names, held to it by
@@ -992,7 +1000,9 @@ def resource_tmp(resource: str) -> Path | None:
     return path
 
 
-def retained_transcripts(machine_home: Path, project: str, room: str, resource: str):
+def retained_transcripts(
+    machine_home: Path, project: str, room: str, resource: str, root=TRANSCRIPTS_ROOT
+):
     """Where a removed home's session transcripts are kept until they expire.
 
     One archive per resource generation, under the room: a room reopened and
@@ -1002,11 +1012,50 @@ def retained_transcripts(machine_home: Path, project: str, room: str, resource: 
     return (
         machine_home
         / os.environ.get("CHEESE_PROFILE_ROOT", FOOTPRINT_ROOT)
-        / TRANSCRIPTS_ROOT
+        / root
         / project
         / room
         / (str(uuid.UUID(resource)) + ".tar.gz")
     )
+
+
+def kept_transcripts(machine_home: Path, project: str, room: str, resource: str):
+    """`retained_transcripts`, with an archive the release before kept where
+    sessions could read it (`FORMER_TRANSCRIPTS_ROOT`) moved there first.
+
+    Kept for the archives that release made: they wait out their retention
+    under its root, and their room's cleanup sends and expires them from
+    here. It protects the transcripts of rooms archived before this release,
+    whose only copy may still be on the machine; it costs one more path
+    looked at per archive action. It goes once no cleanup that release
+    started is still retaining transcripts, 30 days after this release is
+    deployed everywhere and every such archive is in the bucket.
+
+    The archive arrives whole or not at all: renamed where both roots are on
+    one disk, and otherwise copied under a temporary name and renamed, the
+    former one removed only once it is in place, so a move that stopped is
+    made again from the former one."""
+    archive = retained_transcripts(machine_home, project, room, resource)
+    former = retained_transcripts(
+        machine_home, project, room, resource, FORMER_TRANSCRIPTS_ROOT
+    )
+    if not former.is_file() or is_link(former):
+        return archive
+    if not archive.exists():
+        archive.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            os.rename(former, archive)
+        except OSError as error:
+            if error.errno != errno.EXDEV:
+                raise
+            temporary = archive.with_name(archive.name + ".part")
+            shutil.copyfile(former, temporary)
+            with open(temporary, "rb+") as written:
+                os.fsync(written.fileno())
+            os.replace(temporary, archive)
+        sync_directory(archive.parent)
+    expire_transcripts(former)
+    return archive
 
 
 def harness_sessions(machine_home: Path, project: str, resource: str):
@@ -1050,12 +1099,33 @@ def harness_sessions(machine_home: Path, project: str, resource: str):
     return found
 
 
+# The reparse tag of a Windows directory junction (IO_REPARSE_TAG_MOUNT_POINT),
+# which `stat` names only on Windows.
+JUNCTION_REPARSE_TAG = 0xA0000003
+
+
+def is_link(path: Path) -> bool:
+    """Whether ``path`` is a symbolic link or a Windows directory junction,
+    which Python reports apart from links. Read from the reparse tag, as
+    `Path.is_junction` does from 3.12 on: the connector runs this on any
+    Python from 3.11, and macOS's own is 3.9."""
+    try:
+        status = os.lstat(path)
+    except OSError:
+        return False
+    return (
+        stat.S_ISLNK(status.st_mode)
+        or getattr(status, "st_reparse_tag", 0) == JUNCTION_REPARSE_TAG
+    )
+
+
 def retain_transcripts(home: Path, archive: Path, harnesses=()) -> None:
     """Compress the resource's session files before the home goes.
 
-    `.claude/projects` holds every Claude Code session of the room — the main
-    transcript and each subagent's beside it; `harnesses` are the Codex and pi
-    ones (`harness_sessions`). A link is stored as a link and never followed:
+    Each seat's `.claude/projects` holds its Claude Code sessions — the main
+    transcript and each subagent's beside it — and the room's holds those
+    written before seats kept their own (`device_launch`); `harnesses` are the
+    Codex and pi ones (`harness_sessions`). A link is stored as a link and never followed:
     Claude Code links a resumed session's subagent files to the originals in
     the same tree, and a link out of the home is not ours to read.
     Written under a temporary name and renamed, so an archive under the final
@@ -1067,8 +1137,19 @@ def retain_transcripts(home: Path, archive: Path, harnesses=()) -> None:
         return
     sources = []
     claude = home / ".claude/projects"
-    if not claude.is_symlink() and claude.is_dir():
+    # Neither `.claude` nor `projects` a link: the room's sandbox could have
+    # pointed either anywhere on the machine.
+    if not any(is_link(p) for p in (home / ".claude", claude)) and claude.is_dir():
         sources.append((claude, "projects"))
+    for seat in sorted((home / ".cheese/seats").glob("*/.claude/projects")):
+        # A link anywhere from the home down is not followed: the room's
+        # sandbox could have pointed it anywhere on the machine, and a seat
+        # whose `projects` is still the junction or link the launch made to
+        # the room's (`device_launch`) holds nothing of its own.
+        inside = seat.relative_to(home).parts
+        chain = [home / Path(*inside[:n]) for n in range(1, len(inside) + 1)]
+        if not any(is_link(part) for part in chain) and seat.is_dir():
+            sources.append((seat, f"seats/{seat.parent.parent.name}/projects"))
     sources += list(harnesses)
     if not sources:
         return
@@ -1563,12 +1644,13 @@ def main() -> None:
             helper["release"](found[0])
         # Whether or not the room has a home here: a Codex or pi room's seats
         # leave only their harness state on the session host.
+        retained = False
         if room != "-":
+            archive = kept_transcripts(Path.home(), project, room, resource)
             retain_transcripts(
-                home,
-                retained_transcripts(Path.home(), project, room, resource),
-                harness_sessions(Path.home(), project, resource),
+                home, archive, harness_sessions(Path.home(), project, resource)
             )
+            retained = archive.is_file()
         for path in (work, home, resource_tmp(resource)):
             if path is not None and path.exists():
                 remove_tree(path)
@@ -1576,7 +1658,7 @@ def main() -> None:
         # room's to have written.
         sandbox_marker(home).unlink(missing_ok=True)
         sandbox_marker(home).with_suffix(".cloud").unlink(missing_ok=True)
-        print(json.dumps({"removed": True, "kept": kept}))
+        print(json.dumps({"removed": True, "kept": kept, "retained": retained}))
     elif action == "tasks":
         # `tasks` are closed tasks of this room; `cleanup` and `room` are unused.
         print(json.dumps(remove_task_checkouts(home, tasks)))
@@ -1585,14 +1667,14 @@ def main() -> None:
         # platform checks the bucket against the answer before anything here
         # may expire.
         sent = send_transcripts(
-            retained_transcripts(Path.home(), project, room, resource),
+            kept_transcripts(Path.home(), project, room, resource),
             os.environ.get("CHEESE_KEEP_URL", ""),
         )
         print(json.dumps({"sent": sent}))
     elif action == "expire":
         # Run only once the platform found the archive in the bucket as this
         # machine sent it (`retire._expire_transcripts`).
-        expire_transcripts(retained_transcripts(Path.home(), project, room, resource))
+        expire_transcripts(kept_transcripts(Path.home(), project, room, resource))
         print(json.dumps({"expired": True}))
     else:
         raise ValueError("unknown cleanup action")

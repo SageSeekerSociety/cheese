@@ -230,3 +230,23 @@ def test_a_stream_frame_up_is_read_as_the_connector_wrote_it(fixture) -> None:
         assert parsed.decoded_data() == meaning["payload"].encode()
     if "error" in meaning:
         assert parsed.error == meaning["error"]
+
+
+@pytest.mark.parametrize(
+    "fixture",
+    [f for f in FIXTURES if f["type"] == "hello"],
+    ids=lambda f: "no-python" if "no_python" in f["meaning"] else "placed",
+)
+def test_the_hello_the_connector_writes_says_it_runs_the_platforms_python(
+    fixture,
+) -> None:
+    """The server sends an exec of the platform's own Python only to a
+    connector whose `hello` says so (`device_hub.calls.exec`), and no screen's
+    launch to one whose `hello` says why it placed none."""
+    hello = device_link.LinkMsg.parse(fixture["frame"])
+    assert hello.python is fixture["meaning"]["python"] is True
+    assert hello.no_python == fixture["meaning"].get("no_python", "")
+    assert (hello.build, hello.target) == (
+        fixture["meaning"]["build"],
+        fixture["meaning"]["target"],
+    )

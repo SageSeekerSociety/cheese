@@ -24,8 +24,12 @@ from app.domain.agent.device_contract import (
     DeviceNotReady,
     DeviceOffline,
     DeviceUnreachable,
+    still_updating,
 )
-from app.domain.agent.device_hub.link import _read_a_failure_nobody_awaited
+from app.domain.agent.device_hub.link import (
+    Reconnected,
+    _read_a_failure_nobody_awaited,
+)
 
 if TYPE_CHECKING:
     from app.domain.agent import device_hub as pkg
@@ -57,36 +61,58 @@ async def exec(
 
     Raises ``DeviceOffline`` when the device has no link and is not on its
     way back (``_linked``), rather than sending into the void and timing out
-    ``timeout``+5s later."""
+    ``timeout``+5s later.
+
+    A command that runs the platform's own Python (``device_link.PYTHON``,
+    directly or through the ``CHEESE_PYTHON`` a shell command names) goes only
+    to a connector that said it has placed one. One built before is being told
+    to update (``_update_if_stale``) and would run the owner's ``python3`` or
+    nothing, so the call is ``DeviceNotReady`` until it has. It goes on the
+    connection whose ``hello`` said so: one that replaced it while the command
+    waited to be sent is asked in turn."""
     device = hub._device(device_id)
-    if not await hub._linked(device):
-        raise DeviceOffline(device_id)
-    device.exec_seq += 1
-    eid = f"e{device.exec_seq}"
-    fut: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
-    device.exec_pending[eid] = fut
-    if on_stderr is not None:
-        device.exec_listeners[eid] = on_stderr
-    try:
-        await device.send(
-            device_link.exec_cmd(
-                exec_id=eid,
-                command=argv,
-                timeout=int(timeout),
-                cwd=device.spelled(cwd) if cwd else cwd,
-                env={k: device.spelled(v) for k, v in env.items()} if env else env,
-                stdin=stdin,
-                stream=on_stderr is not None,
+    platform = _runs_platform_python(argv)
+    while True:
+        if not await hub._linked(device):
+            raise DeviceOffline(device_id)
+        if platform and not device.python:
+            raise still_updating()
+        connection = device.connection_generation if platform else None
+        device.exec_seq += 1
+        eid = f"e{device.exec_seq}"
+        fut: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
+        device.exec_pending[eid] = fut
+        if on_stderr is not None:
+            device.exec_listeners[eid] = on_stderr
+        try:
+            await device.send(
+                device_link.exec_cmd(
+                    exec_id=eid,
+                    command=argv,
+                    timeout=int(timeout),
+                    cwd=device.spelled(cwd) if cwd else cwd,
+                    env={k: device.spelled(v) for k, v in env.items()} if env else env,
+                    stdin=stdin,
+                    stream=on_stderr is not None,
+                ),
+                connection=connection,
             )
-        )
-        return await asyncio.wait_for(fut, timeout=timeout + EXEC_REPLY_SLACK_S)
-    except TimeoutError:
-        await device.send(device_link.exec_cancel(eid))
-        raise
-    finally:
-        device.exec_pending.pop(eid, None)
-        device.exec_listeners.pop(eid, None)
-        _read_a_failure_nobody_awaited(fut)
+            return await asyncio.wait_for(fut, timeout=timeout + EXEC_REPLY_SLACK_S)
+        except Reconnected:
+            continue
+        except TimeoutError:
+            await device.send(device_link.exec_cancel(eid))
+            raise
+        finally:
+            device.exec_pending.pop(eid, None)
+            device.exec_listeners.pop(eid, None)
+            _read_a_failure_nobody_awaited(fut)
+
+
+def _runs_platform_python(argv: list[str]) -> bool:
+    return bool(argv) and (
+        argv[0] == device_link.PYTHON or any("CHEESE_PYTHON" in part for part in argv)
+    )
 
 
 async def call_executor(

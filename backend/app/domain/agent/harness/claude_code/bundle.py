@@ -31,6 +31,7 @@ def build() -> bytes:
             "domain/agent/harness/driven/lifecycle.py",
             "domain/agent/harness/claude_code/stuck.py",
             "domain/agent/harness/claude_code/compaction.py",
+            "domain/agent/harness/claude_code/grant.py",
             "domain/agent/harness/claude_code/processes.py",
             "domain/agent/harness/claude_code/runner.py",
             "domain/agent/harness/claude_code/entry.py",

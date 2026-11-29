@@ -16,7 +16,8 @@ from sqlalchemy import select
 
 from app.api.deps import get_chat_service
 from app.api.routes.connector import connections
-from app.domain.agent import initial_admission
+from app.domain.agent import device_link, initial_admission
+from app.domain.agent.device_contract import still_updating
 from app.domain.agent.device_provider import DeviceChannel
 from app.domain.agent.harness import SessionRef
 from app.domain.agent.harness.channel import ScreenSetupError
@@ -53,6 +54,10 @@ class _Machines:
         #: machine -> local id -> the Claude account (email, org) logged in.
         self.accounts: dict[str, dict[str, tuple[str, str]]] = {}
         self.refuse_logout = False
+        #: What a machine that cannot run the platform's Python answers the
+        #: question with: a failed exec in its connector's words, or the
+        #: exception a connector still updating is answered with.
+        self.cannot_ask: dict | BaseException | None = None
         self.exec = AsyncMock(side_effect=self._exec)
 
     def is_online(self, device):
@@ -69,6 +74,10 @@ class _Machines:
 
     async def _exec(self, device, argv, **kwargs):
         logins = self.logins.setdefault(device, {})
+        if argv[0] == device_link.PYTHON and self.cannot_ask is not None:
+            if isinstance(self.cannot_ask, BaseException):
+                raise self.cannot_ask
+            return self.cannot_ask
         if argv[:3] == [owner_login.CONNECTOR, "claude", "logout"]:
             if self.refuse_logout:
                 return {"exit": 1, "stdout": "", "stderr": "claude: logout: busy"}
@@ -405,6 +414,57 @@ def test_removing_one_login_leaves_the_other_on_the_same_machine(client, monkeyp
     assert recheck.status_code == 200, recheck.text
     assert recheck.json()["logged_in"] is True
     assert [c["id"] for c in _connections(client, alice)] == [laptop]
+
+
+#: What a connector that could not place the platform's Python answers an exec
+#: that needs it with (`cli/internal/host`, `runtimepath.NoPython`).
+_NO_PYTHON = {
+    "exit": -1,
+    "stdout": "",
+    "stderr": "cheese: the connector could not place its Python on this machine"
+    " (download: HTTP 503); it tries again when the connector restarts",
+}
+
+
+@pytest.mark.parametrize(
+    "cannot_ask",
+    [lambda: _NO_PYTHON, still_updating],
+    ids=["could not place its python", "connector still updating"],
+)
+def test_a_computer_that_cannot_run_the_question_keeps_its_logins(
+    client, monkeypatch, cannot_ask
+):
+    """A computer that cannot run the question — its connector could not place
+    the platform's Python, or is still updating — has had none of its logins
+    looked at: they stay as it last reported them, on connecting and on a
+    check from the page, and the page is told why it was not asked."""
+    alice = _bearer(seed_user(client, "alice"))
+    laptop = _laptop(client, "alice", "B7QX")
+    machines = _Machines()
+    machines.online.add(laptop)
+    machines.holds(laptop, FIRST_LOGIN, "B7QX")
+    machines.cannot_ask = cannot_ask()
+    monkeypatch.setattr(connections, "device_hub", machines)
+
+    client.portal.call(
+        owner_login.refresh_on_connect, client.test_request_factory, machines, laptop
+    )
+    recheck = client.post(
+        f"/connector/teams/{team_id(client)}/claude-logins/{laptop}/check",
+        headers=alice,
+    )
+
+    assert recheck.status_code == 502, recheck.text
+    said = recheck.json()["error"]
+    if isinstance(machines.cannot_ask, dict):
+        assert "HTTP 503" in said["message"]
+    else:
+        assert said["failure_code"] == "connector_updating"
+    listed = _connections(client, alice)
+    assert {c["local_id"]: c["logged_in"] for c in listed} == {
+        FIRST_LOGIN: True,
+        "B7QX": True,
+    }
 
 
 def test_a_probe_does_not_assign_a_team_to_an_unregistered_login(client, monkeypatch):

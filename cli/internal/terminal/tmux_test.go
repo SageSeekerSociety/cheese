@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/SageSeekerSociety/cheese/cli/internal/place"
+	"github.com/SageSeekerSociety/cheese/cli/internal/runtimepath"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -185,12 +187,56 @@ func shrinkPaneGraces() func() {
 // on purpose: a unix socket path is capped near 104 bytes.
 func isolate(t *testing.T) {
 	t.Helper()
+	// The machine's own tmux, found before anything here changes, is copied
+	// where the connector places one in the test's own home: what NewManager
+	// writes (its `runtime`, the PATH it sets) never reaches the real ones.
+	real, findErr := findTmux()
+	if findErr != nil {
+		t.Skip("no tmux available")
+	}
 	dir, err := os.MkdirTemp("/tmp", "cheeseterm")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	t.Setenv("TMPDIR", dir)
+	home := filepath.Join(dir, "home")
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
+	t.Setenv("PATH", os.Getenv("PATH"))
+	t.Setenv(runtimepath.Var, "")
+	machineTmux = real
+	placeTmux(t)
+}
+
+// machineTmux is the machine's own tmux, as `isolate` found it.
+var machineTmux string
+
+// placeTmux copies the machine's tmux where the connector of the enrollment
+// now current (`CHEESE_PROFILE_ROOT`) places one, in the test's home.
+func placeTmux(t *testing.T) {
+	t.Helper()
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	placed := filepath.Join(home, place.CurrentRoot(), "runtime", "tmux", "bin")
+	if err := os.MkdirAll(placed, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// A copy, as devenv places one: a link out of the test's home would lead
+	// somewhere the connector does not take a tmux from.
+	target := filepath.Join(placed, "tmux")
+	if _, err := os.Stat(target); err == nil {
+		return
+	}
+	body, err := os.ReadFile(machineTmux)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, body, 0o755); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // TestHasSessionAndAdopt spins up a private tmux server on a socket of its own,

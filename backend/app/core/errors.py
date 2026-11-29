@@ -24,6 +24,7 @@ from starlette.status import (
 )
 
 from app.core.device_failures import (
+    CONNECTOR_UPDATING_CODE,
     DeviceCallError,
     DeviceOffline,
     LinkInterrupted,
@@ -529,9 +530,17 @@ def register_exception_handlers(app: FastAPI) -> None:
             method=request.method,
             error=str(exc),
         )
+        said = exc.args[0] if exc.args else ""
+        if (
+            not isinstance(said, NoticeText)
+            and exc.failure_code == CONNECTOR_UPDATING_CODE
+        ):
+            # Relayed through the connection owner, the sentence arrives as
+            # words; its code says which it was.
+            said = say("connectorStillUpdating")
         content = format_error_response(
             status_code=HTTP_502_BAD_GATEWAY,
-            message=str(exc),
+            message=said if isinstance(said, NoticeText) else str(exc),
             name="DeviceCallError",
         )
         if exc.failure_code is not None:

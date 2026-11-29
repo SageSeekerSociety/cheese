@@ -41,6 +41,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -51,7 +52,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from app.domain.agent.harness import CLAUDE_CODE
-from app.domain.agent.harness.claude_code import compaction, stuck
+from app.domain.agent.harness.claude_code import compaction, grant, stuck
 from app.domain.agent.harness.claude_code.journal import Journal
 from app.domain.agent.harness.claude_code.processes import (
     end,
@@ -102,6 +103,20 @@ COMMAND_TIMEOUT_S = 120.0
 # How long a new turn waits to see the project's context as it is now before it
 # starts on what the session already has.
 CATCH_UP_TIMEOUT_S = 30.0
+# How long a session started holding its machine whole waits to hear it still
+# does before a turn starts (`grant`): well inside the 30 s the build waits for
+# its turn hook's answer before it blocks the turn itself.
+GRANT_WAIT_S = 5.0
+# How long a session started holding its machine whole waits for the build to
+# take its turn hook before it ends the session (`grant.Gate.register`): the
+# waits a launch itself allows before the build reads its input, a platform
+# endpoint waited out while a deploy recreates it
+# (`executor_transport.CONNECT_RETRY_WINDOW_S`, 180 s) and the build's servers
+# coming up (`mcp_gateway.STARTUP_S`, 300 s), end to end. It is inside
+# the 660 s the platform waits for a send (`device_hub.call_executor`), so a
+# build that lives on without answering has its input reported never read
+# before the platform gives up on the send.
+HOOK_WAIT_S = 480.0
 TAIL_POLL_S = 0.5
 # How long the runner keeps what it recorded, and how often it looks.
 RETENTION_S = 7 * 24 * 3600
@@ -225,9 +240,14 @@ def sessions_on(config_dir: Path, agent_handle: str | None) -> list[int]:
             ):
                 found.append(int(entry.name))
         return found
+    # By path, as the session's shell is: the runner runs as the machine's owner
+    # outside the room's sandbox, and runs nothing it finds by name.
     try:
         listing = subprocess.run(
-            ["ps", "-axo", "pid=,comm="], capture_output=True, text=True, timeout=10
+            ["/bin/ps", "-axo", "pid=,comm="],
+            capture_output=True,
+            text=True,
+            timeout=10,
         ).stdout
     except (OSError, subprocess.TimeoutExpired):
         return found
@@ -237,7 +257,7 @@ def sessions_on(config_dir: Path, agent_handle: str | None) -> list[int]:
             continue
         try:
             detail = subprocess.run(
-                ["ps", "eww", "-p", pid, "-o", "command="],
+                ["/bin/ps", "eww", "-p", pid, "-o", "command="],
                 capture_output=True,
                 text=True,
                 timeout=10,
@@ -275,6 +295,471 @@ def end_left_agent(state: Path) -> None:
         # The pid names a later process now; only what the agent left counts.
         pids = [p for p in pids if p != pid]
     portable.terminate(pids)
+
+
+#: Beside the seats in a room's seats directory, what only the runner writes:
+#: which agent took up which of the room's conversations (`_claim`), and which
+#: agents each seat was launched for (`_record_agent`). No session's sandbox
+#: can write there: the room's sees an empty read-only directory in its place
+#: (`confinement`), and a seat's sees its own seat alone (`namespace._keep_only`).
+#: Neither is a seat's name, which is hex (`place.seat_name`).
+CLAIMS_DIR = ".claimed"
+#: Beside a claim, that the conversation was taken up whole (`_from_room`):
+#: what the room's directory holds of it is not looked at again. The room's
+#: sandbox can write there, and nothing it writes later reaches a seat. No
+#: session id has a dot in it (`_SESSION_NAME`).
+TAKEN = ".taken"
+AGENTS_DIR = ".agents"
+#: A copy of `place.SEATS_DIR`: this module travels in the runner archive.
+SEATS_DIR = "seats"
+#: The agent a session is launched for, by its instance id
+#: (`gateway_usage._model_kwargs`): one agent under every seat it has had.
+AGENT_ENV = "CHEESE_AGENT_INSTANCE"
+#: The journal's record of the agent its runner last started for: the
+#: conversation the journal names is that agent's (`Runner.start`).
+JOURNAL_AGENT = "agent"
+_SESSION_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+# Windows has no links an account makes without being granted it, and no flag.
+_NO_FOLLOW = getattr(os, "O_NOFOLLOW", 0)
+
+# A file of a conversation being written aside before it is renamed into place
+# (`_staged`): none of the conversation's until then.
+_STAGED = re.compile(r"\..+\.[0-9]+\.incoming")
+
+
+def agent_id(value: str | None) -> str | None:
+    """The agent instance id ``value`` names (`AGENT_ENV`), or None."""
+    try:
+        return str(uuid.UUID(value)) if value else None
+    except ValueError:
+        return None
+
+
+def adopt_room_transcripts(
+    config_dir: Path,
+    room: str | None,
+    session_ids: list[str | None],
+    agent: str | None = None,
+) -> None:
+    """Bring these conversations into this seat's own transcripts, before
+    anything asks whether they are there: from the room's directory, and from
+    another seat of the same agent.
+
+    A seat keeps its own transcripts (`device_launch`), and its session sees
+    nothing of the room's directory (`client._seat_only`), where the seats'
+    transcripts were all kept before. Only the conversations this seat goes on
+    with are taken from there, each by one agent: it is claimed for that agent
+    before anything of it is taken (`_claim`), so another agent offered the
+    same one leaves it, under another seat or under this one, and a take that
+    stopped is finished at the agent's next start.
+
+    ``agent`` is the agent this seat is launched for (`AGENT_ENV`), recorded
+    for the seat. An agent that comes to a seat of its own after acting under
+    the room's seat (`queries._seat_of`) goes on with the conversation it had
+    there, and one that comes back to a seat goes on with what it said since
+    under another (`_from_own_seat`). A seat recorded for another agent, or
+    for none, gives nothing.
+
+    Only what the seat lacks is brought in (`_take`), and nothing is followed
+    through a link, at any level, on either side."""
+    projects = config_dir / "projects"
+    seat, seats = config_dir.parent.name, config_dir.parent.parent
+    # A config directory that is no seat's (`device_launch` puts every one at
+    # `<home>/.cheese/seats/<seat>/.claude`) has nowhere a claim is safe.
+    if seats.name != SEATS_DIR or not projects.is_dir():
+        return
+    if not _plain_below(projects, seats):
+        return
+    wanted = [
+        session_id
+        for session_id in dict.fromkeys(filter(None, session_ids))
+        if _SESSION_NAME.fullmatch(session_id)
+    ]
+    agent = agent_id(agent)
+    if agent is not None:
+        _record_agent(seats, seat, agent)
+    for session_id in wanted:
+        _drop_staged(projects, session_id)
+    if room and Path(room).is_dir():
+        _from_room(Path(room), projects, seats, seat, agent, wanted)
+    if agent is not None:
+        for session_id in wanted:
+            _from_own_seat(seats, seat, agent, session_id, projects)
+
+
+def _from_room(
+    room_dir: Path,
+    projects: Path,
+    seats: Path,
+    seat: str,
+    agent: str | None,
+    wanted: list[str],
+) -> None:
+    if room_dir.resolve() == projects.resolve():
+        # A seat still linked to the room's directory (`device_launch`).
+        return
+    # From the room's home down (`<home>/.claude/projects`).
+    if not _plain_below(room_dir, room_dir.parent.parent):
+        return
+    for session_id in wanted:
+        pieces = _pieces(room_dir, session_id)
+        if not pieces or not _claim(seats, session_id, seat, agent):
+            continue
+        taken = seats / CLAIMS_DIR / f"{session_id}{TAKEN}"
+        if os.path.lexists(taken):
+            continue
+        # Its transcript last: until it is there, the seat does not have the
+        # conversation (`transcript`), and the next start takes it up again.
+        for piece in sorted(pieces, key=lambda piece: not piece.is_dir()):
+            _take(piece, room_dir, projects, seats)
+        with contextlib.suppress(FileExistsError):
+            os.close(
+                os.open(taken, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NO_FOLLOW, 0o600)
+            )
+
+
+def _from_own_seat(
+    seats: Path, seat: str, agent: str, session_id: str, projects: Path
+) -> None:
+    """Bring this seat the conversation as another seat recorded for this
+    agent holds it, when that one holds it further on: everything this seat
+    holds of it and more, because the agent went on with it there. Of
+    several, the one that holds the most.
+
+    The conversation comes whole or this seat's transcript stays as it was:
+    its subagents and saved results come first, each file written aside and
+    renamed into place, and its transcript last, so a copy that stopped is
+    taken again at the next start, which still finds the other seat's further
+    on. Two seats that went separate ways, each holding what the other lacks,
+    leave this seat's as it is: nothing it holds is replaced by what lacks it."""
+    own = _conversation(projects, session_id)
+    further: tuple[int, Path, set] | None = None
+    for other in sorted(seats.iterdir()):
+        if other.name == seat or not _serves(seats, other.name, agent):
+            continue
+        source = other / ".claude/projects"
+        if not _plain_below(source, seats) or not source.is_dir():
+            continue
+        if not any(
+            _plain_below(piece, source)
+            for piece in source.glob(f"*/{session_id}.jsonl")
+        ):
+            continue
+        held = _conversation(source, session_id)
+        if held > own and (further is None or len(held) > further[0]):
+            further = (len(held), source, held)
+    if further is None:
+        return
+    _, source, held = further
+    pieces = _pieces(source, session_id)
+    for piece in (piece for piece in pieces if piece.is_dir()):
+        for file in sorted(piece.rglob("*")):
+            if _STAGED.fullmatch(file.name) or not (
+                _plain_below(file, source) and file.is_file()
+            ):
+                continue
+            relative = file.relative_to(piece.parent).as_posix()
+            kept = [
+                path
+                for path in projects.glob(f"*/{relative}")
+                if _plain_below(path, projects) and path.is_file()
+            ]
+            if any(_holds(path, file) for path in kept):
+                continue
+            _install(
+                file,
+                kept[0] if kept else projects / piece.parent.name / relative,
+                projects,
+            )
+    lines = {line for where, line in held if where == ""}
+    if lines <= {line for where, line in own if where == ""}:
+        return
+    mains = [piece for piece in pieces if not piece.is_dir()]
+    arriving = {projects / piece.parent.name / piece.name for piece in mains}
+    # A piece of this seat's transcript somewhere the copy does not go, every
+    # line of it in the copy, would be joined in again at the launch
+    # (`release.carry_conversation`).
+    for path in projects.glob(f"*/{session_id}.jsonl"):
+        if (
+            path not in arriving
+            and _plain_below(path, projects)
+            and path.is_file()
+            and set(_lines(path)) <= lines
+        ):
+            path.unlink()
+    for piece in mains:
+        _install(piece, projects / piece.parent.name / piece.name, projects)
+
+
+def _conversation(root: Path, session_id: str) -> set[tuple[str, bytes]]:
+    """What ``root`` holds of the conversation, to compare two seats' by:
+    each line of its transcript, in all its pieces, under ``""``; each line
+    of a subagent's transcript, and the digest of each other file beside it,
+    under its path in the conversation's directory. A file still being
+    written aside (`_staged`) is not yet any of it."""
+    held: set[tuple[str, bytes]] = set()
+    for piece in _pieces(root, session_id):
+        if not piece.is_dir():
+            held.update(("", line) for line in _lines(piece))
+            continue
+        for file in piece.rglob("*"):
+            if _STAGED.fullmatch(file.name) or not (
+                _plain_below(file, root) and file.is_file()
+            ):
+                continue
+            where = file.relative_to(piece).as_posix()
+            if file.suffix == ".jsonl":
+                held.update((where, line) for line in _lines(file))
+            else:
+                held.add((where, hashlib.sha256(file.read_bytes()).digest()))
+    return held
+
+
+def _install(source: Path, destination: Path, root: Path) -> None:
+    """``source``'s bytes at ``destination``, whole: written beside it and
+    renamed over it, into a directory reached from ``root`` through no
+    link."""
+    if not _make(destination.parent, root):
+        return
+    staged = _staged(destination)
+    shutil.copy2(source, staged, follow_symlinks=False)
+    os.replace(staged, destination)
+
+
+def _staged(destination: Path) -> Path:
+    """Where ``destination`` is written aside before it is renamed into place."""
+    return destination.with_name(f".{destination.name}.{os.getpid()}.incoming")
+
+
+def _drop_staged(projects: Path, session_id: str) -> None:
+    """Remove what a start that stopped left written aside of this seat's
+    conversation (`_staged`): the rename that would have put it in place
+    never came, and the take or copy it belonged to is made again from the
+    start. Only this seat's runner writes in its directory, one start at a
+    time."""
+    for path in (
+        *projects.glob(f"*/.{session_id}.jsonl.*.incoming"),
+        *projects.glob(f"*/{session_id}/**/.*.incoming"),
+    ):
+        if (
+            _STAGED.fullmatch(path.name)
+            and _plain_below(path, projects)
+            and path.is_file()
+        ):
+            path.unlink()
+
+
+def _pieces(root: Path, session_id: str) -> list[Path]:
+    """A conversation's pieces under ``root``, each below the directory its cwd
+    named: its transcripts, and the directories of its subagents and saved
+    results."""
+    return [
+        *(
+            piece
+            for piece in root.glob(f"*/{session_id}.jsonl")
+            if _plain_below(piece, root) and piece.is_file()
+        ),
+        *(
+            piece
+            for piece in root.glob(f"*/{session_id}")
+            if _plain_below(piece, root) and piece.is_dir()
+        ),
+    ]
+
+
+# The reparse tag of a Windows directory junction (IO_REPARSE_TAG_MOUNT_POINT),
+# which `stat` names only on Windows.
+JUNCTION_REPARSE_TAG = 0xA0000003
+
+
+def _is_link(path: Path) -> bool:
+    """Whether ``path`` is a symbolic link or a Windows directory junction,
+    which Python reports apart from links: the launch that shared the room's
+    transcripts made a junction on Windows (`device_launch`). Read from the
+    reparse tag, as `Path.is_junction` does from 3.12 on: the connector's
+    Python may be 3.11."""
+    try:
+        status = os.lstat(path)
+    except OSError:
+        return False
+    return (
+        stat.S_ISLNK(status.st_mode)
+        or getattr(status, "st_reparse_tag", 0) == JUNCTION_REPARSE_TAG
+    )
+
+
+def _plain_below(path: Path, root: Path) -> bool:
+    """Whether ``path`` is ``root`` or below it with no link at any level from
+    ``root`` down, ``root`` included: a link anywhere on the way would put a
+    file somewhere other than where its path says."""
+    try:
+        relative = path.relative_to(root)
+    except ValueError:
+        return False
+    if ".." in relative.parts:
+        return False
+    current = root
+    for part in ("", *relative.parts):
+        current = current / part if part else current
+        if _is_link(current):
+            return False
+    return True
+
+
+def _claim(seats: Path, session_id: str, seat: str, agent: str | None) -> bool:
+    """Claim the room's conversation for ``agent`` under ``seat``; whether
+    this seat may take it up for this agent. The claim names the agent: a
+    seat is the room's agent's whichever agent that is (`queries._seat_of`),
+    so another agent's start under the same seat takes nothing of it, and the
+    same agent's under any of its seats does. Without an agent, only the seat
+    that claimed it so does. The claim is made whole or not at all (a hard
+    link of a file already written), one already made stands, and it is read
+    and written through no link."""
+    claims = seats / CLAIMS_DIR
+    if not _make(claims, seats):
+        return False
+    claim = claims / session_id
+    if not os.path.lexists(claim):
+        written = claims / f".{session_id}.{os.getpid()}"
+        written.unlink(missing_ok=True)
+        descriptor = os.open(
+            written, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NO_FOLLOW, 0o600
+        )
+        with os.fdopen(descriptor, "w") as out:
+            out.write(f"{seat}\n{agent or ''}")
+        try:
+            os.link(written, claim)
+        except FileExistsError:
+            pass
+        finally:
+            written.unlink(missing_ok=True)
+    holder = _read_plain(claim, seats)
+    if holder is None:
+        return False
+    held_seat, _, held_agent = holder.partition("\n")
+    if agent is not None:
+        return held_agent == agent
+    return not held_agent and held_seat == seat
+
+
+def _read_plain(path: Path, root: Path) -> str | None:
+    if not _plain_below(path, root):
+        return None
+    try:
+        descriptor = os.open(path, os.O_RDONLY | _NO_FOLLOW)
+    except OSError:
+        return None
+    with os.fdopen(descriptor) as stream:
+        return stream.read()
+
+
+def _record_agent(seats: Path, seat: str, agent: str) -> None:
+    """Record that ``seat`` was launched for ``agent``. A seat keeps every
+    agent it was launched for: the room's seat answers for the room's agent,
+    which can change."""
+    record = seats / AGENTS_DIR / seat / agent
+    if not _make(record.parent, seats):
+        return
+    with contextlib.suppress(FileExistsError):
+        os.close(
+            os.open(record, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NO_FOLLOW, 0o600)
+        )
+
+
+def _serves(seats: Path, seat: str, agent: str) -> bool:
+    """Whether ``seat`` was launched for ``agent`` (`_record_agent`)."""
+    if not seat or seat.startswith(".") or Path(seat).name != seat:
+        return False
+    record = seats / AGENTS_DIR / seat / agent
+    return _plain_below(record, seats) and record.is_file()
+
+
+def _make(directory: Path, root: Path) -> bool:
+    """Make ``directory`` below ``root``; whether it is there through no
+    link."""
+    if not _plain_below(directory, root):
+        return False
+    directory.mkdir(parents=True, exist_ok=True)
+    return _plain_below(directory, root) and directory.is_dir()
+
+
+def _take(piece: Path, source: Path, projects: Path, seats: Path) -> None:
+    """Bring what this seat lacks of one piece of a room's conversation into
+    the seat's ``projects``, beside the directory its cwd named, as a copy;
+    the room's directory keeps every file it had.
+
+    Kept for a rollback: the release before seats kept their own transcripts
+    archives a room's transcripts from the room's directory alone when it
+    removes the room's home (`resource_cleanup.retain_transcripts` there), and
+    a file moved out of it would go unarchived with the home. It protects the
+    conversations people had in rooms before seats kept their own, should the
+    platform go back to that release. It costs the disk of a second copy of
+    each conversation a seat takes up, kept in the room's directory, which the
+    room's sandbox hides as it hides the seats (`confinement.ROOM_TRANSCRIPTS`);
+    what a seat's session writes since is in the seat's copy alone, and nothing
+    written to the room's after the take reaches the seat (`TAKEN`). It goes
+    once every release a deployment can still go back to archives the seats'
+    own transcripts: the release after that removes from each room's
+    directory the conversations a seat has taken up, and moves rather than
+    copies.
+
+    A transcript's lines the seat holds in any of its directories are left
+    out — the launch gathers a conversation into the directory its cwd names
+    now (`release.carry_conversation`) — and the rest is a piece of its own,
+    kept where it was in the order the launch joins pieces by. A piece the
+    seat holds wholly is left. A directory of subagents and saved results is
+    taken file by file: a file the seat has is never replaced, a later version
+    of it being the seat's, and only the files it lacks come in. Where
+    anything would go is checked before anything is compared."""
+    into = projects / piece.parent.name
+    if not _plain_below(into, seats):
+        return
+    if piece.is_dir():
+        for file in sorted(piece.rglob("*")):
+            if _plain_below(file, source) and file.is_file():
+                relative = file.relative_to(piece.parent)
+                if any(
+                    _plain_below(kept, seats) and kept.is_file()
+                    for kept in projects.glob(f"*/{relative.as_posix()}")
+                ):
+                    continue
+                destination = into / relative
+                if not os.path.lexists(destination):
+                    _install(file, destination, seats)
+        return
+    lines = _lines(piece)
+    held = set()
+    for kept in projects.glob(f"*/{piece.name}"):
+        if _plain_below(kept, seats) and kept.is_file():
+            held.update(_lines(kept))
+    missing = [line for line in lines if line not in held]
+    if not missing:
+        return
+    destination = into / piece.name
+    if os.path.lexists(destination):
+        destination = into.with_name(f"{into.name}-room") / piece.name
+    if os.path.lexists(destination) or not _make(destination.parent, seats):
+        return
+    if len(missing) == len(lines):
+        _install(piece, destination, seats)
+        return
+    staged = _staged(destination)
+    staged.write_bytes(b"".join(line + b"\n" for line in missing))
+    written = piece.stat()
+    os.utime(staged, ns=(written.st_atime_ns, written.st_mtime_ns))
+    os.replace(staged, destination)
+
+
+def _holds(kept: Path, file: Path) -> bool:
+    """Whether ``kept`` holds everything ``file`` does: every line of a
+    transcript, the same bytes of anything else."""
+    if file.suffix == ".jsonl":
+        return set(_lines(file)) <= set(_lines(kept))
+    return kept.read_bytes() == file.read_bytes()
+
+
+def _lines(path: Path) -> list[bytes]:
+    return [line for line in path.read_bytes().splitlines() if line.strip()]
 
 
 def transcript(config_dir: Path, session_id: str) -> Path | None:
@@ -751,6 +1236,7 @@ class Runner(runner.Runner[Journal]):
         # and the turn it asked in has not ended yet: `/compact` is written
         # when it has.
         self.compact_when_idle = False
+        self.grant = grant.Gate(self, {}, wait_s=GRANT_WAIT_S, hook_s=HOOK_WAIT_S)
         # What the build said of the work under way that its ``result`` does
         # not: the API's refusal, and the account's rate-limit window.
         self.api_error = ""
@@ -847,14 +1333,27 @@ class Runner(runner.Runner[Journal]):
         self.claim()
         self.config_dir = Path(env["CLAUDE_CONFIG_DIR"])
         self.execution = env.get("CHEESE_EXECUTION_CONFIG")
+        self.grant = grant.Gate(self, env, wait_s=GRANT_WAIT_S, hook_s=HOOK_WAIT_S)
         if sys.platform == "win32":
             end_left_agent(self.state)
         else:
             end(sessions_on(self.config_dir, agent_handle))
         self._report_left_exit()
         saved = self.journal.recall("session_id")
-        if retired:
+        agent = agent_id(env.get(AGENT_ENV))
+        # The conversation this runner last ran is the agent's it ran for. One
+        # seat answers for whichever agent is the room's (`queries._seat_of`),
+        # so another agent started here begins its own; a journal that names
+        # no agent was written before it did, and is no agent's for certain.
+        # A start that names a retired conversation takes up none of its own.
+        if saved and (retired or (self.journal.recall(JOURNAL_AGENT) or None) != agent):
             saved = None
+        adopt_room_transcripts(
+            self.config_dir,
+            env.get("CHEESE_ROOM_TRANSCRIPTS"),
+            [resume, saved],
+            agent,
+        )
         failed = self.journal.recall("resume_failed")
         resumed = next(
             (
@@ -884,6 +1383,7 @@ class Runner(runner.Runner[Journal]):
             # no transcript of: that start is fresh whatever was asked for.
             self.launch_start = "fresh"
         self.journal.remember("session_id", self.session_id)
+        self.journal.remember(JOURNAL_AGENT, agent or "")
         # What the platform offered it to go on with: a start offered the same
         # again has nothing new to try (`ClaudeCodeDriver._offered_another`).
         self.journal.remember("offered", resume or "")
@@ -907,7 +1407,9 @@ class Runner(runner.Runner[Journal]):
         self._mark("session_spawned")
         self.process = await asyncio.create_subprocess_exec(
             # CreateProcess looks in System32 before PATH; Git Bash's sh is on PATH.
-            shutil.which("sh") or "sh" if sys.platform == "win32" else "sh",
+            # Elsewhere by path: the runner runs as the machine's owner outside
+            # the room's sandbox, and runs nothing it finds by name.
+            shutil.which("sh") or "sh" if sys.platform == "win32" else "/bin/sh",
             "-c",
             f"exec {command} {flag}",
             # The session's own helpers reach this runner here, to change the
@@ -934,6 +1436,8 @@ class Runner(runner.Runner[Journal]):
             runner.watched(self._tail()),
             runner.watched(self._expire()),
         ]
+        # Once its output is read: the build's answer comes there.
+        self.grant.register()
         await self.listen(LINE_LIMIT)
         self._mark("runner_listening")
         return self.session_id
@@ -1273,9 +1777,13 @@ class Runner(runner.Runner[Journal]):
                     future.set_result(response)
                 continue
             if kind == "control_request":
-                # Nothing asks the driver anything under its flags: permissions
-                # are bypassed and the question tool is not offered. A request
-                # left unanswered would hold the work for ever, so it is refused.
+                if self.grant.answer(record):
+                    # Whether the turn it starts may run (`grant`).
+                    continue
+                # Nothing else asks the driver anything under its flags:
+                # permissions are bypassed and the question tool is not
+                # offered. A request left unanswered would hold the work for
+                # ever, so it is refused.
                 await self._write(
                     {
                         "type": "control_response",
@@ -2246,6 +2754,10 @@ class Runner(runner.Runner[Journal]):
                     said = compact_if_cold["text"]  # type: ignore[index]
                     told = compact_if_cold.get("private")  # type: ignore[union-attr]
                     private_said = told or private
+            # Asked right before the write, after all that preparing: a
+            # compaction can take half an hour, and the machine can be taken
+            # from the session meanwhile (`grant`).
+            await self.grant.before(identifier, work_id)
             await self._put(identifier, work_id, said, images or [], how, private_said)
             return {"input_id": identifier, **({"timing": timing} if timing else {})}
 
@@ -2311,7 +2823,9 @@ class Runner(runner.Runner[Journal]):
             )
             return None
 
-    async def control(self, request: dict, timeout: float = CONTROL_TIMEOUT_S) -> dict:
+    async def control(
+        self, request: dict, timeout: float | None = CONTROL_TIMEOUT_S
+    ) -> dict:
         identifier = f"cheese-{uuid.uuid4().hex}"
         future = asyncio.get_running_loop().create_future()
         self.controls[identifier] = future
@@ -2333,6 +2847,7 @@ class Runner(runner.Runner[Journal]):
         future = asyncio.get_running_loop().create_future()
         self.commands[identifier] = future
         try:
+            await self.grant.before(None, None)
             await self._put(identifier, None, text, [], "internal")
             record = await asyncio.wait_for(future, timeout)
         finally:

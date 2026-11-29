@@ -196,5 +196,8 @@
   "conversationNotCarried": "{agent}换到另一台电脑上运行，之前的对话没能带过去，这次从新对话开始。之前的消息都还在，它会自己查看",
   "conversationNotCarriedReopened": "重新打开后，{agent}之前的对话没能接上，这次从新对话开始。之前的消息都还在，它会自己查看",
   "actedByTeammate": "{agent}代 {person}",
-  "turnFailedLoginExpired": "这次没做完：它用的 Claude 账号登录已过期。重新登录后它会自动接着做，不用重发消息。"
+  "turnFailedLoginExpired": "这次没做完：它用的 Claude 账号登录已过期。重新登录后它会自动接着做，不用重发消息。",
+  "connectorUpdatingTitle": "连接器正在更新",
+  "connectorUpdating": "这次没有开始：这台电脑上的连接器还在更新。",
+  "connectorUpdatingDetail": "连接器连上平台时会自动更新，更新好之后重试即可；一直没更新好的，请在这台电脑上重启连接器。"
 }

@@ -27,7 +27,7 @@ def _phases(line: str) -> dict[str, float]:
 
 
 def _runtime(host, session: SessionRef) -> tuple[RoomSessions, tuple, Live]:
-    runtime = RoomSessions(SimpleNamespace(name="device"), CLAUDE_CODE, host)
+    runtime = RoomSessions(_platform_channel(), CLAUDE_CODE, host)
     seat = (session.topic_id, session.agent_handle)
     live = Live(
         session,
@@ -100,7 +100,7 @@ async def test_a_message_that_never_reaches_the_session_is_still_accounted_for(c
     caplog.set_level(logging.INFO, logger="app.domain.agent.room.sessions")
     session = SessionRef(uuid.uuid4(), uuid.uuid4(), "cheese-a", harness=CLAUDE_CODE)
     work = uuid.uuid4()
-    runtime = RoomSessions(SimpleNamespace(name="device"), CLAUDE_CODE, object())
+    runtime = RoomSessions(_platform_channel(), CLAUDE_CODE, object())
 
     async def no_session(_session, **_):
         raise ValidationError("The session could not be started")
@@ -122,3 +122,13 @@ async def test_a_message_that_never_reaches_the_session_is_still_accounted_for(c
 
     [line] = _timing_lines(caplog)
     assert f"work={work}" in line and "outcome=failed" in line
+
+
+def _platform_channel() -> SimpleNamespace:
+    """A channel whose sessions the platform runs, kept as every one is:
+    nothing they were started with is taken back."""
+
+    async def grant_holds(_session) -> bool:
+        return True
+
+    return SimpleNamespace(name="device", grant_holds=grant_holds)

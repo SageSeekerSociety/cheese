@@ -24,7 +24,12 @@ import pytest
 # that only for `client`/`python_client` (the layer ceiling counts wall clock).
 import app.main  # noqa: F401
 from app.core.config import settings
-from app.domain.agent import device_provider, machine_launcher, screen_identity
+from app.domain.agent import (
+    device_link,
+    device_provider,
+    machine_launcher,
+    screen_identity,
+)
 from app.domain.agent.device_hub import DeviceCallError, HubScreen
 from app.domain.agent.device_provider import (
     DeviceChannel,
@@ -148,7 +153,7 @@ class FakeHub:
             return {"stdout": verdict, "stderr": "", "exit": code}
         if argv[:2] == ["sh", "-c"] and "release-ready" in argv[2]:
             return {"stdout": self.marker, "stderr": "", "exit": 0}
-        if argv == ["python3", "-"]:
+        if argv == [device_link.PYTHON, "-"]:
             answer = self.release[_release_step(stdin or "")]
             return {"stdout": json.dumps(answer), "stderr": "", "exit": 0}
         return {"stdout": "", "stderr": "", "exit": 0, "truncated": False}
@@ -385,6 +390,68 @@ async def test_second_turn_reasserts_the_screen_instead_of_trusting_the_registry
     assert [s.sid for s in hub.opened] == [first.sid]  # the room keeps ONE screen …
     assert hub.reasserted == [first.sid]  # … re-asserted on reuse
     assert hub.closed == []
+
+
+class _MachineThatLostItsPython(FakeHub):
+    """A machine whose connector, once ``no_python`` is set, has no Python of
+    the platform's: the shell commands it is sent then run in a real shell
+    there, with no ``CHEESE_PYTHON`` and the connector's reason, if it gave
+    one, in ``CHEESE_NO_PYTHON``."""
+
+    def __init__(self, home: Path) -> None:
+        super().__init__()
+        self.home = home
+        self.no_python: str | None = None
+
+    async def exec(self, device_id, argv, *, cwd=None, env=None, **kw) -> dict:
+        tunnel_probe = env and "CHEESE_TUNNEL_PROBE_DIR" in env
+        if self.no_python is None or argv[:2] != ["sh", "-c"] or tunnel_probe:
+            return await super().exec(device_id, argv, cwd=cwd, env=env, **kw)
+        self.execs.append((argv, kw.get("stdin")))
+        done = subprocess.run(
+            argv,
+            env={
+                "PATH": os.defpath,
+                "HOME": str(self.home),
+                **({"CHEESE_NO_PYTHON": self.no_python} if self.no_python else {}),
+                **(env or {}),
+            },
+            input=kw.get("stdin"),
+            capture_output=True,
+            text=True,
+        )
+        return {"stdout": done.stdout, "stderr": done.stderr, "exit": done.returncode}
+
+
+@pytest.mark.parametrize(
+    "why",
+    [
+        "the connector could not place its Python on this machine (download: HTTP"
+        " 503); it tries again when the connector restarts",
+        "",
+    ],
+    ids=["could not place one", "connector from before"],
+)
+async def test_a_live_screen_is_not_asserted_again_on_a_connector_without_the_platforms_python(
+    tmp_path, why
+):
+    """A room's screen is reused on its next turn, and the connector it runs on
+    has no Python of the platform's now: it could not place one, or it is a
+    build from before it placed any. Asserting the screen would have that
+    connector start its launch again if it lost the screen, and the launch
+    stops at once there. So the turn is refused, saying why where the
+    connector did, and the screen is not asserted."""
+    hub = _MachineThatLostItsPython(tmp_path)
+    room = _room(hub)
+    await room.ensure()
+    hub.no_python = why
+
+    with pytest.raises((ScreenSetupError, DeviceCallError)) as refused:
+        await room.ensure()
+
+    assert hub.reasserted == []
+    if why:
+        assert "HTTP 503" in str(refused.value)
 
 
 async def test_reuse_checks_and_launcher_transfer_do_not_wait_for_each_other(
@@ -878,7 +945,9 @@ async def test_a_reused_screen_is_released_in_place_through_its_runner():
     assert hub.commands() == ["/reload-plugins"]
     assert hub.controls() == ["mcp_reconnect", "mcp_status"]
     steps = [
-        _release_step(stdin) for argv, stdin in hub.execs if argv == ["python3", "-"]
+        _release_step(stdin)
+        for argv, stdin in hub.execs
+        if argv == [device_link.PYTHON, "-"]
     ]
     assert steps == ["stage", "acknowledge"]
     for method, params in hub.asked:
@@ -942,7 +1011,9 @@ async def test_a_release_refused_by_a_busy_conversation_waits_for_a_later_turn(
     assert hub.reasserted == [first.sid, first.sid]
     assert _retired(caplog) == []
     steps = [
-        _release_step(stdin) for argv, stdin in hub.execs if argv == ["python3", "-"]
+        _release_step(stdin)
+        for argv, stdin in hub.execs
+        if argv == [device_link.PYTHON, "-"]
     ]
     # Refused on the first attempt, applied on the next.
     assert steps == ["stage", "stage", "acknowledge"]
@@ -956,7 +1027,7 @@ async def test_a_seat_in_a_turn_never_stages_its_release():
     hub.ping = {"alive": True, "working": True}
 
     assert await room.ensure() is first
-    assert not [stdin for argv, stdin in hub.execs if argv == ["python3", "-"]]
+    assert not [stdin for argv, stdin in hub.execs if argv == [device_link.PYTHON, "-"]]
     assert hub.commands() == []
 
 
@@ -970,7 +1041,9 @@ async def test_a_seat_with_a_background_command_still_asks_for_its_release():
 
     assert await room.ensure() is first
     steps = [
-        _release_step(stdin) for argv, stdin in hub.execs if argv == ["python3", "-"]
+        _release_step(stdin)
+        for argv, stdin in hub.execs
+        if argv == [device_link.PYTHON, "-"]
     ]
     assert steps == ["stage", "acknowledge"]
 
@@ -993,14 +1066,18 @@ async def test_a_release_put_off_is_asked_again_while_the_runner_answers():
     hub.release["stage"] = {"changed": False, "busy": True}
     await room.ensure(runner_alive=True)
     assert [
-        _release_step(stdin) for argv, stdin in hub.execs if argv == ["python3", "-"]
+        _release_step(stdin)
+        for argv, stdin in hub.execs
+        if argv == [device_link.PYTHON, "-"]
     ][-1:] == ["stage"]
     hub.release["stage"] = {"changed": True}
     hub.execs.clear()
 
     assert await room.ensure(runner_alive=True) is first
     steps = [
-        _release_step(stdin) for argv, stdin in hub.execs if argv == ["python3", "-"]
+        _release_step(stdin)
+        for argv, stdin in hub.execs
+        if argv == [device_link.PYTHON, "-"]
     ]
     assert steps == ["stage", "acknowledge"]
 
@@ -1028,7 +1105,9 @@ async def test_a_deferred_room_is_released_without_a_context_tree():
     assert reused is first and hub.closed == []
     assert hub.reasserted == [first.sid]
     steps = [
-        _release_step(stdin) for argv, stdin in hub.execs if argv == ["python3", "-"]
+        _release_step(stdin)
+        for argv, stdin in hub.execs
+        if argv == [device_link.PYTHON, "-"]
     ]
     assert steps == ["stage", "acknowledge"]
     assert reused.execution_target == target
@@ -1904,7 +1983,7 @@ async def test_a_deferred_relaunch_does_not_release_helpers_into_the_old_session
 
     assert hub.closed == []
     assert not any(
-        argv == ["python3", "-"] and _release_step(stdin or "") == "stage"
+        argv == [device_link.PYTHON, "-"] and _release_step(stdin or "") == "stage"
         for argv, stdin in hub.execs
     )
 
@@ -1953,6 +2032,96 @@ async def test_the_same_sessions_busy_screen_is_still_reused(caplog):
     )
 
     assert again is first and hub.closed == []
+
+
+@pytest.mark.parametrize(
+    "ping",
+    [
+        {"alive": True, "working": False, "tasks": {"bash-1": "local_bash"}},
+        {"alive": True, "working": True, "tasks": {}},
+    ],
+)
+async def test_a_session_that_no_longer_holds_its_machine_is_not_kept_for_its_work(
+    caplog, ping
+):
+    """A member's own Claude Code started while its session held the machine
+    whole runs with nothing on the machine kept from it. When an administrator
+    moves the session to a sandbox, the next turn must not reach that process,
+    whatever it still has running: what it runs dies with it, and the
+    replacement starts kept to its own seat."""
+    hub = FakeHub()
+    whole = {"kind": "deferred", "session_id": "cheese", "local": True}
+    room = _executor_room(hub, target={**whole, "whole_machine": True})
+    first = await room.ensure()
+    hub.ping = ping
+
+    with caplog.at_level("INFO"):
+        taken = await room.ensure(
+            env={
+                "CHEESE_EXECUTION_TARGET": json.dumps({**whole, "whole_machine": False})
+            }
+        )
+
+    assert taken.sid != first.sid
+    assert hub.closed == [first.sid]
+    assert json.loads(hub.envs[-1]["CHEESE_EXECUTION_TARGET"])["whole_machine"] is False
+
+
+async def test_a_kept_process_left_running_for_its_work_stays_kept_and_running(
+    monkeypatch,
+):
+    """A member's own Claude Code kept to its seat has a command running in
+    the background when an administrator gives its session the machine whole.
+    The process is left running for that work, still kept, and the platform
+    goes on knowing it is kept: when the session is moved back to a sandbox
+    while that work runs, the process is not ended for a machine it never
+    held."""
+    from app.domain.agent.environment import Sandbox
+    from app.domain.machine import session_work
+
+    hub = FakeHub()
+    target = {"kind": "deferred", "session_id": "cheese", "local": True}
+    room = _executor_room(hub, target={**target, "whole_machine": False})
+    first = await room.ensure()
+    hub.ping = {"alive": True, "working": False, "tasks": {"bash-1": "local_bash"}}
+
+    held = await room.ensure(
+        env={"CHEESE_EXECUTION_TARGET": json.dumps({**target, "whole_machine": True})}
+    )
+    monkeypatch.setattr(
+        session_work,
+        "device_hub",
+        SimpleNamespace(
+            screens_for_topic=lambda key: [s for s in hub.opened if s.topic_id == key],
+            close_screen=hub.close_screen,
+        ),
+    )
+    await session_work._end_unconfined(
+        room.arguments["topic_id"], "cheese", Sandbox(spec="standard")
+    )
+
+    assert held.sid == first.sid
+    assert hub.closed == []
+
+
+async def test_a_session_started_before_its_machine_could_be_kept_is_not_kept_for_its_work():
+    """A member's own Claude Code started before the platform could keep it to
+    its seat ran with nothing on the machine kept from it, and its target said
+    only that it was the machine's own (``local``). Adopted after the release
+    with work still running, it is not kept for that work once its session
+    does not hold the machine: the next turn goes to a kept process."""
+    hub = FakeHub()
+    before = {"kind": "deferred", "session_id": "cheese", "local": True}
+    room = _executor_room(hub, target=before)
+    first = await room.ensure()
+    hub.ping = {"alive": True, "working": False, "tasks": {"bash-1": "local_bash"}}
+
+    taken = await room.ensure(
+        env={"CHEESE_EXECUTION_TARGET": json.dumps({**before, "whole_machine": False})}
+    )
+
+    assert taken.sid != first.sid
+    assert hub.closed == [first.sid]
 
 
 # --- seats: a room's teammates have one session each -------------------------

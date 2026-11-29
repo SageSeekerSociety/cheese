@@ -21,6 +21,12 @@ from app.domain.agent.device_contract import HubScreen, LinkInterrupted
 from app.domain.agent.place import ROOT_PLACEHOLDER, footprint_root
 
 
+class Reconnected(Exception):
+    """The link was replaced between a caller's look at what the connector on
+    it can run and its frame's turn to go out: nothing was sent, and the
+    replacement has not been looked at (``HubDevice.send``'s ``connection``)."""
+
+
 class DeviceTransport(Protocol):
     """A live device control channel. Satisfied by a ``fastapi.WebSocket`` adapter
     and trivially fakeable.
@@ -116,10 +122,16 @@ class HubDevice:
     # not imported here for the same reason).
     streams: bool = False
     open_streams: dict[str, Any] = field(default_factory=dict)
+    # Whether the connector on THIS connection runs the platform's programs on
+    # the Python it placed (`hello`, ``device_link.PYTHON``).
+    python: bool = False
+    # Why the connector on THIS connection placed no Python of the platform's,
+    # in its words (`hello`); empty where it placed one.
+    no_python: str = ""
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     connection_generation: int = 0
 
-    async def send(self, msg: dict[str, Any]) -> bool:
+    async def send(self, msg: dict[str, Any], *, connection: int | None = None) -> bool:
         """Write one frame to the machine; ``False`` when there was no link.
 
         A caller that tells anyone what it did must not report a frame that had
@@ -127,7 +139,14 @@ class HubDevice:
         after a send that quietly did nothing, so the room believed the screen
         was up and its turn waited on a runner that was never started.
 
-        A frame that raises did not go out either — the link is gone."""
+        A frame that raises did not go out either — the link is gone.
+
+        ``connection``, a ``connection_generation``, is the link a frame is for:
+        the one whose ``hello`` the caller read before sending a frame only some
+        connectors can serve. Frames queue here behind each other, and a
+        machine that dials in again while this one waits replaces the link
+        under it; the frame then raises ``Reconnected`` rather than go to a
+        connector nobody asked."""
         # Serialize sends to one device: a WebSocket is not safe for concurrent
         # writes, and the orchestrator, exec, and every viewer's fan-out all send
         # here. Without this, interleaved frames corrupt the channel.
@@ -135,6 +154,8 @@ class HubDevice:
             transport = self.transport
             if transport is None:
                 return False
+            if connection is not None and connection != self.connection_generation:
+                raise Reconnected
             # A write to a peer that stopped reading does not fail: the server
             # waits for its buffer to drain, which on a machine that went to
             # sleep behind the proxy is until the socket finally closes —

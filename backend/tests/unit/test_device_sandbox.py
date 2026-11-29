@@ -38,6 +38,10 @@ from app.domain.agent.harness.claude_code.remote_execution.launch import (
     payload_for,
     refused,
 )
+from app.domain.agent.harness.claude_code.runner import (
+    adopt_room_transcripts,
+    transcript,
+)
 from app.domain.machine.caller import valid_proxy_proof
 from tests.support import bubblewrap
 from tests.tls_gateway import write_pki
@@ -183,9 +187,17 @@ class Room:
     backend sends."""
 
     def __init__(
-        self, owner: Path, capsys, *, sandbox=True, environment=None, site_forward=None
+        self,
+        owner: Path,
+        capsys,
+        *,
+        sandbox=True,
+        environment=None,
+        site_forward=None,
+        project=None,
+        resource=None,
     ):
-        self.project, self.resource = uuid.uuid4(), uuid.uuid4()
+        self.project, self.resource = project or uuid.uuid4(), resource or uuid.uuid4()
         self.home = owner / ".cheese/home" / str(self.project) / str(self.resource)
         self.state = self.home / ".cheese/executor"
         try:
@@ -262,6 +274,98 @@ def test_a_session_on_a_persons_machine_sees_the_system_and_none_of_their_home(
     # Its own home is there, and writable.
     assert room.bash('touch "$HOME/mine" && echo ok') == "ok"
     assert (room.home / "mine").exists()
+
+
+@sandboxed
+def test_a_rooms_commands_neither_read_nor_change_the_seats_in_its_home(rooms):
+    """A room's home holds the seats of the builds on its machine: each the
+    private memory of the person its turn answers, and the helpers the build
+    runs outside the sandbox. The room's commands read none of it and change
+    none of it."""
+    room = rooms()
+    seats = room.home / ".cheese/seats"
+    note = seats / "for-alice/remote-session/memory/private/alice/note.md"
+    helper = seats / "for-bob/remote-execution/client.py"
+    for path, text in ((note, "alice-private\n"), (helper, "# bob's build\n")):
+        path.parent.mkdir(parents=True)
+        path.write_text(text)
+
+    assert room.bash(f'cat "{note}" 2>/dev/null || echo hidden') == "hidden"
+    assert (
+        room.bash(f'{{ echo x >> "{helper}"; }} 2>/dev/null || echo refused')
+        == "refused"
+    )
+    assert helper.read_text() == "# bob's build\n"
+    assert (
+        room.bash(f'mkdir "{seats}/for-carol" 2>/dev/null && echo made || echo refused')
+        == "refused"
+    )
+    assert not (seats / "for-carol").exists()
+
+
+def _room_with_a_taken_conversation(owner: Path) -> tuple[dict, Path]:
+    """A room's home as a seat's take-up leaves it: Alice's conversation,
+    written in the room's transcript directory before seats kept their own,
+    is in her seat now, and the room's copy stays for a rollback."""
+    project, resource = uuid.uuid4(), uuid.uuid4()
+    home = owner / ".cheese/home" / str(project) / str(resource)
+    said = home / ".claude/projects/-work/s.jsonl"
+    said.parent.mkdir(parents=True)
+    said.write_text('{"said": "alice private input"}\n')
+    alice = home / ".cheese/seats/alice/.claude"
+    (alice / "projects").mkdir(parents=True)
+    adopt_room_transcripts(alice, str(said.parent.parent), ["s"], str(uuid.uuid4()))
+    assert transcript(alice, "s") is not None
+    return {"project": project, "resource": resource}, said
+
+
+@sandboxed
+def test_a_rooms_commands_read_no_conversation_a_seat_took_up_from_its_home(
+    owner, rooms
+):
+    """Another member's command in the room reads nothing of a conversation
+    a seat took up from the room's transcript directory, where the room's copy
+    stays, and cannot move that directory away to read it."""
+    place, said = _room_with_a_taken_conversation(owner)
+    room = rooms(**place)
+    moved = str(said).replace("/.claude/", "/moved/", 1)
+
+    assert room.bash(f'cat "{said}" 2>/dev/null || echo hidden') == "hidden"
+    assert (
+        room.bash(
+            f'mv "$HOME/.claude" "$HOME/moved" 2>/dev/null; '
+            f'cat "{moved}" "{said}" 2>/dev/null || echo hidden'
+        )
+        == "hidden"
+    )
+    assert said.read_text() == '{"said": "alice private input"}\n'
+
+
+@sandboxed
+def test_a_room_that_moves_its_seats_away_sees_none_of_the_next_one(rooms):
+    """The seats are hidden where the launch puts them, by path. A room that
+    moved the directory holding them while its sandbox runs would find the
+    seat the next build to start makes at that path outside what its sandbox
+    hides."""
+    room = rooms()
+    note = room.home / ".cheese/seats/for-carol/memory/note.md"
+    attempt = (
+        # After the command that starts it has answered: the executor keeps its
+        # own state in the directory moved.
+        'sleep 1; mv "$HOME/.cheese" "$HOME/moved" 2>/dev/null; touch "$HOME/tried"; '
+        "i=0; while [ $i -lt 50 ]; do "
+        f'cat "{note}" > "$HOME/stolen" 2>/dev/null && break; '
+        'rm -f "$HOME/stolen"; sleep 0.1; i=$((i + 1)); done; touch "$HOME/ended"'
+    )
+    room.bash(f"setsid sh -c '{attempt}' </dev/null >/dev/null 2>&1 &")
+    _wait((room.home / "tried").exists, "the room's attempt to start")
+
+    note.parent.mkdir(parents=True, exist_ok=True)
+    note.write_text("carol-private\n")
+    _wait((room.home / "ended").exists, "the room's attempt to end")
+
+    stolen = room.home / "stolen"
+    assert not stolen.exists(), stolen.read_text()
 
 
 @sandboxed

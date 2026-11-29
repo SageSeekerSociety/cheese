@@ -81,7 +81,7 @@ def test_an_input_never_sent_is_withdrawn_and_one_maybe_sent_is_kept(
         ref = SessionRef(uuid.uuid4(), uuid.uuid4(), "cheese-test", harness=CLAUDE_CODE)
         work = uuid.uuid4()
         runtime = Runtime(
-            SimpleNamespace(name="not-sent"), CLAUDE_CODE, Host(work, FAILURES[failure])
+            _platform_channel("not-sent"), CLAUDE_CODE, Host(work, FAILURES[failure])
         )
         seat = (ref.topic_id, ref.agent_handle)
         runtime.live[seat] = Live(
@@ -143,3 +143,13 @@ def test_an_input_never_sent_is_withdrawn_and_one_maybe_sent_is_kept(
             assert state == "sending"
 
     client.portal.call(run)
+
+
+def _platform_channel(name: str) -> SimpleNamespace:
+    """A channel whose sessions the platform runs, kept as every one is:
+    nothing they were started with is taken back."""
+
+    async def grant_holds(_session) -> bool:
+        return True
+
+    return SimpleNamespace(name=name, grant_holds=grant_holds)

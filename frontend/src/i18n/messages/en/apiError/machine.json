@@ -43,6 +43,7 @@
   "unarchiveBeforeEnvironmentChange": "Unarchive the channel before changing its environment",
   "warmMachineLinkExpired": "The environment's connection has expired. Try again later",
   "workComputerJustSwitched": "The environment was just switched. Refresh and try again",
+  "environmentOldProcessNotStopped": "The machine did not confirm that this agent's running process stopped, so the environment was not changed. Try again shortly",
   "workComputerPreparing": "The environment is still being prepared. Chat and platform tools are still available",
   "specTeamDevices": "Team devices",
   "specTeamDevicesAbout": "The environment runs on devices the team has connected, free of charge. A team admin connects them under Devices in the team's settings.",
@@ -52,5 +53,7 @@
   "deviceTokenNotReplaced": "Only a machine the platform opened can be given a new token. A member enrolled this one",
   "modelPathNotProxied": "The model proxy forwards only model calls ({path} is not one)",
   "taskMachinePreparing": "The task's environment is being prepared. Try again once it is ready",
-  "taskMachinePrepareFailed": "The task's environment could not be prepared. Try again later"
+  "taskMachinePrepareFailed": "The task's environment could not be prepared. Try again later",
+  "connectorStillUpdating": "This computer's connector is still updating, and the platform's programs run there once it has; try again shortly",
+  "claudeLoginNotAnswered": "This computer could not answer the login check (exit code {code}); its logins stay as last checked"
 }
