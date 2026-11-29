@@ -16,6 +16,7 @@ from app.domain.agent.platform_failures import (
     classify_platform_failure,
     is_compaction_refused,
     is_login_expired,
+    is_member_quota_exhausted,
     is_provider_out_of_credit,
     is_request_refused,
 )
@@ -40,6 +41,10 @@ LOGIN_EXPIRED_CODE = "login_expired"
 #: The turn ran on a model connection the project's own people added, and its
 #: account has no money left: theirs to top up (`own_out_of_credit_notice`).
 OWN_OUT_OF_CREDIT_CODE = "own_out_of_credit"
+#: The member's monthly quota for the organisation's paid models is spent: an
+#: administrator grants more, then a retry goes through
+#: (`member_quota_exhausted_notice`).
+MEMBER_QUOTA_EXHAUSTED_CODE = "member_quota_exhausted"
 #: The conversation is bigger than the model's window and the summary that
 #: would shrink it could not be made (`context_full_notice`).
 CONTEXT_FULL_CODE = "context_full"
@@ -116,6 +121,27 @@ def login_expired_notice(text: str | None) -> tuple[str, dict]:
             detail_label=say("labelServiceWords") if said else None,
         ),
         "code": LOGIN_EXPIRED_CODE,
+    }
+
+
+def member_quota_exhausted_notice(text: str | None) -> tuple[str, dict]:
+    """The room's line for a call refused because the member's monthly quota
+    for the organisation's paid models is spent. Not the invalid-request card
+    its status 400 used to send it to, which blamed the conversation's content
+    and withheld the retry: here the request is fine, and once an administrator
+    grants temporary quota or raises the member's quota, a retry goes through."""
+    said = scrub_secrets((text or "").strip())
+    hint = say("turnFailedMemberQuotaHint")
+    return say("turnFailedMemberQuota"), {
+        **notice(
+            EVENT_TURN_FAILED,
+            severity=SEVERITY_ERROR,
+            who=WHO_HUMAN,
+            detail=(say("hintAndServiceWords", hint=hint, said=said) if said else hint),
+            detail_label=say("labelDetails"),
+            retryable=True,
+        ),
+        "code": MEMBER_QUOTA_EXHAUSTED_CODE,
     }
 
 
@@ -224,6 +250,8 @@ def _turn_failure_notice(
         return context_full_notice(detail, own=own)
     if is_login_expired(detail):
         return login_expired_notice(detail)
+    if is_member_quota_exhausted(detail):
+        return member_quota_exhausted_notice(detail)
     out_of_credit = is_provider_out_of_credit(detail)
     if out_of_credit and own:
         # The turn ran on the team's or member's own model connection
