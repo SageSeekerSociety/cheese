@@ -81,9 +81,13 @@ async def open_screen(
                 env={k: device.spelled(v) for k, v in env.items()} if env else env,
             ),
         )
-    except DeviceNotReady:
-        # The connection that replaced the one looked at cannot run it: as
-        # refused before anything was registered.
+    except DeviceOffline:
+        # Nothing reached the machine; kept on the books as below.
+        raise
+    except BaseException:
+        # Refused, or given up on before it went out (the caller's own time
+        # ran out, the connection that replaced the one looked at cannot run
+        # it): no screen was started, so none is listed.
         device.screens.pop(sid, None)
         hub._screens.pop(sid, None)
         hub._by_screen_token.pop(screen.token, None)

@@ -222,6 +222,46 @@ async def test_a_connector_that_could_not_place_its_python_is_sent_no_launch():
     ]
 
 
+class _LaunchWriteTimesOut(FakeDeviceTransport):
+    """A link whose write of a screen's launch fails with a timeout, while the
+    machine stays connected."""
+
+    async def send_json(self, msg: dict) -> None:
+        if msg["t"] == "session.create":
+            raise TimeoutError
+        await super().send_json(msg)
+
+
+@pytest.mark.parametrize("failure", ["write_timed_out", "caller_stopped_waiting"])
+async def test_a_screen_whose_launch_did_not_go_out_is_not_listed(failure):
+    """A connected machine's screen list shows a screen only once its launch
+    went out: a launch whose write failed, or whose caller stopped waiting
+    while it was held behind another frame, leaves no screen listed."""
+    hub = DeviceHub()
+    link = (
+        _LaunchWriteTimesOut() if failure == "write_timed_out" else _BlockedTransport()
+    )
+    await hub.attach_device("dev", link)
+    await hub.on_device_message("dev", CONNECTOR_HELLO)
+    if isinstance(link, _BlockedTransport):
+        busy = asyncio.create_task(hub._device("dev").send({"t": "busy"}))
+        await link.writing.wait()
+
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(
+            hub.open_screen(
+                "dev", ["bash", "-lc", "launch"], agent_user_id=1, agent_handle="a"
+            ),
+            timeout=0.2,
+        )
+
+    assert hub.is_online("dev")
+    assert hub.all_online_screens() == []
+    if isinstance(link, _BlockedTransport):
+        link.let_go.set()
+        await busy
+
+
 @pytest.mark.parametrize("arrived", ["raised_here", "relayed_as_words"])
 async def test_a_page_is_told_a_connector_is_updating_in_its_readers_language(arrived):
     """A page asking about a room whose machine's connector is still updating
