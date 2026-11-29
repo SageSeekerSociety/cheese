@@ -94,9 +94,14 @@ class RecordingDevice:
 
     def __init__(self) -> None:
         self.sent: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        # The close code and reason the server hung up with, once it has.
+        self.closed: tuple[int, str] | None = None
 
     async def send_json(self, message: dict[str, Any]) -> None:
         await self.sent.put(message)
+
+    async def close(self, code: int, reason: str) -> None:
+        self.closed = (code, reason)
 
     async def next_call(self, timeout: float = HANG_S) -> ExecutionCall:
         """Wait for the `execution.call`, skipping an `update` pushed after the hello.

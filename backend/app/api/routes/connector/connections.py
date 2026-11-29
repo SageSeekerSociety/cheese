@@ -43,6 +43,7 @@ from app.domain.agent_instance import account_connections, personal_resources
 from app.domain.agent_instance.own import rename_for_connection
 from app.domain.agent_instance.own.connections import logins_by_teams
 from app.domain.device import sandbox
+from app.domain.device.disconnect import disconnect_once_committed
 from app.domain.device.repository import Device
 from app.domain.device.supply import Supply
 from app.domain.machine.session_work import screen_agent_name
@@ -500,11 +501,17 @@ async def rename_my_device(
 
 @router.delete("/my/devices/{device_id}", dependencies=[ROUTE_DECIDES])
 async def unbind_my_device(
-    device_id: str, resolver: ActorResolverDep, service: DeviceServiceDep
+    device_id: str,
+    resolver: ActorResolverDep,
+    service: DeviceServiceDep,
+    db: DbSession,
 ) -> dict[str, Any]:
-    """Unbind (forget) a device the caller owns — its durable token stops working."""
+    """Unbind (forget) a device the caller's team administers. Its durable token
+    stops working and its live link ends, unless subscription logins kept on
+    the same machine still connect with that token."""
     user_id = await _require_user(resolver)
-    await service.remove(device_id, actor_user_id=user_id)
+    if await service.remove(device_id, actor_user_id=user_id):
+        disconnect_once_committed(db, device_hub, device_id)
     return {"deleted": True, "device_id": device_id}
 
 

@@ -52,6 +52,7 @@ _RPC_METHODS = {
     "adopt_screen",
     "call_executor",
     "close_screen",
+    "disconnect_device",
     "exec",
     "list_screens",
     "open_screen",

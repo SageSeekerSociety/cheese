@@ -37,9 +37,13 @@ class DeviceTransport(Protocol):
     and trivially fakeable.
 
     ``send_json`` raises ``ConnectionError`` when the channel can no longer carry
-    a frame; the hub then treats the device as gone."""
+    a frame; the hub then treats the device as gone. ``close`` hangs up on the
+    machine with a WebSocket close code and a reason it can log; a channel
+    already gone is closed already, and closing it again does nothing."""
 
     async def send_json(self, msg: dict[str, Any]) -> None: ...
+
+    async def close(self, code: int, reason: str) -> None: ...
 
 
 @dataclass

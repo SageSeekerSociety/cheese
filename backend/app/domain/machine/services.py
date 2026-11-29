@@ -37,6 +37,7 @@ from app.core.errors import (
 )
 from app.domain.agent import environment
 from app.domain.agent_session import attachment as attachments
+from app.domain.device.disconnect import disconnect_once_committed
 from app.domain.device.models import DeviceRow
 from app.domain.device.supply import Supply
 from app.domain.device.wiring import sql_device_service
@@ -1050,6 +1051,8 @@ class HostPool(PoolSweep):
             await self._devices.delete_platform_provisioned(
                 device.device_id, actor_user_id=owner.id
             )
+            # The bootstrap may have got as far as starting its connector.
+            disconnect_once_committed(self._session, self._hub, device.device_id)
             return await self._repo.mark_enroll_failed(host, error=reason)
         logger.info(
             "enrolled host %s as device %s: %s",

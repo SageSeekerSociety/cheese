@@ -472,7 +472,13 @@ class RemoteDeviceHub:
     ) -> Any:
         response = await self._call_owner(name, payload, on_stderr)
         result = response.json().get("result")
-        if name in {"open_screen", "reassert_screen", "adopt_screen", "close_screen"}:
+        if name in {
+            "open_screen",
+            "reassert_screen",
+            "adopt_screen",
+            "close_screen",
+            "disconnect_device",
+        }:
             # The owner has already done it. Reading the new snapshot here is
             # for our own view of the world, and a hiccup in that read must not
             # turn a completed screen operation into a failure the caller sees
@@ -549,6 +555,22 @@ class RemoteDeviceHub:
 
     async def list_screens(self, device_id: str) -> list[dict[str, Any]]:
         return await self._call("list_screens", {"device_id": device_id})
+
+    async def disconnect_device(self, device_id: str) -> None:
+        try:
+            await self._call("disconnect_device", {"device_id": device_id})
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code != 404:
+                raise
+            # An owner still on a release from before it could hang up on a
+            # machine (a routine release keeps the running owner) does not
+            # know the call. Whatever revoked the machine has happened all the
+            # same, and the machine is turned away the next time it dials.
+            logger.warning(
+                "device connection owner cannot disconnect device %s yet; "
+                "it stays connected until its link drops",
+                device_id,
+            )
 
     async def push_local_fs_grants(
         self,

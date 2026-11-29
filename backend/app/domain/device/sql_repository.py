@@ -5,7 +5,7 @@ import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.device.models import (
@@ -14,6 +14,7 @@ from app.domain.device.models import (
     DeviceRow,
     DeviceSandboxRow,
     HostedDeviceRow,
+    ModelCredentialHost,
 )
 from app.domain.device.repository import (
     AuthCode,
@@ -159,6 +160,25 @@ class SqlDeviceRepository:
             delete(DeviceRow).where(DeviceRow.device_id == device_id)
         )
         await self._session.flush()
+
+    async def token_kept_by_credential_host(self, device_id: str) -> bool:
+        digest = (
+            select(DeviceRow.token_digest)
+            .where(DeviceRow.device_id == device_id)
+            .scalar_subquery()
+        )
+        kept = await self._session.scalar(
+            select(ModelCredentialHost.id)
+            .where(
+                ModelCredentialHost.token_digest.is_not(None),
+                or_(
+                    ModelCredentialHost.id == device_id,
+                    ModelCredentialHost.token_digest == digest,
+                ),
+            )
+            .limit(1)
+        )
+        return kept is not None
 
     async def list_enrolled_by(self, owner_user_id: int) -> list[Device]:
         rows = (

@@ -84,6 +84,10 @@ class InMemoryDeviceRepository:
         self._digests.pop(device_id, None)
         self._hosted_device_ids.discard(device_id)
 
+    async def token_kept_by_credential_host(self, device_id: str) -> bool:
+        # Model-credential hosts are not kept here; a device's token is its own.
+        return False
+
     async def list_enrolled_by(self, owner_user_id: int) -> list[Device]:
         return [
             d
