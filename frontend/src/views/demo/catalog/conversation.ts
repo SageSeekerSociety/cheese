@@ -221,10 +221,10 @@ const REQUEST_REFUSED = failureLine('refused', '这次没做完', {
 const MEMBER_QUOTA_WORDS =
   'API Error: 400 litellm.BadRequestError: AnthropicException - {"error":"本月成员额度已用完，无法继续使用组织付费资源，请申请临时额度或调整成员额度后重试。"}'
 
-const MEMBER_QUOTA = failureLine('member-quota', '这次没做完：本月成员额度已用完', {
+const MEMBER_QUOTA = failureLine('member-quota', '这次没做完：平台在模型服务商的本月额度已用完', {
   retryable: true,
   code: 'member_quota_exhausted',
-  detail: `组织付费模型的本月成员额度已经用完，这次请求本身没有问题。需要管理员发放临时额度或调高成员额度，之后点「重试」就能接着做。\n\n服务原话：\n${MEMBER_QUOTA_WORDS}`,
+  detail: `这次请求本身没有问题，平台管理员已收到通知。稍后点「重试」就能接着做。\n\n服务原话：\n${MEMBER_QUOTA_WORDS}`,
   detail_label: '详细说明',
   i18n: {
     content: { key: 'turnFailedMemberQuota', params: {} },
@@ -441,10 +441,10 @@ export const CONVERSATION_ENTRIES: CatalogEntry[] = [
         expectSelector: '[data-testid="platform-notice"]',
       },
       {
-        name: '没做完：本月成员额度已用完',
-        note: '组织网关以 400 拒收、原话说成员本月额度用完：说额度，不说请求无效；带「重试」，管理员加了额度后重试就能接着做。',
+        name: '没做完：平台在模型服务商的本月额度已用完',
+        note: '模型服务商以 400 拒收、原话说平台的本月成员额度用完：说是平台在服务商那边的额度，平台管理员已收到通知，不说请求无效；带「重试」，稍后重试就能接着做。',
         props: failureNotice(MEMBER_QUOTA),
-        expect: '本月成员额度已用完',
+        expect: '平台在模型服务商的本月额度已用完',
       },
       {
         name: '没做完，已停下',
