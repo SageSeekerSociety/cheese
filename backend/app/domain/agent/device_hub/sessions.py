@@ -14,13 +14,11 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import uuid
 from typing import TYPE_CHECKING, Any
 
 from app.domain.agent import device_link
 from app.domain.agent.device_contract import (
-    RECONNECT_GRACE_S,
     DeviceNotReady,
     DeviceOffline,
     HubScreen,
@@ -114,10 +112,7 @@ async def _runs_the_launch(device: HubDevice) -> None:
     dialled in that has not said what it can run yet, as on a reconnect,
     where the connector may be another build or have failed to place its
     Python this time, is waited for first."""
-    if device.transport is not None and not device.announced.is_set():
-        with contextlib.suppress(TimeoutError):
-            async with asyncio.timeout(RECONNECT_GRACE_S):
-                await device.announced.wait()
+    await device.heard()
     if device.transport is not None and not device.python:
         raise still_updating()
     if device.transport is not None and device.no_python:

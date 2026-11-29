@@ -1320,6 +1320,44 @@ async def test_the_platforms_python_goes_only_to_a_connector_that_placed_one(arg
     assert (await answered)["stdout"] == "ok"
 
 
+@pytest.mark.parametrize(
+    ("hello", "refused"),
+    [
+        ({"t": "hello", "v": 1, "python": True}, False),
+        ({"t": "hello", "v": 1, "executor": True}, True),
+    ],
+)
+async def test_a_command_on_the_platforms_python_waits_for_a_fresh_owners_first_hello(
+    hello, refused
+):
+    """A connection owner that has just started has never seen any machine:
+    each one dials in again, and a command for it can arrive before that
+    machine's first `hello` says what it can run. The command waits for that
+    hello, as a launch does, instead of telling a current connector it is
+    still updating; one whose hello says it has no platform Python is still
+    refused, and is sent nothing."""
+    hub = DeviceHub()
+    transport = FakeDeviceTransport()
+    await hub.attach_device("dev", transport)
+
+    running = asyncio.create_task(hub.exec("dev", ["cheese-python", "-"], timeout=5))
+    await asyncio.sleep(0.05)
+    assert not running.done()
+    await hub.on_device_message("dev", hello)
+
+    if refused:
+        with pytest.raises(DeviceNotReady):
+            await running
+        assert not [frame for frame in transport.sent if frame["t"] == "exec"]
+        return
+    await asyncio.sleep(0)
+    (sent,) = [frame for frame in transport.sent if frame["t"] == "exec"]
+    await hub.on_device_message(
+        "dev", {"t": "exec.result", "id": sent["id"], "stdout": "ok", "exit": 0}
+    )
+    assert (await running)["stdout"] == "ok"
+
+
 async def test_a_launch_waits_for_a_connector_that_has_placed_the_platforms_python():
     """Every launch runs the platform's programs on its Python, and the
     launch's own script travels where no command line shows it. A connector

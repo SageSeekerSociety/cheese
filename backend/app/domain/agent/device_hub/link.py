@@ -13,11 +13,16 @@ future 和它们的序号。``send`` 是这条链路唯一的写入口（一把�
 """
 
 import asyncio
+import contextlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from app.domain.agent.device_contract import HubScreen, LinkInterrupted
+from app.domain.agent.device_contract import (
+    RECONNECT_GRACE_S,
+    HubScreen,
+    LinkInterrupted,
+)
 from app.domain.agent.place import ROOT_PLACEHOLDER, footprint_root
 
 
@@ -85,6 +90,18 @@ class HubDevice:
     writing: asyncio.Timeout | None = None
     screens: dict[str, HubScreen] = field(default_factory=dict)
     exec_seq: int = 0
+
+    async def heard(self) -> None:
+        """Wait, up to ``RECONNECT_GRACE_S``, for the connection the machine has
+        dialled in on to say in ``hello`` what it can run. Until then a request
+        that needs to know (the platform's Python) cannot be answered either
+        way: on a reconnect the connector may be another build, and a
+        connection owner that has just started has heard from no machine yet.
+        Returns at once when there is no connection, or it has spoken."""
+        if self.transport is not None and not self.announced.is_set():
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(RECONNECT_GRACE_S):
+                    await self.announced.wait()
 
     def spelled(self, value: str) -> str:
         """``value``, a path the connector resolves itself (a screen's or a

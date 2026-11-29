@@ -67,7 +67,9 @@ async def exec(
     directly or through the ``CHEESE_PYTHON`` a shell command names) goes only
     to a connector that said it has placed one. One built before is being told
     to update (``_update_if_stale``) and would run the owner's ``python3`` or
-    nothing, so the call is ``DeviceNotReady`` until it has. It goes on the
+    nothing, so the call is ``DeviceNotReady`` until it has. A connection that
+    has not said ``hello`` yet is waited for first (``HubDevice.heard``). It
+    goes on the
     connection whose ``hello`` said so: one that replaced it while the command
     waited to be sent is asked in turn."""
     device = hub._device(device_id)
@@ -75,6 +77,12 @@ async def exec(
     while True:
         if not await hub._linked(device):
             raise DeviceOffline(device_id)
+        if platform:
+            # A connection the machine has not spoken on yet, as every one is
+            # when this owner has just started, is heard out first: refused
+            # before its hello, a current connector would be told it is still
+            # updating.
+            await device.heard()
         if platform and not device.python:
             raise still_updating()
         connection = device.connection_generation if platform else None
