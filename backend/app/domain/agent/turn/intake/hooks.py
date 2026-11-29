@@ -24,6 +24,7 @@ from app.domain.agent.models import TurnResume
 from app.domain.agent.platform_failures import (
     RUNNER_REPLACED_CODE,
     TURN_TIMEOUT_MESSAGE,
+    is_member_quota_exhausted,
     is_provider_out_of_credit,
 )
 from app.domain.agent.prompt import _compaction_notice
@@ -474,7 +475,11 @@ class HookEvents:
                         own=own,
                         service=(
                             await _own_connection_name(sessions, project_id, seat)
-                            if own and is_provider_out_of_credit(event.text)
+                            if own
+                            and (
+                                is_provider_out_of_credit(event.text)
+                                or is_member_quota_exhausted(event.text)
+                            )
                             else None
                         ),
                     )
