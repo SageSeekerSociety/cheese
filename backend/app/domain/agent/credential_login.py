@@ -103,6 +103,9 @@ async def register(db, ticket: str, transport_token: str, computer_name: str):
         installed=False,
         logged_in=False,
         checked_at=datetime.now(UTC),
+        # Its owner is signing it in now: it keeps its host meanwhile
+        # (`device.credential_host.HOLD`).
+        confirmed_at=datetime.now(UTC),
         allowed_models=["opus", "sonnet", "haiku"],
     )
     db.add(row)

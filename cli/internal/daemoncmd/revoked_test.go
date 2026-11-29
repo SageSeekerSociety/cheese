@@ -19,6 +19,16 @@ import (
 // what the removal asked of the service manager and the command's error.
 func runLinkRevoked(t *testing.T, status int, body string, uninstallErr error, args ...string) (string, []string, error) {
 	t.Helper()
+	return runLinkRevokedAs(t, "running", status, body, uninstallErr, args...)
+}
+
+// runLinkRevokedAs is runLinkRevoked with the service manager saying status
+// of the service (`not installed` for one already removed).
+func runLinkRevokedAs(t *testing.T, serviceState string, status int, body string, uninstallErr error, args ...string) (string, []string, error) {
+	t.Helper()
+	originalStatus := serviceStatus
+	serviceStatus = func(string) (string, error) { return serviceState, nil }
+	t.Cleanup(func() { serviceStatus = originalStatus })
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("USERPROFILE", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -111,5 +121,33 @@ func TestAConnectorTheServerDidNotRevokeIsLeftAlone(t *testing.T) {
 		if len(asked) != 0 {
 			t.Fatalf("HTTP %d: service manager asked %v", answer.status, asked)
 		}
+	}
+}
+
+func TestARemovalOfAnAlreadyRemovedServiceStillForgetsTheCredential(t *testing.T) {
+	path, asked, err := runLinkRevokedAs(t, "not installed", http.StatusGone, auth.RevokedBody, errors.New("not installed"), "--detached")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(asked, "uninstall") {
+		t.Fatalf("service manager asked %v: there was nothing to uninstall", asked)
+	}
+	if got := savedToken(t, path); got != "" {
+		t.Fatalf("credential kept: %q", got)
+	}
+}
+
+func TestARemovalLeavesACredentialTheServerDidNotRevoke(t *testing.T) {
+	// The process that asked dialled with a revoked credential, but a new
+	// subscription login saved another since: the server knows that one.
+	path, asked, err := runLinkRevoked(t, http.StatusOK, `{"device_id":"host"}`, nil, "--detached")
+	if err == nil {
+		t.Fatal("the removal reported success over a credential still in use")
+	}
+	if got := savedToken(t, path); got != "host-token" {
+		t.Fatalf("credential changed to %q", got)
+	}
+	if len(asked) != 0 {
+		t.Fatalf("service manager asked %v", asked)
 	}
 }

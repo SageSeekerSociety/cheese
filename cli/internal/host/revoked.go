@@ -8,11 +8,17 @@ import (
 	"time"
 
 	"github.com/SageSeekerSociety/cheese/cli/internal/auth"
+	"github.com/SageSeekerSociety/cheese/cli/internal/config"
 )
 
 // revokedCheckWithin bounds the question asked after a refused dial, which
 // runs on the link's dial loop.
 const revokedCheckWithin = 15 * time.Second
+
+// removalRetryAfter is how long a removal that failed waits before the next
+// refused dial tries it again: a service manager that refused once is
+// unlikely to agree five seconds later.
+var removalRetryAfter = 10 * time.Minute
 
 // onRefused runs after the server turned a dial away. It asks the server
 // whether the platform revoked this connector's credential — a computer
@@ -21,7 +27,7 @@ const revokedCheckWithin = 15 * time.Second
 // Any other refusal (a token the server does not know, a proxy's error page)
 // leaves the link dialling as before.
 func (h *Host) onRefused(int) {
-	if h.cfgPath == "" || h.revoking.Load() {
+	if h.cfgPath == "" || h.revoking.Load() || time.Now().Before(h.retryRemovalAt) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(h.ctx, revokedCheckWithin)
@@ -29,29 +35,45 @@ func (h *Host) onRefused(int) {
 	if !auth.Revoked(ctx, h.base, h.token) || !h.revoking.CompareAndSwap(false, true) {
 		return
 	}
+	// A subscription added on this computer again since this process started
+	// saved a new credential for this enrollment: this process is the stale
+	// one, and the service manager starts it again with what is on disk.
+	if cfg, err := config.Load(h.cfgPath); err == nil && cfg.Token != "" && cfg.Token != h.token {
+		fmt.Fprintln(os.Stderr, "cheese: this connector's credential was revoked and a new one is saved; restarting with it")
+		h.exitRevoked()
+		return
+	}
 	fmt.Fprintln(os.Stderr, "cheese: the platform revoked this connector's credential; stopping and removing its service")
 	go func() {
 		err := removeRevoked(h.cfgPath)
 		if err != nil {
-			// Asked again on the next refused dial.
+			h.retryRemovalAt = time.Now().Add(removalRetryAfter)
 			h.revoking.Store(false)
-			fmt.Fprintf(os.Stderr, "cheese: could not remove this connector: %v\n", err)
+			fmt.Fprintf(os.Stderr, "cheese: could not remove this connector (tried again in %s): %v\n", removalRetryAfter, err)
 			return
 		}
 		// The removal stops this process through its service manager. Still
 		// here, it was started with no service behind it (`cheesehost run` by
 		// hand), and nothing else will stop it.
 		fmt.Fprintln(os.Stderr, "cheese: connector removed; exiting")
-		exitRevoked()
+		h.exitRevoked()
 	}()
 }
 
+// exitRevoked lets go of what this process holds, as an ordinary stop does
+// (Run's own exit path), and ends it.
+func (h *Host) exitRevoked() {
+	h.releaseAll()
+	h.clearState()
+	exitProcess(0)
+}
+
 // removeRevoked runs `cheesehost link revoked --detached` for the enrollment at
-// cfgPath — already confirmed, so it forgets the credential, removes the
-// autostart entry and stops the service — in a process of its own, which the
-// service manager stopping this one does not take down, and waits for it. A
-// variable so a test of the host can see it asked, without uninstalling the
-// service of whoever runs the test.
+// cfgPath — it checks the credential on disk is the revoked one, removes the
+// autostart entry, stops the service and forgets the credential — in a
+// process of its own, which the service manager stopping this one does not
+// take down, and waits for it. A variable so a test of the host can see it
+// asked, without uninstalling the service of whoever runs the test.
 var removeRevoked = func(cfgPath string) error {
 	self, err := os.Executable()
 	if err != nil {
@@ -63,6 +85,5 @@ var removeRevoked = func(cfgPath string) error {
 	return cmd.Run()
 }
 
-// exitRevoked ends this process once its removal is done; a variable for the
-// same reason as removeRevoked.
-var exitRevoked = func() { os.Exit(0) }
+// exitProcess is os.Exit, a variable for the same reason as removeRevoked.
+var exitProcess = os.Exit

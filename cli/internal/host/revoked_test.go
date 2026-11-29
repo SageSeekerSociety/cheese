@@ -5,11 +5,13 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/SageSeekerSociety/cheese/cli/internal/auth"
+	"github.com/SageSeekerSociety/cheese/cli/internal/config"
 	"github.com/SageSeekerSociety/cheese/cli/internal/link"
 )
 
@@ -20,6 +22,17 @@ import (
 // remove within wait, and whether it exited.
 func connectorRefusedBy(t *testing.T, status int, body string, wait time.Duration, removalErrs ...error) ([]string, bool) {
 	t.Helper()
+	return connectorWithConfigRefusedBy(t, "host-token", status, body, wait, removalErrs...)
+}
+
+// connectorWithConfigRefusedBy is connectorRefusedBy for an enrollment whose
+// config on disk holds saved (the connector dials with "host-token").
+func connectorWithConfigRefusedBy(t *testing.T, saved string, status int, body string, wait time.Duration, removalErrs ...error) ([]string, bool) {
+	t.Helper()
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	if err := config.Save(cfgPath, &config.Config{Base: "http://unused", Token: saved}); err != nil {
+		t.Fatal(err)
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/agent":
@@ -34,7 +47,7 @@ func connectorRefusedBy(t *testing.T, status int, body string, wait time.Duratio
 	t.Cleanup(server.Close)
 	removed := make(chan string, 8)
 	exited := make(chan struct{}, 8)
-	originalRemove, originalExit := removeRevoked, exitRevoked
+	originalRemove, originalExit, originalRetry := removeRevoked, exitProcess, removalRetryAfter
 	removeRevoked = func(cfgPath string) error {
 		removed <- cfgPath
 		if len(removalErrs) == 0 {
@@ -44,15 +57,16 @@ func connectorRefusedBy(t *testing.T, status int, body string, wait time.Duratio
 		removalErrs = removalErrs[1:]
 		return err
 	}
-	exitRevoked = func() { exited <- struct{}{} }
-	t.Cleanup(func() { removeRevoked, exitRevoked = originalRemove, originalExit })
+	exitProcess = func(int) { exited <- struct{}{} }
+	removalRetryAfter = 0
+	t.Cleanup(func() { removeRevoked, exitProcess, removalRetryAfter = originalRemove, originalExit, originalRetry })
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	h := &Host{
 		conn:    link.New("ws"+strings.TrimPrefix(server.URL, "http")+"/agent", "host-token", "", ""),
 		ctx:     ctx,
-		cfgPath: "/profiles/models/config.json",
+		cfgPath: cfgPath,
 		base:    server.URL,
 		token:   "host-token",
 	}
@@ -78,7 +92,7 @@ func TestARevokedCredentialRemovesTheConnectorOnce(t *testing.T) {
 	// Three dials at the link's backoff (1 s, 2 s): the removal is asked for
 	// after the first and not again, and the connector then exits.
 	asked, exited := connectorRefusedBy(t, http.StatusGone, auth.RevokedBody, 3500*time.Millisecond)
-	if len(asked) != 1 || asked[0] != "/profiles/models/config.json" {
+	if len(asked) != 1 || !strings.HasSuffix(asked[0], "config.json") {
 		t.Fatalf("removals asked = %v, want exactly one for this enrollment", asked)
 	}
 	if !exited {
@@ -111,5 +125,18 @@ func TestARefusalThatIsNotARevocationKeepsTheConnectorDialling(t *testing.T) {
 		if len(asked) != 0 || exited {
 			t.Fatalf("HTTP %d %q: removals asked = %v, exited = %v", answer.status, answer.body, asked, exited)
 		}
+	}
+}
+
+func TestARevokedConnectorWithANewCredentialSavedRestartsInsteadOfRemovingIt(t *testing.T) {
+	// A subscription was added on this computer again: the config holds a new
+	// credential, and the stale process only exits for the service manager to
+	// start it again with that one.
+	asked, exited := connectorWithConfigRefusedBy(t, "new-token", http.StatusGone, auth.RevokedBody, 1500*time.Millisecond)
+	if len(asked) != 0 {
+		t.Fatalf("removals asked = %v, want none: the saved credential is a new one", asked)
+	}
+	if !exited {
+		t.Fatal("the stale connector kept running on its revoked credential")
 	}
 }

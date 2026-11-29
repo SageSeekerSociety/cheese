@@ -448,7 +448,7 @@ func linkCmd(cfgPath *string, withConfig func(*cobra.Command) *cobra.Command) *c
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			if !auth.Revoked(ctx, cfg.Base, cfg.Token) {
+			if !revokedCheck(ctx, cfg.Base, cfg.Token) {
 				return fmt.Errorf("the server has not revoked this connector's credential; nothing was changed")
 			}
 			// Stopping the service may end whatever it started, this command
@@ -474,16 +474,33 @@ func linkCmd(cfgPath *string, withConfig func(*cobra.Command) *cobra.Command) *c
 	return group
 }
 
-// removeRevoked takes a connector whose credential the platform revoked (the
-// caller has confirmed it with the server) off this machine: the autostart
-// entry, then the running process, and once the autostart entry is gone the
-// credential. Kept until then, so a removal that failed partway is asked for
-// again on the next refused dial; repeated over a removal that already got
-// that far, it finishes the rest. Files and the platform's model logins on
-// disk are left; `cheesehost uninstall` removes those.
+// removeRevoked takes a connector whose credential the platform revoked off
+// this machine: the autostart entry, then the running process, and once the
+// autostart entry is gone the credential. It first asks the server about the
+// credential on disk, not the one its caller dialled with: a subscription
+// added on this computer again since then saved a new one there, and that
+// one is left alone. The credential is kept until the autostart entry is
+// gone, so a removal that failed partway is asked for again; repeated over a
+// removal that already got that far, it finishes the rest. Files and the
+// platform's model logins on disk are left; `cheesehost uninstall` removes
+// those.
 func removeRevoked(cfgPath string) error {
-	if err := controlService(cfgPath, "uninstall"); err != nil {
-		return fmt.Errorf("remove the autostart entry: %w", err)
+	cfg, err := config.Load(cfgPath)
+	if err != nil || cfg.Token == "" {
+		// Nothing to dial with: an earlier run already got this far.
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if !revokedCheck(ctx, cfg.Base, cfg.Token) {
+		return fmt.Errorf("the server has not revoked the credential this connector holds; nothing was changed")
+	}
+	// One already removed (by hand, or by an earlier run) is not a failure,
+	// and its service manager would refuse to remove it again.
+	if status, _ := serviceStatus(cfgPath); status != "not installed" {
+		if err := controlService(cfgPath, "uninstall"); err != nil {
+			return fmt.Errorf("remove the autostart entry: %w", err)
+		}
 	}
 	// launchd's uninstall has already unloaded the agent, and a connector run
 	// by hand has no service to stop: either way the stop's error is no
@@ -491,13 +508,16 @@ func removeRevoked(cfgPath string) error {
 	if err := controlService(cfgPath, "stop"); err != nil {
 		fmt.Fprintf(os.Stderr, "stop the connector: %v\n", err)
 	}
-	cfg, err := config.Load(cfgPath)
-	if err != nil || cfg.Token == "" {
-		return nil
-	}
 	cfg.Token, cfg.DeviceID = "", ""
 	return config.Save(cfgPath, cfg)
 }
+
+// revokedCheck and serviceStatus are auth.Revoked and service.Status,
+// variables so a test can answer for the service manager.
+var (
+	revokedCheck  = auth.Revoked
+	serviceStatus = service.Status
+)
 
 // controlService is service.Control, a variable so a test can see what the
 // removal asked of the service manager without touching the real one.

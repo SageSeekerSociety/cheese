@@ -2,11 +2,13 @@
 the last of them, and only when nothing else on the platform uses it."""
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 from sqlalchemy import select
 
+from app.domain.agent.device_hub import device_hub
 from app.domain.agent.harness.claude_code import owner_login
+from app.domain.device import credential_host
 from app.domain.device.models import DeviceClaudeLoginRow
 from app.domain.device.wiring import sql_device_service
 from app.domain.environment.models import READY, Environment
@@ -118,34 +120,106 @@ def test_removing_one_of_two_logins_keeps_the_connection_until_the_other_goes(
     assert _asked_who(client, first["token"]) == 410
 
 
-def test_a_login_that_lapsed_on_the_computer_does_not_hold_its_connection(client):
-    """A login the computer no longer reports logged in is not on 「模型连接」,
-    so its owner could never remove it: it does not keep the connection."""
-    _, team, _, _ = setup_team(client)
-    lapsed = _register(client, team)
-    kept = _register(client, team, transport_token=lapsed["token"])
+def _reports(client, device_id: str, *logged_in: dict) -> None:
+    """The computer reports only ``logged_in`` logged in: any other login is
+    logged out there, or the computer could not say for it this time."""
 
-    async def lapse():
-        # The computer now reports only `kept` logged in: `lapsed` expired.
+    async def report():
         async with client.test_factory() as db:
             await owner_login.remember(
                 db,
-                lapsed["device_id"],
+                device_id,
                 [
                     owner_login.ClaudeLogin(
                         installed=True,
                         logged_in=True,
                         auth_method="claude.ai",
-                        local_id=kept["login_id"],
+                        local_id=login["login_id"],
                     )
+                    for login in logged_in
                 ],
             )
             await db.commit()
 
-    client.portal.call(lapse)
+    client.portal.call(report)
+
+
+def _lapse(client, lapsed: dict, kept: dict) -> None:
+    _reports(client, lapsed["device_id"], kept)
+
+
+def _confirmed_long_ago(client, login: dict) -> None:
+    async def back():
+        async with client.test_factory() as db:
+            row = await db.get(DeviceClaudeLoginRow, login["login_id"])
+            row.confirmed_at = datetime.now(UTC) - credential_host.HOLD * 2
+            await db.commit()
+
+    client.portal.call(back)
+
+
+def _machine_answers(client, login: dict) -> None:
+    """The computer answers for its logins again (as it connects, or on
+    重新检查)."""
+
+    async def answer():
+        async with client.test_factory() as db:
+            await owner_login.release_if_wanted(db, device_hub, login["device_id"])
+
+    client.portal.call(answer)
+
+
+def test_a_login_that_lapsed_long_ago_does_not_hold_its_connection(client):
+    """A login the computer has not reported logged in for long is not on
+    「模型连接」, so its owner could never remove it: it does not keep the
+    connection."""
+    _, team, _, _ = setup_team(client)
+    lapsed = _register(client, team)
+    kept = _register(client, team, transport_token=lapsed["token"])
+    _lapse(client, lapsed, kept)
+    _confirmed_long_ago(client, lapsed)
     assert lapsed["login_id"] not in _listed(client, team)
+
     _remove(client, team, kept)
     assert _asked_who(client, lapsed["token"]) == 410
+
+
+def test_a_login_reported_out_just_now_keeps_the_connection_until_its_hold_ends(
+    client,
+):
+    """One report of a login as logged out (the computer could not say this
+    time) does not let removing another login take the connection; once that
+    login has gone unconfirmed for long, the computer's next answer does."""
+    _, team, _, _ = setup_team(client)
+    flaky = _register(client, team)
+    kept = _register(client, team, transport_token=flaky["token"])
+    _lapse(client, flaky, kept)
+
+    _remove(client, team, kept)
+    assert _asked_who(client, flaky["token"]) == 200
+
+    _machine_answers(client, flaky)
+    assert _asked_who(client, flaky["token"]) == 200
+
+    _confirmed_long_ago(client, flaky)
+    _machine_answers(client, flaky)
+    assert _asked_who(client, flaky["token"]) == 410
+
+
+def test_a_login_back_in_use_ends_the_wait_to_revoke(client):
+    _, team, _, _ = setup_team(client)
+    flaky = _register(client, team)
+    kept = _register(client, team, transport_token=flaky["token"])
+    _lapse(client, flaky, kept)
+    _remove(client, team, kept)
+    # The computer reports it logged in again: in use, no longer waited on.
+    _reports(client, flaky["device_id"], flaky)
+    _machine_answers(client, flaky)
+    # Later it lapses for good, but nobody removed anything since.
+    _reports(client, flaky["device_id"])
+    _confirmed_long_ago(client, flaky)
+    _machine_answers(client, flaky)
+    assert _asked_who(client, flaky["token"]) == 200
 
 
 def test_a_login_being_signed_in_now_keeps_the_connection(client):
@@ -167,7 +241,7 @@ def test_a_sign_in_that_never_finished_does_not_hold_the_connection(client):
     async def long_ago():
         async with client.test_factory() as db:
             row = await db.get(DeviceClaudeLoginRow, abandoned["login_id"])
-            row.checked_at = datetime.now(UTC) - timedelta(days=1)
+            row.confirmed_at = datetime.now(UTC) - credential_host.HOLD * 2
             await db.commit()
 
     client.portal.call(long_ago)

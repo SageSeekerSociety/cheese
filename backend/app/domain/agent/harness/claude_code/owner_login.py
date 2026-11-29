@@ -247,6 +247,10 @@ async def remember(
             setattr(row, key, value)
         if row.revoked_at is not None:
             row.logged_in = False
+        elif row.logged_in:
+            # Keeps its host for a while if the machine later cannot say
+            # (`credential_host.HOLD`).
+            row.confirmed_at = now
         login_id = row.id
         if login.logged_in:
             # The own agents on this connection are named after it (its plan
@@ -375,9 +379,17 @@ async def revoke(session: AsyncSession, hub, login_id: str) -> None:
                 device_id,
                 exc_info=True,
             )
-    if host_id is None or not await credential_host.release(session, host_id):
+    if host_id is not None:
+        await release_host(session, hub, host_id)
+
+
+async def release_host(session: AsyncSession, hub, host_id: str) -> None:
+    """Revoke a credential host nothing uses any more
+    (`credential_host.release`) and tell its connector to stop and remove
+    itself if it is online; one that misses this learns it on its next dial."""
+    if not await credential_host.release(session, host_id):
         return
-    logger.info("credential host %s revoked: its last login was removed", host_id)
+    logger.info("credential host %s revoked: nothing uses it any more", host_id)
     if not hub.is_online(host_id):
         return
     try:
@@ -406,6 +418,15 @@ async def refresh(session_factory, hub, device_id: str) -> None:
     async with session_factory() as session:
         await remember(session, device_id, logins)
         await session.commit()
+        await release_if_wanted(session, hub, device_id)
+
+
+async def release_if_wanted(session: AsyncSession, hub, host_id: str) -> None:
+    """Once the machine has answered for its logins, check again a credential
+    host that a removal left held only by a recent login
+    (`credential_host.release_wanted`)."""
+    if await credential_host.release_wanted(session, host_id):
+        await release_host(session, hub, host_id)
 
 
 async def refresh_on_connect(session_factory, hub, device_id: str) -> None:

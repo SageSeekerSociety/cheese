@@ -68,11 +68,15 @@ type Host struct {
 	machine machineRelay // streams a session's sandbox opened (machine.go)
 	streams streamRelay  // streams the server opened to an executor (stream.go)
 
-	updating    atomic.Bool // guards against concurrent / re-entrant self-updates
-	revoking    atomic.Bool // its removal after a revocation has been started (revoked.go)
-	sleepMu     sync.Mutex
-	sleepCancel context.CancelFunc
-	sleepDone   chan struct{}
+	updating atomic.Bool // guards against concurrent / re-entrant self-updates
+	revoking atomic.Bool // its removal after a revocation has been started (revoked.go)
+	// When a removal that failed may be tried again (revoked.go); read and
+	// written only on the link's dial loop and the removal it starts, which
+	// holds `revoking` meanwhile.
+	retryRemovalAt time.Time
+	sleepMu        sync.Mutex
+	sleepCancel    context.CancelFunc
+	sleepDone      chan struct{}
 }
 
 type sess struct {
