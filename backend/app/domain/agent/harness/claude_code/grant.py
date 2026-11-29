@@ -34,8 +34,8 @@ input as read (``isReplay``) and ends the turn as a success a few milliseconds
 later, so an answer could reach the build before the end does and the input
 would be held as read. Unanswered, the build reads nothing more before its
 process group is gone. Until the build has confirmed the hook, no input is
-written; a build that refuses it is ended, and one that has not answered yet
-is waited for while it lives.
+written; a build that refuses it is ended, and so is one that has not answered
+within ``runner.HOOK_WAIT_S``, the input reported never read.
 
 Only a process started unconfined asks: its target is a member's own
 (``local``) and does not say ``whole_machine: false``; a target from before
@@ -61,6 +61,9 @@ from app.domain.agent.harness.driven import runner as driven
 
 #: The reason a refused input is reported never read under.
 REVOKED = "grant_revoked"
+#: The reason an input is reported never read under when the build has not
+#: taken the turn hook, so nothing would ask before its turn.
+UNHOOKED = "turn_hook_missing"
 #: The id the runner's ``UserPromptSubmit`` hook is registered under.
 CALLBACK = "cheese-machine-grant"
 #: How many times the platform is asked before no answer counts as a no.
@@ -81,11 +84,15 @@ def unconfined(target: dict | None) -> bool:
 
 class Gate:
     """``runner`` is the Claude Code runner, ``env`` the session's launch
-    environment, ``wait_s`` how long an answer is waited for."""
+    environment, ``wait_s`` how long an answer is waited for, ``hook_s`` how
+    long the build is waited for to take the turn hook."""
 
-    def __init__(self, runner, env: dict[str, str], *, wait_s: float) -> None:
+    def __init__(
+        self, runner, env: dict[str, str], *, wait_s: float, hook_s: float
+    ) -> None:
         self.runner = runner
         self.wait_s = wait_s
+        self.hook_s = hook_s
         try:
             target = json.loads(env.get("CHEESE_EXECUTION_TARGET") or "null")
         except ValueError:
@@ -114,11 +121,11 @@ class Gate:
 
     def register(self) -> None:
         """Have the build ask before every turn it starts; called once its
-        output is being read. Its answer is waited for as long as the process
-        lives (`_hooked`), not for a set time: the launch can take longer than
-        any such bound before the build reads it (a machine being prepared,
-        the project's context synchronized), and the build answers as soon as
-        it does."""
+        output is being read. Its answer is waited for while the process lives,
+        up to ``hook_s`` (`_hooked`), not for a control request's usual
+        bound: the launch brings the build up before it reads anything (a
+        machine being prepared, the project's context synchronized), and the
+        build answers as soon as it does."""
         if self.asks:
             self.registered = driven.watched(
                 self.runner.control(
@@ -143,13 +150,17 @@ class Gate:
             ended = asyncio.ensure_future(process.wait())
             try:
                 await asyncio.wait(
-                    {self.registered, ended}, return_when=asyncio.FIRST_COMPLETED
+                    {self.registered, ended},
+                    timeout=self.hook_s,
+                    return_when=asyncio.FIRST_COMPLETED,
                 )
             finally:
                 ended.cancel()
             if not self.registered.done():
                 print(
-                    "the session ended before it took its turn hook",
+                    "the session ended before it took its turn hook"
+                    if ended.done() and not ended.cancelled()
+                    else f"the session did not take its turn hook in {self.hook_s:g} s",
                     file=sys.stderr,
                     flush=True,
                 )
@@ -204,8 +215,18 @@ class Gate:
         """Let an input be written now, or end the session and raise. A
         refused message or steer (``identifier``, for ``work``) is reported
         never read."""
-        if await self._hooked() and await self.holds():
-            return
+        if not await self._hooked():
+            self._refuse(identifier, work, UNHOOKED)
+            raise RuntimeError(  # i18n-exempt: runner bundle, read by the platform
+                "This session's Claude Code did not take its turn hook; it has ended"
+            )
+        if not await self.holds():
+            self._refuse(identifier, work, REVOKED)
+            raise RuntimeError(  # i18n-exempt: runner bundle, read by the platform
+                "This session no longer holds its machine; it has ended"
+            )
+
+    def _refuse(self, identifier: str | None, work: str | None, reason: str) -> None:
         if identifier is not None:
             self.runner._emit(
                 lifecycle.INPUT,
@@ -213,12 +234,9 @@ class Gate:
                 status=lifecycle.DROPPED,
                 session_id=self.runner.session_id,
                 work_id=work,
-                reason=REVOKED,
+                reason=reason,
             )
         self.end()
-        raise RuntimeError(  # i18n-exempt: runner bundle, read by the platform
-            "This session no longer holds its machine; it has ended"
-        )
 
     # --- the question and its answer -------------------------------------------
 

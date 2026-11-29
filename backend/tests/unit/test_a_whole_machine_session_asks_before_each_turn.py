@@ -540,3 +540,33 @@ async def test_one_unanswered_question_does_not_end_a_session_that_holds_its_mac
         assert runner.alive()
     finally:
         await runner.close()
+
+
+async def test_a_build_that_never_takes_its_turn_hook_does_not_hold_a_message(
+    machine,  # noqa: F811
+    monkeypatch,
+    platform,
+):
+    """The launch's Claude Code stays up but never answers the runner's
+    request to ask before each turn. A message for it does not wait on it
+    for ever: the session ends, and the message is reported never read, so
+    the platform offers it to a process started again."""
+    monkeypatch.setattr(claude_runner, "HOOK_WAIT_S", 1.0, raising=False)
+    runner = await _started(machine, monkeypatch, platform, command="sleep 600 #")
+    message = str(uuid.uuid4())
+    try:
+        async with asyncio.timeout(30):
+            with pytest.raises(RuntimeError):
+                await runner.send(
+                    message, "TO_A_SILENT_BUILD", work_id=str(uuid.uuid4())
+                )
+            await _ended(runner)
+
+        reported = [
+            e["status"]
+            for e in runner.outbox.pending()
+            if e["kind"] == "input" and e["input_id"] == message
+        ]
+        assert reported == ["dropped"]
+    finally:
+        await runner.close()

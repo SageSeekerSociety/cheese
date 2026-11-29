@@ -107,6 +107,16 @@ CATCH_UP_TIMEOUT_S = 30.0
 # does before a turn starts (`grant`): well inside the 30 s the build waits for
 # its turn hook's answer before it blocks the turn itself.
 GRANT_WAIT_S = 5.0
+# How long a session started holding its machine whole waits for the build to
+# take its turn hook before it ends the session (`grant.Gate.register`): the
+# waits a launch itself allows before the build reads its input, a platform
+# endpoint waited out while a deploy recreates it
+# (`executor_transport.CONNECT_RETRY_WINDOW_S`, 180 s) and the build's servers
+# coming up (`mcp_gateway.STARTUP_S`, 300 s), end to end. It is inside
+# the 660 s the platform waits for a send (`device_hub.call_executor`), so a
+# build that lives on without answering has its input reported never read
+# before the platform gives up on the send.
+HOOK_WAIT_S = 480.0
 TAIL_POLL_S = 0.5
 # How long the runner keeps what it recorded, and how often it looks.
 RETENTION_S = 7 * 24 * 3600
@@ -1221,7 +1231,7 @@ class Runner(runner.Runner[Journal]):
         # and the turn it asked in has not ended yet: `/compact` is written
         # when it has.
         self.compact_when_idle = False
-        self.grant = grant.Gate(self, {}, wait_s=GRANT_WAIT_S)
+        self.grant = grant.Gate(self, {}, wait_s=GRANT_WAIT_S, hook_s=HOOK_WAIT_S)
         # What the build said of the work under way that its ``result`` does
         # not: the API's refusal, and the account's rate-limit window.
         self.api_error = ""
@@ -1314,7 +1324,7 @@ class Runner(runner.Runner[Journal]):
         self.claim()
         self.config_dir = Path(env["CLAUDE_CONFIG_DIR"])
         self.execution = env.get("CHEESE_EXECUTION_CONFIG")
-        self.grant = grant.Gate(self, env, wait_s=GRANT_WAIT_S)
+        self.grant = grant.Gate(self, env, wait_s=GRANT_WAIT_S, hook_s=HOOK_WAIT_S)
         if sys.platform == "win32":
             end_left_agent(self.state)
         else:
