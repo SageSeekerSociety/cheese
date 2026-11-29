@@ -71,6 +71,12 @@ CONVERSATION_ON = "conversation_on"
 #: the computer the session left, one left over from an earlier stay — names
 #: nothing the room goes on with (`chat_places`).
 STARTED_CONVERSATION = "started_conversation"
+#: The key of a recorded place saying the session ran on the deployment's
+#: session host there, as it was configured then; and of the same said of the
+#: computer its conversation is on (``CONVERSATION_ON``). A conversation that
+#: ran there was handed every member's content, whatever that computer is now.
+ON_SESSION_HOST = "on_session_host"
+CONVERSATION_ON_SESSION_HOST = "conversation_on_session_host"
 
 
 @dataclass(frozen=True, slots=True)

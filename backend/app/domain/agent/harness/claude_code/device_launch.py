@@ -30,7 +30,14 @@ from app.domain.agent.harness.claude_code.remote_execution import (
     launch as executor_launch,
 )
 from app.domain.agent.harness.claude_code.remote_execution import release
-from app.domain.agent.harness.claude_code.runner import LAUNCH, RETIRED_ENV
+from app.domain.agent.harness.claude_code.restore import Restore
+from app.domain.agent.harness.claude_code.runner import (
+    LAUNCH,
+    RESTORE_SHA256_ENV,
+    RESTORE_SIZE_ENV,
+    RESTORE_URL_ENV,
+    RETIRED_ENV,
+)
 from app.domain.agent.harness.claude_code.session_launch import session_settings
 from app.domain.agent.launch import ExecutorLaunch, MachineLaunch, MachinePlace
 from app.domain.agent.place import (
@@ -209,6 +216,7 @@ def launch_holes(
     ca_pem: str = "",
     resume_session_id: str | None = None,
     retired_session_id: str | None = None,
+    restore: Restore | None = None,
     project_id: str | None = None,
     launch_name: str = "",
     seat: str = "",
@@ -686,6 +694,12 @@ CLAUDE_RUNNER="\\"\\$CHEESE_PYTHON\\" -I -S \\"$CLAUDE_ARTIFACT\\" --state \\"$C
         # The conversation the platform no longer continues: the runner does
         # not take it up from its own record either (``runner.start``).
         env[RETIRED_ENV] = retired_session_id
+    if restore is not None:
+        # The offered conversation as the platform rebuilt it, which the
+        # runner lays down before it resumes it (``runner.start``).
+        env[RESTORE_URL_ENV] = restore.url
+        env[RESTORE_SHA256_ENV] = restore.sha256
+        env[RESTORE_SIZE_ENV] = str(restore.size)
     if launch_name:
         # Which start of the runner this is, so a wait on it reads only what
         # this start left in the runner's log (``runner.LAUNCH``).
@@ -716,9 +730,10 @@ cheese_launch_phase credentials_selected
     # What a running session is compared against: the whole launch, written
     # without the two things that are not the platform's. The system prompt is
     # the room's and is rebuilt every turn; a live session keeps the one it
-    # started with. The resume offer and the retired conversation name the
-    # conversation, which a relaunch continues or replaces by its own rule
-    # (``ClaudeCodeDriver.launch``), and the launch name is new on every turn.
+    # started with. The resume offer, the retired conversation and the
+    # restore name the conversation, which a relaunch continues or replaces by
+    # its own rule (``ClaudeCodeDriver.launch``), and the launch name is new on
+    # every turn.
     # The helpers a
     # release puts into a running session are left out too, since changing
     # one is a release and not a relaunch, and so is the installer of the
@@ -733,7 +748,15 @@ cheese_launch_phase credentials_selected
     fixed_env = {
         k: v
         for k, v in env.items()
-        if k not in ("CHEESE_RESUME_SESSION", RETIRED_ENV, LAUNCH)
+        if k
+        not in (
+            "CHEESE_RESUME_SESSION",
+            RETIRED_ENV,
+            LAUNCH,
+            RESTORE_URL_ENV,
+            RESTORE_SHA256_ENV,
+            RESTORE_SIZE_ENV,
+        )
     }
     contract = hashlib.sha256(
         json.dumps(
@@ -859,6 +882,9 @@ class ClaudeLaunch:
     resume_session_id: str | None = None
     # The conversation the platform no longer continues (``RETIRED_ENV``).
     retired_session_id: str | None = None
+    # The offered conversation as the platform rebuilt it from its record,
+    # laid down before it is resumed (``RESTORE_URL_ENV``).
+    restore: Restore | None = None
     # Names this start of the runner (``runner.LAUNCH``); new on every turn,
     # so it is never part of what a live session is compared against.
     launch_name: str = ""
@@ -876,6 +902,7 @@ class ClaudeLaunch:
             # about the conversation, so every launch offers to continue it.
             resume_session_id=self.resume_session_id,
             retired_session_id=self.retired_session_id,
+            restore=self.restore,
             launch_name=self.launch_name,
         )
 
@@ -886,6 +913,7 @@ def on_machine(
     system_prompt: str,
     resume_session_id: str | None,
     retired_session_id: str | None = None,
+    restore: Restore | None = None,
     launch_name: str = "",
 ) -> MachineLaunch:
     """Claude Code, now that a machine has said where and what this room is.
@@ -900,6 +928,7 @@ def on_machine(
         ca_pem=place.ca_pem,
         resume_session_id=resume_session_id,
         retired_session_id=retired_session_id,
+        restore=restore,
         project_id=place.project_id,
         launch_name=launch_name,
         # Which seat this session is: the agent the place was opened for, in

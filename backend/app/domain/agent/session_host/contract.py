@@ -14,6 +14,8 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from app.domain.agent.harness.claude_code import Restore
+
 
 class SessionError(RuntimeError):
     """The session could not be started or reached; the message says why."""
@@ -149,6 +151,12 @@ class SessionSpec:
     #: was given up on. A runner still running is started afresh once idle,
     #: as one on ``retired_token`` is.
     fresh: bool = False
+    #: ``resume_token`` as the platform rebuilt it from its record, which the
+    #: runner lays down before it resumes it: the session starts away from
+    #: where it last ran (`agent.session_restore`). A runner still running for
+    #: it, which holds an older copy, is started afresh once idle, as one on
+    #: ``retired_token`` is. Claude Code only.
+    restore: Restore | None = None
     #: What its tools read of where they act (the project, the room).
     env: Mapping[str, str] = field(default_factory=dict)
     #: Who it acts as, when that is a teammate's handle.

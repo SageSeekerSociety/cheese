@@ -52,7 +52,37 @@ const UPGRADE_TURN_FAILED: Block = {
   },
 }
 
-/** 队友换到另一台电脑上运行，之前的对话留在原来那台上（`conversation_not_carried`）：频道里居中一行。 */
+/** 队友之前的对话没能接着说，这次从新对话开始（`conversation_not_carried`）：频道里居中一行，按原因措辞。 */
+function notCarried(key: string, content: string): Block {
+  return {
+    id: `catalog-${key}`,
+    conversation_id: 'demo',
+    kind: 'event',
+    author_type: 'platform',
+    author: 'system',
+    content,
+    created_at: new Date('2026-11-28T10:05:00+08:00').toISOString(),
+    shown_as: 'happening',
+    meta: {
+      event_type: 'conversation_not_carried',
+      severity: 'info',
+      who: 'platform',
+      seat: 'cheese',
+      i18n: { content: { key, params: { agent: '<@cheese>' } } },
+    },
+  }
+}
+
+const NOT_CARRIED_REOPENED = notCarried(
+  'conversationNotCarriedReopened',
+  '重新打开后，<@cheese>之前的对话没能接上，这次从新对话开始。之前的消息都还在，它会自己查看'
+)
+
+const NOT_CARRIED_TOO_LARGE = notCarried(
+  'conversationNotCarriedTooLarge',
+  '<@cheese>换到另一台电脑上运行，之前的对话太长，没能带过去，这次从新对话开始。之前的消息都还在，它会自己查看'
+)
+
 const CONVERSATION_NOT_CARRIED: Block = {
   id: 'catalog-conversation-not-carried',
   conversation_id: 'demo',
@@ -68,17 +98,6 @@ const CONVERSATION_NOT_CARRIED: Block = {
     who: 'platform',
     seat: 'cheese',
     i18n: { content: { key: 'conversationNotCarried', params: { agent: '<@cheese>' } } },
-  },
-}
-
-/** 归档的频道在清理开始后又取消归档：各位队友之前的对话没接上，从新对话开始（`conversation_not_carried`）。 */
-const NOT_CARRIED_REOPENED: Block = {
-  ...CONVERSATION_NOT_CARRIED,
-  id: 'catalog-conversation-not-carried-reopened',
-  content: '重新打开后，<@cheese>之前的对话没能接上，这次从新对话开始。之前的消息都还在，它会自己查看',
-  meta: {
-    ...CONVERSATION_NOT_CARRIED.meta,
-    i18n: { content: { key: 'conversationNotCarriedReopened', params: { agent: '<@cheese>' } } },
   },
 }
 
@@ -435,13 +454,19 @@ export const CONVERSATION_ENTRIES: CatalogEntry[] = [
       },
       {
         name: '换到另一台电脑：从新对话开始',
-        note: '运行队友的电脑换了一台，之前的对话留在原来那台上：居中一行说清它从新对话开始、之前的消息都在。',
+        note: '运行队友的电脑换了一台，之前的对话不能或没能在新电脑上接着说：居中一行说清它从新对话开始、之前的消息都在。',
         props: upgradeNotice(CONVERSATION_NOT_CARRIED),
         expect: '这次从新对话开始',
       },
       {
+        name: '换到另一台电脑：对话太长',
+        note: '之前的对话超过能在新电脑上恢复的大小：同一行，说明是因为太长。',
+        props: upgradeNotice(NOT_CARRIED_TOO_LARGE),
+        expect: '之前的对话太长',
+      },
+      {
         name: '重新打开后接不上之前的对话',
-        note: '频道归档后清理已经开始，又取消归档：各位队友从新对话开始，居中一行说清。',
+        note: '归档又取消归档的频道，各位队友接着归档前的对话；接不上时说一行。',
         props: upgradeNotice(NOT_CARRIED_REOPENED),
         expect: '重新打开后',
       },

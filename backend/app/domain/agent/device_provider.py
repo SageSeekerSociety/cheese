@@ -1314,7 +1314,14 @@ class DeviceChannel(Channel):
         # (`session_move`).
         if place is not None and place.resource_id != str(room.resource_id or room.id):
             place = None
-        host = place.machine if place else settings.agent_session_device_id
+        # A place another channel recorded is not this one's: a member's own
+        # login ran the session on their computer, and the project's model
+        # does not run there (`central_provider._center`).
+        host = (
+            place.machine
+            if place and place.channel == self.name
+            else settings.agent_session_device_id
+        )
         if not host:
             logger.error("session_host_unconfigured topic=%s", session.topic_id)
             raise ScreenSetupError(say("screenSessionMachineNotReady"))
