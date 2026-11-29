@@ -55,6 +55,20 @@ async def test_a_hung_up_machine_is_offline_and_what_waited_on_it_fails(
         await asyncio.wait_for(hub.exec(MACHINE, ["true"]), HANG_S)
 
 
+async def test_a_machine_already_away_is_not_waited_for_once_revoked(monkeypatch):
+    monkeypatch.setattr(hub_module, "RECONNECT_GRACE_S", HANG_S * 2)
+    hub = DeviceHub()
+    connector = await _connected(hub)
+    await hub.detach_device(MACHINE, connector)
+    assert hub.reconnecting(MACHINE)
+
+    await hub.disconnect_device(MACHINE)
+
+    assert not hub.reconnecting(MACHINE)
+    with pytest.raises(DeviceOffline):
+        await asyncio.wait_for(hub.exec(MACHINE, ["true"]), HANG_S)
+
+
 @pytest.fixture
 async def backend(monkeypatch):
     monkeypatch.setattr(settings, "device_connection_owner", True)

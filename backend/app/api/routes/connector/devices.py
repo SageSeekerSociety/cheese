@@ -396,14 +396,27 @@ async def agent_socket(
         device.device_id, transport, name=device.name
     )  # sends welcome{v}
 
-    recovery = (
-        None
-        if settings.device_connection_owner
-        else asyncio.create_task(recover_business_state(device.device_id))
-    )
+    recovery: asyncio.Task[None] | None = None
     opened_at = time.monotonic()
     close_code: int | None = None
     try:
+        # Read the token again now that the link is up. A machine removed
+        # while it dials in passed the read above before the removal
+        # committed, and the hang-up the removal sends after its commit
+        # (`device.disconnect`) found no link to end — this one came up after
+        # it. Read after the attach, every removal is caught by one side:
+        # committed before this read, the read sees it; committed after, its
+        # hang-up finds this link. Asking the database rather than having the
+        # hub remember revoked ids keeps a machine the token still names
+        # connected: a cloud machine enrolled again under the same id, or one
+        # whose subscription logins hold the token.
+        still = await owner_reads.device_for_token(db, token)
+        await db.commit()
+        if still is None or still.device_id != device.device_id:
+            await device_hub.disconnect_device(device.device_id)
+            return
+        if not settings.device_connection_owner:
+            recovery = asyncio.create_task(recover_business_state(device.device_id))
         while True:
             # A failed outbound send can disconnect an already accepted socket.
             if websocket.application_state is WebSocketState.DISCONNECTED:

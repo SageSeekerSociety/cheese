@@ -12,6 +12,8 @@ import time
 
 from app.core import background
 from app.domain.agent.device_hub import device_hub
+from app.domain.device.disconnect import disconnect_once_committed
+from app.domain.device.wiring import sql_device_service
 from tests.conftest import seed_user
 
 SETTLE_S = 5
@@ -70,6 +72,41 @@ def test_removing_a_connected_machine_takes_it_offline(client, monkeypatch):
 
         assert _until(lambda: not device_hub.is_online(device_id))
         # The connector is told why: refused, as a dial with its token now is.
+        frame = ws.receive()
+        assert frame["type"] == "websocket.close"
+        assert frame["code"] == 1008
+
+
+def test_a_machine_removed_while_it_dials_in_does_not_stay_connected(
+    client, monkeypatch
+):
+    """The dial's token was good when it was read, and the removal commits
+    before the link is up: the hang-up the removal sends finds nothing to hang
+    up on, and the link that comes up after it must not stay."""
+    _no_recovery(monkeypatch)
+    owner = seed_user(client, "kemal")
+    machine = _enroll(client, owner)
+    device_id = machine["device_id"]
+    attach = device_hub.attach_device
+
+    async def removed_first(attached_id, transport, **kwargs):
+        async with client.test_factory() as db:
+            service = sql_device_service(db)
+            device = await service.get_device(device_id)
+            assert await service.remove(device_id, actor_user_id=device.owner_user_id)
+            disconnect_once_committed(db, device_hub, device_id)
+            await db.commit()
+        monkeypatch.setattr(device_hub, "attach_device", attach)
+        await attach(attached_id, transport, **kwargs)
+
+    monkeypatch.setattr(device_hub, "attach_device", removed_first)
+
+    with client.websocket_connect(
+        "/connector/agent", headers=_bearer(machine["token"])
+    ) as ws:
+        # The link came up: the removal had committed by then.
+        assert ws.receive_json()["t"] == "welcome"
+        assert _until(lambda: not device_hub.is_online(device_id))
         frame = ws.receive()
         assert frame["type"] == "websocket.close"
         assert frame["code"] == 1008

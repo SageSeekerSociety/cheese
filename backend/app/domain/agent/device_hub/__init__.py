@@ -208,11 +208,16 @@ class DeviceHub:
         closed with 1008, the code a dial with an unknown token is refused
         with."""
         device = self._devices.get(device_id)
-        if device is None or device.transport is None:
+        if device is None:
             return
         transport = device.transport
-        device.drop_transport(transport)
+        if transport is not None:
+            device.drop_transport(transport)
+        # Also for a machine whose link was already down: it is not on its way
+        # back either.
         device.dropped_at = None
+        if transport is None:
+            return
         # Behind the send lock, as every write to the socket is; the drop has
         # already ended a write that stalled there. Bounded: a peer that stopped
         # reading never takes the close frame off the wire (see
