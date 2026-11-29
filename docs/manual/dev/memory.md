@@ -200,6 +200,7 @@ limits: INDEX_MAX_LINES, INDEX_MAX_BYTES, INDEX_LINE_MAX, BODY_MAX
 - **按项目一把锁。** 锁是 `memory_dream_states.claimed_at` 上的一次比较并交换（`dream.claim`），抢不到就跳过这一次，不排队——下一次巡检很快就到，排队只会让一个项目的整理堆成队列。
 - **跑在已有的巡检上**，不新开调度器：`PeriodicRunner` 里那条 `sweep_memory_dreams`（每 `settings.memory_dream_sweep_interval_s`，默认 600 秒）挨个项目问一句该不该，**串行**跑（一次整理是几次可能各跑几分钟的模型调用）。
 - **这一轮删得太多就先当它没删。** 一次整理删掉某个作用域一半以上、且超过 3 条，判为「这不像是整理，更像是那棵树出了事」：那个作用域这一次一条都不写、平台上一条都不少（`dream.removal_refused`，数值和会话侧那次对账共用一份 `tree.BULK_DELETE_*`）。批量删除是个信号，不是一步操作。
+- **失败了就往后退。** 失败的那次不推进 `last_dream_at`（`dream.release`），只看量和间隔的话下一次巡检会立刻再跑；而失败多半是同一个原因（模型服务拒绝、平台在供应商那边的额度用完），再跑只是再失败一次。所以接连失败的项目要等：第一次失败后 30 分钟（`FAILURE_BACKOFF_FIRST`），之后每多失败一次翻一倍，最多一天（`FAILURE_BACKOFF_MAX`）；成功或被拒一次就从头算。接连失败几次从 `memory_dream_runs` 最近几条已收尾的记录里数（`dream.failure_streak`），不另记一份。
 - **拒绝也记一次账。** 拒绝执行的那次照样推进 `last_dream_at`：不推进的话下一次巡检立刻再跑一遍，一个坏掉的树会把 token 烧在一遍遍重复的拒绝上。拒绝本身记在 `memory_dream_runs`（`status=refused`），并报给平台的告警（`alerting`），不进任何房间。
 
 **怎么跑。** 按作用域分开跑，一次只读一个作用域，每一份是平台在项目的整理 key（`project.settings["llm_gateway_dream_key"]`）上发的一次模型调用（`MemoryLedger._dream_scope`），模型是平台默认的 `agent_model`。没有会话、没有工具、没有凭证、没有座位，所以整理不在任何房间里说话，也不在任何现场留下记录。

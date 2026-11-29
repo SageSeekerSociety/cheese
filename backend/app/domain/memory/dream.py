@@ -36,6 +36,13 @@
 一条都不少（`removal_refused`）。规矩的数值和会话侧那次对账共用一份（`tree.BULK_DELETE_*`）
 ——两处要防的是同一件事，两个数就会漂开。
 
+**失败了就往后退。** 失败的那次不推进 `last_dream_at`（`release`），所以只看量和
+间隔的话，下一次巡检（十分钟一次）会立刻再跑一遍；而失败多半是同一个原因（模型
+服务拒绝、平台在供应商那边的额度用完），再跑一遍只是再失败一遍、再烧一次调用。
+所以接连失败的项目要等：第一次失败后等 `FAILURE_BACKOFF_FIRST`，之后每多失败一次
+翻一倍，最多等 `FAILURE_BACKOFF_MAX`；成功或被拒一次，就从头算。接连失败了几次
+不另记一份，从 `memory_dream_runs` 里最近几条已收尾的记录数出来（`failure_streak`）。
+
 **拒绝也记一次账。** 拒绝执行的那次整理照样推进 `last_dream_at`：不推进的话，
 下一次巡检会立刻再跑一遍，而一个坏掉的树会把 token 烧在一遍遍重复的拒绝上。
 拒绝这件事本身记在 `memory_dream_runs` 里（`status=refused`），并报给平台的告警：
@@ -82,6 +89,15 @@ DEFAULT_MIN_INTERVAL = timedelta(hours=4)
 #: 不然一次被打断的整理会把一个项目永远锁住，而那条记录的 owner 早就没了。
 CLAIM_TTL = timedelta(hours=6)
 
+#: 整理失败之后，下一次至少等这么久；接连失败一次翻一倍（见模块开头）。
+FAILURE_BACKOFF_FIRST = timedelta(minutes=30)
+
+#: 接连失败最多等这么久：原因修好之后，一个项目最晚一天内重新整理上。
+FAILURE_BACKOFF_MAX = timedelta(days=1)
+
+#: 数接连失败时最多往回看几条记录：翻倍到第 7 次就过了上限，再往前数不改变结果。
+_STREAK_LOOKBACK = 8
+
 #: 阈值的时间原点：从没整理过的项目，所有的花销都算数。
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
@@ -126,22 +142,51 @@ class DreamDue:
     reason: str
 
 
+@dataclass(frozen=True)
+class FailureStreak:
+    """最近接连失败了几次，最后一次是什么时候收尾的。"""
+
+    count: int = 0
+    last_failed_at: datetime | None = None
+
+
+#: 一次都没失败过（或上一次没失败）。
+NO_FAILURES = FailureStreak()
+
+
+def failure_backoff(streak: FailureStreak) -> timedelta:
+    """接连失败 ``streak.count`` 次之后，离最后一次失败至少要等多久。"""
+    if streak.count <= 0:
+        return timedelta(0)
+    # 真实的接连失败数到不了回看的条数以上；这里再卡一次，免得更大的数让
+    # timedelta 溢出。
+    doublings = min(streak.count, _STREAK_LOOKBACK) - 1
+    return min(FAILURE_BACKOFF_FIRST * 2**doublings, FAILURE_BACKOFF_MAX)
+
+
 def due_decision(
     settings: DreamSettings,
     *,
     tokens: int,
     last_dream_at: datetime | None,
     now: datetime,
+    failures: FailureStreak = NO_FAILURES,
 ) -> DreamDue:
-    """这个项目现在该整理记忆吗（纯函数：花销和上次整理的时刻由调用方取好）。
+    """这个项目现在该整理记忆吗（纯函数：花销、上次整理的时刻和接连失败的次数
+    由调用方取好）。
 
-    「不」有几种，读的人都想知道是哪一种：还没到量、还是还没到时间。日志里分得
-    开，才不会出现「整理怎么不跑」这种查不出来的问题。
+    「不」有几种，读的人都想知道是哪一种：还没到量、还没到时间、还是刚失败过。
+    日志里分得开，才不会出现「整理怎么不跑」这种查不出来的问题。
     """
     if tokens < settings.threshold_output_tokens:
         return DreamDue(False, tokens, "还没到量")
     if last_dream_at is not None and now - last_dream_at < settings.min_interval:
         return DreamDue(False, tokens, "距上次整理还没到间隔")
+    if (
+        failures.last_failed_at is not None
+        and now - failures.last_failed_at < failure_backoff(failures)
+    ):
+        return DreamDue(False, tokens, f"接连失败 {failures.count} 次，还在等")
     return DreamDue(True, tokens, "")
 
 
@@ -158,6 +203,28 @@ async def state_of(
     return await session.scalar(
         select(MemoryDreamState).where(MemoryDreamState.project_id == project_id)
     )
+
+
+async def failure_streak(session: AsyncSession, project_id: uuid.UUID) -> FailureStreak:
+    """这个项目最近接连失败了几次：从最新一条已收尾的整理记录往回数，数到第一条
+    不是失败的为止。还在跑的那条（或被打断、永远停在 running 的那条）不算。"""
+    rows = (
+        await session.execute(
+            select(MemoryDreamRun.status, MemoryDreamRun.finished_at)
+            .where(
+                MemoryDreamRun.project_id == project_id,
+                MemoryDreamRun.status != MemoryDreamRunStatus.running.value,
+            )
+            .order_by(MemoryDreamRun.started_at.desc())
+            .limit(_STREAK_LOOKBACK)
+        )
+    ).all()
+    count = 0
+    for status, _ in rows:
+        if status != MemoryDreamRunStatus.failed.value:
+            break
+        count += 1
+    return FailureStreak(count, rows[0][1] if count else None)
 
 
 async def claim(
@@ -216,7 +283,7 @@ async def finish(
 
 async def release(session: AsyncSession, state: MemoryDreamState) -> None:
     """跑失败了（没跑起来、会话答不了）也放锁，但**不**推进 ``last_dream_at``：
-    这一次不算整理过，下一轮巡检该再来一次。"""
+    这一次不算整理过。再来一次要等多久，由失败记录定（`failure_streak`）。"""
     state.claimed_at = None
     await session.flush()
 
@@ -411,17 +478,22 @@ __all__ = [
     "DREAM_KIND",
     "DREAM_SETTINGS_KEY",
     "EPOCH",
+    "FAILURE_BACKOFF_FIRST",
+    "FAILURE_BACKOFF_MAX",
     "PROMPT_SCOPE_MAX",
     "DreamDue",
     "DreamSettings",
     "DreamAnswer",
     "DreamAnswerError",
+    "FailureStreak",
     "claim",
     "clip",
     "close_run",
     "dream_settings",
     "dream_answer",
     "due_decision",
+    "failure_backoff",
+    "failure_streak",
     "finish",
     "open_run",
     "refused_scopes",
