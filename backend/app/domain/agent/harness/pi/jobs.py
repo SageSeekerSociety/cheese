@@ -31,7 +31,7 @@ import uuid
 from pathlib import Path
 
 from app.domain.agent.harness.pi.machine import script_text
-from app.domain.agent.place import PLATFORM_PYTHON
+from app.domain.agent.place import EXECUTOR_PYTHON
 
 #: How long one read of a job waits on the machine for more output.
 READ_WAIT_S = 10.0
@@ -100,7 +100,7 @@ class Jobs:
                 command_id,
                 # The relay is the platform's, on its Python: the job's
                 # command is the project's, and runs on whatever it names.
-                f"exec {PLATFORM_PYTHON} - "
+                f"exec {EXECUTOR_PYTHON} - "
                 + " ".join([_fifo(command_id), shlex.quote(cwd), shlex.quote(command)]),
                 cwd=cwd,
                 stdin=script_text("relay").encode(),

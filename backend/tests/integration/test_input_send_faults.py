@@ -69,7 +69,7 @@ class Runtime(RoomSessions):
 
 def _seated(ref: SessionRef, host: Host) -> Runtime:
     """A room whose seat ``ref`` has a live session, working on the host's work."""
-    runtime = Runtime(SimpleNamespace(name="fault-channel"), CLAUDE_CODE, host)
+    runtime = Runtime(_platform_channel("fault-channel"), CLAUDE_CODE, host)
     seat = (ref.topic_id, ref.agent_handle)
     runtime.live[seat] = Live(
         ref, CoreRef(CLAUDE_CODE, "fault"), ref.agent_handle, "conversation"
@@ -305,3 +305,13 @@ def test_live_chat_retains_uncertain_input_instead_of_authorizing_queue(
             assert len(channel.admitted) == 1
 
     client.portal.call(run)
+
+
+def _platform_channel(name: str) -> SimpleNamespace:
+    """A channel whose sessions the platform runs, kept as every one is:
+    nothing they were started with is taken back."""
+
+    async def grant_holds(_session) -> bool:
+        return True
+
+    return SimpleNamespace(name=name, grant_holds=grant_holds)

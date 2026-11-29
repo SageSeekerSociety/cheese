@@ -49,3 +49,15 @@ def test_one_from_a_persons_own_computer_is_not():
         resource="r",
     )
     assert move is not None and not move.from_session_host
+
+
+def test_one_whose_row_was_written_before_that_was_recorded_may_have():
+    """A row last written before the platform recorded where a conversation
+    ran: it may have run on the session host, so it is not known not to
+    have."""
+    move = host_move(
+        _row({"device_id": "old-host", "resource_id": "r", "channel": "central"}),
+        center="laptop",
+        resource="r",
+    )
+    assert move is not None and move.from_session_host is None

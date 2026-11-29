@@ -6,8 +6,11 @@ gets there and the sandbox specs the project is offered),
 `PUT /topics/{topic_id}/environment-default` changes that default, and
 `PUT /topics/{topic_id}/sessions/{session_id}/environment` changes one agent's.
 `POST /topics/{topic_id}/sessions/{session_id}/work-lease` brings a session's
-hands up on the machine its environment places it on. ``topic_id`` is a room or
-a task: each is a conversation, with its own agents and its own default.
+hands up on the machine its environment places it on, and
+`GET /topics/{topic_id}/sessions/{session_id}/machine-grant` tells a session's
+runner whether the session still holds its machine whole. ``topic_id`` is a
+room or a task: each is a conversation, with its own agents and its own
+default.
 
 The module was split out of `app/api/routes/topics.py`, which imports nothing
 from it. ``ProjectRepository`` is imported from topics.py rather than from
@@ -19,7 +22,7 @@ import asyncio
 import uuid
 from typing import Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 
 from app.api.auth import ActorResolverDep, require_seated_agent
@@ -36,17 +39,20 @@ from app.core.errors import (
 from app.core.sandbox_auth import held_by_a_machine, scoped_token_claims
 from app.core.sentences import say
 from app.domain.agent.device_hub import device_hub
-from app.domain.agent.environment import Environment, dump, parse, stored
+from app.domain.agent.environment import (
+    Environment,
+    default_for,
+    dump,
+    parse,
+    stored,
+)
+from app.domain.agent.owner_provider import holds_machine
 from app.domain.agent_session.services import AgentSessionService
 from app.domain.device.supply import Supply
 from app.domain.device.wiring import sql_device_service
 from app.domain.machine import holder as holders
 from app.domain.machine import session_work
-from app.domain.machine.environments import (
-    check_allowed,
-    default_for,
-    offered_specs,
-)
+from app.domain.machine.environments import check_allowed, offered_specs
 from app.domain.machine.session_reports import conversation_sessions, devices_held_by
 from app.domain.membership.services import MemberService
 from app.domain.project_permissions import Permission
@@ -275,6 +281,41 @@ async def set_session_environment(
             and not await session_keeps_work(db, scoped_session),
         }
     )
+
+
+class MachineGrantOut(BaseModel):
+    holds: bool
+
+
+@router.get(
+    "/{topic_id}/sessions/{session_id}/machine-grant",
+    **typed_response(MachineGrantOut),
+)
+async def session_machine_grant(
+    topic_id: uuid.UUID,
+    session_id: uuid.UUID,
+    request: Request,
+    db: DbSession,
+    machine: str = Query(min_length=1),
+) -> dict:
+    """Whether the session still holds ``machine`` whole (`holds_machine`),
+    asked by its runner there before each turn of a process started holding
+    it (`claude_code.grant`). The caller is that session, with the credential
+    it was started with: it names this conversation and this session, and the
+    session is one of this conversation's. Asking changes nothing
+    (`holds_machine`)."""
+    claims = scoped_token_claims(credentials.presented(request.headers))
+    if (
+        claims is None
+        or claims.get("t") != str(topic_id)
+        or claims.get("session") != str(session_id)
+    ):
+        # i18n-exempt: the caller is a session's runner, not a person's screen
+        raise AuthenticationRequiredError("A credential for this session is required")
+    row = await AgentSessionService(db).by_id(session_id)
+    if row is None or row.conversation_id != topic_id:
+        raise NotFoundError.for_resource("session", str(session_id))
+    return ok({"holds": await holds_machine(db, row, machine)})
 
 
 class WorkLeaseRequest(BaseModel):

@@ -2034,6 +2034,96 @@ async def test_the_same_sessions_busy_screen_is_still_reused(caplog):
     assert again is first and hub.closed == []
 
 
+@pytest.mark.parametrize(
+    "ping",
+    [
+        {"alive": True, "working": False, "tasks": {"bash-1": "local_bash"}},
+        {"alive": True, "working": True, "tasks": {}},
+    ],
+)
+async def test_a_session_that_no_longer_holds_its_machine_is_not_kept_for_its_work(
+    caplog, ping
+):
+    """A member's own Claude Code started while its session held the machine
+    whole runs with nothing on the machine kept from it. When an administrator
+    moves the session to a sandbox, the next turn must not reach that process,
+    whatever it still has running: what it runs dies with it, and the
+    replacement starts kept to its own seat."""
+    hub = FakeHub()
+    whole = {"kind": "deferred", "session_id": "cheese", "local": True}
+    room = _executor_room(hub, target={**whole, "whole_machine": True})
+    first = await room.ensure()
+    hub.ping = ping
+
+    with caplog.at_level("INFO"):
+        taken = await room.ensure(
+            env={
+                "CHEESE_EXECUTION_TARGET": json.dumps({**whole, "whole_machine": False})
+            }
+        )
+
+    assert taken.sid != first.sid
+    assert hub.closed == [first.sid]
+    assert json.loads(hub.envs[-1]["CHEESE_EXECUTION_TARGET"])["whole_machine"] is False
+
+
+async def test_a_kept_process_left_running_for_its_work_stays_kept_and_running(
+    monkeypatch,
+):
+    """A member's own Claude Code kept to its seat has a command running in
+    the background when an administrator gives its session the machine whole.
+    The process is left running for that work, still kept, and the platform
+    goes on knowing it is kept: when the session is moved back to a sandbox
+    while that work runs, the process is not ended for a machine it never
+    held."""
+    from app.domain.agent.environment import Sandbox
+    from app.domain.machine import session_work
+
+    hub = FakeHub()
+    target = {"kind": "deferred", "session_id": "cheese", "local": True}
+    room = _executor_room(hub, target={**target, "whole_machine": False})
+    first = await room.ensure()
+    hub.ping = {"alive": True, "working": False, "tasks": {"bash-1": "local_bash"}}
+
+    held = await room.ensure(
+        env={"CHEESE_EXECUTION_TARGET": json.dumps({**target, "whole_machine": True})}
+    )
+    monkeypatch.setattr(
+        session_work,
+        "device_hub",
+        SimpleNamespace(
+            screens_for_topic=lambda key: [s for s in hub.opened if s.topic_id == key],
+            close_screen=hub.close_screen,
+        ),
+    )
+    await session_work._end_unconfined(
+        room.arguments["topic_id"], "cheese", Sandbox(spec="standard")
+    )
+
+    assert held.sid == first.sid
+    assert hub.closed == []
+
+
+async def test_a_session_started_before_its_machine_could_be_kept_is_not_kept_for_its_work():
+    """A member's own Claude Code started before the platform could keep it to
+    its seat ran with nothing on the machine kept from it, and its target said
+    only that it was the machine's own (``local``). Adopted after the release
+    with work still running, it is not kept for that work once its session
+    does not hold the machine: the next turn goes to a kept process."""
+    hub = FakeHub()
+    before = {"kind": "deferred", "session_id": "cheese", "local": True}
+    room = _executor_room(hub, target=before)
+    first = await room.ensure()
+    hub.ping = {"alive": True, "working": False, "tasks": {"bash-1": "local_bash"}}
+
+    taken = await room.ensure(
+        env={"CHEESE_EXECUTION_TARGET": json.dumps({**before, "whole_machine": False})}
+    )
+
+    assert taken.sid != first.sid
+    assert hub.closed == [first.sid]
+
+
 # --- seats: a room's teammates have one session each -------------------------
 
 

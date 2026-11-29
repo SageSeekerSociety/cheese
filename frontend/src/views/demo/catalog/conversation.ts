@@ -52,7 +52,7 @@ const UPGRADE_TURN_FAILED: Block = {
   },
 }
 
-/** 队友换到另一台电脑上运行，之前的对话留在原来那台上（`conversation_not_carried`）：频道里居中一行。 */
+/** 队友之前的对话没能接着说，这次从新对话开始（`conversation_not_carried`）：频道里居中一行，按原因措辞。 */
 function notCarried(key: string, content: string): Block {
   return {
     id: `catalog-${key}`,
@@ -76,6 +76,11 @@ function notCarried(key: string, content: string): Block {
 const NOT_CARRIED_REOPENED = notCarried(
   'conversationNotCarriedReopened',
   '重新打开后，<@cheese>之前的对话没能接上，这次从新对话开始。之前的消息都还在，它会自己查看'
+)
+
+const NOT_CARRIED_TOO_LARGE = notCarried(
+  'conversationNotCarriedTooLarge',
+  '<@cheese>换到另一台电脑上运行，之前的对话太长，没能带过去，这次从新对话开始。之前的消息都还在，它会自己查看'
 )
 
 const CONVERSATION_NOT_CARRIED: Block = {
@@ -209,6 +214,20 @@ const REQUEST_REFUSED = failureLine('refused', '这次没做完', {
   detail_label: '详细说明',
   i18n: {
     content: { key: 'turnFailedService', params: {} },
+    detail_label: { key: 'labelDetails', params: {} },
+  },
+})
+
+const MEMBER_QUOTA_WORDS =
+  'API Error: 400 litellm.BadRequestError: AnthropicException - {"error":"本月成员额度已用完，无法继续使用组织付费资源，请申请临时额度或调整成员额度后重试。"}'
+
+const MEMBER_QUOTA = failureLine('member-quota', '这次没做完：本月成员额度已用完', {
+  retryable: true,
+  code: 'member_quota_exhausted',
+  detail: `组织付费模型的本月成员额度已经用完，这次请求本身没有问题。需要管理员发放临时额度或调高成员额度，之后点「重试」就能接着做。\n\n服务原话：\n${MEMBER_QUOTA_WORDS}`,
+  detail_label: '详细说明',
+  i18n: {
+    content: { key: 'turnFailedMemberQuota', params: {} },
     detail_label: { key: 'labelDetails', params: {} },
   },
 })
@@ -422,6 +441,12 @@ export const CONVERSATION_ENTRIES: CatalogEntry[] = [
         expectSelector: '[data-testid="platform-notice"]',
       },
       {
+        name: '没做完：本月成员额度已用完',
+        note: '组织网关以 400 拒收、原话说成员本月额度用完：说额度，不说请求无效；带「重试」，管理员加了额度后重试就能接着做。',
+        props: failureNotice(MEMBER_QUOTA),
+        expect: '本月成员额度已用完',
+      },
+      {
         name: '没做完，已停下',
         note: '一轮很久没有任何输出、平台把它停下了：这是平台的问题，不说模型出错；带「重试」，同时告警给运维。',
         props: failureNotice(TURN_STOPPED),
@@ -429,9 +454,15 @@ export const CONVERSATION_ENTRIES: CatalogEntry[] = [
       },
       {
         name: '换到另一台电脑：从新对话开始',
-        note: '运行队友的电脑换了一台，之前的对话留在原来那台上：居中一行说清它从新对话开始、之前的消息都在。',
+        note: '运行队友的电脑换了一台，之前的对话不能或没能在新电脑上接着说：居中一行说清它从新对话开始、之前的消息都在。',
         props: upgradeNotice(CONVERSATION_NOT_CARRIED),
         expect: '这次从新对话开始',
+      },
+      {
+        name: '换到另一台电脑：对话太长',
+        note: '之前的对话超过能在新电脑上恢复的大小：同一行，说明是因为太长。',
+        props: upgradeNotice(NOT_CARRIED_TOO_LARGE),
+        expect: '之前的对话太长',
       },
       {
         name: '重新打开后接不上之前的对话',

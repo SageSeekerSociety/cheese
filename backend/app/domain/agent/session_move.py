@@ -59,11 +59,10 @@ class HostMove:
     token: str
     origin: tuple[str, str]
     target: tuple[str, str]
-    #: The teammate whose seat wrote it there.
-    agent: str
     #: The conversation ran on the deployment's session host as it was then
-    #: (``ON_SESSION_HOST``): what it was handed is every member's.
-    from_session_host: bool = False
+    #: (``ON_SESSION_HOST``): what it was handed is every member's. None when
+    #: its row was written before that was recorded: it may have.
+    from_session_host: bool | None = False
 
 
 def host_move(row: AgentSession, *, center: str, resource: str) -> HostMove | None:
@@ -82,13 +81,17 @@ def host_move(row: AgentSession, *, center: str, resource: str) -> HostMove | No
     target = (center, resource)
     if origin == target:
         return None
-    agent = (location.get("runtime") or {}).get("agent_handle") or row.agent_handle
-    from_session_host = bool(
-        location.get(CONVERSATION_ON_SESSION_HOST)
+    ran_there = location.get(
+        CONVERSATION_ON_SESSION_HOST
         if location.get(CONVERSATION_ON)
-        else location.get(ON_SESSION_HOST)
+        else ON_SESSION_HOST
     )
-    return HostMove(row.resume_token, origin, target, agent, from_session_host)
+    return HostMove(
+        row.resume_token,
+        origin,
+        target,
+        None if ran_there is None else bool(ran_there),
+    )
 
 
 #: What the room is told, by why the conversation did not come along

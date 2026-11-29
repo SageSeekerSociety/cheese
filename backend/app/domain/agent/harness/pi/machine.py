@@ -28,7 +28,7 @@ import uuid
 from pathlib import Path
 
 from app.domain.agent.executor_transport import DEFERRED_WORKSPACE, RemoteClient
-from app.domain.agent.place import PLATFORM_PYTHON
+from app.domain.agent.place import EXECUTOR_PYTHON
 
 #: How long one read of a running command waits for more output: well under the
 #: executor's own bound for a read (`COMMAND_READ_WAIT_S`), so an abort or a
@@ -391,10 +391,10 @@ class Machine:
 
     def _on_machine_text(self, program: str):
         """A Python program run in the checkout on the machine, on the
-        platform's Python (`place.PLATFORM_PYTHON`), never the project's
-        `python3`; what it printed, as JSON."""
+        platform's Python (`place.EXECUTOR_PYTHON`), never the project's
+        `python3` where the executor names it; what it printed, as JSON."""
         output = self._check(
-            f"exec {PLATFORM_PYTHON} - {_quote(self.workspace)}",
+            f"exec {EXECUTOR_PYTHON} - {_quote(self.workspace)}",
             stdin=program.encode(),
         )
         return json.loads(output)

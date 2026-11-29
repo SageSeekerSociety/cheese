@@ -188,6 +188,10 @@ class SeatChannel:
     builds_model_env = False
     _session_factory = None
 
+    async def grant_holds(self, session: SessionRef) -> bool:
+        """Its runners are the platform's, kept as every one is."""
+        return True
+
     def __init__(self, *, harness: str = CLAUDE_CODE, **policy: float) -> None:
         # (conversation, acting agent) → the session, and the
         # state directory its runner is reached at.

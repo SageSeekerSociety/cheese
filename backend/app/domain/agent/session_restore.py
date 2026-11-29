@@ -106,7 +106,11 @@ class Staged:
 
 
 async def may_land(
-    db: AsyncSession, origin: str, target: str, *, from_session_host: bool = False
+    db: AsyncSession,
+    origin: str,
+    target: str,
+    *,
+    from_session_host: bool | None = False,
 ) -> bool:
     """Whether the conversation a session had on computer ``origin`` may be
     laid down on ``target``, where it starts now, without anyone new reading
@@ -121,10 +125,11 @@ async def may_land(
     read, whoever enrolled the computers. A conversation that ran on the
     session host as it was configured then (``from_session_host``) is
     everyone's still, after the deployment has moved its session host: it goes
-    nowhere but onto the session host or within one computer."""
+    nowhere but onto the session host or within one computer, and so does one
+    whose row was written before that was recorded (None): it may have."""
     if target == settings.agent_session_device_id or target == origin:
         return True
-    if from_session_host:
+    if from_session_host is not False:
         return False
     owner = await _own_computer_of(db, origin)
     return owner is not None and owner == await _own_computer_of(db, target)
@@ -210,9 +215,7 @@ async def rebuild(
     ``subagents/agent-<id>.jsonl`` with its ``.meta.json``, each record
     without the ``cwd`` the runner fills in. None when the record holds
     nothing of that conversation. Raises `TooLarge` past ``MAX_BYTES``."""
-    stored = _of_conversation(
-        await _records(db, storage, conversation_id, agent_handle), token
-    )
+    stored = await _records(db, storage, conversation_id, agent_handle, token)
     digests = set(_digests([entry["record"] for entry in stored]))
     images: dict[str, bytes] = {}
     if digests:
@@ -251,13 +254,18 @@ async def _records(
     storage: StorageBackend | None,
     conversation_id: uuid.UUID,
     agent_handle: str,
+    token: str,
 ) -> list[dict]:
-    """Every Claude Code record seat ``agent_handle`` kept in the
-    conversation, in the order it wrote them, as the platform reads them for
-    itself. Raises `TooLarge` once they are past ``MAX_BYTES``."""
+    """The Claude Code records seat ``agent_handle`` kept of conversation
+    ``token`` (`_of_conversation`), in the order it wrote them, as the
+    platform reads them for itself. Read page by page and kept only when
+    they are that conversation's: the seat's other conversations in the room
+    are neither held nor counted. Raises `TooLarge` once the kept ones are
+    past ``MAX_BYTES``."""
     found: list[dict] = []
     total = 0
     after = None
+    current = None
     while True:
         page = await records.read(
             db,
@@ -270,6 +278,10 @@ async def _records(
         )
         for item in page.items:
             if item["harness"] != CLAUDE_CODE or item["agent_handle"] != agent_handle:
+                continue
+            # Named or not, as `_of_conversation` reads them.
+            current = item["record"].get("session_id") or current
+            if current != token:
                 continue
             total += records.size(item)
             if total > MAX_BYTES:
@@ -635,13 +647,17 @@ def _pack(files: dict[str, bytes]) -> bytes:
 # --- the bucket ----------------------------------------------------------------
 
 
-async def stage(storage, session: SessionRef, body: bytes) -> Staged:
-    """``body`` in the private bucket under a key of this start's own, and
-    the URL its runner fetches it by."""
-    key = (
+def key_for(session: SessionRef) -> str:
+    """A key of one start's own in the private bucket."""
+    return (
         f"{KEY_PREFIX}/{session.project_id}/{session.conversation_id}/"
         f"{session.agent_handle}/{uuid.uuid4()}.tar.gz"
     )
+
+
+async def stage(storage, key: str, body: bytes) -> Staged:
+    """``body`` in the private bucket under ``key`` (`key_for`), and the URL
+    its runner fetches it by."""
     # By one presigned PUT, the way a machine sends what it keeps: one
     # request whose length is the body's, through no proxy the environment
     # names (the bucket client uses none either).

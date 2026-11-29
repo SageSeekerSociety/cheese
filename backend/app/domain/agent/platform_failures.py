@@ -146,6 +146,9 @@ from app.domain.agent.platform_failure_cli_notices import (
     is_login_expired as is_login_expired,
 )
 from app.domain.agent.platform_failure_cli_notices import (
+    is_member_quota_exhausted as is_member_quota_exhausted,
+)
+from app.domain.agent.platform_failure_cli_notices import (
     is_request_refused as is_request_refused,
 )
 from app.domain.agent.platform_failure_rules import (

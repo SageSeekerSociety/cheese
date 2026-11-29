@@ -28,12 +28,10 @@ def stage_launch(home, case, ca, project, topic, owner, port):
     sys.path.insert(0, str(BACKEND))
     os.environ["WORKSPACE_ROOT"] = str(home / "platform-data")
     os.environ["SUBSCRIPTION_CA_BACKEND_PATH"] = ca
-    from app.domain.agent.central_provider import CentralChannel
     from app.domain.agent.device_provider import DeviceChannel, screen_launch_env
     from app.domain.agent.harness.claude_code import ClaudeLaunch
     from app.domain.agent.harness.claude_code.cli import LAUNCH_ARGS
     from app.domain.agent.launch import MachinePlace
-    from app.domain.agent.owner_provider import OwnerChannel
     from app.domain.agent.place import OWN_LOGIN_ID, OWN_MODEL
     from app.domain.agent.screen_model_env import screen_model_env
     from app.domain.device.login_kind import FIRST_LOGIN
@@ -47,7 +45,8 @@ def stage_launch(home, case, ca, project, topic, owner, port):
     api_base, handle = "http://127.0.0.1", "subscription-e2e"
     model_env, ca_pem, _ = screen_model_env(
         {"CHEESE_OWN_LOGIN": "1", OWN_LOGIN_ID: FIRST_LOGIN, OWN_MODEL: "sonnet"}
-        if owned else {},
+        if owned
+        else {},
         token="",
         project_id=project,
         topic_id=topic,
@@ -58,25 +57,41 @@ def stage_launch(home, case, ca, project, topic, owner, port):
     )
     # Where the session runs beside its executor, as the channel that starts
     # it decides: a metered session in a namespace of its own on the session
-    # host, a member's own Claude Code as a plain process on its owner's machine.
-    channel = OwnerChannel if owned else CentralChannel
+    # host (`CentralChannel` hands the target on as it is), a member's own
+    # Claude Code as a plain process on its owner's machine: `local`, and
+    # holding that machine whole, so nothing of it is kept from the process
+    # (`OwnerChannel._deferred_target`).
+    placed = {"local": True, "whole_machine": True, "machine": DEVICE} if owned else {}
     # The target a session holds once its lease names the room's machine
     # (`client._take_leased_machine`), as the channel places it. The executor
     # route it names is on `port`, which the test holds listening from now
     # until its last turn (`RELAY_FD`), so the launch is assembled with the
     # target its session is handed.
     target = {
-        "kind": "device", "device_id": DEVICE,
-        "url": f"http://127.0.0.1:{port}/executor", "mcp_servers": [],
-        **channel._deferred_target(None, {}, apart=False),
+        "kind": "device",
+        "device_id": DEVICE,
+        "url": f"http://127.0.0.1:{port}/executor",
+        "mcp_servers": [],
+        **placed,
     }
     place = MachinePlace(
-        home=str(home), workdir=str(workspace), store="", state=str(home / "state"),
-        api_base=api_base, project_id=project, topic_id=topic, agent_handle=handle,
-        execution_target=target, ca_pem=ca_pem, seat=handle, own_login=owned,
+        home=str(home),
+        workdir=str(workspace),
+        store="",
+        state=str(home / "state"),
+        api_base=api_base,
+        project_id=project,
+        topic_id=topic,
+        agent_handle=handle,
+        execution_target=target,
+        ca_pem=ca_pem,
+        seat=handle,
+        own_login=owned,
     )
     launch = ClaudeLaunch(system_prompt="").on(place)
-    _, env = screen_launch_env(place, launch, model_env, token="", agent_configuration="")
+    _, env = screen_launch_env(
+        place, launch, model_env, token="", agent_configuration=""
+    )
 
     bundle = session_skill_bundle(None)
     cache = owner / ".cheese/skill-bundles"
@@ -100,7 +115,9 @@ def stage_launch(home, case, ca, project, topic, owner, port):
         "CHEESE_PYTHON": sys.executable,
         **env,
     }
-    raw = subprocess.check_output(["/bin/sh", str(script)], cwd=workspace, env=shell_env)
+    raw = subprocess.check_output(
+        ["/bin/sh", str(script)], cwd=workspace, env=shell_env
+    )
     (home / "production.json").write_text(
         json.dumps({"env": parse_environ(raw), "args": LAUNCH_ARGS, "target": target})
     )
@@ -113,7 +130,8 @@ def parse_environ(raw):
 def redact(env):
     return {
         key: "***" + value[-4:]
-        if value and any(part in key for part in ("TOKEN", "SECRET", "PASSWORD", "API_KEY"))
+        if value
+        and any(part in key for part in ("TOKEN", "SECRET", "PASSWORD", "API_KEY"))
         and key != "CHEESE_TOKEN_EXPIRES"
         else value
         for key, value in sorted(env.items())
@@ -137,12 +155,16 @@ def stand_ins(built, owned, proxy, ca):
     neither proxy nor CA in production; the fixture adds both to reach the
     stub."""
     if owned:
-        named = sorted(({"CHEESE_TUNNEL_URL", "NODE_EXTRA_CA_CERTS"} | PROXIES) & set(built))
+        named = sorted(
+            ({"CHEESE_TUNNEL_URL", "NODE_EXTRA_CA_CERTS"} | PROXIES) & set(built)
+        )
         if named:
             raise RuntimeError(f"Own-login launch names the metering route: {named}")
         return {"HTTPS_PROXY": proxy, "NODE_EXTRA_CA_CERTS": ca}
     if not built.get("CHEESE_TUNNEL_URL") or PROXIES & set(built):
-        raise RuntimeError("Metered launch must name its tunnel and no proxy of its own")
+        raise RuntimeError(
+            "Metered launch must name its tunnel and no proxy of its own"
+        )
     return {"HTTPS_PROXY": proxy}
 
 
@@ -152,7 +174,8 @@ def run_session(runtime, home, case, binary, action, proxy, ca=None):
     owned = case == "owned"
     if action == "status":
         return subprocess.run(
-            [binary, "auth", "status"], env={**launched, **stand_ins(launched, owned, proxy, ca)},
+            [binary, "auth", "status"],
+            env={**launched, **stand_ins(launched, owned, proxy, ca)},
             check=False,
         ).returncode
 
@@ -187,13 +210,19 @@ def run_session(runtime, home, case, binary, action, proxy, ca=None):
                 if launch["command"][2:3] == ["enter"]
                 else {}
             )
-            with subprocess.Popen(launch["command"], env=env, cwd=launch["cwd"]) as process:
+            with subprocess.Popen(
+                launch["command"], env=env, cwd=launch["cwd"]
+            ) as process:
                 proc = Path(f"/proc/{process.pid}")
                 interpreter = os.path.realpath(sys.executable)
                 deadline = time.monotonic() + 5
-                while os.readlink(proc / "exe") == interpreter or not (raw := (proc / "environ").read_bytes()):
+                while os.readlink(proc / "exe") == interpreter or not (
+                    raw := (proc / "environ").read_bytes()
+                ):
                     if time.monotonic() >= deadline:
-                        raise RuntimeError("Claude Code did not start in the launch's process")
+                        raise RuntimeError(
+                            "Claude Code did not start in the launch's process"
+                        )
                     time.sleep(0.005)
                 actual = parse_environ(raw)
                 audit = {
@@ -205,15 +234,23 @@ def run_session(runtime, home, case, binary, action, proxy, ca=None):
                     "fixture": redact(fixture),
                     "entered": entered,
                     "differs_from_production": redact(
-                        {key: value for key, value in actual.items() if production.get(key) != value}
+                        {
+                            key: value
+                            for key, value in actual.items()
+                            if production.get(key) != value
+                        }
                     ),
                     "missing": sorted(set(production) - set(actual)),
-                    "settings_env": redact(json.loads((directory / "settings.json").read_text())["env"]),
+                    "settings_env": redact(
+                        json.loads((directory / "settings.json").read_text())["env"]
+                    ),
                 }
                 print("SESSION_ENV " + json.dumps(audit), file=sys.stderr, flush=True)
                 if actual != {**production, **entered, **fixture}:
                     process.kill()
-                    raise RuntimeError("Claude process environment differs from its production launch")
+                    raise RuntimeError(
+                        "Claude process environment differs from its production launch"
+                    )
                 return process.wait()
         finally:
             # The view outlives the session until its server sees it ended
@@ -223,9 +260,16 @@ def run_session(runtime, home, case, binary, action, proxy, ca=None):
 
 def interpreter_additions(env):
     """What this Python sets in its own environment when started with `env`."""
-    started = json.loads(subprocess.check_output(
-        [sys.executable, "-c", "import json, os; print(json.dumps(dict(os.environ)))"], env=env,
-    ))
+    started = json.loads(
+        subprocess.check_output(
+            [
+                sys.executable,
+                "-c",
+                "import json, os; print(json.dumps(dict(os.environ)))",
+            ],
+            env=env,
+        )
+    )
     return {key: value for key, value in started.items() if env.get(key) != value}
 
 
@@ -237,13 +281,29 @@ def executor(runtime, home, state, binary, env, *, network):
     platform = Path(runtime["platform_socket_directory"](state))
     public = Path(runtime["socket_path"](state))
     ready = Path(runtime["socket_directory"](state)) / "executor.sock"
-    command = [sys.executable, str(REMOTE / "runtime.py"), "serve", "--state", str(state)]
+    command = [
+        sys.executable,
+        str(REMOTE / "runtime.py"),
+        "serve",
+        "--state",
+        str(state),
+    ]
     with ExitStack() as stack:
         argv, fds = stack.enter_context(
-            sandbox(runtime, home, state, platform, binary, Path(env["REAL_HOME"]), command,
-                    network=network)
+            sandbox(
+                runtime,
+                home,
+                state,
+                platform,
+                binary,
+                Path(env["REAL_HOME"]),
+                command,
+                network=network,
+            )
         )
-        service = subprocess.Popen(argv, env=env, pass_fds=fds, stdin=subprocess.DEVNULL)
+        service = subprocess.Popen(
+            argv, env=env, pass_fds=fds, stdin=subprocess.DEVNULL
+        )
     relay = None
     try:
         # The connector links the address clients dial to the socket the
@@ -283,7 +343,10 @@ def executor_route(runtime, state, listener):
         def do_POST(self):
             call = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             try:
-                status, answer = 200, runtime["request"](state, call["method"], call.get("params"))
+                status, answer = (
+                    200,
+                    runtime["request"](state, call["method"], call.get("params")),
+                )
             except RuntimeError as error:
                 status, answer = 500, {"detail": str(error)}
             body = json.dumps(answer).encode()
@@ -345,7 +408,11 @@ def sandbox(runtime, home, state, platform, binary, owner, command, *, network):
 
 def meter_config(case, project, topic):
     core = runpy.run_path(str(METER))
-    config = {"placeholder": core["NO_LOGIN_PLACEHOLDER"], "project": project, "topic": topic}
+    config = {
+        "placeholder": core["NO_LOGIN_PLACEHOLDER"],
+        "project": project,
+        "topic": topic,
+    }
     if case == "metered-no-credential":
         config["noLoginAnswers"] = {
             path: body.decode() for path, body in core["NO_LOGIN_ANSWERS"].items()
@@ -374,7 +441,10 @@ def audit_meter(config):
         else:
             expected, code = "upstream", None
         if decision != expected or (code is not None and int(status) != code):
-            failures.append(f"{line}; expected {expected}" + (f" {code}" if code is not None else ""))
+            failures.append(
+                f"{line}; expected {expected}"
+                + (f" {code}" if code is not None else "")
+            )
     if failures:
         sys.exit("Meter routing differs from production:\n" + "\n".join(failures))
 
@@ -396,12 +466,18 @@ def main():
     runtime = runpy.run_path(str(REMOTE / "runtime.py"))
     if mode == "prepare":
         state.mkdir()
-        (state / "config.json").write_text(json.dumps({"workspace": str(home / "workspace")}))
+        (state / "config.json").write_text(
+            json.dumps({"workspace": str(home / "workspace")})
+        )
         Path(runtime["platform_socket_directory"](state)).mkdir(mode=0o700)
-        print(json.dumps({
-            "platform": runtime["platform_socket_directory"](state),
-            "sockets": runtime["socket_directory"](state),
-        }))
+        print(
+            json.dumps(
+                {
+                    "platform": runtime["platform_socket_directory"](state),
+                    "sockets": runtime["socket_directory"](state),
+                }
+            )
+        )
         return 0
     return run_session(runtime, home, *args)
 

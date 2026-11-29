@@ -185,3 +185,25 @@ def test_a_former_session_hosts_conversation_does_not_reach_its_enrollers_laptop
     assert not client.portal.call(lambda: ask(from_session_host=True))
     # The same two laptops, the conversation never on the session host.
     assert client.portal.call(ask)
+
+
+def test_a_conversation_not_known_to_have_kept_off_the_session_host_stays_put(
+    client, alice_machines, monkeypatch
+):
+    """Its row was written before the platform recorded whether it ran on the
+    session host (None), and the deployment has moved its session host since:
+    it may have been handed every member's content, so it lands only on the
+    session host or the computer it was on."""
+    monkeypatch.setattr(settings, "agent_session_device_id", "new-session-host")
+    old_host, laptop = alice_machines["center"], alice_machines["laptop"]
+
+    async def ask(origin, target):
+        async with client.test_factory() as db:
+            return await session_restore.may_land(
+                db, origin, target, from_session_host=None
+            )
+
+    assert not client.portal.call(lambda: ask(old_host, laptop))
+    assert not client.portal.call(lambda: ask(laptop, alice_machines["other_laptop"]))
+    assert client.portal.call(lambda: ask(old_host, "new-session-host"))
+    assert client.portal.call(lambda: ask(old_host, old_host))

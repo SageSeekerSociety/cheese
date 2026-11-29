@@ -125,12 +125,9 @@ class HubDevice:
     # Whether the connector on THIS connection runs the platform's programs on
     # the Python it placed (`hello`, ``device_link.PYTHON``).
     python: bool = False
-    # The connection on which a shell last got past the check that the
-    # platform's Python was placed (`place.PLATFORM_PYTHON_CHECK`). A
-    # connector's `python` says only that it knows of one; whether it placed
-    # one is that check's answer, and holds for the connection it ran on
-    # (`sessions._send_launch`).
-    python_checked: int | None = None
+    # Why the connector on THIS connection placed no Python of the platform's,
+    # in its words (`hello`); empty where it placed one.
+    no_python: str = ""
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     connection_generation: int = 0
 

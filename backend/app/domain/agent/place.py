@@ -186,6 +186,17 @@ CHECKOUT_DIR = "room"
 #: cleanup script, held to this one by `tests/unit/test_footprint_root.py`.
 SANDBOXES_DIR = "sandboxes"
 
+#: Under the enrollment root: the checkouts rooms on the machine kept there
+#: (`device_provider.DEVICE_WORK_ROOT`), none of which a member's own Claude
+#: Code there is given.
+WORK_DIR = "work"
+
+#: Under the enrollment root: every login its team gave the platform on the
+#: machine, the first (`CLAUDE_LOGIN_DIR`) and the rest (`CLAUDE_LOGINS_DIR`).
+#: A member's own Claude Code there keeps its own and sees none of the others
+#: (`device_launch._OWN_LOGIN_CREDENTIALS`).
+LOGINS_DIR = "logins"
+
 #: Under the enrollment root: the first Claude Code login its team gives the
 #: platform on a machine (`cheesehost claude login`), kept apart from the
 #: owner's own `~/.claude`, which the machine calls `login_kind.FIRST_LOGIN`.
@@ -198,11 +209,11 @@ SANDBOXES_DIR = "sandboxes"
 #: The connector writes it
 #: (`cli/internal/claudecode`) and the backend's probe reads it; both copies
 #: are held to this one by `tests/unit/test_footprint_root.py`.
-CLAUDE_LOGIN_DIR = "logins/claude-login"
+CLAUDE_LOGIN_DIR = f"{LOGINS_DIR}/claude-login"
 
 #: Under the enrollment root: every further login, one directory each, named by
 #: what the machine calls it. Held to the connector's copy by the same test.
-CLAUDE_LOGINS_DIR = "logins/claude-logins"
+CLAUDE_LOGINS_DIR = f"{LOGINS_DIR}/claude-logins"
 
 
 #: In a migrated login: a security command retaining its original Keychain
@@ -225,11 +236,21 @@ NO_PLATFORM_PYTHON = (
     " restart the connector to place it"
 )
 PLATFORM_PYTHON = '"${CHEESE_PYTHON:?${CHEESE_NO_PYTHON:-' + NO_PLATFORM_PYTHON + '}}"'
-#: A shell command that begins with this has stopped before anything else
-#: unless the connector placed the platform's Python: what a launch is sent
-#: after (`device_provider`), and what the hub reads a passed check from
-#: (`device_hub.sessions`).
-PLATFORM_PYTHON_CHECK = f": {PLATFORM_PYTHON}"
+
+#: The same Python in a command a room's executor runs for the platform (pi's
+#: reading of the project, its jobs' relay). An executor of this release always
+#: names it (`runtime.Executor`). One started by an earlier release names none,
+#: and nothing is pushed into it: its sandbox may not even see the Python the
+#: machine has now. These commands run there on the `python3` its PATH finds,
+#: as they always did with it. This is a rollout compatibility path: it keeps
+#: pi working in a room or private chat whose executor stayed running across
+#: the update (a background command still running, a release store too full to
+#: stage the new release, a private chat's container from an earlier turn),
+#: at the cost of those rooms still running pi's helpers on the project's
+#: `python3` until that executor is replaced at its next idle point. It is
+#: removed, leaving `PLATFORM_PYTHON`, once no executor from before this
+#: release can still be running.
+EXECUTOR_PYTHON = '"${CHEESE_PYTHON:-python3}"'
 
 #: A member's own Claude Code on a connection their account holds (#2991): its
 #: session host is the deployment's, and the connection reaches the launch as

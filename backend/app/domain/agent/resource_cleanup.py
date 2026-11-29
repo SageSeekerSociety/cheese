@@ -1029,16 +1029,32 @@ def kept_transcripts(machine_home: Path, project: str, room: str, resource: str)
     whose only copy may still be on the machine; it costs one more path
     looked at per archive action. It goes once no cleanup that release
     started is still retaining transcripts, 30 days after this release is
-    deployed everywhere and every such archive is in the bucket."""
+    deployed everywhere and every such archive is in the bucket.
+
+    The archive arrives whole or not at all: renamed where both roots are on
+    one disk, and otherwise copied under a temporary name and renamed, the
+    former one removed only once it is in place, so a move that stopped is
+    made again from the former one."""
     archive = retained_transcripts(machine_home, project, room, resource)
     former = retained_transcripts(
         machine_home, project, room, resource, FORMER_TRANSCRIPTS_ROOT
     )
-    if not archive.exists() and former.is_file() and not is_link(former):
+    if not former.is_file() or is_link(former):
+        return archive
+    if not archive.exists():
         archive.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        shutil.move(str(former), str(archive))
+        try:
+            os.rename(former, archive)
+        except OSError as error:
+            if error.errno != errno.EXDEV:
+                raise
+            temporary = archive.with_name(archive.name + ".part")
+            shutil.copyfile(former, temporary)
+            with open(temporary, "rb+") as written:
+                os.fsync(written.fileno())
+            os.replace(temporary, archive)
         sync_directory(archive.parent)
-        expire_transcripts(former)
+    expire_transcripts(former)
     return archive
 
 
@@ -1083,11 +1099,24 @@ def harness_sessions(machine_home: Path, project: str, resource: str):
     return found
 
 
+# The reparse tag of a Windows directory junction (IO_REPARSE_TAG_MOUNT_POINT),
+# which `stat` names only on Windows.
+JUNCTION_REPARSE_TAG = 0xA0000003
+
+
 def is_link(path: Path) -> bool:
     """Whether ``path`` is a symbolic link or a Windows directory junction,
-    which Python reports apart from links (`Path.is_junction`, 3.12 on). A
-    Python without the method has no junction to report."""
-    return path.is_symlink() or getattr(path, "is_junction", lambda: False)()
+    which Python reports apart from links. Read from the reparse tag, as
+    `Path.is_junction` does from 3.12 on: the connector runs this on any
+    Python from 3.11, and macOS's own is 3.9."""
+    try:
+        status = os.lstat(path)
+    except OSError:
+        return False
+    return (
+        stat.S_ISLNK(status.st_mode)
+        or getattr(status, "st_reparse_tag", 0) == JUNCTION_REPARSE_TAG
+    )
 
 
 def retain_transcripts(home: Path, archive: Path, harnesses=()) -> None:
