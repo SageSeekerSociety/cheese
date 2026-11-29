@@ -3,6 +3,8 @@ the last of them, and only when nothing else on the platform uses it."""
 
 import uuid
 from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 from sqlalchemy import select
 
@@ -59,7 +61,7 @@ def _register(client, team, transport_token: str = "", *, report: bool = True) -
 
 
 def _remove(client, team, login: dict) -> None:
-    """「解除」 on 「模型连接」, with the computer offline."""
+    """「解除」 on 「模型连接」."""
     response = client.delete(
         f"/connector/teams/{team}/claude-logins/{login['login_id']}",
         headers=session_auth_headers("bob"),
@@ -292,3 +294,31 @@ def test_a_login_removed_on_an_enrolled_machine_leaves_its_enrollment(client):
 
     _remove(client, team, login)
     assert _asked_who(client, device_token) == 200
+
+
+def test_removing_the_last_login_on_a_connected_computer_revokes_it_and_hangs_up(
+    client, monkeypatch
+):
+    """The computer is online: its machine logs the login out at once, which
+    clears the removal, and the connection still goes."""
+    _, team, _, _ = setup_team(client)
+    login = _register(client, team)
+    linked = {login["device_id"]}
+
+    async def ran(device, argv, **_kwargs):
+        return {"exit": 0, "stdout": "", "stderr": ""}
+
+    async def hang_up(device):
+        linked.discard(device)
+
+    hub = SimpleNamespace(
+        is_online=lambda device: device in linked,
+        exec=AsyncMock(side_effect=ran),
+        disconnect_device=hang_up,
+    )
+    monkeypatch.setattr("app.api.routes.connector.connections.device_hub", hub)
+
+    _remove(client, team, login)
+
+    assert _asked_who(client, login["token"]) == 410
+    assert login["device_id"] not in linked

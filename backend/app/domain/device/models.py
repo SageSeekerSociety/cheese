@@ -238,8 +238,8 @@ class DeviceClaudeLoginRow(Base):
     )
 
     # When it was registered, or the machine last reported it logged in; None
-    # for a login neither has happened to since this was kept. A login its
-    # owner has not removed keeps a credential host for a while after it
+    # for a login its owner removed, and for one neither has happened to since
+    # this was kept. A login keeps a credential host for a while after it
     # (`credential_host.HOLD`).
     confirmed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
