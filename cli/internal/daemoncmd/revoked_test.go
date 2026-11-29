@@ -151,3 +151,38 @@ func TestARemovalLeavesACredentialTheServerDidNotRevoke(t *testing.T) {
 		t.Fatalf("service manager asked %v", asked)
 	}
 }
+
+func TestACredentialSavedWhileTheRemovalRunsIsKept(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusGone)
+		_, _ = w.Write([]byte(auth.RevokedBody))
+	}))
+	t.Cleanup(server.Close)
+	path, err := config.ProfilePath("models")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Save(path, &config.Config{Base: server.URL, Token: "host-token"}); err != nil {
+		t.Fatal(err)
+	}
+	originalControl, originalStatus := controlService, serviceStatus
+	serviceStatus = func(string) (string, error) { return "running", nil }
+	controlService = func(cfgPath, action string) error {
+		if action == "stop" {
+			// A subscription login is added on this computer meanwhile.
+			return config.Save(cfgPath, &config.Config{Base: server.URL, Token: "new-token"})
+		}
+		return nil
+	}
+	t.Cleanup(func() { controlService, serviceStatus = originalControl, originalStatus })
+
+	if err := removeRevoked(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := savedToken(t, path); got != "new-token" {
+		t.Fatalf("credential = %q, want the one saved meanwhile", got)
+	}
+}

@@ -19,7 +19,8 @@ import (
 // with 403 and whose `GET /device/me` it answers with status and body; each
 // removal the connector asks for answers with the next of removalErrs (nil
 // once they run out). It reports the enrollments the connector asked to
-// remove within wait, and whether it exited.
+// remove within wait, and whether it exited (or, with a new credential saved,
+// restarted itself).
 func connectorRefusedBy(t *testing.T, status int, body string, wait time.Duration, removalErrs ...error) ([]string, bool) {
 	t.Helper()
 	return connectorWithConfigRefusedBy(t, "host-token", status, body, wait, removalErrs...)
@@ -47,7 +48,8 @@ func connectorWithConfigRefusedBy(t *testing.T, saved string, status int, body s
 	t.Cleanup(server.Close)
 	removed := make(chan string, 8)
 	exited := make(chan struct{}, 8)
-	originalRemove, originalExit, originalRetry := removeRevoked, exitProcess, removalRetryAfter
+	restarted := make(chan struct{}, 8)
+	originalRemove, originalExit, originalRetry, originalRestart := removeRevoked, exitProcess, removalRetryAfter, restartFresh
 	removeRevoked = func(cfgPath string) error {
 		removed <- cfgPath
 		if len(removalErrs) == 0 {
@@ -58,8 +60,11 @@ func connectorWithConfigRefusedBy(t *testing.T, saved string, status int, body s
 		return err
 	}
 	exitProcess = func(int) { exited <- struct{}{} }
+	restartFresh = func(*Host) error { restarted <- struct{}{}; return nil }
 	removalRetryAfter = 0
-	t.Cleanup(func() { removeRevoked, exitProcess, removalRetryAfter = originalRemove, originalExit, originalRetry })
+	t.Cleanup(func() {
+		removeRevoked, exitProcess, removalRetryAfter, restartFresh = originalRemove, originalExit, originalRetry, originalRestart
+	})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -81,6 +86,8 @@ func connectorWithConfigRefusedBy(t *testing.T, saved string, status int, body s
 		case path := <-removed:
 			asked = append(asked, path)
 		case <-exited:
+			didExit = true
+		case <-restarted:
 			didExit = true
 		case <-deadline:
 			return asked, didExit
@@ -130,8 +137,7 @@ func TestARefusalThatIsNotARevocationKeepsTheConnectorDialling(t *testing.T) {
 
 func TestARevokedConnectorWithANewCredentialSavedRestartsInsteadOfRemovingIt(t *testing.T) {
 	// A subscription was added on this computer again: the config holds a new
-	// credential, and the stale process only exits for the service manager to
-	// start it again with that one.
+	// credential, and the stale process only restarts itself with that one.
 	asked, exited := connectorWithConfigRefusedBy(t, "new-token", http.StatusGone, auth.RevokedBody, 1500*time.Millisecond)
 	if len(asked) != 0 {
 		t.Fatalf("removals asked = %v, want none: the saved credential is a new one", asked)

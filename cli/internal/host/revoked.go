@@ -9,6 +9,7 @@ import (
 
 	"github.com/SageSeekerSociety/cheese/cli/internal/auth"
 	"github.com/SageSeekerSociety/cheese/cli/internal/config"
+	"github.com/SageSeekerSociety/cheese/cli/internal/update"
 )
 
 // revokedCheckWithin bounds the question asked after a refused dial, which
@@ -37,10 +38,15 @@ func (h *Host) onRefused(int) {
 	}
 	// A subscription added on this computer again since this process started
 	// saved a new credential for this enrollment: this process is the stale
-	// one, and the service manager starts it again with what is on disk.
+	// one, and hands off to a fresh one of itself, which reads what is on disk
+	// (on Windows nothing would start it again before the next login).
 	if cfg, err := config.Load(h.cfgPath); err == nil && cfg.Token != "" && cfg.Token != h.token {
 		fmt.Fprintln(os.Stderr, "cheese: this connector's credential was revoked and a new one is saved; restarting with it")
-		h.exitRevoked()
+		if err := restartFresh(h); err != nil {
+			h.retryRemovalAt = time.Now().Add(removalRetryAfter)
+			h.revoking.Store(false)
+			fmt.Fprintf(os.Stderr, "cheese: could not restart with the new credential: %v\n", err)
+		}
 		return
 	}
 	fmt.Fprintln(os.Stderr, "cheese: the platform revoked this connector's credential; stopping and removing its service")
@@ -87,3 +93,23 @@ var removeRevoked = func(cfgPath string) error {
 
 // exitProcess is os.Exit, a variable for the same reason as removeRevoked.
 var exitProcess = os.Exit
+
+// restartFresh replaces this process with a fresh one of the same binary and
+// arguments, as an update's hand-off does (performUpdate): the screens live
+// on and the new process adopts them. A variable for the same reason as
+// removeRevoked.
+var restartFresh = func(h *Host) error {
+	self, err := update.SelfPath()
+	if err != nil {
+		return err
+	}
+	h.closeViewerClients()
+	h.clearState()
+	h.stopSleep()
+	if err := handOff(self); err != nil {
+		h.startSleep(h.ctx)
+		h.publishState()
+		return err
+	}
+	return nil
+}

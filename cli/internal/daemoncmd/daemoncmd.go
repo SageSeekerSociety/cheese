@@ -508,6 +508,13 @@ func removeRevoked(cfgPath string) error {
 	if err := controlService(cfgPath, "stop"); err != nil {
 		fmt.Fprintf(os.Stderr, "stop the connector: %v\n", err)
 	}
+	// Read again: a subscription added meanwhile saved a new credential,
+	// which stays.
+	revoked := cfg.Token
+	cfg, err = config.Load(cfgPath)
+	if err != nil || cfg.Token != revoked {
+		return nil
+	}
 	cfg.Token, cfg.DeviceID = "", ""
 	return config.Save(cfgPath, cfg)
 }
