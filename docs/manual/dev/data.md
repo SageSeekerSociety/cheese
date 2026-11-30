@@ -21,7 +21,7 @@ covers:
 
 | 数据 | 位置 | 说明 |
 |---|---|---|
-| 记录、事件、权限 | Postgres | dev 和正式环境的数据库在单独的主机上；etrip 在容器里 |
+| 记录、事件、权限 | Postgres | dev 的数据库在单独的主机上，`okcheese.com`、`okcheese.cn`、`cheese.ruc.edu.cn` 都读写它；etrip 在容器里 |
 | 上传文件（题目 PDF、附件、头像） | 主机目录，挂到主 API 的 `/data/uploads`（`UPLOADS_HOST_PATH`） | 不在镜像里，发版不动 |
 | 会话文件、附件、迁移用的源仓库 | 主机目录，挂到 `/app/.workspaces`（`WORKSPACES_HOST_PATH`） | 活跃的代码仓库在代码托管上，不在这里 |
 | 项目网站的发布快照 | 工作区卷里的 `.sites/<项目 id>/<发布记录 id>` | 备份工作区卷时一起带上 |

@@ -2,7 +2,7 @@
 
 - 验收闸门（`.claude/scripts/check.sh` / `task check`）只跑 ruff + pyright + pytest，**不含 e2e** —— 反馈准确。
 - `e2e.yml` 实际上在 `pull_request` 和 `push(main)` 上都会跑，并不是"合入后才跑一次"；但它**不是 PR 的必需检查**（无法在仓库文件里确认 branch protection 配置，需要有权限的人在 GitHub 仓库设置里确认），红了也不阻止合并——效果上等同于反馈说的"不影响任何决策"。
-- 部署闸门确实没看 e2e：`deploy.yml`（etrip 备用目标）和 `deploy-prod.yml`（cheese.ruc.edu.cn 现役 prod）的 `wait-for-ci` 都只等 `build-backend` + `test` 两个 check，从未等过 `e2e`。`deploy-dev.yml`（dev 盒子持续部署）更进一步：只要镜像 build 成功就直接部署，完全不看任何测试结果。
+- 部署闸门确实没看 e2e：`deploy.yml`（etrip 备用目标）和 `deploy-prod.yml`（旧 RUC 机器，不服务线上地址）的 `wait-for-ci` 都只等 `build-backend` + `test` 两个 check，从未等过 `e2e`。`deploy-dev.yml`（dev 盒子持续部署）更进一步：只要镜像 build 成功就直接部署，完全不看任何测试结果。
 - `e2e/tests/smoke.spec.ts` 原来 3 个用例里 2 个是空断言（标题非空 / body 可见），且健康检查用例硬编码了 `localhost:8081`——CI 上这个端口实际是 dev 盒子上另一个无关的、已经在跑的部署，不是这次构建出来的那个，等于测了个寂寞（顺手发现并修了）。
 
 ## 已落地的改动

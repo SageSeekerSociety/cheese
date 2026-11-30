@@ -1,7 +1,7 @@
 ---
 title: 部署拓扑
 kind: 流程
-summary: 测试环境和正式环境各怎么部署，发版时换什么、不换什么。
+summary: 线上部署怎么部署，发版时换什么、不换什么。
 covers:
   - .github/workflows/build.yml
   - .github/workflows/deploy-dev.yml
@@ -12,19 +12,21 @@ covers:
 
 # 部署拓扑 {#topology}
 
-测试环境和正式环境各怎么部署，发版时换什么、不换什么。
+线上部署怎么部署，发版时换什么、不换什么。
 
-> 讲：镜像、发版流程、滚动交接、正式环境审批。不讲：每个服务做什么，见[系统总览](/dev/overview)。
+> 讲：镜像、发版流程、滚动交接、旧 RUC 机器的发版工作流。不讲：每个服务做什么，见[系统总览](/dev/overview)。
 
-## 两个环境 {#envs}
+## 一个线上部署 {#envs}
 
-| | 测试环境（dev） | 正式环境（RUC） |
+dev 机器（`cheese-dev-env1-app`）上的部署是唯一服务线上地址的部署：`okcheese.com`，以及别名 `okcheese.cn`、`cheese.ruc.edu.cn`（后端的 `FRONTEND_URL` 与 `FRONTEND_ALIASES`）。三个地址读写同一个数据库、同一份上传文件；RUC 部署的账号、空间和任务由 `deploy/merge-deployment.sh` 并入（`deploy/README-merge-deployment.md`）。
+
+| | 线上部署（dev） | 旧 RUC 机器（不服务线上地址） |
 |---|---|---|
 | 触发 | main 每次合并后自动部署 | 发布 GitHub Release 或手动指定提交，并经人工批准 |
 | 工作流 | `.github/workflows/deploy-dev.yml` | `.github/workflows/deploy-prod.yml` |
 | 执行 | 主机上的自托管 runner 运行 `deploy/deploy-docker.sh` | 同一个脚本，runner 标签 `cheese-prod` |
 
-两个环境互不继承状态。dev 从 main 持续部署，所以一次合并就是一次上线（仓库 `AGENTS.md`「Production changes go through CI/CD」）。
+dev 从 main 持续部署，所以一次合并就是一次上线，三个地址同时生效（仓库 `AGENTS.md`「Production changes go through CI/CD」）。etrip 是另一个部署，有自己的机器和数据，发版走 `deploy.yml`。
 
 ## 镜像按提交号构建 {#images}
 
