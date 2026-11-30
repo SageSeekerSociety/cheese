@@ -58,6 +58,9 @@ async def roster_rows(
     }
     fallback = None
     items = []
+    # Which teammate each agent seat is, the room-derived seat included: its row
+    # says whose computer that teammate runs on.
+    seat_instances = {}
     for m in seats:
         d = m.model_dump(mode="json")
         user = rows.get(m.member_handle)
@@ -75,6 +78,7 @@ async def roster_rows(
                 if fallback is None:
                     fallback = await AgentInstanceService(db).for_topic_by_id(topic.id)
                 agent = fallback
+            seat_instances[m.member_handle] = agent.instance_id
             d["name"] = agent.display_name
             d["name_source"] = agent.name_source.value
             # The teammate's own handle (`cheese`), which the project roster
@@ -88,24 +92,34 @@ async def roster_rows(
         d["avatar_id"] = avatar_id
         d["remark"] = remarks.get(m.member_handle)
         items.append(d)
-    await _name_subscription_computers(db, items, instances, users, profiles)
+    if topic.members_only:
+        await _name_subscription_computers(
+            db, topic.project_id, items, seat_instances, users, profiles
+        )
     return items
 
 
 async def _name_subscription_computers(
-    db: AsyncSession, items: list[dict], instances: dict, users, profiles
+    db: AsyncSession,
+    project_id,
+    items: list[dict],
+    seat_instances: dict,
+    users,
+    profiles,
 ) -> None:
     """Mark each seated teammate that runs on a Claude subscription stored on
     a computer with whose computer that is (``subscription_computer``): its
     sessions, this room's conversation included, are kept there, and a private
-    channel tells its members so. The owner is named by nickname; a team
-    machine nobody owns, by its name."""
+    channel tells its members so. Only private channels carry it. The owner is
+    named by nickname; a machine of the project's team nobody owns, by its name;
+    anything else stays unnamed (an empty object), as a computer outside the
+    team is not named to its members elsewhere either (`Login.storage_name`)."""
     seated = {
-        instances[d["member_handle"]].id: d
+        seat_instances[d["member_handle"]]: d
         for d in items
-        if d.get("agent") and d["member_handle"] in instances
+        if d["member_handle"] in seat_instances
     }
-    computers = await subscription_computers(db, list(seated))
+    computers = await subscription_computers(db, project_id, list(seated))
     if not computers:
         return
     owner_ids = [c.owner_user_id for c in computers.values() if c.owner_user_id]
@@ -116,5 +130,7 @@ async def _name_subscription_computers(
         seated[instance_id]["subscription_computer"] = (
             {"owner_name": faces.get(owner.id, (None, None))[0] or owner.username}
             if owner is not None
-            else {"machine_name": computer.name}
+            else {"machine_name": computer.team_machine_name}
+            if computer.team_machine_name
+            else {}
         )

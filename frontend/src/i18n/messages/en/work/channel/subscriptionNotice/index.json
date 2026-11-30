@@ -1,5 +1,6 @@
 {
   "owner": "{agent} runs on the Claude subscription on {owner}'s computer, so this channel's conversation is saved on that computer",
   "machine": "{agent} runs on the Claude subscription on the computer {machine}, so this channel's conversation is saved on that computer",
+  "member": "{agent} runs on a Claude subscription on a member's computer, so this channel's conversation is saved on that computer",
   "dismiss": "Close"
 }

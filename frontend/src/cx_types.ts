@@ -603,8 +603,9 @@ export interface TopicMemberRow {
   avatar_id?: number | null
   agent?: boolean
   instance_handle?: string // 队友自己的 handle（`cheese`），同 ProjectMemberRow；人没有这一项
-  // 用某台电脑上的 Claude 订阅运行的队友：那台电脑归谁（昵称），没人认领的团队机器给机器名。
-  // 它的会话、这个房间的对话都保存在那台电脑上。别的队友和人没有这一项。
+  // 私密频道里用某台电脑上的 Claude 订阅运行的队友：那台电脑归谁（昵称）；项目团队里没人认领
+  // 的机器给机器名；团队以外又没有主人的电脑两样都不给。它的会话、这个房间的对话都保存在
+  // 那台电脑上。公开频道、别的队友和人没有这一项。
   subscription_computer?: { owner_name?: string; machine_name?: string }
 }
 

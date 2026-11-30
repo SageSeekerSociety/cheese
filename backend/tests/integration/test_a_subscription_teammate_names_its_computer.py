@@ -3,9 +3,11 @@
 Its sessions, and so the conversation of every room it sits in, are kept on the
 computer the subscription is stored on, and a private channel tells its members
 whose computer that is (owner ruling 2026-11-30): an enrolled device's owner;
-for a computer connected only to hold logins, whoever logged in on it; a team
-machine nobody owns is named by its name. A teammate on a key the platform
-holds keeps nothing on anyone's computer."""
+for a computer connected only to hold logins, whoever logged in on it; a
+machine of the project's team nobody owns is named by its name. A computer
+outside the team is not named, as it is not to the team's members elsewhere
+(`Login.storage_name`). A teammate on a key the platform holds keeps nothing on
+anyone's computer."""
 
 import uuid
 from datetime import UTC, datetime
@@ -20,6 +22,7 @@ from app.domain.device.models import (
     ModelCredentialHost,
 )
 from app.domain.project.models import Project
+from app.domain.team.services import team_service
 from app.domain.topic.models import Topic
 from tests.integration.conftest import registered
 from tests.turn_log import a_topic
@@ -64,14 +67,16 @@ async def _login_on(session, project, host: str, *, logged_in_by=None) -> dict:
     return {"login_id": login.id}
 
 
-async def _computer(session, project, name: str, *, enrolled_owner=None, enrolled=True):
+async def _computer(
+    session, project, name: str, *, enrolled_owner=None, enrolled=True, team_id=None
+):
     host = f"host-{uuid.uuid4().hex[:8]}"
     if enrolled:
         session.add(
             DeviceRow(
                 device_id=host,
                 name=name,
-                team_id=project.team_id,
+                team_id=team_id or project.team_id,
                 owner_user_id=enrolled_owner,
                 created_at=datetime.now(UTC),
             )
@@ -107,6 +112,17 @@ async def test_a_teammate_is_attributed_to_the_computer_its_subscription_is_on(
             adder,
             await _login_on(session, project, bare, logged_in_by=li),
         )
+        nobody = await _computer(session, project, "某台笔记本", enrolled=False)
+        on_nobody = await _teammate(
+            session, project, adder, await _login_on(session, project, nobody)
+        )
+        elsewhere_team = await team_service(session).ensure_personal_team(li)
+        elsewhere = await _computer(
+            session, project, "别队的机器", team_id=elsewhere_team.id
+        )
+        on_elsewhere = await _teammate(
+            session, project, adder, await _login_on(session, project, elsewhere)
+        )
         key = AccountConnection(
             team_id=project.team_id,
             owner_user_id=None,
@@ -121,11 +137,15 @@ async def test_a_teammate_is_attributed_to_the_computer_its_subscription_is_on(
         )
 
         found = await subscription_computers(
-            session, [on_owned, on_shared, on_bare, on_key]
+            session,
+            project.id,
+            [on_owned, on_shared, on_bare, on_nobody, on_elsewhere, on_key],
         )
 
-    assert {i: (c.owner_user_id, c.name) for i, c in found.items()} == {
+    assert {i: (c.owner_user_id, c.team_machine_name) for i, c in found.items()} == {
         on_owned: (zhang, "张的 MacBook"),
         on_shared: (None, "实验室工作站"),
-        on_bare: (li, "li-laptop"),
+        on_bare: (li, None),
+        on_nobody: (None, None),
+        on_elsewhere: (None, None),
     }

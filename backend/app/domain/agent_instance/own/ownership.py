@@ -262,27 +262,32 @@ class SubscriptionComputer:
 
     #: Whose computer it is: an enrolled device's owner, or, for a computer
     #: connected only to hold subscription logins (no device row), whoever logged
-    #: in on it. None for a team machine nobody owns.
+    #: in on it. None when nobody is known to own it.
     owner_user_id: int | None
-    #: The computer's name, which names it when nobody owns it.
-    name: str
+    #: Its name, only for a machine enrolled in the project's own team: elsewhere
+    #: the name is hidden from all but the login's owner (`Login.storage_name`),
+    #: so a computer with no known owner outside the team stays unnamed.
+    team_machine_name: str | None
 
 
 async def subscription_computers(
-    db: AsyncSession, instance_ids: Sequence[uuid.UUID]
+    db: AsyncSession, project_id: uuid.UUID, instance_ids: Sequence[uuid.UUID]
 ) -> dict[uuid.UUID, SubscriptionComputer]:
-    """Which of these teammates run on a Claude subscription stored on a
-    computer, and that computer. A teammate on a key the platform holds, or on a
-    model service, is not among them: nothing of its sessions is kept on a
-    member's machine."""
+    """Which of these teammates of ``project_id`` run on a Claude subscription
+    stored on a computer, and that computer. A teammate on a key the platform
+    holds, or on a model service, is not among them: nothing of its sessions is
+    kept on a member's machine."""
     if not instance_ids:
         return {}
+    project = await db.get(Project, project_id)
+    team_id = project.team_id if project is not None else None
     rows = await db.execute(
         select(
             OwnAgent.instance_id,
+            DeviceRow.device_id,
             DeviceRow.name,
+            DeviceRow.team_id,
             DeviceRow.owner_user_id,
-            ModelCredentialHost.name,
             DeviceClaudeLoginRow.logged_in_by_user_id,
         )
         .join(DeviceClaudeLoginRow, DeviceClaudeLoginRow.id == OwnAgent.login_id)
@@ -294,10 +299,14 @@ async def subscription_computers(
     )
     return {
         instance_id: SubscriptionComputer(
-            owner_user_id=device_owner if device_name is not None else logged_in_by,
-            name=device_name or host_name,
+            owner_user_id=device_owner if device_id is not None else logged_in_by,
+            team_machine_name=(
+                device_name
+                if device_id is not None and device_team == team_id
+                else None
+            ),
         )
-        for instance_id, device_name, device_owner, host_name, logged_in_by in rows
+        for instance_id, device_id, device_name, device_team, device_owner, logged_in_by in rows
     }
 
 
