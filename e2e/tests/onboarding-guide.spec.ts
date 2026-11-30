@@ -46,7 +46,9 @@ test("a new account is guided to the starters space", async ({ page }) => {
   // The second question introduces the Starters space; a student's pick is the
   // web page, marked as suggested.
   await expect(page.getByRole("heading", { name: "去新手题空间领一道题" })).toBeVisible();
-  await expect(page.getByRole("listitem").first()).toContainText("做一个活动主页");
+  const starters = page.getByRole("list", { name: "新手题空间里的题" });
+  await expect(starters.getByRole("listitem")).toHaveCount(4);
+  await expect(starters.getByRole("listitem").first()).toContainText("做一个活动主页");
   await page.getByRole("button", { name: "去新手题空间" }).click();
 
   // The guide makes no project: she lands on the space, a member now, and picks
@@ -59,16 +61,4 @@ test("a new account is guided to the starters space", async ({ page }) => {
   // Coming back does not send her through the guide again.
   await page.goto("/");
   await expect(page).not.toHaveURL(/\/welcome/, { timeout: 30_000 });
-});
-  await expect(page.locator(".composer-input .ProseMirror").first()).toContainText(/三行计划/);
-  // The guide carries on in the project, one step at a time, and can be skipped.
-  await expect(page.getByText("1/8")).toBeVisible();
-  await page.getByRole("button", { name: "跳过导览" }).click();
-  await expect(page.getByText("1/8")).toBeHidden();
-  expect((await projects()).map((p) => p.name)).toEqual(["新手题：做一个活动主页"]);
-
-  // Coming back goes to the project, not to the guide again.
-  await page.goto("/");
-  await expect(page).toHaveURL(/\/projects\//, { timeout: 30_000 });
-  expect((await projects()).length).toBe(1);
 });
