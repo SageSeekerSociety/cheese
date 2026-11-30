@@ -328,20 +328,27 @@ async def settle(session: AsyncSession, hub, device_id: str) -> None:
     """Carry out the removals its owner made while the machine was away: log
     each of those logins out there, then clear its removal. Raises what the
     machine raises, leaving the removals not yet carried out for its next
-    connection."""
+    connection.
+
+    No transaction is open while the machine logs one out, which can take
+    up to the logout's timeout: one left open holds its lock on
+    `claude_logins` all that while (#5507)."""
     pending = (
-        await session.scalars(
-            select(DeviceClaudeLoginRow).where(
+        await session.execute(
+            select(DeviceClaudeLoginRow.id, DeviceClaudeLoginRow.local_id).where(
                 DeviceClaudeLoginRow.host_id == device_id,
                 DeviceClaudeLoginRow.revoked_at.is_not(None),
             )
         )
     ).all()
-    for row in pending:
-        await log_out(hub, device_id, row.local_id)
-        row.revoked_at = None
-        row.logged_in = False
-        row.checked_at = datetime.now(UTC)
+    await session.commit()
+    for login_id, local_id in pending:
+        await log_out(hub, device_id, local_id)
+        await session.execute(
+            update(DeviceClaudeLoginRow)
+            .where(DeviceClaudeLoginRow.id == login_id)
+            .values(revoked_at=None, logged_in=False, checked_at=datetime.now(UTC))
+        )
         await session.commit()
 
 
