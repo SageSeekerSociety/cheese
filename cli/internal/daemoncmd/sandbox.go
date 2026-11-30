@@ -39,7 +39,7 @@ func sandboxCmd(cfgPath *string, withConfig func(*cobra.Command) *cobra.Command)
 			"you make a user namespace, which it makes each room's sandbox in, and loads\n" +
 			"it. Needs root: run it as `sudo ~/.local/bin/cheesehost sandbox allow`.\n" +
 			"An administrator doing it for the account the connector runs as names that\n" +
-			"account, with a cheesehost of their own: `sudo cheesehost sandbox allow --user <account>`.\n" +
+			"account, with a cheesehost of their own: `sudo \"$(command -v cheesehost)\" sandbox allow --user <account>`.\n" +
 			"Not that account's copy: it can rewrite it, and sudo would run what it wrote as root.",
 		Args: cobra.NoArgs,
 		RunE: func(_ *cobra.Command, _ []string) error {
@@ -56,7 +56,7 @@ func sandboxCmd(cfgPath *string, withConfig func(*cobra.Command) *cobra.Command)
 				// would hand it root.
 				return fmt.Errorf("sandbox allow: needs root. Run it with sudo, or, without sudo on this machine, "+
 					"ask an administrator to run, with a cheesehost they installed themselves (not this account's copy):\n"+
-					"  sudo cheesehost sandbox allow --user %s", name)
+					"  sudo \"$(command -v cheesehost)\" sandbox allow --user %s", name)
 			}
 			owner, err := sandboxOwner(forUser, os.Getenv("SUDO_USER"), user.Lookup, user.Current)
 			if err != nil {
