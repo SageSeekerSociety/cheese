@@ -3,7 +3,7 @@
 // 把英文那份挂回入口。
 import type en from './messages/en'
 
-import { watch } from 'vue'
+import { ref, watch } from 'vue'
 import { createI18n } from 'vue-i18n'
 
 // zh-CN 跟着入口一起下（理由见下面 `catalogs`）。
@@ -218,13 +218,21 @@ export const localeReady = Promise.all([
 
 let sentences: Promise<void> | null = null
 
+/** 后端那两类话到了没有。`te()` 查键时不登记依赖，`mergeLocaleMessage` 之后不会让
+ *  已经算过的 computed 再算一遍；读后端那句话的地方（`noticeText.renderNoticeMessage`）
+ *  读一下它，包到的那一刻画面才换上。 */
+export const platformSentencesLanded = ref(false)
+
 /** zh-CN 的第三部分，后端说的报错和系统消息（messages/zh-CN/sentences.ts）。挂载之后才取
  *  （`main.ts`）：那之前查不到这两类键，显示的是后端随键发来的那句中文。接在 zh-CN 那份
  *  登记完之后：登记是整份换掉，先并进来的会被冲掉。取不回来就一直用后端那句。 */
 export function loadPlatformSentences(): Promise<void> {
   sentences ??= fetchCatalog(ENTRY_LOCALE)
     .then(loadZhSentences)
-    .then((part) => i18n.global.mergeLocaleMessage(ENTRY_LOCALE, part))
+    .then((part) => {
+      i18n.global.mergeLocaleMessage(ENTRY_LOCALE, part)
+      platformSentencesLanded.value = true
+    })
     .catch(() => {})
   return sentences
 }

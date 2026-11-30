@@ -88,6 +88,11 @@ async function copy() {
   color: var(--warn-ink);
 }
 
+.sandbox-callout__text,
+.sandbox-callout__reason {
+  text-wrap: pretty;
+}
+
 .sandbox-callout__text {
   font-size: 13px;
   line-height: var(--lh-13);

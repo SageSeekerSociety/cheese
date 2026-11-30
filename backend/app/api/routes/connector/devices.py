@@ -416,7 +416,7 @@ async def device_sandbox(
     None until it has answered."""
     device = await owner_reads.device_for_token(db, token)
     if device is None:
-        raise UnauthorizedError("unknown or missing device token")
+        raise UnauthorizedError(say("deviceCredentialUnknown"))
     return sandbox.for_connector(await service.sandbox_check(device.device_id))
 
 

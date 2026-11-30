@@ -5,6 +5,7 @@
   "cloudVmBusy": "Cloud capacity is tight right now, so no VM sandbox can be prepared. Try again later. Chat and platform tools still work.",
   "cloudVmKeepsFailing": "Preparing the VM sandbox failed: the cloud couldn't provide capacity {failures} times within {minutes} minutes, so it is now tried once every {probe} minutes. Chat and platform tools still work.",
   "deviceApproveSignIn": "Sign in to approve a device",
+  "deviceCredentialUnknown": "This machine's credential isn't valid",
   "deviceManageSignIn": "Sign in to manage your devices",
   "deviceNotFound": "This device doesn't exist",
   "deviceNotInProject": "This device doesn't belong to this project",

@@ -5,6 +5,7 @@
   "cloudVmBusy": "云端资源紧张，暂时无法准备虚拟机沙箱，请稍后再试。对话和平台工具仍可用。",
   "cloudVmKeepsFailing": "虚拟机沙箱准备失败：云端在 {minutes} 分钟内连续 {failures} 次没能开出资源，之后每 {probe} 分钟再试一次。对话和平台工具仍可用。",
   "deviceApproveSignIn": "需要登录才能批准设备",
+  "deviceCredentialUnknown": "这台设备的凭据无效",
   "deviceManageSignIn": "需要登录才能管理设备",
   "deviceNotFound": "设备不存在",
   "deviceNotInProject": "设备不属于当前项目",
