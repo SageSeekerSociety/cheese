@@ -3,8 +3,12 @@
   "addFailed": "Couldn't add them",
   "addFailedBecause": "Couldn't add them: {reason}",
   "added": "Added {names} to the channel",
+  "askPrivate": "{names} isn't in this channel and can't see this message. Add them? | {names} aren't in this channel and can't see this message. Add them?",
+  "askPrivateDoc": "{names} isn't in this channel and can't open this document. Add them? | {names} aren't in this channel and can't open this document. Add them?",
+  "askPublic": "{names} isn't in this channel. Add them? | {names} aren't in this channel. Add them?",
   "close": "Close",
   "dismiss": "Don't add",
+  "noPermission": "You don't have permission to add channel members",
   "notInPrivate": "Not in this channel, so they can't see this message: {names}",
   "notInPrivateDoc": "Not in this channel, so they can't open this document: {names}",
   "notInPublic": "Not in this channel: {names}"

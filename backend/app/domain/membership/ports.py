@@ -49,6 +49,9 @@ class TeammateSeat:
     is_default: bool = False
     #: 成员自己的 agent（#2991）：归谁。
     owner_handle: str | None = None
+    #: 用团队连接的队友：不是谁的助理，任何房间里有人 @ 它就入座，私密频道也不要求
+    #: 添加人在场（``agent_instance.own.on_team_connections``）。
+    team_connection: bool = False
 
 
 class ProjectTeam(Protocol):

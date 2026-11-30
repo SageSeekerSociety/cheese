@@ -65,16 +65,29 @@ const PEOPLE: MentionItem[] = [
   { label: '波比', kind: 'member', insert: '波比', sub: '@bobby', agent: false, external: true, handle: 'bobby' },
 ]
 
-/** 项目里的人，但没加入这个频道：@ 得到，排在频道里的人后面，挂一条分组标题。 */
+/** 项目里的人，但没加入这个频道：@ 得到，排在频道里的人后面，挂一条分组标题；
+ *  副标题说发出去之后会怎样。 */
 const OUTSIDER: MentionItem = {
   label: '陈卡',
   kind: 'member',
   insert: '陈卡',
-  sub: '@carol',
+  sub: '会收到通知',
   agent: false,
   outsideTopic: true,
   group: '不在频道',
   handle: 'carol',
+}
+
+/** 用团队连接的队友，还没坐进这个频道：@ 了就入座，在频道外那一组里排在人前面。 */
+const OUTSIDE_MATE: MentionItem = {
+  label: 'Kimi 写作',
+  kind: 'member',
+  insert: 'Kimi 写作',
+  sub: '发送后加入频道',
+  agent: true,
+  outsideTopic: true,
+  group: '不在频道',
+  handle: 'cheese-91be04',
 }
 
 /** 群播：两个 fixed-literal token，`expandMentions` 把它们变成 `<@all>` / `<@here>`。 */
@@ -590,11 +603,11 @@ export const ROOM_ENTRIES: CatalogEntry[] = [
       },
       {
         name: '有人没加入这个频道',
-        note: '项目里的人都 @ 得到，但频道里的人排在前面；没加入的跟在后面。',
+        note: '项目里的人都 @ 得到，但频道里的人排在前面；没加入的跟在后面，组里 AI 队友在前、人在后，副标题说发出去之后会怎样。',
         props: {
           open: true,
-          matches: [PEOPLE[0], ...BROADCAST, PEOPLE[1], OUTSIDER],
-          activeIndex: 4,
+          matches: [PEOPLE[0], ...BROADCAST, PEOPLE[1], OUTSIDE_MATE, OUTSIDER],
+          activeIndex: 5,
           level: 'root',
           enterSends: true,
         },

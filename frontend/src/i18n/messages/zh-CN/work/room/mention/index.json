@@ -14,5 +14,8 @@
   "noMatch": "暂无匹配",
   "outsideGroup": "不在频道",
   "channelGroup": "频道",
-  "docGroup": "文档"
+  "docGroup": "文档",
+  "outsideJoins": "发送后加入频道",
+  "outsideNotified": "会收到通知",
+  "outsideCantSee": "看不到这条消息"
 }
