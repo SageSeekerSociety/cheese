@@ -17,7 +17,11 @@ from app.domain.agent_instance.own.connections import (
     Login,
     logins_by_teams,
 )
-from app.domain.device.models import DeviceClaudeLoginRow
+from app.domain.device.models import (
+    DeviceClaudeLoginRow,
+    DeviceRow,
+    ModelCredentialHost,
+)
 from app.domain.identity.handles import AGENT_HANDLE_PREFIX, agent_instance_handle
 from app.domain.project.models import Project
 from app.domain.user.models import User
@@ -249,6 +253,52 @@ async def on_team_connections(
         .where(OwnAgent.instance_id.in_(list(instance_ids)), team)
     )
     return set(rows.all())
+
+
+@dataclass(frozen=True)
+class SubscriptionComputer:
+    """The computer a teammate's Claude subscription is stored on, where its
+    sessions, and so the conversation of every room it sits in, are kept."""
+
+    #: Whose computer it is: an enrolled device's owner, or, for a computer
+    #: connected only to hold subscription logins (no device row), whoever logged
+    #: in on it. None for a team machine nobody owns.
+    owner_user_id: int | None
+    #: The computer's name, which names it when nobody owns it.
+    name: str
+
+
+async def subscription_computers(
+    db: AsyncSession, instance_ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, SubscriptionComputer]:
+    """Which of these teammates run on a Claude subscription stored on a
+    computer, and that computer. A teammate on a key the platform holds, or on a
+    model service, is not among them: nothing of its sessions is kept on a
+    member's machine."""
+    if not instance_ids:
+        return {}
+    rows = await db.execute(
+        select(
+            OwnAgent.instance_id,
+            DeviceRow.name,
+            DeviceRow.owner_user_id,
+            ModelCredentialHost.name,
+            DeviceClaudeLoginRow.logged_in_by_user_id,
+        )
+        .join(DeviceClaudeLoginRow, DeviceClaudeLoginRow.id == OwnAgent.login_id)
+        .join(
+            ModelCredentialHost, ModelCredentialHost.id == DeviceClaudeLoginRow.host_id
+        )
+        .outerjoin(DeviceRow, DeviceRow.device_id == DeviceClaudeLoginRow.host_id)
+        .where(OwnAgent.instance_id.in_(list(instance_ids)))
+    )
+    return {
+        instance_id: SubscriptionComputer(
+            owner_user_id=device_owner if device_name is not None else logged_in_by,
+            name=device_name or host_name,
+        )
+        for instance_id, device_name, device_owner, host_name, logged_in_by in rows
+    }
 
 
 async def owner_of(db: AsyncSession, instance_id: uuid.UUID) -> tuple[str, str] | None:

@@ -25,6 +25,9 @@ from app.domain.agent_instance.own.naming import (
 )
 from app.domain.agent_instance.own.ownership import _OWNED as _OWNED
 from app.domain.agent_instance.own.ownership import Owned as Owned
+from app.domain.agent_instance.own.ownership import (
+    SubscriptionComputer as SubscriptionComputer,
+)
 from app.domain.agent_instance.own.ownership import _nickname as _nickname
 from app.domain.agent_instance.own.ownership import _nickname_of as _nickname_of
 from app.domain.agent_instance.own.ownership import connection_of as connection_of
@@ -40,5 +43,8 @@ from app.domain.agent_instance.own.ownership import (
 )
 from app.domain.agent_instance.own.ownership import owned_instance as owned_instance
 from app.domain.agent_instance.own.ownership import owner_of as owner_of
+from app.domain.agent_instance.own.ownership import (
+    subscription_computers as subscription_computers,
+)
 from app.domain.agent_instance.own.views import listing as listing
 from app.domain.agent_instance.own.views import my_connections as my_connections

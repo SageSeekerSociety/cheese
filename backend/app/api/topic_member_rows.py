@@ -13,6 +13,7 @@ that reaches a route, which is what C4 (`routes-independent`) forbids.
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.agent_instance.adapters import project_team
+from app.domain.agent_instance.own import subscription_computers
 from app.domain.agent_instance.services import AgentInstanceService
 from app.domain.identity.handles import agent_instance_handle
 from app.domain.identity.repositories import AgentBindingRepository
@@ -87,4 +88,33 @@ async def roster_rows(
         d["avatar_id"] = avatar_id
         d["remark"] = remarks.get(m.member_handle)
         items.append(d)
+    await _name_subscription_computers(db, items, instances, users, profiles)
     return items
+
+
+async def _name_subscription_computers(
+    db: AsyncSession, items: list[dict], instances: dict, users, profiles
+) -> None:
+    """Mark each seated teammate that runs on a Claude subscription stored on
+    a computer with whose computer that is (``subscription_computer``): its
+    sessions, this room's conversation included, are kept there, and a private
+    channel tells its members so. The owner is named by nickname; a team
+    machine nobody owns, by its name."""
+    seated = {
+        instances[d["member_handle"]].id: d
+        for d in items
+        if d.get("agent") and d["member_handle"] in instances
+    }
+    computers = await subscription_computers(db, list(seated))
+    if not computers:
+        return
+    owner_ids = [c.owner_user_id for c in computers.values() if c.owner_user_id]
+    owners = await users.get_by_ids(owner_ids)
+    faces = await profiles.nickname_and_avatar_by_user_id(owner_ids)
+    for instance_id, computer in computers.items():
+        owner = owners.get(computer.owner_user_id) if computer.owner_user_id else None
+        seated[instance_id]["subscription_computer"] = (
+            {"owner_name": faces.get(owner.id, (None, None))[0] or owner.username}
+            if owner is not None
+            else {"machine_name": computer.name}
+        )

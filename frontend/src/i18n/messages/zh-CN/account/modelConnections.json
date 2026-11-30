@@ -51,6 +51,7 @@
   "models": "可用模型",
   "addSubscription": "添加 Claude 订阅",
   "loginHint": "桌面端在当前电脑登录。网页端提供命令，在哪台电脑运行就登录在哪台电脑，无需接入团队设备",
+  "storedOnComputer": "会话记录（含私密频道）会保存在登录的那台电脑上，只在受信任的电脑上登录",
   "loginTerminal": "在要保存订阅登录的电脑上运行以下命令，然后重新检查。命令在 15 分钟内有效，只能使用一次",
   "saveModels": "保存模型",
   "addPersonal": "添加我的连接",

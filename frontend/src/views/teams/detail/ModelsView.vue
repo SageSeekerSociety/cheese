@@ -46,6 +46,7 @@
       </div>
 
       <p class="settings-card__desc">{{ t('account.modelConnections.loginHint') }}</p>
+      <p class="settings-card__desc">{{ t('account.modelConnections.storedOnComputer') }}</p>
       <p v-if="loginCommand" class="settings-card__desc mc-command">
         {{ t('account.modelConnections.loginTerminal') }}<code>{{ loginCommand }}</code>
       </p>
