@@ -17,6 +17,7 @@ from app.domain.agent_instance.own.connections import (
     Login,
     logins_by_teams,
 )
+from app.domain.device.claude_login import computer_name
 from app.domain.device.models import (
     DeviceClaudeLoginRow,
     DeviceRow,
@@ -234,30 +235,28 @@ class SubscriptionComputer:
     #: connected only to hold subscription logins (no device row), whoever logged
     #: in on it. None when nobody is known to own it.
     owner_user_id: int | None
-    #: Its name, only for a machine enrolled in the project's own team: elsewhere
-    #: the name is hidden from all but the login's owner (`Login.storage_name`),
-    #: so a computer with no known owner outside the team stays unnamed.
-    team_machine_name: str | None
+    #: The one name the computer goes by to everyone (`claude_login.computer_name`),
+    #: which names it when nobody is known to own it.
+    name: str
 
 
 async def subscription_computers(
-    db: AsyncSession, project_id: uuid.UUID, instance_ids: Sequence[uuid.UUID]
+    db: AsyncSession, instance_ids: Sequence[uuid.UUID]
 ) -> dict[uuid.UUID, SubscriptionComputer]:
-    """Which of these teammates of ``project_id`` run on a Claude subscription
-    stored on a computer, and that computer. A teammate on a key the platform
-    holds, or on a model service, is not among them: nothing of its sessions is
-    kept on a member's machine."""
+    """Which of these teammates run on a Claude subscription stored on a
+    computer, and that computer. A teammate on a key the platform holds, or on a
+    model service, is not among them: nothing of its sessions is kept on a
+    member's machine."""
     if not instance_ids:
         return {}
-    project = await db.get(Project, project_id)
-    team_id = project.team_id if project is not None else None
     rows = await db.execute(
         select(
             OwnAgent.instance_id,
             DeviceRow.device_id,
             DeviceRow.name,
-            DeviceRow.team_id,
             DeviceRow.owner_user_id,
+            ModelCredentialHost.name,
+            DeviceClaudeLoginRow.host_id,
             DeviceClaudeLoginRow.logged_in_by_user_id,
         )
         .join(DeviceClaudeLoginRow, DeviceClaudeLoginRow.id == OwnAgent.login_id)
@@ -270,13 +269,17 @@ async def subscription_computers(
     return {
         instance_id: SubscriptionComputer(
             owner_user_id=device_owner if device_id is not None else logged_in_by,
-            team_machine_name=(
-                device_name
-                if device_id is not None and device_team == team_id
-                else None
-            ),
+            name=computer_name(device_name, host_name, host_id),
         )
-        for instance_id, device_id, device_name, device_team, device_owner, logged_in_by in rows
+        for (
+            instance_id,
+            device_id,
+            device_name,
+            device_owner,
+            host_name,
+            host_id,
+            logged_in_by,
+        ) in rows
     }
 
 

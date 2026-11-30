@@ -93,15 +93,12 @@ async def roster_rows(
         d["remark"] = remarks.get(m.member_handle)
         items.append(d)
     if topic.members_only:
-        await _name_subscription_computers(
-            db, topic.project_id, items, seat_instances, users, profiles
-        )
+        await _name_subscription_computers(db, items, seat_instances, users, profiles)
     return items
 
 
 async def _name_subscription_computers(
     db: AsyncSession,
-    project_id,
     items: list[dict],
     seat_instances: dict,
     users,
@@ -111,15 +108,16 @@ async def _name_subscription_computers(
     a computer with whose computer that is (``subscription_computer``): its
     sessions, this room's conversation included, are kept there, and a private
     channel tells its members so. Only private channels carry it. The owner is
-    named by nickname; a machine of the project's team nobody owns, by its name;
-    anything else stays unnamed (an empty object), as a computer outside the
-    team is not named to its members elsewhere either (`Login.storage_name`)."""
+    named by nickname; a computer nobody is known to own, by the one name it goes
+    by everywhere (`claude_login.computer_name`: its 「设备」 page name, else the
+    name it was connected under, else its id; owner ruling 2026-11-30, a
+    computer's name or id is not hidden from the team)."""
     seated = {
         seat_instances[d["member_handle"]]: d
         for d in items
         if d["member_handle"] in seat_instances
     }
-    computers = await subscription_computers(db, project_id, list(seated))
+    computers = await subscription_computers(db, list(seated))
     if not computers:
         return
     owner_ids = [c.owner_user_id for c in computers.values() if c.owner_user_id]
@@ -130,7 +128,5 @@ async def _name_subscription_computers(
         seated[instance_id]["subscription_computer"] = (
             {"owner_name": faces.get(owner.id, (None, None))[0] or owner.username}
             if owner is not None
-            else {"machine_name": computer.team_machine_name}
-            if computer.team_machine_name
-            else {}
+            else {"machine_name": computer.name}
         )

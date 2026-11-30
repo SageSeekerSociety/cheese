@@ -24,3 +24,10 @@ def view(row: DeviceClaudeLoginRow) -> dict:
         # already, logged out on the machine once it connects.
         "revoking": row.revoked_at is not None,
     }
+
+
+def computer_name(device_name: str | None, host_name: str | None, host_id: str) -> str:
+    """The one name a login's computer goes by, to every member of every team
+    that sees the login: its name on the team's 「设备」 page when it is enrolled
+    there, else the name it was connected under."""
+    return device_name or host_name or host_id
