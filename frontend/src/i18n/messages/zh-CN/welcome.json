@@ -21,13 +21,10 @@
   },
   "preview": {
     "title": "你的项目",
-    "brief": "简报",
-    "files": "材料",
     "members": "成员",
     "about": "芝士知道",
     "hint": "回答一项，这里就多一项。最后一步确认后才会建项目。",
     "nameFallback": "{name}的项目",
-    "listSep": "、",
     "aboutSep": "，",
     "aboutLine": "{name}：{about}"
   },
@@ -35,7 +32,6 @@
   "back": "返回",
   "skipAll": "跳过引导",
   "exit": "退出引导",
-  "finish": "建好项目",
   "finishing": "正在建…",
   "failed": "项目创建失败：{reason}",
   "tour": {

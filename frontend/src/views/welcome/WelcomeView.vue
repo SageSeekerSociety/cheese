@@ -87,6 +87,10 @@ const aboutLine = computed(() =>
     .join(t('welcome.preview.aboutSep'))
 )
 
+function pickRole(next: WorkRole) {
+  role.value = next
+}
+
 function finish(skipAll = false) {
   emit('finish', {
     answers: skipAll
@@ -147,7 +151,9 @@ function finish(skipAll = false) {
                   <span v-if="key === recommended" class="welcome__tag">{{ t('welcome.starter.recommended') }}</span>
                 </span>
                 <span class="welcome__hint">{{ starterText(key, 'hint') }}</span>
-                <span class="welcome__hint">{{ t('welcome.starter.yields', { what: starterText(key, 'yields') }) }}</span>
+                <span class="welcome__hint">{{
+                  t('welcome.starter.yields', { what: starterText(key, 'yields') })
+                }}</span>
               </span>
             </li>
           </ul>
@@ -195,12 +201,7 @@ function finish(skipAll = false) {
         <div class="welcome__side">
           <template v-if="step >= 2">
             <p class="t-title welcome__pname">{{ t('welcome.starter.space') }}</p>
-            <p
-              v-for="key in starterOrder"
-              :key="key"
-              class="welcome__nav"
-              :class="{ on: key === recommended }"
-            >
+            <p v-for="key in starterOrder" :key="key" class="welcome__nav" :class="{ on: key === recommended }">
               <v-icon :icon="STARTER_ICONS[key]" size="14" />{{ starterText(key, 'label') }}
             </p>
           </template>

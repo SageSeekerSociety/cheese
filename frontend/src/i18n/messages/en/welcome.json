@@ -21,13 +21,10 @@
   },
   "preview": {
     "title": "Your project",
-    "brief": "Brief",
-    "files": "Files",
     "members": "Members",
     "about": "Knows that",
     "hint": "Each answer adds to this card. The project is made only when you confirm on the last step.",
     "nameFallback": "{name}'s project",
-    "listSep": ", ",
     "aboutSep": ", ",
     "aboutLine": "{name}: {about}"
   },
@@ -35,7 +32,6 @@
   "back": "Back",
   "skipAll": "Skip the guide",
   "exit": "Leave the guide",
-  "finish": "Create project",
   "finishing": "Creating…",
   "failed": "The project was not created: {reason}",
   "tour": {
