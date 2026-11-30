@@ -28,7 +28,7 @@ the same handle would inherit authority and authorship it never had.
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from sqlalchemy import and_, delete, exists, or_, select, update
+from sqlalchemy import and_, delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -105,10 +105,24 @@ class Closed:
     machines: list[tuple[str, str | None]] = field(default_factory=list)
 
 
-async def teams_only_they_own(session: AsyncSession, user_id: int) -> list[str]:
-    """Names of the teams ``user_id`` is the only owner of while someone else
-    is in them or could still come in: a pending invitation, or joining with
-    no approval by a public team's page or by its join link."""
+@dataclass(frozen=True)
+class OnlyOwned:
+    """A team that holds the closing, and each thing that holds it: someone
+    else is in it, someone is invited to it, or anyone who reaches it can
+    join without approval."""
+
+    id: int
+    handle: str | None
+    name: str
+    has_other_members: bool
+    pending_invitations: int
+    open_to_join: bool
+
+
+async def teams_only_they_own(session: AsyncSession, user_id: int) -> list[OnlyOwned]:
+    """The teams ``user_id`` is the only owner of while someone else is in
+    them or could still come in: a pending invitation, or joining with no
+    approval by a public team's page or by its join link."""
     mine = aliased(TeamUserRelation)
     other = aliased(TeamUserRelation)
     someone_else = exists().where(
@@ -117,11 +131,16 @@ async def teams_only_they_own(session: AsyncSession, user_id: int) -> list[str]:
         other.deleted_at.is_(None),
     )
     another_owner = someone_else.where(other.role == TeamMemberRole.OWNER)
-    invited = exists().where(
-        TeamMembershipApplication.team_id == Team.id,
-        TeamMembershipApplication.type == ApplicationType.INVITATION.value,
-        TeamMembershipApplication.status == ApplicationStatus.PENDING.value,
-        TeamMembershipApplication.deleted_at.is_(None),
+    invited = (
+        select(func.count())
+        .where(
+            TeamMembershipApplication.team_id == Team.id,
+            TeamMembershipApplication.type == ApplicationType.INVITATION.value,
+            TeamMembershipApplication.status == ApplicationStatus.PENDING.value,
+            TeamMembershipApplication.deleted_at.is_(None),
+        )
+        .correlate(Team)
+        .scalar_subquery()
     )
     # With approval on, a join only files a request, and nobody is left to
     # grant it. Off, whoever can reach the team is in: a public shared team by
@@ -133,20 +152,100 @@ async def teams_only_they_own(session: AsyncSession, user_id: int) -> list[str]:
             & (Team.visibility == TeamVisibility.PUBLIC.value)
         )
     )
-    rows = await session.scalars(
-        select(Team.name)
+    rows = await session.execute(
+        select(
+            Team.id,
+            Team.handle,
+            Team.name,
+            someone_else.label("someone_else"),
+            invited.label("invited"),
+            open_to_join.label("open_to_join"),
+        )
         .join(mine, mine.team_id == Team.id)
         .where(
             mine.user_id == user_id,
             mine.role == TeamMemberRole.OWNER,
             mine.deleted_at.is_(None),
             Team.deleted_at.is_(None),
-            someone_else | invited | open_to_join,
+            someone_else | (invited > 0) | open_to_join,
             ~another_owner,
         )
         .order_by(Team.name)
     )
-    return list(rows)
+    return [
+        OnlyOwned(
+            id=row.id,
+            handle=row.handle,
+            name=row.name,
+            has_other_members=bool(row.someone_else),
+            pending_invitations=int(row.invited),
+            open_to_join=bool(row.open_to_join),
+        )
+        for row in rows
+    ]
+
+
+@dataclass(frozen=True)
+class Stopped:
+    """What closing ``user_id``'s account takes out of use: the subscription
+    logins it revokes, the platform-kept keys and model services of their
+    own team it deletes, and their own team's execution machines it removes.
+    One reading, for the closing and for the list shown before it
+    (``close_preview``), so the list says what the closing does."""
+
+    logins: list[DeviceClaudeLoginRow]
+    connections: list[AccountConnection]
+    devices: list[DeviceRow]
+
+    @property
+    def logins_in_use(self) -> list[DeviceClaudeLoginRow]:
+        """The logins someone can use now, the ones the closing stops. The
+        rest — not logged in yet, or logged out on their machine — are
+        revoked too, so none comes back for a closed account, but nothing
+        runs on them and no page lists them."""
+        return [login for login in self.logins if login.logged_in]
+
+
+async def what_closing_stops(session: AsyncSession, user_id: int) -> Stopped:
+    """Their subscription logins — their personal ones, and the team
+    connections they logged in — wherever they are stored or shared; the keys
+    and model services kept for their own team; and their own team's
+    machines. The machines they enrolled into a shared team, and a shared
+    team's keys, outlive them."""
+    personal_teams = select(Team.id).where(Team.personal_owner_user_id == user_id)
+    logins = await session.scalars(
+        select(DeviceClaudeLoginRow)
+        .where(
+            or_(
+                DeviceClaudeLoginRow.owner_user_id == user_id,
+                DeviceClaudeLoginRow.team_id.in_(personal_teams),
+                # A team connection's subscription is the person's who
+                # logged it in: it goes with them. The team's execution
+                # machines and its other connections stay.
+                and_(
+                    DeviceClaudeLoginRow.owner_user_id.is_(None),
+                    DeviceClaudeLoginRow.logged_in_by_user_id == user_id,
+                ),
+            ),
+            DeviceClaudeLoginRow.revoked_at.is_(None),
+        )
+        .order_by(DeviceClaudeLoginRow.checked_at.desc(), DeviceClaudeLoginRow.id)
+    )
+    connections = await session.scalars(
+        select(AccountConnection)
+        .where(AccountConnection.team_id.in_(personal_teams))
+        .order_by(AccountConnection.created_at, AccountConnection.id)
+    )
+    devices = await session.scalars(
+        select(DeviceRow)
+        .where(DeviceRow.team_id.in_(personal_teams))
+        .order_by(DeviceRow.created_at, DeviceRow.device_id)
+    )
+    return Stopped(
+        logins=list(logins.all()),
+        connections=list(connections.all()),
+        devices=list(devices.all()),
+    )
 
 
 async def close_account(session: AsyncSession, user_id: int) -> Closed | None:
@@ -163,7 +262,10 @@ async def close_account(session: AsyncSession, user_id: int) -> Closed | None:
     owned = await teams_only_they_own(session, user_id)
     if owned:
         raise ConflictError(
-            say("accountCloseOwnsTeams", teams=listing(owned, quoted=True))
+            say(
+                "accountCloseOwnsTeams",
+                teams=listing([team.name for team in owned], quoted=True),
+            )
         )
     now = datetime.now(UTC)
     handle = user.username
@@ -214,62 +316,38 @@ async def close_account(session: AsyncSession, user_id: int) -> Closed | None:
         AssistantGatewayKey,
     ):
         await session.execute(delete(model).where(model.user_id == user_id))
-    # Their machines and subscriptions. Their subscription logins — their
-    # personal ones, and the team connections they logged in — are removed
-    # wherever they are stored or shared, and their own team's machines go;
-    # the logins on a machine are logged out, and a computer connected only
-    # for them loses its connection, once this commits (``Closed.machines``).
-    # A login keeps its row: teammates and links that name it stay readable.
-    personal_teams = select(Team.id).where(Team.personal_owner_user_id == user_id)
+    # Their machines and subscriptions (``what_closing_stops``): their
+    # logins are removed wherever they are stored or shared, their own team's
+    # keys and machines go; the logins on a machine are logged out, and a
+    # computer connected only for them loses its connection, once this
+    # commits (``Closed.machines``). A login keeps its row: teammates and
+    # links that name it stay readable.
     await session.execute(
         delete(LocalDirectoryGrantRow).where(
             LocalDirectoryGrantRow.owner_user_id == user_id
         )
     )
-    logins = (
-        await session.scalars(
-            select(DeviceClaudeLoginRow).where(
-                or_(
-                    DeviceClaudeLoginRow.owner_user_id == user_id,
-                    DeviceClaudeLoginRow.team_id.in_(personal_teams),
-                    # A team connection's subscription is the person's who
-                    # logged it in: it goes with them. The team's execution
-                    # machines and its other connections stay.
-                    and_(
-                        DeviceClaudeLoginRow.owner_user_id.is_(None),
-                        DeviceClaudeLoginRow.logged_in_by_user_id == user_id,
-                    ),
-                ),
-                DeviceClaudeLoginRow.revoked_at.is_(None),
-            )
-        )
-    ).all()
-    machines = {(login.host_id, login.host_id) for login in logins if login.host_id}
-    for login in logins:
+    stopped = await what_closing_stops(session, user_id)
+    machines = {
+        (login.host_id, login.host_id) for login in stopped.logins if login.host_id
+    }
+    for login in stopped.logins:
         login.revoked_at, login.logged_in, login.name = now, False, None
         # Removed, it no longer keeps its host (`credential_host.HOLD`), as
         # in `owner_login.revoke`.
         login.confirmed_at = None
-    devices = (
-        await session.scalars(
-            select(DeviceRow.device_id).where(DeviceRow.team_id.in_(personal_teams))
-        )
-    ).all()
+    devices = [device.device_id for device in stopped.devices]
     hosts = set(
         await session.scalars(
             select(ModelCredentialHost.id).where(ModelCredentialHost.id.in_(devices))
         )
     )
     machines |= {(device, device if device in hosts else None) for device in devices}
-    await session.execute(
-        delete(DeviceRow).where(DeviceRow.team_id.in_(personal_teams))
-    )
-    # Personal team connections go; shared team resources outlive the member.
+    await session.execute(delete(DeviceRow).where(DeviceRow.device_id.in_(devices)))
+    # Their own team's keys go; shared team resources outlive the member.
     await session.execute(
         delete(AccountConnection).where(
-            AccountConnection.team_id.in_(
-                select(Team.id).where(Team.personal_owner_user_id == user_id)
-            )
+            AccountConnection.id.in_([row.id for row in stopped.connections])
         )
     )
     # Retire personal-team agents; shared-team agents keep working.

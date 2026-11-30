@@ -68,7 +68,8 @@ const emit = defineEmits<{
   confirmInvite: []
 }>()
 
-/** 通知点进来时要看的那一张（`members` / `requests` / `invitations`）：它出现时滚到那里。 */
+/** 点进来时要看的那一张（`members` / `requests` / `invitations` / `join`）：它出现时滚到那里。
+ *  `join` 是加入方式那张卡，注销前「开启「加入需要审批」」带过来的。 */
 const activeTab = defineModel<string>('activeTab', { required: true })
 const isInviteDialogActive = defineModel<boolean>('isInviteDialogActive', { required: true })
 const inviteQuery = defineModel<string>('inviteQuery', { required: true })
@@ -78,7 +79,7 @@ const inviteMessageInput = defineModel<string>('inviteMessageInput', { required:
 const { locale } = i18n.global
 
 watch(
-  () => [activeTab.value, props.joinRequests.length, props.invitations.length] as const,
+  () => [activeTab.value, props.joinRequests.length, props.invitations.length, props.canBringPeopleIn] as const,
   async ([tab]) => {
     if (tab === 'members') return
     await nextTick()

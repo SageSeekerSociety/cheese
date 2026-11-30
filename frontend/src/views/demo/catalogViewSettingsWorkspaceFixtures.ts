@@ -15,6 +15,7 @@ import type { AssistantActivityItem, AssistantMemory, AssistantRoutine, Assistan
 import type { BoardPhrase, ListPayload, MyTeam, ProjectSite, ProjectSiteInfo, RoomTask } from '@/cx_types'
 import type { NotificationPreferences } from '@/lib/notificationPreferences'
 import type { UserRefTarget } from '@/lib/userRef'
+import type { ClosePreview } from '@/types/apiUsers'
 import type { ChannelEntry } from '@/types/channelDirectory'
 import type { AccountConnection, ModelConnection } from '@/types/modelConnections'
 import type { ProgressItem } from '@/types/projectProgress'
@@ -190,10 +191,118 @@ const SECURITY_SESSIONS: SessionInfo[] = [
 ]
 
 /** 两步验证那一屏的两个登录方式摘要 + 三块清单。 */
+/** 注销前读到的清单：五份模型连接（一份是他登录的团队订阅）、「个人」里两台设备。 */
+export const CLOSE_PREVIEW: ClosePreview = {
+  blocking_teams: [],
+  model_connections: [
+    {
+      id: 'login-mine',
+      name: '我的 Claude',
+      kind: 'subscription',
+      subscription_type: 'max',
+      model: null,
+      key_last4: null,
+      personal: true,
+      logged_in_by_you: false,
+      teams: [
+        { id: 1, name: 'wangxiaoming', personal: true },
+        { id: 2, name: '数据组', personal: false },
+        { id: 3, name: 'B 树小组', personal: false },
+      ],
+      assistants: [
+        { id: 'a1', name: '小研', project: '蛋白质结构', team: '数据组', team_personal: false },
+        { id: 'a2', name: '阿树', project: '索引实验', team: 'B 树小组', team_personal: false },
+      ],
+    },
+    {
+      id: 'login-lab',
+      name: '实验室订阅',
+      kind: 'subscription',
+      subscription_type: 'max',
+      model: null,
+      key_last4: null,
+      personal: false,
+      logged_in_by_you: true,
+      teams: [{ id: 2, name: '数据组', personal: false }],
+      assistants: [{ id: 'a3', name: '数据助手', project: '数据清洗', team: '数据组', team_personal: false }],
+    },
+    {
+      id: 'key-mine',
+      name: null,
+      kind: 'api_key',
+      subscription_type: null,
+      model: null,
+      key_last4: '7Q2c',
+      personal: true,
+      logged_in_by_you: false,
+      teams: [{ id: 1, name: 'wangxiaoming', personal: true }],
+      assistants: [],
+    },
+    {
+      id: 'service-glm',
+      name: 'GLM 服务',
+      kind: 'model_service',
+      subscription_type: null,
+      model: 'glm-5.2',
+      key_last4: 'a91f',
+      personal: true,
+      logged_in_by_you: false,
+      teams: [
+        { id: 1, name: 'wangxiaoming', personal: true },
+        { id: 3, name: 'B 树小组', personal: false },
+      ],
+      assistants: [{ id: 'a4', name: '小树', project: '索引实验', team: 'B 树小组', team_personal: false }],
+    },
+    {
+      id: 'login-spare',
+      name: '备用订阅',
+      kind: 'subscription',
+      subscription_type: 'pro',
+      model: null,
+      key_last4: null,
+      personal: true,
+      logged_in_by_you: false,
+      teams: [{ id: 1, name: 'wangxiaoming', personal: true }],
+      assistants: [],
+    },
+  ],
+  computers: [
+    { id: 'm1', name: '王小明的 MacBook' },
+    { id: 'm2', name: 'lab-mac-01' },
+  ],
+}
+
+/** 还是两个团队唯一的所有者时读到的清单。 */
+export const CLOSE_PREVIEW_BLOCKED: ClosePreview = {
+  blocking_teams: [
+    {
+      id: 2,
+      handle: 'data',
+      name: '数据组',
+      has_other_members: true,
+      pending_invitations: 2,
+      open_to_join: false,
+    },
+    {
+      id: 3,
+      handle: 'btree',
+      name: 'B 树小组',
+      has_other_members: false,
+      pending_invitations: 1,
+      open_to_join: true,
+    },
+  ],
+  model_connections: [],
+  computers: [],
+}
+
 export const SECURITY_PROPS = {
   username: 'wangxiaoming',
   closingAccount: false,
   closeError: '',
+  closePreview: null as ClosePreview | null,
+  closePreviewLoading: false,
+  closePreviewFailed: false,
   webAuthnSupported: true,
   passkeys: SECURITY_PASSKEYS,
   addingPasskey: false,
