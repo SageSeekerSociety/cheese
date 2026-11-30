@@ -2,12 +2,17 @@
 
 The deployment's session host is trusted with every member's content: any
 conversation may land on it. Within one computer, as when a room is reopened
-in a new generation, nobody new reads it either. Between two computers that
-are both one person's own, only that person reads either. Nothing else: not
-from the session host, a team's computer or another person's computer onto
-anyone's. Who enrolled a computer does not decide it alone: one account can
-enroll the session host, a team's computer and its own laptops, and a laptop
-an environment hands to agents to run on is no longer only its owner's.
+in a new generation, nobody new reads it either. A channel's or a task's
+conversation lands on the computer holding the team subscription login it
+runs on: a computer hosting a team's subscription is the team's, chosen by its
+administrator (owner ruling 2026-11-30). Between two computers that are both
+one person's own, only that person reads either. Nothing else: not a private
+chat onto a team's computer, not an assistant's conversation from the session
+host onto its owner's computer, not from the session host, a team's computer
+or another person's computer onto anyone's. Who enrolled a computer does not
+decide it alone: one account can enroll the session host, a team's computer
+and its own laptops, and a laptop an environment hands to agents to run on is
+no longer only its owner's.
 """
 
 import uuid
@@ -17,11 +22,14 @@ import pytest
 
 from app.core.config import settings
 from app.domain.agent import session_restore
+from app.domain.agent.harness import SessionRef
+from app.domain.agent_instance.models import AgentInstance, OwnAgent
 from app.domain.agent_session.services import AgentSessionService
 from app.domain.device.models import DeviceClaudeLoginRow, ModelCredentialHost
 from app.domain.device.supply import Supply
 from app.domain.device.wiring import sql_device_service
 from app.domain.team.services import team_service
+from app.domain.topic.models import new_private_chat
 from tests.integration.conftest import (
     post_project,
     registered,
@@ -43,18 +51,67 @@ async def _enrolled(db, owner_id: int, name: str, *, team_id: int | None = None)
     return device.device_id
 
 
+def _login(db, host: str, *, team_id: int, owner_user_id: int | None, by: int):
+    """A subscription logged in on ``host``: the team's when it has no
+    owner, else that member's own."""
+    login = DeviceClaudeLoginRow(
+        host_id=host,
+        owner_user_id=owner_user_id,
+        logged_in_by_user_id=by,
+        team_id=team_id,
+        installed=True,
+        logged_in=True,
+        checked_at=datetime.now(UTC),
+    )
+    db.add(login)
+    return login
+
+
+async def _teammate(db, project: str, adder: int, login: DeviceClaudeLoginRow) -> str:
+    """A teammate ``adder`` added to the project on ``login``; its session
+    handle."""
+    await db.flush()
+    instance = AgentInstance(
+        project_id=uuid.UUID(project),
+        handle=f"own-{uuid.uuid4().hex[:8]}",
+        configuration={},
+        display_name="Claude Code",
+    )
+    db.add(instance)
+    await db.flush()
+    db.add(
+        OwnAgent(
+            instance_id=instance.id,
+            owner_user_id=adder,
+            harness="claude-code",
+            login_id=login.id,
+        )
+    )
+    return instance.handle
+
+
 @pytest.fixture
 def alice_machines(client, monkeypatch):
     """Alice enrolled the deployment's session host, two laptops of her own,
     a computer of a team she runs, and has a model login on a host she never
-    enrolled; Bob has a laptop of his own."""
+    enrolled; Bob has a laptop of his own, with his own subscription on it.
+    Bob logged the team's subscription in on a computer that holds nothing
+    else, and another team's on one more. The project seats the project's own
+    agent, a teammate on the team's subscription, Bob's assistant on his own,
+    and one on the other team's."""
     project = post_project(client, json={"name": "Hers"}, owner="alice").json()["data"]
+    channel = client.post(
+        "/topics",
+        json={"project_id": project["id"], "title": "Ours"},
+        headers=session_auth_headers("alice"),
+    ).json()["data"]
 
     async def enroll():
         async with client.test_factory() as db:
             alice = await registered(db, "alice")
             bob = await registered(db, "bob")
             team = await shared_team_of(db, project["id"], joiner_user_id=bob)
+            elsewhere = await enrollment_team(sql_device_service(db), bob)
             machines = {
                 "center": await _enrolled(db, alice, "deployment session host"),
                 "laptop": await _enrolled(db, alice, "laptop"),
@@ -62,32 +119,96 @@ def alice_machines(client, monkeypatch):
                 "team": await _enrolled(db, alice, "team box", team_id=team),
                 "bobs": await _enrolled(db, bob, "bob's laptop"),
                 "login_only": "alices-login-host",
+                "team_login": "team-login-host",
+                "elsewhere_login": "elsewhere-login-host",
             }
-            db.add(ModelCredentialHost(id="alices-login-host", name="login host"))
+            for host in (
+                "alices-login-host",
+                "team-login-host",
+                "elsewhere-login-host",
+                # Bob's laptop's connection record, holding his subscription.
+                machines["bobs"],
+            ):
+                db.add(ModelCredentialHost(id=host, name=host))
             await db.flush()
-            db.add(
-                DeviceClaudeLoginRow(
-                    host_id="alices-login-host",
-                    owner_user_id=alice,
-                    team_id=(await team_service(db).ensure_personal_team(alice)).id,
-                    installed=True,
-                    logged_in=True,
-                    checked_at=datetime.now(UTC),
-                )
+            _login(
+                db,
+                "alices-login-host",
+                owner_user_id=alice,
+                team_id=(await team_service(db).ensure_personal_team(alice)).id,
+                by=alice,
             )
+            seats = {
+                "team_mate": await _teammate(
+                    db,
+                    project["id"],
+                    alice,
+                    _login(
+                        db, "team-login-host", owner_user_id=None, team_id=team, by=bob
+                    ),
+                ),
+                "assistant": await _teammate(
+                    db,
+                    project["id"],
+                    bob,
+                    _login(
+                        db, machines["bobs"], owner_user_id=bob, team_id=team, by=bob
+                    ),
+                ),
+                "elsewhere_mate": await _teammate(
+                    db,
+                    project["id"],
+                    bob,
+                    _login(
+                        db,
+                        "elsewhere-login-host",
+                        owner_user_id=None,
+                        team_id=elsewhere,
+                        by=bob,
+                    ),
+                ),
+            }
+            private = new_private_chat(
+                project_id=uuid.UUID(project["id"]), title="Alice", created_by="alice"
+            )
+            db.add(private)
             await db.commit()
-            return machines
+            return machines, seats, private.id
 
-    machines = client.portal.call(enroll)
+    machines, seats, private = client.portal.call(enroll)
     monkeypatch.setattr(settings, "agent_session_device_id", machines["center"])
     machines["project"] = project["id"]
+    machines["channel"] = channel["id"]
+    machines["private"] = str(private)
+    machines.update(seats)
     return machines
 
 
-def _allows(client, origin: str, target: str) -> bool:
+def _session(machines, seat: str = "cheese", *, room: str = "channel", task=False):
+    """``seat``'s conversation in ``room`` (the channel's line, or a task's in
+    it)."""
+    return SessionRef(
+        uuid.UUID(machines["project"]),
+        uuid.UUID(machines[room]),
+        machines.get(seat, seat),
+        harness="claude-code",
+        inner_id=uuid.uuid4() if task else None,
+    )
+
+
+def _allows(client, machines, origin: str, target: str, session=None, **kwargs):
+    """Whether ``session``'s conversation (the project's own agent's in the
+    channel, unless named) on computer ``origin`` may land on ``target``."""
+
     async def ask():
         async with client.test_factory() as db:
-            return await session_restore.may_land(db, origin, target)
+            return await session_restore.may_land(
+                db,
+                session or _session(machines),
+                machines.get(origin, origin),
+                machines.get(target, target),
+                **kwargs,
+            )
 
     return client.portal.call(ask)
 
@@ -95,30 +216,30 @@ def _allows(client, origin: str, target: str) -> bool:
 def test_the_session_hosts_conversation_does_not_reach_a_laptop_its_enroller_owns(
     client, alice_machines
 ):
-    assert not _allows(client, alice_machines["center"], alice_machines["laptop"])
+    assert not _allows(client, alice_machines, "center", "laptop")
 
 
 def test_a_team_computers_conversation_does_not_reach_its_enrollers_laptop(
     client, alice_machines
 ):
-    assert not _allows(client, alice_machines["team"], alice_machines["laptop"])
+    assert not _allows(client, alice_machines, "team", "laptop")
 
 
 def test_a_conversation_goes_on_between_two_laptops_of_one_person(
     client, alice_machines
 ):
-    assert _allows(client, alice_machines["laptop"], alice_machines["other_laptop"])
-    assert _allows(client, alice_machines["other_laptop"], alice_machines["laptop"])
+    assert _allows(client, alice_machines, "laptop", "other_laptop")
+    assert _allows(client, alice_machines, "other_laptop", "laptop")
 
 
 def test_a_conversation_does_not_move_to_someone_elses_computer(client, alice_machines):
-    assert not _allows(client, alice_machines["laptop"], alice_machines["bobs"])
-    assert not _allows(client, alice_machines["bobs"], alice_machines["laptop"])
+    assert not _allows(client, alice_machines, "laptop", "bobs")
+    assert not _allows(client, alice_machines, "bobs", "laptop")
 
 
 def test_a_host_with_only_a_model_login_is_nobodys_own(client, alice_machines):
-    assert not _allows(client, alice_machines["laptop"], alice_machines["login_only"])
-    assert not _allows(client, alice_machines["login_only"], alice_machines["laptop"])
+    assert not _allows(client, alice_machines, "laptop", "login_only")
+    assert not _allows(client, alice_machines, "login_only", "laptop")
 
 
 def test_a_laptop_an_agent_works_on_without_isolation_is_not_its_owners_alone(
@@ -150,13 +271,13 @@ def test_a_laptop_an_agent_works_on_without_isolation_is_not_its_owners_alone(
 
     client.portal.call(attach)
 
-    assert not _allows(client, alice_machines["other_laptop"], laptop)
-    assert not _allows(client, laptop, alice_machines["other_laptop"])
+    assert not _allows(client, alice_machines, "other_laptop", laptop)
+    assert not _allows(client, alice_machines, laptop, "other_laptop")
 
 
 @pytest.mark.parametrize("origin", ["laptop", "team", "bobs", "login_only"])
 def test_any_conversation_lands_on_the_session_host(client, alice_machines, origin):
-    assert _allows(client, alice_machines[origin], alice_machines["center"])
+    assert _allows(client, alice_machines, origin, "center")
 
 
 def test_a_conversation_stays_on_the_computer_it_was_on_in_a_reopened_room(
@@ -164,7 +285,7 @@ def test_a_conversation_stays_on_the_computer_it_was_on_in_a_reopened_room(
 ):
     """A room reopened in a new generation on the same computer: whoever can
     read that computer read the conversation already."""
-    assert _allows(client, alice_machines["team"], alice_machines["team"])
+    assert _allows(client, alice_machines, "team", "team")
 
 
 def test_a_former_session_hosts_conversation_does_not_reach_its_enrollers_laptop(
@@ -176,15 +297,11 @@ def test_a_former_session_hosts_conversation_does_not_reach_its_enrollers_laptop
     their own computer."""
     monkeypatch.setattr(settings, "agent_session_device_id", "new-session-host")
 
-    async def ask(**kwargs):
-        async with client.test_factory() as db:
-            return await session_restore.may_land(
-                db, alice_machines["laptop"], alice_machines["other_laptop"], **kwargs
-            )
-
-    assert not client.portal.call(lambda: ask(from_session_host=True))
+    assert not _allows(
+        client, alice_machines, "laptop", "other_laptop", from_session_host=True
+    )
     # The same two laptops, the conversation never on the session host.
-    assert client.portal.call(ask)
+    assert _allows(client, alice_machines, "laptop", "other_laptop")
 
 
 def test_a_conversation_not_known_to_have_kept_off_the_session_host_stays_put(
@@ -195,15 +312,76 @@ def test_a_conversation_not_known_to_have_kept_off_the_session_host_stays_put(
     it may have been handed every member's content, so it lands only on the
     session host or the computer it was on."""
     monkeypatch.setattr(settings, "agent_session_device_id", "new-session-host")
-    old_host, laptop = alice_machines["center"], alice_machines["laptop"]
 
-    async def ask(origin, target):
-        async with client.test_factory() as db:
-            return await session_restore.may_land(
-                db, origin, target, from_session_host=None
-            )
+    def ask(origin, target):
+        return _allows(client, alice_machines, origin, target, from_session_host=None)
 
-    assert not client.portal.call(lambda: ask(old_host, laptop))
-    assert not client.portal.call(lambda: ask(laptop, alice_machines["other_laptop"]))
-    assert client.portal.call(lambda: ask(old_host, "new-session-host"))
-    assert client.portal.call(lambda: ask(old_host, old_host))
+    assert not ask("center", "laptop")
+    assert not ask("laptop", "other_laptop")
+    assert ask("center", "new-session-host")
+    assert ask("center", "center")
+
+
+@pytest.mark.parametrize("task", [False, True], ids=["channel", "task"])
+@pytest.mark.parametrize("origin", ["center", "laptop", "team"])
+def test_a_channel_conversation_lands_on_its_team_subscriptions_computer(
+    client, alice_machines, origin, task
+):
+    """A teammate on the team's subscription, in a channel or a task: the
+    computer that subscription is stored on is the team's, chosen by its
+    administrator, so the conversation goes on there from wherever it ran,
+    the session host included."""
+    session = _session(alice_machines, "team_mate", task=task)
+
+    assert _allows(
+        client, alice_machines, origin, "team_login", session, from_session_host=None
+    )
+    assert _allows(client, alice_machines, origin, "team_login", session)
+
+
+def test_a_private_chat_does_not_land_on_its_team_subscriptions_computer(
+    client, alice_machines
+):
+    """Alice's private chat with that teammate carried her whole private
+    memory on the session host: the team's computer is not hers, so it starts
+    a new conversation there."""
+    session = _session(alice_machines, "team_mate", room="private")
+
+    assert not _allows(
+        client, alice_machines, "center", "team_login", session, from_session_host=True
+    )
+    assert not _allows(client, alice_machines, "laptop", "team_login", session)
+
+
+def test_an_assistants_conversation_does_not_reach_its_owners_computer(
+    client, alice_machines
+):
+    """Bob's assistant runs on his own subscription, stored on his laptop. On
+    the session host its channel conversation carried other members'
+    communication notes, which his laptop is never given: it starts anew
+    there."""
+    session = _session(alice_machines, "assistant")
+
+    assert not _allows(
+        client, alice_machines, "center", "bobs", session, from_session_host=True
+    )
+
+
+def test_a_conversation_does_not_land_on_another_teams_subscription(
+    client, alice_machines
+):
+    """A teammate seated on a subscription of a team the project is not in:
+    that computer is no computer of this project's team."""
+    session = _session(alice_machines, "elsewhere_mate")
+
+    assert not _allows(client, alice_machines, "laptop", "elsewhere_login", session)
+
+
+def test_only_the_teammate_on_it_takes_its_conversation_to_a_team_subscription(
+    client, alice_machines
+):
+    """The project's own agent runs on no subscription: the computer holding
+    the team's is not where its conversation goes."""
+    assert not _allows(
+        client, alice_machines, "laptop", "team_login", from_session_host=False
+    )
