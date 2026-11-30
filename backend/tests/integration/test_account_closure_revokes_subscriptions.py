@@ -96,8 +96,7 @@ def test_a_machine_that_cannot_be_reached_does_not_fail_the_closing(
     client, monkeypatch
 ):
     """The account is closed once the closing commits; a hub that cannot hang
-    up on a machine neither turns that into an error for the person nor
-    keeps the next machine from being let go."""
+    up on a machine does not turn that into an error for the person."""
     from app.domain.agent.device_hub import device_hub
 
     async def unreachable(_device_id):
