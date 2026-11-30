@@ -125,7 +125,7 @@ _SECRET_KEY_TAILS = (
 )
 _SECRET_KEY = r"(?:[A-Za-z0-9]+_)*(?:" + "|".join(_SECRET_KEY_TAILS) + r")"
 _OAUTH_CODE_RE = re.compile(r"([?&]code=)[^\s&#]+", re.IGNORECASE)
-_START = r"(?<!\w(?<!\\[ntr]))"
+_START = r"(?<!\w(?<!\\(?-i:[ntr])))"
 _QUOTE = r"(?:\\*[\"'])"
 _SECRET_KV_RE = re.compile(
     _START
@@ -135,7 +135,7 @@ _SECRET_KV_RE = re.compile(
     + _QUOTE
     + r"?\s*[=:]\s*)("
     + _QUOTE
-    + r"?)(?:[^\"'\s,;&}\])>\\]|\\+(?![\\ntr\"']))+\3?",
+    + r"?)(?:[^\"'\s,;&}\])>\\]|(?:\\\\)+(?=(?-i:[ntr]))|\\+(?![\\\"']|(?-i:[ntr])))+\3?",
     re.IGNORECASE,
 )
 _URL_CRED_RE = re.compile(r"(://[^\s:/@]+:)[^\s@/]+(@)")

@@ -50,6 +50,12 @@ _GH = "ghp_" + "A1b2C3d4E5f6G7h8I9j0"
         # A credential with no key name, right after a written-out newline.
         ("printf 'user\\n" + _GH + "\\n'", [_GH]),
         ("echo 'Authorization:\\nBearer abcdefSECRET'", ["abcdefSECRET"]),
+        # Only a lowercase n, t or r after an odd run of backslashes is an
+        # escape; any other backslash belongs to the value.
+        (r"password=\Nsecret123", ["secret123"]),
+        (r"password=\\nsecret123", ["secret123"]),
+        (r"password=Ab3\TK9secretTail", ["TK9", "secretTail"]),
+        (r"{'password': 'p\\nqsecret'}", ["nqsecret"]),
     ],
 )
 def test_every_credential_in_escaped_text_is_scrubbed(raw, secrets):

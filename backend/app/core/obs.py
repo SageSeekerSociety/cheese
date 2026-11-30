@@ -63,8 +63,9 @@ _OAUTH_CODE_RE = re.compile(r"([?&]code=)[^\s&#]+", re.IGNORECASE)
 # word character, unless that character ends `\n`/`\t`/`\r`" rather than
 # `(?:(?<=\\[ntr])|\b)`: every pattern below starts with a word character, so
 # the two mean the same, and one assertion costs less than the alternation at
-# every position of a megabyte of text.
-_START = r"(?<!\w(?<!\\[ntr]))"
+# every position of a megabyte of text. The letters are matched case-sensitively
+# (`\N` is no escape) even in the patterns compiled with IGNORECASE.
+_START = r"(?<!\w(?<!\\(?-i:[ntr])))"
 # A quote, plain or escaped any number of times (`"`, `\"`, `\\\"`): JSON
 # inside a string, or a string inside a shell command, escapes its quotes.
 _QUOTE = r"(?:\\*[\"'])"
@@ -74,10 +75,14 @@ _QUOTE = r"(?:\\*[\"'])"
 # a repr put the quote right where the value should start, so it matched zero
 # characters and gave up.
 #
-# A value also ends at a written-out escape — `\n`, `\t`, `\r`, an escaped quote,
-# however many backslashes deep. Without that, `TOKEN=a\npassword="b"` read as
-# one value up to the `"`, and the password after it went out in the clear. A
-# backslash before anything else (`C:\Users`) stays part of the value.
+# A value also ends at a written-out escape — `\n`, `\t`, `\r` (lowercase, after
+# an odd number of backslashes) or an escaped quote at any depth. Without that,
+# `TOKEN=a\npassword="b"` read as one value up to the `"`, and the password
+# after it went out in the clear. Any other backslash stays part of the value:
+# one before another character (`ab\cd`, `\N`), and an even run before `n`,
+# `t` or `r` (`p\\nq` is a backslash, then `nq`). A value that itself holds a
+# single backslash before a lowercase n, t or r (`C:\new`) ends there; that is
+# the price of ending at a written-out newline.
 _SECRET_KV_RE = re.compile(
     # The trailing `\3?` eats the value's own closing quote so the replacement
     # can put one back — otherwise a repr comes out as `token='***''`.
@@ -88,7 +93,7 @@ _SECRET_KV_RE = re.compile(
     + _QUOTE
     + r"?\s*[=:]\s*)("
     + _QUOTE
-    + r"?)(?:[^\"'\s,;&}\])>\\]|\\+(?![\\ntr\"']))+\3?",
+    + r"?)(?:[^\"'\s,;&}\])>\\]|(?:\\\\)+(?=(?-i:[ntr]))|\\+(?![\\\"']|(?-i:[ntr])))+\3?",
     re.IGNORECASE,
 )
 # `postgresql://user:pw@host` — the shape a DSN takes in the traceback of a
