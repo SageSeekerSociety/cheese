@@ -125,14 +125,24 @@ _SECRET_KEY_TAILS = (
 )
 _SECRET_KEY = r"(?:[A-Za-z0-9]+_)*(?:" + "|".join(_SECRET_KEY_TAILS) + r")"
 _OAUTH_CODE_RE = re.compile(r"([?&]code=)[^\s&#]+", re.IGNORECASE)
+_START = r"(?<!\w(?<!\\(?-i:[ntr])))"
+_QUOTE = r"(?:\\*[\"'])"
 _SECRET_KV_RE = re.compile(
-    r"\b(" + _SECRET_KEY + r")([\"']?\s*[=:]\s*)([\"']?)[^\"'\s,;&}\])>]+\3?",
+    _START
+    + r"("
+    + _SECRET_KEY
+    + r")("
+    + _QUOTE
+    + r"?\s*[=:]\s*)("
+    + _QUOTE
+    + r"?)(?:[^\"'\s,;&}\])>\\]|(?:\\\\)+(?=(?-i:[ntr]))|\\+(?![\\\"']|(?-i:[ntr])))+\3?",
     re.IGNORECASE,
 )
 _URL_CRED_RE = re.compile(r"(://[^\s:/@]+:)[^\s@/]+(@)")
-_AUTH_SCHEME_RE = re.compile(r"\b(bearer|basic)(\s+)[A-Za-z0-9._~+/=-]{4,}", re.IGNORECASE)
+_AUTH_SCHEME_RE = re.compile(_START + r"(bearer|basic)(\s+)[A-Za-z0-9._~+/=-]{4,}", re.IGNORECASE)
 _SECRET_VALUE_RE = re.compile(
-    r"\b(?:"
+    _START
+    + r"(?:"
     r"sk-[A-Za-z0-9_-]{8,}"
     r"|gh[pousr]_[A-Za-z0-9]{8,}"
     r"|github_pat_[A-Za-z0-9_]{8,}"
