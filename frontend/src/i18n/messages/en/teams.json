@@ -11,7 +11,7 @@
     "connectHere": "Enroll this computer",
     "cliHint": "On another computer, install the connector, run this command, and select this team when approving.",
     "remove": "Remove",
-    "removeConfirm": "Remove “{name}”? This enrollment will stop working for the team.",
+    "removeConfirm": "Remove “{name}”? Subscriptions stored on this computer are not affected. If none of them is in use, the computer disconnects and the connector installed on it stops; reinstall it to connect again.",
     "downloadDesktop": "Download desktop app",
     "rename": "Rename",
     "renameTitle": "Rename device",
