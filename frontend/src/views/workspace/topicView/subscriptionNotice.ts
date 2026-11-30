@@ -2,8 +2,8 @@
 // 会随它的会话保存在那台电脑上（产品负责人 2026-11-30）。公开频道人人能读，不说这一句。
 //
 // 哪台电脑、归谁，是房间名册那一行带来的（后端 `topic_member_rows` 的
-// `subscription_computer`）：有主人写主人，项目团队里没人认领的机器写机器名，团队以外
-// 又没有主人的电脑不点名（别处也不对团队成员显示它的名字），只说是一位成员的电脑。
+// `subscription_computer`）：有主人写主人，没有主人写电脑的名字（设备页上的名字，否则它
+// 连上来时的名字，再没有就是电脑 id；产品负责人 2026-11-30：电脑的名字和 id 不对团队保密）。
 //
 // 关掉是这个人在这个浏览器上对这个房间的事，记下的是关掉时那几位队友各自在哪台电脑上：
 // 又进来一位这样的队友，或者一位队友换到了别人的电脑，这一条为它重新出现。记在浏览器里（`lib/browserStorage`）就够了——它是个
@@ -47,9 +47,7 @@ export function useSubscriptionNotice(opts: { room: () => Topic | null; roomAgen
       const agent = memberName(row) || row.member_handle
       const text = computer.owner_name
         ? t('work.channel.subscriptionNotice.owner', { agent, owner: computer.owner_name })
-        : computer.machine_name
-          ? t('work.channel.subscriptionNotice.machine', { agent, machine: computer.machine_name })
-          : t('work.channel.subscriptionNotice.member', { agent })
+        : t('work.channel.subscriptionNotice.machine', { agent, machine: computer.machine_name ?? '' })
       return [{ handle: row.member_handle, key, text }]
     })
   })

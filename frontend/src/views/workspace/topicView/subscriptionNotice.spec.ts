@@ -68,13 +68,6 @@ describe('私密频道里对话保存在谁的电脑上', () => {
     expect(notice.notes.value.map((n) => n.handle)).toEqual(['cheese-codex'])
   })
 
-  it('团队以外又没有主人的电脑不点名，只说是一位成员的电脑', () => {
-    const unnamed = { ...kimi, subscription_computer: {} }
-    expect(mount(true, [unnamed]).notice.notes.value.map((n) => n.text)).toEqual([
-      t('work.channel.subscriptionNotice.member', { agent: 'Kimi 写作' }),
-    ])
-  })
-
   it('关掉之后队友换到了别人的电脑，重新出现', async () => {
     const { notice, roster } = mount(true, [kimi])
     notice.dismiss()
