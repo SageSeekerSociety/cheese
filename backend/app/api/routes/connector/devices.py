@@ -213,10 +213,16 @@ async def device_start(
     request: Request,
     service: DeviceServiceDep,
     db: DbSession,
+    token: PresentedCredential,
 ) -> dict[str, Any]:
     """Begin a device flow. The ``approve_url`` is built from the public base so a
-    human can open it and approve this machine (fusion-design §5 device flow)."""
-    code = await service.start(body.device_name)
+    human can open it and approve this machine (fusion-design §5 device flow).
+
+    A connector already connected for subscription logins sends the token it
+    holds (``Authorization``), and is enrolled on that connection, keeping its
+    id and token (`DeviceService.start`); without one, or with any other
+    token, a new machine is enrolled."""
+    code = await service.start(body.device_name, token)
     # The CLI can present this code to a human as soon as the response arrives.
     # Commit it now so a separate /connector/connect request can find it.
     await db.commit()
@@ -238,12 +244,15 @@ async def device_poll(
     service: DeviceServiceDep,
     db: DbSession,
     response: Response,
+    token: PresentedCredential,
 ) -> dict[str, Any]:
     """Poll a pending flow: ``{status}`` until approved, then the durable token +
     device id the client persists. The token's digest is committed before the
     answer leaves: the cli dials in with it at once. No cache may keep the answer
-    (RFC 6749 §5.1)."""
-    polled = await service.poll(body.device_code)
+    (RFC 6749 §5.1). A machine enrolled on the connection it already had polls
+    with its token and is answered ``token_kept`` and no token
+    (`DeviceService.poll`)."""
+    polled = await service.poll(body.device_code, token)
     await db.commit()
     response.headers["Cache-Control"] = "no-store"
     return polled
@@ -369,10 +378,18 @@ async def device_me(
     that answer alone, never on a 401, which says only that the server does not
     know the token. Only a connector that says it understands 410
     (``REVOCABLE_HEADER``) is told it; one built before is answered 401, which
-    it already reads as an approval to make again."""
+    it already reads as an approval to make again.
+
+    ``enrolled`` says whether the machine is an execution machine: false for
+    a computer connected only for subscription logins, which `link connect`
+    then enrolls on this same connection (`DeviceService.start`)."""
     device = await owner_reads.device_for_token(db, token)
     if device is not None:
-        return {"device_id": device.device_id, "name": device.name}
+        return {
+            "device_id": device.device_id,
+            "name": device.name,
+            "enrolled": await owner_reads.enrolled(db, device.device_id),
+        }
     if request.headers.get(REVOCABLE_HEADER) and await owner_reads.credential_revoked(
         db, token
     ):

@@ -91,6 +91,18 @@ async def device_for_token(session: AsyncSession, token: str) -> DeviceIdentity 
     return DeviceIdentity(row.device_id, row.name)
 
 
+async def enrolled(session: AsyncSession, device_id: str) -> bool:
+    """Whether the machine connecting as ``device_id`` is an execution machine
+    (a device with its connection record's id), not only a computer holding
+    subscription logins."""
+    return (
+        await session.scalar(
+            select(DeviceRow.device_id).where(DeviceRow.device_id == device_id)
+        )
+        is not None
+    )
+
+
 async def credential_revoked(session: AsyncSession, token: str) -> bool:
     """Whether ``token`` is one the platform revoked on purpose: a credential
     host's, once nothing used it (`device.credential_host`)."""

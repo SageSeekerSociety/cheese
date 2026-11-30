@@ -218,6 +218,28 @@ class SqlDeviceRepository:
             )
         )
 
+    async def unenrolled_connection(self, digest: str) -> str | None:
+        return await self._session.scalar(
+            select(ModelCredentialHost.id)
+            .outerjoin(DeviceRow, DeviceRow.device_id == ModelCredentialHost.id)
+            .where(
+                ModelCredentialHost.token_digest == digest,
+                DeviceRow.device_id.is_(None),
+            )
+        )
+
+    async def lock_unenrolled_connection(self, connection_id: str) -> bool:
+        # The lock `credential_host.release` takes before it revokes.
+        live = await self._session.scalar(
+            select(ModelCredentialHost.id)
+            .where(
+                ModelCredentialHost.id == connection_id,
+                ModelCredentialHost.token_digest.is_not(None),
+            )
+            .with_for_update()
+        )
+        return live is not None and await self._session.get(DeviceRow, live) is None
+
     async def list_enrolled_by(self, owner_user_id: int) -> list[Device]:
         rows = (
             await self._session.scalars(

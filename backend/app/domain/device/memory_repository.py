@@ -96,6 +96,18 @@ class InMemoryDeviceRepository:
         # Only each device's own connection record is kept here.
         return [device_id] if self.connections.get(device_id) else []
 
+    async def unenrolled_connection(self, digest: str) -> str | None:
+        for connection_id, held in self.connections.items():
+            if held == digest and connection_id not in self._devices:
+                return connection_id
+        return None
+
+    async def lock_unenrolled_connection(self, connection_id: str) -> bool:
+        return (
+            bool(self.connections.get(connection_id))
+            and connection_id not in self._devices
+        )
+
     async def list_enrolled_by(self, owner_user_id: int) -> list[Device]:
         return [
             d
