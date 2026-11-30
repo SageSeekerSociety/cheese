@@ -541,10 +541,12 @@ async def unbind_my_device(
     """Unbind (forget) a device the caller's team administers. Its durable token
     stops working and its live link ends, unless something else on the
     platform still uses the same machine's connection — a subscription login
-    kept there, a removal waiting for the machine to log one out
-    (`credential_host`). That is settled once this answers, in the
-    background: an online connector is asked to remove itself first, and
-    the person removing the machine does not wait for it to answer."""
+    kept there, a removal waiting for the machine to log one out, a room's
+    environment on it not yet released (`credential_host`); then it goes once
+    that is no longer so, as the machine next answers. That is settled once
+    this answers, in the background: an online connector is asked to remove
+    itself first, and the person removing the machine does not wait for it
+    to answer."""
     user_id = await _require_user(resolver)
     hosts = await service.remove(device_id, actor_user_id=user_id)
     if not hosts:

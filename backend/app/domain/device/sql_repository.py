@@ -89,7 +89,15 @@ class SqlDeviceRepository:
                 self._session.add(hosted)
             hosted.owner_user_id = device.owner_user_id
         await self._session.flush()
-        await self._write_connection(device.device_id, name=device.name)
+        # Its connection record, if it has one yet, keeps its name. One is
+        # created only where its token is set (`_write_connection`): one with
+        # no token would stand in the way of the record a subscription login
+        # registered with that token creates.
+        await self._session.execute(
+            update(ModelCredentialHost)
+            .where(ModelCredentialHost.id == device.device_id)
+            .values(name=device.name)
+        )
 
     async def _write_connection(self, device_id: str, **changed: str) -> None:
         """Write ``changed`` onto the device's connection record — the

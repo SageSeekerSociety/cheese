@@ -41,7 +41,6 @@ class InMemoryDeviceRepository:
 
     async def save_device(self, device: Device) -> None:
         self._devices[device.device_id] = device
-        self.connections.setdefault(device.device_id, None)
         if device.supply is Supply.self_hosted:
             self._hosted_device_ids.add(device.device_id)
 

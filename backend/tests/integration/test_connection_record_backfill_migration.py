@@ -64,7 +64,8 @@ def test_each_device_gets_a_record_of_its_own_token_unless_one_answers_for_it():
         after = _records(db)
 
         assert after[plain] == (f"plain-{suffix}", "workstation")
-        assert after[tokenless] == (None, "new box")
+        # Its record is written when its token is.
+        assert tokenless not in after
         assert after[twin] == (f"twin-{suffix}", "laptop (as registered)")
         assert shared not in after
         assert after[other] == (f"shared-{suffix}", "computer")

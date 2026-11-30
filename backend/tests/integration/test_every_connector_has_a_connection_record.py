@@ -12,11 +12,17 @@ what the server answers the machine's token, and the record as stored.
 
 import asyncio
 import threading
+from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy import select
 
-from app.domain.device.models import DeviceClaudeLoginRow, ModelCredentialHost
+from app.domain.device.models import (
+    DeviceClaudeLoginRow,
+    DeviceRow,
+    HostedDeviceRow,
+    ModelCredentialHost,
+)
 from app.domain.device.supply import Supply
 from app.domain.device.wiring import sql_device_service
 from app.domain.team.services import team_service
@@ -38,6 +44,7 @@ from tests.integration.test_credential_host_revocation import (
     _asked_who,
     _connects,
     _place,
+    _register,
     _release_environment,
     _remove_machine,
 )
@@ -277,3 +284,45 @@ def test_a_login_records_who_logged_it_in(client):
     # A team connection: nobody's own, logged in by Bob.
     assert owner is None
     assert logged_in_by == bob
+
+
+def test_a_machine_renamed_before_it_had_a_record_still_takes_a_login(
+    client, monkeypatch
+):
+    """A machine enrolled before connection records were written (or by the
+    release still serving during a deploy) is renamed, then a subscription
+    is logged in on it with its token: the login is registered on it."""
+    _, team, _, _ = setup_team(client)
+
+    async def enrolled_before():
+        async with client.test_factory() as db:
+            bob = await db.scalar(select(User).where(User.username == "bob"))
+            db.add(
+                DeviceRow(
+                    device_id="old-box",
+                    name="old box",
+                    token_digest=digest_token("old-box-token"),
+                    team_id=team,
+                    owner_user_id=bob.id,
+                    created_at=datetime.now(UTC),
+                    supply=Supply.self_hosted,
+                )
+            )
+            await db.flush()
+            db.add(HostedDeviceRow(device_id="old-box", owner_user_id=bob.id))
+            await db.commit()
+
+    client.portal.call(enrolled_before)
+    renamed = client.patch(
+        "/connector/my/devices/old-box",
+        json={"name": "bench"},
+        headers=session_auth_headers("bob"),
+    )
+    assert renamed.status_code == 200, renamed.text
+
+    computer = ConnectedComputer()
+    monkeypatch.setattr("app.api.routes.connector.connections.device_hub", computer)
+    login = _register(client, team, computer, transport_token="old-box-token")
+
+    assert login["device_id"] == "old-box"
+    assert _record(client, "old-box") == (digest_token("old-box-token"), "bench")

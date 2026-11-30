@@ -1,7 +1,8 @@
 """A subscription login registered before logins recorded who logged them in
-is given that person where it can be known (migration b8ae66154bc3): the
-owner of a personal connection; for a team connection on an enrolled machine,
-the person who enrolled it; nobody otherwise.
+is given that person where it can be known (migration 09a00dc345e7): the
+owner of a personal connection; for a team connection on a machine a person
+enrolled, that person; nobody otherwise, a cloud machine's platform owner
+included.
 
 Seeded with raw SQL at the revision before it; what is read back is who each
 login is recorded as logged in by.
@@ -11,8 +12,8 @@ import uuid
 
 from tests.integration.migration_replay import database_at, seed_room
 
-BEFORE = "f1de88e1b848"
-AFTER = "b8ae66154bc3"
+BEFORE = "b8ae66154bc3"
+AFTER = "09a00dc345e7"
 
 
 def _person(db, name: str) -> int:
@@ -74,6 +75,18 @@ def test_a_login_is_given_who_logged_it_in_only_where_that_is_known():
             dora,
         )
         on_enrolled = _login(db, enrolled, team, None)
+        pool = _person(db, "pool")
+        cloud = _host(db, "pool host")
+        db.execute(
+            "INSERT INTO device (device_id, name, token_digest, team_id,"
+            " owner_user_id, created_at, supply)"
+            " VALUES ($1, 'pool host', $2, $3, $4, now(), 'cloud')",
+            cloud,
+            f"digest-{cloud}",
+            team,
+            pool,
+        )
+        on_cloud = _login(db, cloud, team, None)
         elsewhere = _login(db, _host(db, "a computer"), team, None)
 
         db.upgrade(AFTER)
@@ -81,3 +94,4 @@ def test_a_login_is_given_who_logged_it_in_only_where_that_is_known():
         assert _logged_in_by(db, personal) == carol
         assert _logged_in_by(db, on_enrolled) == dora
         assert _logged_in_by(db, elsewhere) is None
+        assert _logged_in_by(db, on_cloud) is None

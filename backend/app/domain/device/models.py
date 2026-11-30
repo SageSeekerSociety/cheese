@@ -265,9 +265,11 @@ class DeviceClaudeLoginRow(Base):
 
 class ModelCredentialHost(Base):
     """A connector's connection to the platform: the machine's identity and
-    the one token it dials with. Every enrolled device has one with its own
-    id, token and name (written with it, `SqlDeviceRepository`); a computer
-    connected only for subscription logins has one and no device. The logins
+    the one token it dials with. Every enrolled device holding a token has
+    one with its own id, token and name (written with it,
+    `SqlDeviceRepository`); a computer
+    connected only for subscription logins has one and no device. A device's
+    is created when its token is issued. The logins
     stored there point at it (``DeviceClaudeLoginRow.host_id``)."""
 
     __tablename__ = "model_credential_hosts"
