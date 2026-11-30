@@ -25,7 +25,7 @@ rosters, reviews and routines refer to people by handle; a new account with
 the same handle would inherit authority and authorship it never had.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from sqlalchemy import delete, exists, or_, select, update
@@ -49,7 +49,11 @@ from app.domain.assistant.models import (
     AssistantRules,
 )
 from app.domain.block import message_reads
-from app.domain.device.models import DeviceRow
+from app.domain.device.models import (
+    DeviceClaudeLoginRow,
+    DeviceRow,
+    ModelCredentialHost,
+)
 from app.domain.integration.models import Integration
 from app.domain.local_fs.models import LocalDirectoryGrantRow
 from app.domain.notification.models import Notification
@@ -94,6 +98,11 @@ def tombstone_email(user_id: int) -> str:
 class Closed:
     user_id: int
     handle: str
+    # The machines their subscriptions were removed from, or their execution
+    # machines were, as ``(machine id, credential host id or None)``: once the
+    # closing commits, each logs those logins out and loses its connection if
+    # nothing else uses it (`owner_login.settle_removed`).
+    machines: list[tuple[str, str | None]] = field(default_factory=list)
 
 
 async def teams_only_they_own(session: AsyncSession, user_id: int) -> list[str]:
@@ -205,20 +214,47 @@ async def close_account(session: AsyncSession, user_id: int) -> Closed | None:
         AssistantGatewayKey,
     ):
         await session.execute(delete(model).where(model.user_id == user_id))
-    # Their machines: the device token stops working, and everything bound to
-    # the machine (its login for their own Claude Code, its rooms, its health)
-    # goes with the row by cascade.
+    # Their machines and subscriptions. Their subscription logins are removed
+    # wherever they are stored or shared, and their own team's machines go;
+    # the logins on a machine are logged out, and a computer connected only
+    # for them loses its connection, once this commits (``Closed.machines``).
+    # A login keeps its row: teammates and links that name it stay readable.
+    personal_teams = select(Team.id).where(Team.personal_owner_user_id == user_id)
     await session.execute(
         delete(LocalDirectoryGrantRow).where(
             LocalDirectoryGrantRow.owner_user_id == user_id
         )
     )
-    await session.execute(
-        delete(DeviceRow).where(
-            DeviceRow.team_id.in_(
-                select(Team.id).where(Team.personal_owner_user_id == user_id)
+    logins = (
+        await session.scalars(
+            select(DeviceClaudeLoginRow).where(
+                or_(
+                    DeviceClaudeLoginRow.owner_user_id == user_id,
+                    DeviceClaudeLoginRow.team_id.in_(personal_teams),
+                ),
+                DeviceClaudeLoginRow.revoked_at.is_(None),
             )
         )
+    ).all()
+    machines = {(login.transport_id, login.host_id) for login in logins}
+    for login in logins:
+        login.revoked_at, login.logged_in, login.name = now, False, None
+        # Removed, it no longer keeps its host (`credential_host.HOLD`), as
+        # in `owner_login.revoke`.
+        login.confirmed_at = None
+    devices = (
+        await session.scalars(
+            select(DeviceRow.device_id).where(DeviceRow.team_id.in_(personal_teams))
+        )
+    ).all()
+    hosts = set(
+        await session.scalars(
+            select(ModelCredentialHost.id).where(ModelCredentialHost.id.in_(devices))
+        )
+    )
+    machines |= {(device, device if device in hosts else None) for device in devices}
+    await session.execute(
+        delete(DeviceRow).where(DeviceRow.team_id.in_(personal_teams))
     )
     # Personal team connections go; shared team resources outlive the member.
     await session.execute(
@@ -286,7 +322,13 @@ async def close_account(session: AsyncSession, user_id: int) -> Closed | None:
     await message_reads.forget_reader(session, handle)
     await session.execute(delete(PlatformAdmin).where(PlatformAdmin.handle == handle))
     await session.flush()
-    return Closed(user_id=user_id, handle=handle)
+    return Closed(
+        user_id=user_id,
+        handle=handle,
+        machines=sorted(
+            (m for m in machines if m[0]), key=lambda m: (m[0], m[1] or "")
+        ),
+    )
 
 
 async def closed_handles(session: AsyncSession, handles: list[str]) -> list[str]:

@@ -369,12 +369,26 @@ async def revoke(session: AsyncSession, hub, login_id: str) -> None:
     row = await session.get(DeviceClaudeLoginRow, login_id)
     if row is None:
         return
-    device_id, host_id = row.transport_id, row.host_id
     row.revoked_at, row.logged_in, row.name = datetime.now(UTC), False, None
     # Removed, it no longer keeps its host once its machine has logged it out
     # and the removal is cleared (`credential_host.HOLD`).
     row.confirmed_at = None
     await session.commit()
+    await settle_removed(session, hub, row.transport_id, row.host_id)
+
+
+async def settle_removed(
+    session: AsyncSession,
+    hub,
+    device_id: str,
+    host_id: str | None,
+    *,
+    now: bool = False,
+) -> None:
+    """Once logins on ``device_id`` were removed and that is committed: the
+    machine logs them out now if it is online, or as it next connects, and a
+    credential host ``host_id`` that nothing uses any more loses its
+    connection (`release_host`, ``now`` as there)."""
     if hub.is_online(device_id):
         try:
             await settle(session, hub, device_id)
@@ -385,7 +399,7 @@ async def revoke(session: AsyncSession, hub, login_id: str) -> None:
                 exc_info=True,
             )
     if host_id is not None:
-        await release_host(session, hub, host_id)
+        await release_host(session, hub, host_id, now=now)
 
 
 async def revoke_now(session: AsyncSession, hub, login_id: str) -> bool:
@@ -410,6 +424,38 @@ async def revoke_now(session: AsyncSession, hub, login_id: str) -> bool:
     if host_id is None:
         return False
     return await release_host(session, hub, host_id, now=True)
+
+
+async def let_go(
+    session_factory, hub, machines: Sequence[tuple[str, str | None]]
+) -> None:
+    """Once a closed account's logins and machines are gone and that is
+    committed (`account.deletion.Closed.machines`): each machine logs those
+    logins out (`settle_removed`), and one nothing connects as any more — no
+    device row, no credential host still holding a token — is hung up on now
+    rather than when its network next drops.
+
+    Run in the background, one session per machine: the closing person does
+    not wait out a logout on each machine, and one machine that fails leaves
+    the others to be let go all the same — the account is closed already, so
+    nothing would run this again. Nor is a machine that is away waited for
+    to log them out: nobody is left to revoke it without waiting
+    (`revoke_now`), so it is revoked at once, its logins left on it."""
+    for device_id, host_id in machines:
+        try:
+            async with session_factory() as session:
+                await settle_removed(session, hub, device_id, host_id, now=True)
+                device = await session.get(DeviceRow, device_id)
+                host = await session.get(ModelCredentialHost, device_id)
+                await session.commit()
+            if device is None and (host is None or host.token_digest is None):
+                await hub.disconnect_device(device_id)
+        except Exception:
+            logger.warning(
+                "machine %s of a closed account left to its next dial",
+                device_id,
+                exc_info=True,
+            )
 
 
 async def release_host(
