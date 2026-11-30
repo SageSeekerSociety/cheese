@@ -105,8 +105,24 @@ func TestReportSandboxWaitsForTheAnswerAfterThisStart(t *testing.T) {
 		t.Fatalf("readSandbox = %+v, %v", previous, ok)
 	}
 	var out bytes.Buffer
-	reportSandbox(&out, server.URL, "host-token", previous)
+	reportSandbox(&out, server.URL, "host-token", previous, false)
 	if !strings.Contains(out.String(), "│ new") || strings.Contains(out.String(), "old") {
+		t.Errorf("report:\n%s", out.String())
+	}
+}
+
+// A service that was already running is not restarted, so it does not connect
+// again: what it answered on its connection is printed at once, not "no answer".
+func TestReportSandboxOfAServiceStillConnectedPrintsItsAnswer(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("the server was asked again")
+	}))
+	t.Cleanup(server.Close)
+	setSandboxTiming(t, time.Hour, time.Hour)
+
+	var out bytes.Buffer
+	reportSandbox(&out, server.URL, "host-token", appArmor(), true)
+	if !strings.Contains(out.String(), "    "+appArmorCommand) || strings.Contains(out.String(), "No answer yet") {
 		t.Errorf("report:\n%s", out.String())
 	}
 }
@@ -119,7 +135,7 @@ func TestReportSandboxSaysSoWhenNoAnswerComes(t *testing.T) {
 	setSandboxTiming(t, 20*time.Millisecond, time.Millisecond)
 
 	var out bytes.Buffer
-	reportSandbox(&out, server.URL, "host-token", nil)
+	reportSandbox(&out, server.URL, "host-token", nil, false)
 	if !strings.Contains(out.String(), "No answer yet on whether sandbox mode works here.") {
 		t.Errorf("report:\n%s", out.String())
 	}

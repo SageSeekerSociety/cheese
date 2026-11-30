@@ -51,11 +51,16 @@ func readSandbox(ctx context.Context, base, token string) (answer *sandboxAnswer
 	return answer, true
 }
 
-// reportSandbox waits for the answer the machine gives as the service just
-// started connects — the first one whose time differs from before, what it
-// had answered until then — and prints it.
-func reportSandbox(w io.Writer, base, token string, before *sandboxAnswer) {
+// reportSandbox prints the machine's answer. When the service was already
+// running (stillConnected) its connection's answer, before, is the current
+// one; otherwise it waits for the answer the machine gives as the service
+// just started connects — the first one whose time differs from before.
+func reportSandbox(w io.Writer, base, token string, before *sandboxAnswer, stillConnected bool) {
 	fmt.Fprintln(w, ui.Dim("Checking whether sandbox mode works on this machine…"))
+	if stillConnected && before != nil {
+		fmt.Fprint(w, sandboxReport(before, ui.Yellow))
+		return
+	}
 	previous := ""
 	if before != nil {
 		previous = before.CheckedAt

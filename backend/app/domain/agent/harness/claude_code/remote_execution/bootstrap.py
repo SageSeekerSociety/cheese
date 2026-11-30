@@ -966,8 +966,15 @@ def connector_identity():
     import pwd
 
     root = Path(os.environ.get("CHEESE_PROFILE_ROOT", ".cheese"))
-    profile = root.name if root.parent.name == "profiles" else "default"
-    return {"user": pwd.getpwuid(os.getuid()).pw_name, "profile": profile}
+    identity = {"profile": root.name if root.parent.name == "profiles" else "default"}
+    try:
+        identity["user"] = pwd.getpwuid(os.getuid()).pw_name
+    except KeyError:
+        # A uid with no passwd entry (a container run as a bare uid): the
+        # command then leaves --user to `sandbox allow`'s own default, and the
+        # machine still says why it cannot, rather than failing to say anything.
+        pass
+    return identity
 
 
 def enrolled_bubblewrap():
