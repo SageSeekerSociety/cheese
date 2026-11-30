@@ -8,10 +8,12 @@ subscription login stays connected — the subscription uses the same connection
 and removing the execution machine does not remove the subscription.
 """
 
+import threading
 import time
 
 from app.core import background
 from app.domain.agent.device_hub import device_hub
+from app.domain.agent.harness.claude_code import owner_login
 from app.domain.device.disconnect import disconnect_once_committed
 from app.domain.device.wiring import sql_device_service
 from tests.conftest import seed_user
@@ -46,6 +48,17 @@ def _no_recovery(monkeypatch) -> None:
     )
 
 
+def answer_revoked(ws) -> None:
+    """The connector, told its credential was revoked (`cheesehost link
+    revoked`), says it has removed itself, as a real one does."""
+    frame = ws.receive_json()
+    assert frame["t"] == "exec", frame
+    assert frame["command"][:3] == ["cheesehost", "link", "revoked"], frame
+    ws.send_json(
+        {"t": "exec.result", "id": frame["id"], "exit": 0, "stdout": "", "stderr": ""}
+    )
+
+
 def _until(condition) -> bool:
     deadline = time.monotonic() + SETTLE_S
     while not condition() and time.monotonic() < deadline:
@@ -65,13 +78,23 @@ def test_removing_a_connected_machine_takes_it_offline(client, monkeypatch):
         assert ws.receive_json()["t"] == "welcome"
         assert device_hub.is_online(device_id)
 
-        removed = client.delete(
-            f"/connector/my/devices/{device_id}", headers=_bearer(owner)
+        responses = []
+        removal = threading.Thread(
+            target=lambda: responses.append(
+                client.delete(
+                    f"/connector/my/devices/{device_id}", headers=_bearer(owner)
+                )
+            )
         )
-        assert removed.status_code == 200, removed.text
+        removal.start()
+        # Nothing else uses its connection: the connector is told to remove
+        # itself, then hung up on.
+        answer_revoked(ws)
+        removal.join(SETTLE_S)
+        assert responses and responses[0].status_code == 200
 
         assert _until(lambda: not device_hub.is_online(device_id))
-        # The connector is told why: refused, as a dial with its token now is.
+        # Refused, as a dial with its token now is.
         frame = ws.receive()
         assert frame["type"] == "websocket.close"
         assert frame["code"] == 1008
@@ -93,11 +116,13 @@ def test_a_machine_removed_while_it_dials_in_does_not_stay_connected(
         async with client.test_factory() as db:
             service = sql_device_service(db)
             device = await service.get_device(device_id)
-            assert not await service.remove(
-                device_id, actor_user_id=device.owner_user_id
-            )
-            disconnect_once_committed(db, device_hub, device_id)
+            # What 「移除」 does (`DELETE /connector/my/devices/{id}`).
+            hosts = await service.remove(device_id, actor_user_id=device.owner_user_id)
+            if not hosts:
+                disconnect_once_committed(db, device_hub, device_id)
             await db.commit()
+            for host in hosts:
+                await owner_login.release_host(db, device_hub, host)
         monkeypatch.setattr(device_hub, "attach_device", attach)
         await attach(attached_id, transport, **kwargs)
 

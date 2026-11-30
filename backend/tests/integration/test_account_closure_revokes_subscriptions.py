@@ -123,6 +123,7 @@ def test_closing_an_account_hangs_up_on_its_own_teams_connected_machine(
         _bearer,
         _enroll,
         _no_recovery,
+        answer_revoked,
     )
 
     _no_recovery(monkeypatch)
@@ -136,6 +137,8 @@ def test_closing_an_account_hangs_up_on_its_own_teams_connected_machine(
 
         _close(client, monkeypatch, "dora")
 
+        # Nothing else uses its connection: told to remove itself, then hung up on.
+        answer_revoked(ws)
         assert _until(lambda: not device_hub.is_online(machine["device_id"]))
         frame = ws.receive()
         assert frame["type"] == "websocket.close"
