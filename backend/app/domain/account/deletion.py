@@ -28,7 +28,7 @@ the same handle would inherit authority and authorship it never had.
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, exists, or_, select, update
+from sqlalchemy import and_, delete, exists, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -214,7 +214,8 @@ async def close_account(session: AsyncSession, user_id: int) -> Closed | None:
         AssistantGatewayKey,
     ):
         await session.execute(delete(model).where(model.user_id == user_id))
-    # Their machines and subscriptions. Their subscription logins are removed
+    # Their machines and subscriptions. Their subscription logins — their
+    # personal ones, and the team connections they logged in — are removed
     # wherever they are stored or shared, and their own team's machines go;
     # the logins on a machine are logged out, and a computer connected only
     # for them loses its connection, once this commits (``Closed.machines``).
@@ -231,12 +232,19 @@ async def close_account(session: AsyncSession, user_id: int) -> Closed | None:
                 or_(
                     DeviceClaudeLoginRow.owner_user_id == user_id,
                     DeviceClaudeLoginRow.team_id.in_(personal_teams),
+                    # A team connection's subscription is the person's who
+                    # logged it in: it goes with them. The team's execution
+                    # machines and its other connections stay.
+                    and_(
+                        DeviceClaudeLoginRow.owner_user_id.is_(None),
+                        DeviceClaudeLoginRow.logged_in_by_user_id == user_id,
+                    ),
                 ),
                 DeviceClaudeLoginRow.revoked_at.is_(None),
             )
         )
     ).all()
-    machines = {(login.transport_id, login.host_id) for login in logins}
+    machines = {(login.host_id, login.host_id) for login in logins if login.host_id}
     for login in logins:
         login.revoked_at, login.logged_in, login.name = now, False, None
         # Removed, it no longer keeps its host (`credential_host.HOLD`), as

@@ -124,6 +124,7 @@ def _laptop(client, owner: str, *more: str) -> str:
                 supply=Supply.self_hosted,
                 team_id=await enrollment_team(devices, user.id),
             )
+            await devices.issue_token(device.device_id)
             for local_id in (FIRST_LOGIN, *more):
                 db.add(
                     DeviceClaudeLoginRow(
@@ -131,6 +132,7 @@ def _laptop(client, owner: str, *more: str) -> str:
                         owner_user_id=user.id,
                         allowed_models=["sonnet", "opus", "haiku"],
                         device_id=device.device_id,
+                        host_id=device.device_id,
                         local_id=local_id,
                         installed=True,
                         logged_in=True,

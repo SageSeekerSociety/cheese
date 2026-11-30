@@ -42,7 +42,6 @@ from app.domain.device.login_kind import FIRST_LOGIN
 from app.domain.device.models import (
     DeviceClaudeLoginRow,
     DeviceRow,
-    ModelCredentialHost,
 )
 from app.domain.device.supply import Supply
 from app.domain.device.wiring import sql_device_service
@@ -56,7 +55,6 @@ from app.domain.team.services import team_service
 from app.domain.topic.models import RoomCleanup, Topic
 from app.domain.topic.services import TopicService
 from app.domain.user.models import User
-from app.domain.user.tokens import digest_token
 from tests.integration.conftest import post_project, session_auth_headers
 from tests.support.devices import enrollment_team, place_in_project_team
 from tests.support.environments import attach_anew
@@ -87,6 +85,7 @@ async def _machine(devices, name, owner, project_id=None):
         supply=Supply.self_hosted,
         team_id=await enrollment_team(devices, owner.id),
     )
+    await devices.issue_token(device.device_id)
     if project_id is not None:
         await place_in_project_team(
             devices, device.device_id, project_id, actor_user_id=owner.id
@@ -174,6 +173,7 @@ async def _own_session(client, *, environment_on):
                 DeviceClaudeLoginRow(
                     team_id=(await db.get(Project, project_id)).team_id,
                     device_id=machine,
+                    host_id=machine,
                     installed=True,
                     logged_in=True,
                     auth_method="claude.ai",
@@ -345,6 +345,7 @@ async def _bobs_desk(client, own) -> str:
         db.add(
             DeviceClaudeLoginRow(
                 device_id=desk,
+                host_id=desk,
                 team_id=(await db.get(Project, own.project_id)).team_id,
                 installed=True,
                 logged_in=True,
@@ -450,6 +451,7 @@ async def _on_a_second_login(client, own) -> str:
         second = DeviceClaudeLoginRow(
             team_id=(await db.get(Project, own.project_id)).team_id,
             device_id=own.bobs_laptop,
+            host_id=own.bobs_laptop,
             local_id="B7QX",
             installed=True,
             logged_in=True,
@@ -666,22 +668,6 @@ async def _take_the_laptop_away(db, own, change):
     if change == "unbound":
         # The login stays on the machine, now a bare credential host: its
         # connection record, which an enrolled machine has already.
-        if await db.get(ModelCredentialHost, own.bobs_laptop) is None:
-            db.add(
-                ModelCredentialHost(
-                    id=own.bobs_laptop,
-                    token_digest=digest_token("bobs-laptop"),
-                    name="bobs-laptop",
-                )
-            )
-            await db.flush()
-        login = await db.scalar(
-            select(DeviceClaudeLoginRow).where(
-                DeviceClaudeLoginRow.device_id == own.bobs_laptop
-            )
-        )
-        login.host_id = own.bobs_laptop
-        await db.flush()
         await sql_device_service(db)._repo.delete_device(own.bobs_laptop)
     else:
         elsewhere = await _user(db, "carol")

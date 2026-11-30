@@ -35,7 +35,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import exists, func, or_, select, update
+from sqlalchemy import exists, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.device_failures import DeviceCallError, DeviceOffline
@@ -234,10 +234,7 @@ async def remember(
         }
         row = await session.scalar(
             select(DeviceClaudeLoginRow).where(
-                or_(
-                    DeviceClaudeLoginRow.device_id == device_id,
-                    DeviceClaudeLoginRow.host_id == device_id,
-                ),
+                DeviceClaudeLoginRow.host_id == device_id,
                 DeviceClaudeLoginRow.local_id == login.local_id,
             )
         )
@@ -261,10 +258,7 @@ async def remember(
     await session.execute(
         update(DeviceClaudeLoginRow)
         .where(
-            or_(
-                DeviceClaudeLoginRow.device_id == device_id,
-                DeviceClaudeLoginRow.host_id == device_id,
-            ),
+            DeviceClaudeLoginRow.host_id == device_id,
             DeviceClaudeLoginRow.local_id.not_in([login.local_id for login in logins]),
             DeviceClaudeLoginRow.logged_in.is_(True),
         )
@@ -297,9 +291,7 @@ async def status(session: AsyncSession, login_id: str) -> dict | None:
 async def machine_of(session: AsyncSession, login_id: str) -> str | None:
     """The machine holding a login; None when there is no such login."""
     return await session.scalar(
-        select(
-            func.coalesce(DeviceClaudeLoginRow.host_id, DeviceClaudeLoginRow.device_id)
-        ).where(DeviceClaudeLoginRow.id == login_id)
+        select(DeviceClaudeLoginRow.host_id).where(DeviceClaudeLoginRow.id == login_id)
     )
 
 
@@ -340,10 +332,7 @@ async def settle(session: AsyncSession, hub, device_id: str) -> None:
     pending = (
         await session.scalars(
             select(DeviceClaudeLoginRow).where(
-                or_(
-                    DeviceClaudeLoginRow.device_id == device_id,
-                    DeviceClaudeLoginRow.host_id == device_id,
-                ),
+                DeviceClaudeLoginRow.host_id == device_id,
                 DeviceClaudeLoginRow.revoked_at.is_not(None),
             )
         )
@@ -374,7 +363,8 @@ async def revoke(session: AsyncSession, hub, login_id: str) -> None:
     # and the removal is cleared (`credential_host.HOLD`).
     row.confirmed_at = None
     await session.commit()
-    await settle_removed(session, hub, row.transport_id, row.host_id)
+    if row.host_id is not None:
+        await settle_removed(session, hub, row.host_id, row.host_id)
 
 
 async def settle_removed(
@@ -413,17 +403,17 @@ async def revoke_now(session: AsyncSession, hub, login_id: str) -> bool:
     row = await session.get(DeviceClaudeLoginRow, login_id)
     if row is None or row.revoked_at is None:
         return False
-    device_id, host_id = row.transport_id, row.host_id
-    if hub.is_online(device_id):
+    machine = row.host_id
+    if machine is None:
+        return False
+    if hub.is_online(machine):
         try:
-            await settle(session, hub, device_id)
+            await settle(session, hub, machine)
         except Exception:
             logger.warning(
-                "claude logout not carried out on %s", device_id, exc_info=True
+                "claude logout not carried out on %s", machine, exc_info=True
             )
-    if host_id is None:
-        return False
-    return await release_host(session, hub, host_id, now=True)
+    return await release_host(session, hub, machine, now=True)
 
 
 async def let_go(
@@ -561,12 +551,7 @@ async def refresh_on_connect(session_factory, hub, device_id: str) -> None:
                         DeviceRow.device_id == device_id,
                         DeviceRow.supply == Supply.self_hosted,
                     ),
-                    exists().where(
-                        or_(
-                            DeviceClaudeLoginRow.device_id == device_id,
-                            DeviceClaudeLoginRow.host_id == device_id,
-                        )
-                    ),
+                    exists().where(DeviceClaudeLoginRow.host_id == device_id),
                     exists().where(
                         ModelCredentialHost.id == device_id,
                         ModelCredentialHost.release_wanted_at.is_not(None),

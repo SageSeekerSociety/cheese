@@ -47,7 +47,7 @@ _OWNED = (
     AgentInstance.id,
     OwnAgent.owner_user_id,
     OwnAgent.harness,
-    func.coalesce(DeviceClaudeLoginRow.host_id, DeviceClaudeLoginRow.device_id),
+    DeviceClaudeLoginRow.host_id,
     OwnAgent.account_connection_id,
     OwnAgent.login_id,
 )
@@ -106,7 +106,7 @@ async def owned_instance(db: AsyncSession, instance_id: uuid.UUID) -> Owned | No
         row.instance_id,
         row.owner_user_id,
         row.harness,
-        login.transport_id if login is not None else None,
+        login.host_id if login is not None else None,
         row.account_connection_id,
         row.login_id,
     )

@@ -5,7 +5,7 @@ import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -167,7 +167,9 @@ class SqlDeviceRepository:
 
     async def get_device_by_token_digest(self, digest: str) -> Device | None:
         row = await self._session.scalar(
-            select(DeviceRow).where(DeviceRow.token_digest == digest)
+            select(DeviceRow)
+            .join(ModelCredentialHost, ModelCredentialHost.id == DeviceRow.device_id)
+            .where(ModelCredentialHost.token_digest == digest)
         )
         return self._device(row) if row is not None else None
 
@@ -206,19 +208,12 @@ class SqlDeviceRepository:
         await self._session.flush()
 
     async def credential_hosts_sharing(self, device_id: str) -> list[str]:
-        digest = (
-            select(DeviceRow.token_digest)
-            .where(DeviceRow.device_id == device_id)
-            .scalar_subquery()
-        )
+        # A device's connection record has its id.
         return list(
             await self._session.scalars(
                 select(ModelCredentialHost.id).where(
+                    ModelCredentialHost.id == device_id,
                     ModelCredentialHost.token_digest.is_not(None),
-                    or_(
-                        ModelCredentialHost.id == device_id,
-                        ModelCredentialHost.token_digest == digest,
-                    ),
                 )
             )
         )

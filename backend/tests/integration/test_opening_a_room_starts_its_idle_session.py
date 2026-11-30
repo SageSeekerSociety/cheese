@@ -277,6 +277,7 @@ async def _connect_seat(factory, topic_id, seat, connection):
             await _seed_device(db, "owner-machine", project_id=project.id)
             login = DeviceClaudeLoginRow(
                 device_id="owner-machine",
+                host_id="owner-machine",
                 team_id=project.team_id,
                 installed=True,
                 logged_in=True,

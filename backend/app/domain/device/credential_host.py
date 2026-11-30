@@ -8,7 +8,7 @@ it holds nothing a page shows, and nothing there can take its connection
 away. So the platform takes it away itself, when — and only when — nothing on
 the platform still uses that computer:
 
-- an enrolled execution device on the same token or id (a machine shown on
+- an enrolled execution device with its id (a machine shown on
   「算力」, a self-hosted or whole-machine environment) — enrollment is its
   own thing, and a login removed on it never touches it;
 - a login on it, of any harness, that the machine reports logged in;
@@ -79,10 +79,7 @@ class Use(enum.Enum):
 
 
 def _on(host_id: str):
-    return or_(
-        DeviceClaudeLoginRow.host_id == host_id,
-        DeviceClaudeLoginRow.device_id == host_id,
-    )
+    return DeviceClaudeLoginRow.host_id == host_id
 
 
 async def use_of(
@@ -90,12 +87,8 @@ async def use_of(
 ) -> Use:
     """What still uses this host (module doc). ``now``: a removal waiting for
     the machine to log a login out does not keep it."""
-    enrolled = select(DeviceRow.device_id).where(
-        or_(
-            DeviceRow.device_id == host.id,
-            DeviceRow.token_digest == host.token_digest,
-        )
-    )
+    # An enrolled machine's connection record has the device's id.
+    enrolled = select(DeviceRow.device_id).where(DeviceRow.device_id == host.id)
     # A login being removed (``revoked_at``) holds nothing.
     kept = (_on(host.id), DeviceClaudeLoginRow.revoked_at.is_(None))
     live = select(DeviceClaudeLoginRow.id).where(
