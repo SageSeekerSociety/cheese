@@ -219,17 +219,19 @@ class DeviceService:
     async def list_enrolled_by(self, owner_user_id: int) -> list[Device]:
         return await self._repo.list_enrolled_by(owner_user_id)
 
-    async def remove(self, device_id: str, *, actor_user_id: int) -> bool:
+    async def remove(self, device_id: str, *, actor_user_id: int) -> list[str]:
         """The HUMAN's door: an owner removing their hosted machine.
 
-        Whether its token stopped working with it, so its live link is to end.
-        Not while a model-credential host connects as the same machine: the
-        subscription logins kept on it go on using the connection, and an
-        execution machine and the subscriptions on it are removed apart."""
+        Answers the model-credential hosts that connect as the same machine
+        (same id or token). None: its token stopped working with it, so its
+        live link is to end. Otherwise the subscription logins kept there may
+        still use the connection — an execution machine and the subscriptions
+        on it are removed apart — so once this is committed each host is
+        checked for whether anything still uses it (`credential_host`)."""
         await self._require_team_admin(device_id, actor_user_id)
-        kept = await self._repo.token_kept_by_credential_host(device_id)
+        hosts = await self._repo.credential_hosts_sharing(device_id)
         await self._repo.delete_device(device_id)
-        return not kept
+        return hosts
 
     async def delete_platform_provisioned(
         self, device_id: str, *, actor_user_id: int | None

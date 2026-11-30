@@ -161,24 +161,23 @@ class SqlDeviceRepository:
         )
         await self._session.flush()
 
-    async def token_kept_by_credential_host(self, device_id: str) -> bool:
+    async def credential_hosts_sharing(self, device_id: str) -> list[str]:
         digest = (
             select(DeviceRow.token_digest)
             .where(DeviceRow.device_id == device_id)
             .scalar_subquery()
         )
-        kept = await self._session.scalar(
-            select(ModelCredentialHost.id)
-            .where(
-                ModelCredentialHost.token_digest.is_not(None),
-                or_(
-                    ModelCredentialHost.id == device_id,
-                    ModelCredentialHost.token_digest == digest,
-                ),
+        return list(
+            await self._session.scalars(
+                select(ModelCredentialHost.id).where(
+                    ModelCredentialHost.token_digest.is_not(None),
+                    or_(
+                        ModelCredentialHost.id == device_id,
+                        ModelCredentialHost.token_digest == digest,
+                    ),
+                )
             )
-            .limit(1)
         )
-        return kept is not None
 
     async def list_enrolled_by(self, owner_user_id: int) -> list[Device]:
         rows = (

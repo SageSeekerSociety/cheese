@@ -27,9 +27,10 @@ from app.api.routes.connector.schemas import (
     ModelConnectionsOut,
     RenameDeviceRequest,
 )
-from app.api.write_access import ROUTE_DECIDES
+from app.api.write_access import ROUTE_DECIDES, Can
 from app.core.device_failures import DeviceOffline
 from app.core.errors import (
+    ConflictError,
     ForbiddenError,
     NotFoundError,
     UnauthorizedError,
@@ -395,11 +396,12 @@ async def _ask_again(db: DbSession, device_id: str) -> None:
     try:
         logins = await owner_login.ask(device_hub, device_id)
     except (DeviceOffline, TimeoutError):
-        # Gone or slow to answer: what it said last still stands.
+        # Gone or slow to answer: what it said last still stands, and a
+        # removal carried out above is still checked.
         logger.warning("claude login not checked on %s", device_id, exc_info=True)
-        return
-    await owner_login.remember(db, device_id, logins)
-    await db.commit()
+    else:
+        await owner_login.remember(db, device_id, logins)
+        await db.commit()
     await owner_login.release_if_wanted(db, device_hub, device_id)
 
 
@@ -437,6 +439,35 @@ async def revoke_my_claude_login(
     await _team_login(db, resolver, service, team_id, login_id)
     await owner_login.revoke(db, device_hub, login_id)
     return _login_out(await owner_login.status(db, login_id))
+
+
+# A member of the team reaches the handler, which then requires the login's
+# owner (a personal connection) or a team administrator (a team one), as its
+# removal does (`personal_resources.manage`).
+@router.post(
+    "/teams/{team_id}/claude-logins/{login_id}/revoke-now",
+    dependencies=[Can(TeamPermission.view_members, at="team_id")],
+)
+async def revoke_my_claude_login_now(
+    team_id: int,
+    login_id: str,
+    resolver: ActorResolverDep,
+    service: DeviceServiceDep,
+    db: DbSession,
+) -> ClaudeCodeLoginOut | None:
+    """「不等上线，立即吊销」 on a removed login (``revoking``) whose machine
+    has not come back to log it out: stop waiting, leave the login on that
+    machine, and take the computer's connection away now. 409 while something
+    else on the platform still uses that computer: the removal keeps waiting
+    for it to connect."""
+    await _team_login(db, resolver, service, team_id, login_id)
+    if not (await owner_login.status(db, login_id) or {}).get("revoking"):
+        raise ConflictError(say("claudeLoginNotBeingRemoved"))
+    await owner_login.revoke_now(db, device_hub, login_id)
+    login = await owner_login.status(db, login_id)
+    if login is not None and login["revoking"]:
+        raise ConflictError(say("claudeLoginComputerStillUsed"))
+    return _login_out(login)
 
 
 # The handler requires an administrator of the login's team.
@@ -507,11 +538,19 @@ async def unbind_my_device(
     db: DbSession,
 ) -> dict[str, Any]:
     """Unbind (forget) a device the caller's team administers. Its durable token
-    stops working and its live link ends, unless subscription logins kept on
-    the same machine still connect with that token."""
+    stops working and its live link ends, unless something else on the
+    platform still uses the same machine's connection — a subscription login
+    kept there, a removal waiting for the machine to log one out
+    (`credential_host`)."""
     user_id = await _require_user(resolver)
-    if await service.remove(device_id, actor_user_id=user_id):
+    hosts = await service.remove(device_id, actor_user_id=user_id)
+    if not hosts:
         disconnect_once_committed(db, device_hub, device_id)
+        return {"deleted": True, "device_id": device_id}
+    # The machine is gone before what it leaves on that connection is judged.
+    await db.commit()
+    for host_id in hosts:
+        await owner_login.release_host(db, device_hub, host_id)
     return {"deleted": True, "device_id": device_id}
 
 
