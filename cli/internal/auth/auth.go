@@ -51,11 +51,14 @@ type startResp struct {
 }
 
 // pollResp is the answer to one poll: pending until a human approves, then the
-// durable token and the server-assigned device id.
+// durable token and the server-assigned device id. A machine enrolled on the
+// connection it already had is answered TokenKept and no token: it goes on
+// dialling with the one it holds.
 type pollResp struct {
-	Status   string `json:"status"` // "pending" | "approved" | "denied"
-	Token    string `json:"token"`
-	DeviceID string `json:"device_id"`
+	Status    string `json:"status"` // "pending" | "approved" | "denied"
+	Token     string `json:"token"`
+	TokenKept bool   `json:"token_kept"`
+	DeviceID  string `json:"device_id"`
 }
 
 // Result is what a completed login yields.
@@ -66,11 +69,17 @@ type Result struct {
 
 // Login runs the full device flow against base. It calls show(approveURL) once
 // the link is known, then blocks polling until approval, denial, or ctx ends.
-func Login(ctx context.Context, base string, show func(approveURL string)) (*Result, error) {
+//
+// held is the token this profile already holds for base, or "". A computer
+// connected only for subscription logins is enrolled on that connection: the
+// server keeps its id and token, and the result carries the same token back.
+// For any other token the server enrolls a new machine and hands out a new
+// one, as it does without.
+func Login(ctx context.Context, base, held string, show func(approveURL string)) (*Result, error) {
 	base = strings.TrimRight(base, "/")
 	var sr startResp
 	start := map[string]string{"device_name": machineName()}
-	if err := postJSON(ctx, base+"/auth/device/start", start, &sr); err != nil {
+	if err := postJSON(ctx, base+"/auth/device/start", held, start, &sr); err != nil {
 		return nil, fmt.Errorf("auth: start: %w", err)
 	}
 	if sr.DeviceCode == "" || sr.ApproveURL == "" {
@@ -90,12 +99,15 @@ func Login(ctx context.Context, base string, show func(approveURL string)) (*Res
 			return nil, ctx.Err()
 		case <-tick.C:
 			var pr pollResp
-			if err := postJSON(ctx, base+"/auth/device/poll",
+			if err := postJSON(ctx, base+"/auth/device/poll", held,
 				map[string]string{"device_code": sr.DeviceCode}, &pr); err != nil {
 				return nil, fmt.Errorf("auth: poll: %w", err)
 			}
 			switch pr.Status {
 			case "approved":
+				if pr.TokenKept && held != "" {
+					return &Result{Token: held, DeviceID: pr.DeviceID}, nil
+				}
 				if pr.Token == "" {
 					return nil, fmt.Errorf("auth: approved but no token returned")
 				}
@@ -121,10 +133,14 @@ func newJSONRequest(ctx context.Context, url string, body any) (*http.Request, e
 	return req, nil
 }
 
-func postJSON(ctx context.Context, url string, body, out any) error {
+// postJSON posts body to url, with token as the bearer when it is not "".
+func postJSON(ctx context.Context, url, token string, body, out any) error {
 	req, err := newJSONRequest(ctx, url, body)
 	if err != nil {
 		return err
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -145,6 +161,25 @@ func postJSON(ctx context.Context, url string, body, out any) error {
 func Forgotten(ctx context.Context, base, token string) bool {
 	status, _ := deviceMe(ctx, base, token)
 	return status == http.StatusUnauthorized || status == http.StatusGone
+}
+
+// Unenrolled reports whether the server accepts the token as a computer
+// connected only for subscription logins, not yet an execution machine: it
+// answers `GET /device/me` with `"enrolled": false`. A server built before it
+// said so, one that cannot be reached, or any other answer is not that, and
+// the caller goes on as before.
+func Unenrolled(ctx context.Context, base, token string) bool {
+	if token == "" {
+		return false
+	}
+	status, body := deviceMe(ctx, base, token)
+	if status != http.StatusOK {
+		return false
+	}
+	var me struct {
+		Enrolled *bool `json:"enrolled"`
+	}
+	return json.Unmarshal([]byte(body), &me) == nil && me.Enrolled != nil && !*me.Enrolled
 }
 
 // Revoked reports whether the platform revoked the token on purpose: a
@@ -189,6 +224,8 @@ func deviceMe(ctx context.Context, base, token string) (int, string) {
 		return 0, ""
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
+	// Enough for the whole answer, a machine name of up to 255 characters
+	// included (Unenrolled reads it).
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	return resp.StatusCode, string(body)
 }

@@ -141,7 +141,10 @@ func authCmd(cfgPath *string, withConfig func(*cobra.Command) *cobra.Command) *c
 			if err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
-			if previous != nil && previous.Token != "" {
+			// A profile connected only for subscription logins is enrolled
+			// on its own connection, keeping its token (`completeLogin`):
+			// one computer, one profile.
+			if previous != nil && previous.Token != "" && !subscriptionsOnly(previous, serverArg) {
 				if cmd.Flags().Changed("profile") || cmd.Flags().Changed("config") || config.CLIProfileSet {
 					return fmt.Errorf("profile %s is already enrolled; choose a new --profile", config.Profile(*cfgPath))
 				}
@@ -221,10 +224,21 @@ func doLogin(cfgPath, serverArg string) (*config.Config, error) {
 	}
 	defer unlock()
 	// Another connect may have completed its browser approval before this call.
-	if cfg, err := config.Load(cfgPath); err == nil && cfg.Token != "" && (serverArg == "" || cfg.Base == serverArg) && !auth.Forgotten(context.Background(), cfg.Base, cfg.Token) {
+	if cfg, err := config.Load(cfgPath); err == nil && cfg.Token != "" && (serverArg == "" || cfg.Base == serverArg) &&
+		!auth.Forgotten(context.Background(), cfg.Base, cfg.Token) && !subscriptionsOnly(cfg, serverArg) {
 		return cfg, nil
 	}
 	return completeLogin(cfgPath, serverArg)
+}
+
+// subscriptionsOnly reports whether cfg holds a token the server, at the
+// server this command is for, accepts as a computer connected only for
+// subscription logins: one to enroll on its own connection rather than skip
+// or give a second profile. A server that does not say (one built before
+// this) answers no, and the command goes on as it always did.
+func subscriptionsOnly(cfg *config.Config, serverArg string) bool {
+	return cfg != nil && cfg.Token != "" && (serverArg == "" || cfg.Base == serverArg) &&
+		auth.Unenrolled(context.Background(), cfg.Base, cfg.Token)
 }
 
 func completeLogin(cfgPath, serverArg string) (*config.Config, error) {
@@ -240,13 +254,19 @@ func completeLogin(cfgPath, serverArg string) (*config.Config, error) {
 	if cfg == nil {
 		cfg = &config.Config{}
 	}
-	if serverArg != "" {
+	// The token this profile holds goes along to its own server, and only
+	// there: a computer connected only for subscription logins is enrolled
+	// on that connection and keeps it; for any other the server hands out a
+	// new one, as without.
+	held := cfg.Token
+	if serverArg != "" && serverArg != cfg.Base {
+		held = ""
 		cfg.Base = serverArg
 	}
 	if cfg.Base == "" {
 		return nil, fmt.Errorf("no server known yet — run `cheesehost auth login <server-url>` once (installers can pre-set it)")
 	}
-	res, err := auth.Login(context.Background(), cfg.Base, func(approveURL string) {
+	res, err := auth.Login(context.Background(), cfg.Base, held, func(approveURL string) {
 		fmt.Println("Open this link and approve this machine:")
 		fmt.Println("\n    " + approveURL + "\n")
 		fmt.Println("Waiting for approval…")
@@ -321,11 +341,17 @@ func linkCmd(cfgPath *string, withConfig func(*cobra.Command) *cobra.Command) *c
 			// dial while this command reported it connected.
 			forgotten := cfg != nil && cfg.Token != "" && (serverArg == "" || cfg.Base == serverArg) &&
 				auth.Forgotten(context.Background(), cfg.Base, cfg.Token)
-			if forgotten {
+			// A computer connected only for subscription logins is approved
+			// as an execution machine on that same connection.
+			subscriptions := !forgotten && subscriptionsOnly(cfg, serverArg)
+			switch {
+			case forgotten:
 				fmt.Println("This machine's earlier approval is no longer valid — approving it again.")
+			case subscriptions:
+				fmt.Println("This computer is connected for subscriptions only — approving it to run work too.")
 			}
-			if forgotten || cfg == nil || cfg.Token == "" || serverArg != "" && cfg != nil && cfg.Base != serverArg {
-				if !forgotten {
+			if forgotten || subscriptions || cfg == nil || cfg.Token == "" || serverArg != "" && cfg != nil && cfg.Base != serverArg {
+				if !forgotten && !subscriptions {
 					fmt.Println("Not logged in yet — starting login first.")
 				}
 				var err error
