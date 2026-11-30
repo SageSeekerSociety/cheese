@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Unified Docker deploy for the dev box and the old RUC box (deploy-prod.yml).
+# Docker deploy for the dev box (deploy-dev.yml).
 #
 # Selects the per-commit images, migrates, and brings the app tier up.
 # Registry images remain the default;
@@ -43,8 +43,8 @@
 set -euo pipefail
 
 # Box-local deploy overrides (chmod-600, NOT in git — same pattern as ~/ops/r2.env):
-# e.g. the old RUC box pins its release images (BACKEND_IMAGE/FRONTEND_IMAGE, old
-# pre-rename path for v0.16.4) and its WS-edge override (VITE_CONNECTOR_WS_BASE).
+# e.g. pinned release images (BACKEND_IMAGE/FRONTEND_IMAGE) or a WS-edge override
+# (VITE_CONNECTOR_WS_BASE).
 if [ -f "$HOME/ops/deploy.env" ]; then
   set -a; . "$HOME/ops/deploy.env"; set +a
 fi
@@ -1313,7 +1313,7 @@ migrate_project_repositories
 # WebSockets they carry, and every backend switch is a handover of the running
 # work, so a second switch would be a second disconnect and a second handover.
 #
-# Unset — the old RUC box, etrip, the test harness — the in-place recreate below
+# Unset — etrip, the test harness — the in-place recreate below
 # runs, gap included.
 API_FRONT_CONTAINER="${API_FRONT_CONTAINER:-cheese-api-front}"
 BACKEND_START_TIMEOUT="${DEPLOY_BACKEND_START_TIMEOUT:-180}"

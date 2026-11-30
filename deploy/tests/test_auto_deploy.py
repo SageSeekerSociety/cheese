@@ -1073,16 +1073,15 @@ class CandidateCI(unittest.TestCase):
                 self.assertEqual(summary.read_text().strip(), expected)
 
     def test_release_entry_rejects_unready_ci(self):
-        for filename, job in (("deploy.yml", "wait-for-ci"), ("deploy-prod.yml", "gate")):
-            workflow = yaml.safe_load((ROOT / ".github/workflows" / filename).read_text())
-            gate = next(step for step in workflow["jobs"][job]["steps"]
-                        if step.get("name") == "Require completed validation")
-            for ready, expected in (("true", 0), ("false", 1), ("", 1)):
-                with self.subTest(filename=filename, ready=ready):
-                    result = subprocess.run(["bash", "-eu", "-c", gate["run"]],
-                                            env={**os.environ, "READY": ready},
-                                            capture_output=True, text=True)
-                    self.assertEqual(result.returncode, expected, result.stdout)
+        workflow = yaml.safe_load((ROOT / ".github/workflows/deploy.yml").read_text())
+        gate = next(step for step in workflow["jobs"]["wait-for-ci"]["steps"]
+                    if step.get("name") == "Require completed validation")
+        for ready, expected in (("true", 0), ("false", 1), ("", 1)):
+            with self.subTest(ready=ready):
+                result = subprocess.run(["bash", "-eu", "-c", gate["run"]],
+                                        env={**os.environ, "READY": ready},
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, expected, result.stdout)
 
     def test_release_pins_the_validated_commit_after_approval(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/deploy.yml").read_text())
@@ -1092,12 +1091,6 @@ class CandidateCI(unittest.TestCase):
         self.assertEqual(checkout["with"]["ref"],
                          "${{ needs.wait-for-ci.outputs.sha || inputs.ref }}")
         self.assertEqual(jobs["wait-for-ci"]["outputs"]["sha"],
-                         "${{ steps.candidate.outputs.sha }}")
-        ruc = yaml.safe_load((ROOT / ".github/workflows/deploy-prod.yml").read_text())
-        resolve = next(step for step in ruc["jobs"]["deploy"]["steps"]
-                       if step.get("id") == "img")
-        self.assertEqual(resolve["env"]["REF"], "${{ needs.gate.outputs.sha || inputs.ref }}")
-        self.assertEqual(ruc["jobs"]["gate"]["outputs"]["sha"],
                          "${{ steps.candidate.outputs.sha }}")
 
     def test_main_runs_selected_suites_only_through_required_ci(self):
@@ -1130,12 +1123,11 @@ class CandidateCI(unittest.TestCase):
                 else:
                     with self.assertRaises(SystemExit):
                         GUARD.main()
-        for filename in ("deploy.yml", "deploy-prod.yml"):
-            workflow = yaml.safe_load((ROOT / ".github/workflows" / filename).read_text())
-            steps = workflow["jobs"]["deploy"]["steps"]
-            gate = next(step for step in steps if step.get("name") == "Recheck validation after approval")
-            self.assertEqual(gate["if"], "github.event_name == 'release'")
-            self.assertIn("--require-ci", gate["run"])
+        workflow = yaml.safe_load((ROOT / ".github/workflows/deploy.yml").read_text())
+        steps = workflow["jobs"]["deploy"]["steps"]
+        gate = next(step for step in steps if step.get("name") == "Recheck validation after approval")
+        self.assertEqual(gate["if"], "github.event_name == 'release'")
+        self.assertIn("--require-ci", gate["run"])
 
 
 

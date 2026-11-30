@@ -97,8 +97,8 @@ Then, **on the app box**:
 docker restart cheese-backend-1      # dev (Docker)
 ```
 
-On the old RUC app box, restart whatever runs the backend there: `deploy-prod.yml`
-deploys it with `deploy/deploy-docker.sh` (Docker), while its bare-metal
+On the old RUC app box, restart whatever runs the backend there: its last CI
+deploy ran `deploy/deploy-docker.sh` (Docker), while its bare-metal
 `cheese-backend-py.service` unit, if still present, starts an old release (see
 `docs/infrastructure.md`). Check with `docker ps` before choosing.
 
@@ -212,7 +212,7 @@ The header comment carries the change list. In short:
 - **Host**: `192.168.16.10`, reached from the old RUC app box `192.168.16.8`. The
   dev app box `192.168.16.5` cannot reach it at all.
 - **Restart command**: check what runs the backend on that box first (see the
-  restart step above); `deploy-prod.yml` deploys it with Docker.
+  restart step above).
 - **Disk**: preflight demands > 2048 MB free on both the work dir and PGDATA. The
   old RUC app box had ~14 GB free as of 2026-08-16 — check again before starting. A full
   PGDATA filesystem **PANICs the whole instance**; this is the only step that can
