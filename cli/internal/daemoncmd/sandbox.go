@@ -38,23 +38,25 @@ func sandboxCmd(cfgPath *string, withConfig func(*cobra.Command) *cobra.Command)
 		Long: "Writes an AppArmor profile that lets the bubblewrap cheesehost placed for\n" +
 			"you make a user namespace, which it makes each room's sandbox in, and loads\n" +
 			"it. Needs root: run it as `sudo ~/.local/bin/cheesehost sandbox allow`.\n" +
-			"An administrator doing it for the account the connector runs as names it:\n" +
-			"`sudo /home/<account>/.local/bin/cheesehost sandbox allow --user <account>`.",
+			"An administrator doing it for the account the connector runs as names that\n" +
+			"account, with a cheesehost of their own: `sudo cheesehost sandbox allow --user <account>`.\n" +
+			"Not that account's copy: it can rewrite it, and sudo would run what it wrote as root.",
 		Args: cobra.NoArgs,
 		RunE: func(_ *cobra.Command, _ []string) error {
 			if runtime.GOOS != "linux" {
 				return errors.New("sandbox allow: only Linux restricts this with AppArmor")
 			}
 			if os.Geteuid() != 0 {
-				name, self := "<account>", "cheesehost"
+				name := "<account>"
 				if me, err := user.Current(); err == nil {
 					name = me.Username
 				}
-				if path, err := os.Executable(); err == nil {
-					self = path
-				}
+				// The administrator is pointed at a cheesehost of their own, never at
+				// this account's: a binary this account can rewrite, run under sudo,
+				// would hand it root.
 				return fmt.Errorf("sandbox allow: needs root. Run it with sudo, or, without sudo on this machine, "+
-					"ask an administrator to run:\n  sudo %s sandbox allow --user %s", self, name)
+					"ask an administrator to run, with a cheesehost they installed themselves (not this account's copy):\n"+
+					"  sudo cheesehost sandbox allow --user %s", name)
 			}
 			owner, err := sandboxOwner(forUser, os.Getenv("SUDO_USER"), user.Lookup, user.Current)
 			if err != nil {
@@ -63,7 +65,8 @@ func sandboxCmd(cfgPath *string, withConfig func(*cobra.Command) *cobra.Command)
 			bwrap := filepath.Join(owner.HomeDir, place.CurrentRoot(), "runtime", "bubblewrap", "bwrap")
 			if _, err := os.Stat(bwrap); err != nil {
 				return fmt.Errorf("sandbox allow: %s is not there, so %s's connector has not placed it. "+
-					"If the connector runs as another account, name it with --user <account>. "+
+					"If the connector runs as another account, name it with --user <account>; "+
+					"if it was connected with --profile, pass the same --profile. "+
 					"Otherwise start cheesehost so it places it, then run this again", bwrap, owner.Username)
 			}
 			name := "cheese-bwrap-" + owner.Username
