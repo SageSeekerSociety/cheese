@@ -106,6 +106,13 @@ describe('ModelConnectionsView', () => {
     await waitFor(() => expect(within(row('desk')).queryByRole('button', REMOVE())).toBeNull())
   })
 
+  it('names a subscription whose plan is not known without empty brackets (#5473)', () => {
+    mount([connection('desk', { subscription_type: null }), connection('laptop', { subscription_type: 'max' })])
+    expect(row('desk').textContent).toContain('Claude 订阅')
+    expect(row('desk').textContent).not.toContain('（')
+    expect(row('laptop').textContent).toContain('Claude 订阅（Max）')
+  })
+
   it('opens only the line that was clicked', async () => {
     mount([connection('desk'), connection('laptop')])
     await expand('laptop')
