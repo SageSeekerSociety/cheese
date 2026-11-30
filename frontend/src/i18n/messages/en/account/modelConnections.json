@@ -43,6 +43,7 @@
   "serviceHint": "Works with services that speak Anthropic's API, such as GLM, Kimi and DeepSeek. The key is sent straight to the device and kept only there. Once saved, that device has one more model connection, using this service",
   "storedOn": "Stored on",
   "subscription": "Claude subscription ({plan})",
+  "subscriptionNoPlan": "Claude subscription",
   "useService": "Use a custom model service",
   "title": "Models",
   "platformTitle": "Platform models",
