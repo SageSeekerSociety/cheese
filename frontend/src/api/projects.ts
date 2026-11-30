@@ -20,14 +20,13 @@ export function listAwaitingMe(): Promise<ListPayload<WaitingItem>> {
 /** 新手引导最后一步（`POST /users/me/onboarding`）：回答存到账号上，人成为「新手题」空间的
  *  成员。带 `to_starters` 不建项目，去空间里领题；不带就按回答建项目（跳过引导时那个
  *  以名字命名的项目），`project_id` 每走一遍引导选一次，重试补完同一个项目。 */
-export interface OnboardingAnswers {
-  project_id?: string
-  project_name?: string
-  intent?: string
+interface GuideAnswers {
   work_role?: WorkRole | null
   organization?: string
-  to_starters?: boolean
 }
+export type OnboardingAnswers =
+  | (GuideAnswers & { to_starters: true })
+  | (GuideAnswers & { project_id: string; project_name: string; intent: string; to_starters?: false })
 export type WorkRole = 'student' | 'highschool' | 'teacher' | 'office' | 'research' | 'maker' | 'other'
 /** 新手题空间里的四道题，和后端 `app/domain/onboarding/starters.py` 的 `StarterKey` 一致。 */
 export type StarterKey = 'web' | 'slides' | 'lesson' | 'own'

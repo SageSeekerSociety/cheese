@@ -325,13 +325,6 @@ function finish(skipAll = false) {
   padding: 0;
   list-style: none;
 }
-/* 第二问的题只介绍、不选：没有按下态，也不像按钮。 */
-.welcome__option--static {
-  cursor: default;
-}
-.welcome__option--static:hover {
-  background: var(--surface);
-}
 .welcome__option {
   display: flex;
   align-items: flex-start;
@@ -352,6 +345,13 @@ function finish(skipAll = false) {
 .welcome__option[aria-pressed='true'] {
   border-color: var(--ink);
   box-shadow: inset 0 0 0 1px var(--ink);
+}
+/* 第二问的题只介绍、不选：没有按下态，也不像按钮。 */
+.welcome__option--static {
+  cursor: default;
+}
+.welcome__option--static:hover {
+  background: var(--surface);
 }
 .welcome__icon {
   flex: none;
