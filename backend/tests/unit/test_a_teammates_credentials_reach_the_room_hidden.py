@@ -58,8 +58,10 @@ async def _writes(room: _Room, arguments: str) -> None:
         {"command": f'cat > s.py <<EOF\npassword = "{PASSWORD}"\napi_key = "{OPENAI}"'},
         # A field named for a credential is hidden whole, spaces and all.
         {"description": "log in", "password": "correct horse battery staple"},
+        # Whatever its value is: a number too.
+        {"description": "pin", "password": 20261130, "api_key": True},
     ],
-    ids=["bare", "quoted", "field"],
+    ids=["bare", "quoted", "field", "number"],
 )
 async def test_a_call_being_written_shows_the_room_no_credential(room, arguments):
     await _writes(room, json.dumps(arguments))
@@ -67,7 +69,7 @@ async def test_a_call_being_written_shows_the_room_no_credential(room, arguments
     (frame,) = room.frames
     (block,) = frame["blocks"]
     said = json.dumps(frame, ensure_ascii=False)
-    for secret in (GITHUB, OPENAI, PASSWORD, "horse battery"):
+    for secret in (GITHUB, OPENAI, PASSWORD, "horse battery", "20261130", "true"):
         assert secret not in said
     assert "***" in said
     # Still the call's JSON, with everything but the credentials as written.
@@ -103,3 +105,16 @@ async def test_a_quoted_credential_is_hidden_while_it_streams_in(room):
     shown = [frame["blocks"][0]["arguments"] for frame in room.frames]
     assert not [said for said in shown if PASSWORD[:3] in said or OPENAI[8:11] in said]
     assert json.loads(shown[-1])["command"].endswith("\nEOF")
+
+
+async def test_a_frame_cut_inside_an_emoji_still_reaches_the_room(room):
+    """The stream stopped between the two halves of an escaped emoji, in a
+    string that also carries a credential: the frame still goes out, as
+    UTF-8, with the credential hidden."""
+    whole = json.dumps({"command": f"echo password={PASSWORD} 🎉"})
+
+    await _writes(room, whole[: whole.index("\\udf89")])
+
+    (frame,) = room.frames
+    said = json.dumps(frame, ensure_ascii=False).encode()
+    assert PASSWORD.encode() not in said

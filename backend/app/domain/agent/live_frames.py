@@ -39,6 +39,9 @@ _JSON_STRING = re.compile(
 )
 _BETWEEN_KEY_AND_VALUE = re.compile(r"\s*:\s*")
 _KEY_ENDS = re.compile(r"\s*:")
+#: A value that is not a string, written after a key: a number or a boolean
+#: (``null`` holds nothing, and the record keeps it too).
+_SCALAR_VALUE = re.compile(r'(\s*:\s*)(?!null\b)([^\s,}\]\[{"]+)')
 
 
 def _text(text: str, *, open_end: bool) -> str:
@@ -54,19 +57,15 @@ def _arguments(written: str) -> str:
     left as written around them, so a reader of the partial text reads it as
     before."""
     out: list[str] = []
-    at, key = 0, None
+    at, credential = 0, False
     for found in _JSON_STRING.finditer(written):
-        gap = written[at : found.start()]
+        gap = _hidden_scalar(written[at : found.start()], credential)
         content, _unfinished, closing = found.groups()
         try:
             text = json.loads(f'"{content}"')
         except ValueError:
             return _text(written, open_end=True)
-        if (
-            key is not None
-            and _BETWEEN_KEY_AND_VALUE.fullmatch(gap)
-            and scrubbed({key: "x"}) != {key: "x"}
-        ):
+        if credential and _BETWEEN_KEY_AND_VALUE.fullmatch(gap):
             shown = "***"
         else:
             shown = _text(text, open_end=not closing)
@@ -74,11 +73,25 @@ def _arguments(written: str) -> str:
         if shown == text:
             out.append(found.group(0))
         else:
-            out.append(f'"{json.dumps(shown, ensure_ascii=False)[1:-1]}{closing}')
+            # ASCII only: a string the stream cut between the halves of a
+            # surrogate pair decodes to a lone half, which UTF-8 cannot carry.
+            out.append(f'"{json.dumps(shown)[1:-1]}{closing}')
         at = found.end()
-        key = text if closing and _KEY_ENDS.match(written, at) else None
-    out.append(written[at:])
+        credential = bool(
+            closing
+            and _KEY_ENDS.match(written, at)
+            and scrubbed({text: "x"}) != {text: "x"}
+        )
+    out.append(_hidden_scalar(written[at:], credential))
     return "".join(out)
+
+
+def _hidden_scalar(gap: str, credential: bool) -> str:
+    """``gap``, the JSON between two strings, with the value of a field named
+    for a credential hidden when it is a number or a boolean."""
+    if not credential or not _SCALAR_VALUE.match(gap):
+        return gap
+    return _SCALAR_VALUE.sub(r'\1"***"', gap, count=1)
 
 
 def _shown(blocks: list[dict]) -> list[dict]:
