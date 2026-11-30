@@ -7,16 +7,15 @@ added it is recorded, not asked, and need not be in the channel."""
 
 import uuid
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.sentences import say
 from app.domain.agent.announce import announce
 from app.domain.agent.ask import ask, owner_chat
-from app.domain.agent_instance.models import AccountConnection, AgentInstance, OwnAgent
-from app.domain.agent_instance.own import owned_by_seat, owner_of
+from app.domain.agent_instance.models import AgentInstance, OwnAgent
+from app.domain.agent_instance.own import on_team_connections, owned_by_seat, owner_of
 from app.domain.agent_instance.own.admission import why_not
-from app.domain.device.models import DeviceClaudeLoginRow
 from app.domain.identity.handles import AGENT_HANDLE_PREFIX, agent_instance_handle
 from app.domain.notice_meta import EVENT_TURN_FAILED, SEVERITY_INFO, WHO_HUMAN, notice
 from app.domain.room_task.place import Place
@@ -66,35 +65,15 @@ async def named_own_seats(session: AsyncSession, topic, content: str) -> list[st
         # 私密频道只有名册上的人看得到。别人的助理（用成员个人连接的队友）不在名册
         # 上，点名会让它入座、读到这里的内容，等于把频道外的人拉进来。所以助理只认
         # 主人自己也在频道里的那几位。用团队连接的队友是团队的，添加人只作记录，
-        # 他在不在频道里都不影响。连接已经没了的，说不清是谁的，按助理处理。
+        # 他在不在频道里都不影响。连接已经没了的仍算添加人的助理（`on_team_connections`）。
         people = set(await members.people_handles(topic.id))
-        team_connection = or_(
-            and_(
-                AccountConnection.id.is_not(None),
-                AccountConnection.owner_user_id.is_(None),
-            ),
-            and_(
-                DeviceClaudeLoginRow.id.is_not(None),
-                DeviceClaudeLoginRow.owner_user_id.is_(None),
-            ),
-        )
+        team = await on_team_connections(session, list(seats))
         rows = await session.execute(
-            select(OwnAgent.instance_id, User.username, team_connection)
+            select(OwnAgent.instance_id, User.username)
             .join(User, User.id == OwnAgent.owner_user_id)
-            .outerjoin(
-                AccountConnection,
-                AccountConnection.id == OwnAgent.account_connection_id,
-            )
-            .outerjoin(
-                DeviceClaudeLoginRow, DeviceClaudeLoginRow.id == OwnAgent.login_id
-            )
             .where(OwnAgent.instance_id.in_(list(seats)))
         )
-        allowed = {
-            instance
-            for instance, adder, on_team in rows.all()
-            if on_team or adder in people
-        }
+        allowed = team | {instance for instance, adder in rows.all() if adder in people}
         seats = {own: seat for own, seat in seats.items() if own in allowed}
     return list(seats.values())
 
@@ -123,7 +102,8 @@ async def owner_chats_to_ask(
 async def ask_owner_to_join(session: AsyncSession, room, seat: str) -> None:
     """Ask in the owner's DM when a member's assistant gains a room seat. A
     teammate on a team connection is nobody's assistant (`owner_of`): it joins
-    without asking anyone, its adder included."""
+    without asking anyone, its adder included. One whose connection is gone
+    is still its adder's, who is asked."""
     if is_private_chat(room):
         return
     owned = await owned_by_seat(session, room.project_id, seat)
