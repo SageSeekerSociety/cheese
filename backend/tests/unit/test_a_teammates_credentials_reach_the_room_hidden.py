@@ -50,19 +50,30 @@ async def _writes(room: _Room, arguments: str) -> None:
     await room_reads.reader(room)(seat, Read(str(WORK), Writing((block,))))  # type: ignore[arg-type]
 
 
-async def test_a_call_being_written_shows_the_room_no_credential(room):
-    arguments = json.dumps(
-        {"command": f"export GH={GITHUB} OPENAI={OPENAI}", "password": PASSWORD}
-    )
-
-    await _writes(room, arguments)
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"command": f"export GH={GITHUB} OPENAI={OPENAI}", "password": PASSWORD},
+        # Quoted inside the command: in the call's JSON every quote is escaped.
+        {"command": f'cat > s.py <<EOF\npassword = "{PASSWORD}"\napi_key = "{OPENAI}"'},
+        # A field named for a credential is hidden whole, spaces and all.
+        {"description": "log in", "password": "correct horse battery staple"},
+    ],
+    ids=["bare", "quoted", "field"],
+)
+async def test_a_call_being_written_shows_the_room_no_credential(room, arguments):
+    await _writes(room, json.dumps(arguments))
 
     (frame,) = room.frames
+    (block,) = frame["blocks"]
     said = json.dumps(frame, ensure_ascii=False)
-    for secret in (GITHUB, OPENAI, PASSWORD):
+    for secret in (GITHUB, OPENAI, PASSWORD, "horse battery"):
         assert secret not in said
     assert "***" in said
-    assert frame["blocks"][0]["name"] == "Bash"
+    # Still the call's JSON, with everything but the credentials as written.
+    shown = json.loads(block["arguments"])
+    assert shown.keys() == arguments.keys()
+    assert block["name"] == "Bash"
 
 
 async def test_a_url_credential_is_hidden_while_it_streams_in(room):
@@ -77,3 +88,18 @@ async def test_a_url_credential_is_hidden_while_it_streams_in(room):
     assert not [said for said in shown if PASSWORD[:3] in said]
     # The rest of the command still streams as it is written.
     assert "github.com/o/r" in shown[-1]
+
+
+async def test_a_quoted_credential_is_hidden_while_it_streams_in(room):
+    whole = json.dumps(
+        {
+            "command": f'cat > s.py <<EOF\npassword = "{PASSWORD}"\napi_key = "{OPENAI}"\nEOF'
+        }
+    )
+
+    for end in range(1, len(whole) + 1):
+        await _writes(room, whole[:end])
+
+    shown = [frame["blocks"][0]["arguments"] for frame in room.frames]
+    assert not [said for said in shown if PASSWORD[:3] in said or OPENAI[8:11] in said]
+    assert json.loads(shown[-1])["command"].endswith("\nEOF")
