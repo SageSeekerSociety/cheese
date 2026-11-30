@@ -2,9 +2,13 @@
 
 Companion to [`cutover-sqlascii-to-utf8.sh`](cutover-sqlascii-to-utf8.sh). That
 script ran on the **dev** DB host on 2026-08-16 and rebuilt `cheese` from
-`SQL_ASCII` to `UTF8`. **Production (`192.168.16.10`) is still `SQL_ASCII`** and
-will reuse the same script; this file is what stands between the next operator
-and re-deriving everything below from scratch.
+`SQL_ASCII` to `UTF8`. Dev's deployment serves every public origin
+(`okcheese.com`, `okcheese.cn`, `cheese.ruc.edu.cn`), so its database is the one
+users write to. The old RUC database host (`192.168.16.10`), which serves none of
+them, was last recorded as `SQL_ASCII`; a rebuild there would reuse the same
+script, and this file is what stands between that operator and re-deriving
+everything below from scratch. A dump of it taken for
+[`merge-deployment.sh`](README-merge-deployment.md) has to be UTF8.
 
 ## What problem this solves
 
@@ -22,9 +26,9 @@ Two layers exist, and they are not alternatives:
 - **The fix** (this script): rebuild the database itself as UTF8, so anything
   that reaches Postgres by any other path is also safe.
 
-Check which of these production is running before planning a cutover — as of
-2026-08-16 the newest release (`0.17.0`, 2026-07-15) predates the stopgap by a
-month, so prod has **neither** layer.
+Check which of these the old RUC box is running before planning a cutover
+there — as of 2026-08-16 the newest release (`0.17.0`, 2026-07-15) predated the
+stopgap by a month, so that box had **neither** layer.
 
 ## Where it runs, and why not from the app box
 
@@ -37,7 +41,7 @@ refused at the pg_hba stage, before authentication. No amount of role privilege
 round trip; don't re-derive it.
 
 ```bash
-# on the DB host (dev: 192.168.16.7 · prod: 192.168.16.10)
+# on the DB host (dev: 192.168.16.7 · old RUC: 192.168.16.10)
 sudo -u postgres bash cutover-sqlascii-to-utf8.sh
 ```
 
@@ -91,8 +95,12 @@ Then, **on the app box**:
 
 ```bash
 docker restart cheese-backend-1      # dev (Docker)
-sudo systemctl restart cheese-backend-py   # prod (bare-metal systemd)
 ```
+
+On the old RUC app box, restart whatever runs the backend there: `deploy-prod.yml`
+deploys it with `deploy/deploy-docker.sh` (Docker), while its bare-metal
+`cheese-backend-py.service` unit, if still present, starts an old release (see
+`docs/infrastructure.md`). Check with `docker ps` before choosing.
 
 The backend logs `permission denied for database "cheese"` throughout the freeze
 window — that is expected and stops at the restart. Confirm the last such line
@@ -189,7 +197,7 @@ make the comparison loop run zero times and report "all tables match" (hence the
 `≥ 50 tables` floor), and a failed count query would write an empty field (hence
 the `awk` assertion that every count is numeric).
 
-## Reusing this on production
+## Reusing this on the old RUC database host
 
 The script is archived **verbatim as it ran**. Its value is that it was executed
 end-to-end against real data and survived five injected failures (abort
@@ -201,18 +209,18 @@ version that was tested.
 
 The header comment carries the change list. In short:
 
-- **Host**: `192.168.16.10`, reached from the prod app box `192.168.16.8`. The
+- **Host**: `192.168.16.10`, reached from the old RUC app box `192.168.16.8`. The
   dev app box `192.168.16.5` cannot reach it at all.
-- **Restart command**: prod is bare-metal systemd (`cheese-backend-py.service`),
-  not Docker.
+- **Restart command**: check what runs the backend on that box first (see the
+  restart step above); `deploy-prod.yml` deploys it with Docker.
 - **Disk**: preflight demands > 2048 MB free on both the work dir and PGDATA. The
-  prod box had ~14 GB free as of 2026-08-16 — check again before starting. A full
+  old RUC app box had ~14 GB free as of 2026-08-16 — check again before starting. A full
   PGDATA filesystem **PANICs the whole instance**; this is the only step that can
   take the server down rather than merely abort.
 - **Table-count floor**: the `≥ 50` sanity check is a guess at cluster shape.
-  Confirm prod's `public` has more than 50 tables or a good run will abort.
+  Confirm that database's `public` has more than 50 tables or a good run will abort.
 - **Release**: make sure the deployed release contains the #232 stopgap first.
-  Until the cutover completes, prod keeps 500'ing on any non-ASCII `jsonb` write.
+  Until the cutover completes, that box 500s on any non-ASCII `jsonb` write.
 
 Take a normal backup before starting anyway (`deploy/db-backup.sh`, see
 [`README-backup.md`](README-backup.md)) — the script keeps the old database, but
@@ -224,4 +232,4 @@ New databases must be created with an explicit `ENCODING 'UTF8'` rather than
 inheriting whatever `initdb`'s locale defaults to — recorded as a convention in
 [`docs/infrastructure.md`](../docs/infrastructure.md). Note that **no amount of
 testing catches this class of bug**: every test environment is already UTF8, so
-the failure only exists on dev and prod.
+the failure only exists on real deployments' databases.

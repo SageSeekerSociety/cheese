@@ -1,7 +1,7 @@
 ---
 title: CI 设计
 kind: 流程
-summary: 一次改动从推送到上线要过哪些检查：按路径挑选的必过套件、合并后构建镜像、自动部署测试环境、正式环境人工批准，以及定时巡检。
+summary: 一次改动从推送到上线要过哪些检查：按路径挑选的必过套件、合并后构建镜像、自动部署测试环境（dev，服务全部线上地址），以及定时巡检。
 covers:
   - .github/workflows/required-ci.yml
   - .github/scripts/required-ci.py
@@ -16,7 +16,7 @@ covers:
 
 # CI 设计 {#ci}
 
-一次改动从推送到上线要过哪些检查：按路径挑选的必过套件、合并后构建镜像、自动部署测试环境、正式环境人工批准，以及定时巡检。
+一次改动从推送到上线要过哪些检查：按路径挑选的必过套件、合并后构建镜像、自动部署测试环境（dev，服务全部线上地址），以及定时巡检。
 
 > 讲：检查怎么组织、为什么这样组织。不讲：每个工作流的细节，全表见 [CI 工作流全表](/dev/ref-ci)。
 
@@ -95,15 +95,15 @@ scenarios:
 
 ## 哪些跑在托管 runner，哪些跑在自己的机器上 {#runners}
 
-`Required CI` 选中的套件都跑在 GitHub 托管的 runner 上（只有 `scope`、`CI required`、`CI required (draft quick)` 和主干 push 的 `Mark main green` 这几个只跑几秒的串行 job：主干 push 和同仓 PR 用 `cheese-ci` 池，fork 来的 PR 仍用托管机），cli 套件和远端执行验收也在内：每台机器一次只跑一件事，单个 job 最长 6 小时。后端测试的 pure、contract、integration 三层和前端的 eslint、check、unit 三个 job 用 `ubuntu-24.04-arm`，其余用 `ubuntu-latest`：arm64 机器是 4 个真实核心，x64 机器是 2 核超线程、CPU 代际不固定，这几个 job 在 arm64 上更快或者持平，耗时也更稳定。生产是 x64，所以 prod 发版（`deploy-prod.yml`）会在 `ubuntu-latest` 上对发版的 commit 再跑一遍完整后端测试，通过并经人批准后才部署。组织是 Free 计划，文档写的托管并发上限是 20 个 job，但这个仓库实际不受它约束：2026-09-30 到 10-01 的一天里同时在跑的托管 job 最多 61 个。
+`Required CI` 选中的套件都跑在 GitHub 托管的 runner 上（只有 `scope`、`CI required`、`CI required (draft quick)` 和主干 push 的 `Mark main green` 这几个只跑几秒的串行 job：主干 push 和同仓 PR 用 `cheese-ci` 池，fork 来的 PR 仍用托管机），cli 套件和远端执行验收也在内：每台机器一次只跑一件事，单个 job 最长 6 小时。后端测试的 pure、contract、integration 三层和前端的 eslint、check、unit 三个 job 用 `ubuntu-24.04-arm`，其余用 `ubuntu-latest`：arm64 机器是 4 个真实核心，x64 机器是 2 核超线程、CPU 代际不固定，这几个 job 在 arm64 上更快或者持平，耗时也更稳定。部署机器是 x64，所以 `deploy-prod.yml` 发版前会在 `ubuntu-latest` 上对发版的 commit 再跑一遍完整后端测试，通过并经人批准后才部署。组织是 Free 计划，文档写的托管并发上限是 20 个 job，但这个仓库实际不受它约束：2026-09-30 到 10-01 的一天里同时在跑的托管 job 最多 61 个。
 
-自托管 runner（标签 `cheese-ci`、`cheese-dev`、`cheese-prod`）上除了上面那几个汇总 job，只跑本来就要主机资源的：部署（`cheese-dev` 在测试机，`cheese-prod` 在正式机）、部分端到端场景、备份新鲜度与恢复演练、心跳、漂移巡检和 runner 维护，它们要读机器上的文件或连内网。
+自托管 runner（标签 `cheese-ci`、`cheese-dev`、`cheese-prod`）上除了上面那几个汇总 job，只跑本来就要主机资源的：部署（`cheese-dev` 在 dev 机器上，`cheese-prod` 在旧 RUC 机器上）、部分端到端场景、备份新鲜度与恢复演练、心跳、漂移巡检和 runner 维护，它们要读机器上的文件或连内网。
 
 ## 合并之后 {#after-merge}
 
 1. `build.yml`：main 上的每个提交构建一整套镜像，以提交号为标签；没变的镜像直接给旧镜像加上新标签。这一步也把文档站构建进前端镜像。
 2. `deploy-dev.yml`：`Required CI` 结束时触发，确认这个提交的镜像构建成功、它的 `Required CI` 也成功，就自动部署到测试环境（也可以手动触发），见[部署拓扑](/dev/topology)。批次先结束、镜像还在构建时，会等构建跑完（最多 10 分钟）；等不到时这次运行失败，摘要说明构建仍在进行，构建完成后重跑这次运行或由下一次合入一并部署。`Required CI` 认的是 main 上 `push` 的那次；那次被后来的批次顶掉时，认覆盖了它的那个绿批次。这个提交的镜像构建或 `Required CI` 没有成功的最新一次时，这次运行失败。GitHub 的运行列表有时比运行本身晚一分钟左右才显示构建已成功，所以判定失败之前会每 15 秒重读一次，最多读两分钟；测试环境已经在跑同一个或更新的版本时，跳过部署，运行成功。`desktop.yml` 发布桌面端安装包之后会重建一遍镜像，再手动触发这个工作流，点名它重建的那个提交（不是触发时 main 的最新提交）；这时测试环境在跑同一个提交也照样部署，因为这个提交的镜像已经换成了新的。部署组里同时只能有一个运行在等，后来的会取消先在等的那个；镜像构建又不按合并顺序结束，所以如果 main 上已经有一个更新的提交可以部署（镜像和 `Required CI` 都成功），这个提交的运行就不再去排队，摘要写明由哪个更新的提交连它一起部署。每次运行的摘要都写明测试环境实际在跑哪个提交。
-3. `deploy-prod.yml`：只在发布 GitHub Release 或手动指定提交时触发，并且要有人批准才会执行。
+3. `deploy-prod.yml`：部署旧 RUC 机器，那台机器不服务任何线上地址。只在发布 GitHub Release 或手动指定提交时触发，并且要有人批准才会执行。
 4. `warm-caches.yml`：依赖锁文件或版本 pin 变了的时候（另外每天一次），在 main 上照各套件的 key 装一遍依赖（包括测试分片用 apt 装的那几个工具的 .deb 包）并存下缓存，不跑测试。PR 上的套件基本只恢复、不保存：从 PR 的 ref 存的缓存，别的 ref 读不到。例外是测试分片为一条快照用例装的那份 jsdom——它有自己按版本取名的 key，谁跑谁存，main 上那一份同样对所有 ref 可用。
 5. `coverage-map.yml`：每天两次，在 `main-green` 上带覆盖率跑整层 integration，发布正式 PR 精选 integration 用的映射表。带覆盖率比平时慢约 37%，所以不放在任何有人等结果的运行里；缺一片就不发布，PR 继续用上一份。
 

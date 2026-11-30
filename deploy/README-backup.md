@@ -1,14 +1,14 @@
 # Backup & disaster recovery — cheese boxes
 
-dev 和 production 使用 `db-backup.sh`，etrip 使用独立备份脚本。dev 发布流水线将备份脚本安装到 `~/ops`；production 和 etrip 保持各自已部署的脚本及上传频率。
+dev 上的部署同时服务 `okcheese.com` 和它的别名 `okcheese.cn`、`cheese.ruc.edu.cn`（后端的 `FRONTEND_URL` 与 `FRONTEND_ALIASES`），这三个地址的数据只有 dev 这一份，它的备份就是下表 dev 一行。dev 使用 `db-backup.sh`，etrip 使用独立备份脚本。dev 发布流水线将备份脚本安装到 `~/ops`；etrip 保持已部署的脚本及上传频率。旧 RUC 机器不服务任何线上地址；它的数据库备份前缀 R2 `prod-db/` 仍在收到新备份（2026-11-29 UTC 的新鲜度检查读到一份 36 分钟前的），`prod-uploads/` 是它的 uploads 镜像。
 
 | Box | App host | DB host | R2 prefixes |
 |---|---|---|---|
-| dev/test | `cheese-dev-env1-app` (192.168.16.5) | `cheese-dev-env1-postgresql` (192.168.16.7) | `db/`, `dev-uploads/` |
-| **production** (`cheese.ruc.edu.cn`) | `cheese-prod-app` (192.168.16.8) | `cheese-prod-postgresql` (192.168.16.10) | `prod-db/`, `prod-uploads/` |
+| **dev** (`okcheese.com`; aliases `okcheese.cn`, `cheese.ruc.edu.cn`) | `cheese-dev-env1-app` (192.168.16.5) | `cheese-dev-env1-postgresql` (192.168.16.7) | `db/`, `dev-uploads/` |
+| old RUC box (serves no public origin) | `cheese-prod-app` (192.168.16.8) | `cheese-prod-postgresql` (192.168.16.10) | `prod-db/`, `prod-uploads/` |
 | **etrip** (`etrip.cn`, Aliyun HK, Dockerized) | `etrip` (8.217.1.152) | in-container `cheese_prod_postgres` + `cheesex-pg` | `etrip/` |
 
-Every box runs Docker Compose. dev and prod share `deploy/compose/`; **etrip has
+Every box runs Docker Compose. dev and the old RUC box share `deploy/compose/`; **etrip has
 its own stack** (`cheese-backend-py:main` + a `cheesex` agent stack), so it also
 has its own `etrip-backup.sh` that dumps via `docker exec` and tars the uploads
 Docker volume. Everything else (R2 upload, verify, off-site) is shared.
@@ -18,7 +18,7 @@ Docker volume. Everything else (R2 upload, verify, off-site) is shared.
 | Piece | Where | Cadence |
 |---|---|---|
 | `db-backup.sh` (pg_dump -Fc + verify + prune + off-site) | on the box, `~/ops/db-backup.sh` (`cheese-db-backup.timer`) | hourly, :00 |
-| `r2-upload.py`（数据库备份上传 R2） | `~/ops/r2-upload.py` | dev：距上次成功至少 6 小时；prod／etrip：每次数据库备份 |
+| `r2-upload.py`（数据库备份上传 R2） | `~/ops/r2-upload.py` | dev：距上次成功至少 6 小时；旧 RUC 机器／etrip：每次数据库备份 |
 | `r2-prune-dumps.py`（本地分层保留） | dev 的 `~/ops/r2-prune-dumps.py`，由 `~/ops/backup.env` 中的 `CHEESE_BACKUP_HOURLY_DAYS` 启用 | 每次数据库备份结束时 |
 | `r2-sync-uploads.py` (incremental mirror of `uploads/` to R2) | on the box, `~/ops/r2-sync-uploads.py` (`cheese-uploads-mirror.timer`); on dev it mirrors `/home/nictheboy/shared/uploads` to `dev-uploads/` (see "The dev mirror" below) | hourly, :30 |
 | `r2-sync-uploads.py` again, over the old transcript archives (already `.tar.gz`, so mirrored as they are; nothing writes new ones there: room cleanup uploads archived rooms' transcripts to the private bucket under `transcripts/rooms/`, see [`README-room-cleanup.md`](README-room-cleanup.md)) | on the box, same script (`cheese-transcripts-mirror.timer`, `UPLOADS_PREFIX=transcripts`) | hourly, :45 |
@@ -33,7 +33,7 @@ Docker volume. Everything else (R2 upload, verify, off-site) is shared.
 `pg_restore --list` 校验的备份，直到 30 天。其余文件按本地规则删除，包括有意未上传的小时备份。
 此模式不读写 R2；某天没有可读备份时，该天文件保留至原有 30 天清理边界，并记录警告。
 普通 30 天清理始终在其后执行；分层清理程序因配置错误或脚本缺失等原因失败时，服务以非零状态退出。
-没有此配置文件的 prod 保持普通 30 天清理。清理器要求 `~/ops` 中存在配套的 `r2-common.py`。
+没有此配置文件的旧 RUC 机器保持普通 30 天清理。清理器要求 `~/ops` 中存在配套的 `r2-common.py`。
 Each DB is on a **separate host** from its app box, so the DB dumps already
 survive a DB-host loss; the off-site R2 copy survives loss of the app box too.
 
@@ -49,12 +49,14 @@ new library files are in the files bucket. Nothing mirrors the files bucket
 (off-site copy of it is open under #2114), and switching `FILES_STORE` moved no
 existing bytes (#4545).
 
-Production stores uploaded files on the app box's disk (`backend/uploads/`, not
-in object storage). `r2-sync-uploads.py` mirrors them to R2 `prod-uploads/`
+Under `STORAGE_TYPE=local` uploaded files are on the app box's disk, not in
+object storage. `r2-sync-uploads.py` mirrors them to an R2 prefix
 **additively** — only new/changed files upload each run, and nothing is deleted
 remotely, so a file removed locally stays backed up. First run mirrors
 everything; subsequent runs upload only newly-added files (new 赛题 land off-site
-within the hour).
+within the hour). Dev mirrors to `dev-uploads/` (below); `prod-uploads/`, the
+script's default prefix, is the old RUC app box's mirror of its
+`backend/uploads/`.
 
 Restore uploads into a **new** directory, then compare every recovered file
 with the remote bytes (SHA-256). Run from the repository root with a Python
@@ -74,7 +76,7 @@ On dev the uploads are where the compose file mounts them into the backend,
 `/home/nictheboy/shared/uploads` (`UPLOADS_HOST_PATH`, mounted at
 `/data/uploads`), not `backend/uploads/`, which is the script's default source
 and holds only legacy files on dev. `prod-uploads/` in the shared bucket is
-production's, so dev mirrors to its own prefix. Installed 2026-10-21 as
+the old RUC app box's, so dev mirrors to its own prefix. Installed 2026-10-21 as
 `/etc/systemd/system/cheese-uploads-mirror.service` and `.timer`:
 
 - service: oneshot, `User=nictheboy`, `Environment=UPLOADS_PREFIX=dev-uploads`,
@@ -106,7 +108,7 @@ dev 在 `~/backups/.last-offsite-success` 距今至少达到
 `CHEESE_BACKUP_OFFSITE_INTERVAL_HOURS` 小时时，将已校验备份上传到 Cloudflare R2 的
 `cheese-db-backups` 桶，键为 `db/cheese-<ts>.dump`。此设置写在 `~/ops/backup.env`，默认 `6`。
 标记缺失、无效或在未来时尝试上传。只有上传成功才更新标记，失败后在下一次小时任务重试。
-production 和 etrip 保持现有脚本，每次备份均上传。
+旧 RUC 机器和 etrip 保持现有脚本，每次备份均上传。
 
 dev 本地恢复点仍为每小时；整机丢失时，异地恢复点目标（RPO）为约 6 小时。
 由于每小时才检查一次是否到期，实际窗口可能接近 7 小时，另加备份和上传耗时；连续失败会继续延长窗口。
@@ -161,8 +163,8 @@ The weekly workflow runs three independent drills on the dev runner: the
 newest local DB dump, the latest R2 DB dump under the configured prefix, and
 restore plus byte verification of the configured uploads mirror: the prefix in
 `~/ops/r2.env` (`UPLOADS_PREFIX`, `prod-uploads` when unset). On dev that is
-production's `prod-uploads/` on purpose: the dev runner is where the
-`prod-uploads` restore is proven (see Gaps below). Failures in
+`prod-uploads/`, the old RUC app box's mirror, so the drill proves that mirror
+restores, not dev's own `dev-uploads/` (see Gaps below). Failures in
 one drill do not skip the other R2 drills. All recovery destinations are
 throwaway; the live DB and uploads directory are never opened for writing.
 
@@ -176,7 +178,7 @@ have no network access. Restore logs and TOC remain in `.tmp/restore-tests/`.
 
 每天的新鲜度检查要求本地数据库成功标记不超过 26 小时。配置 R2 时，dev 异地成功标记和
 dev R2 数据库对象的阈值为上传间隔加 2 小时（默认 8 小时），容纳小时 timer 的抖动和一次延迟运行。
-检查读取与备份脚本相同的 `~/ops/backup.env`。uploads 标记、prod 数据库、etrip 的两个数据库
+检查读取与备份脚本相同的 `~/ops/backup.env`。uploads 标记、旧 RUC 机器的数据库（`prod-db/`）、etrip 的两个数据库
 和 uploads tar 保持 6 小时阈值；R2 对象必须非空。年龄按秒计算。
 未配置 R2 时明确跳过；部分配置、标记缺失、时间戳无效、对象过旧、前缀错误或 R2 读取失败均报错。
 
@@ -201,21 +203,18 @@ prints that override in its output; scheduled production drills must not set it.
 Not a backup procedure, but it lives next door and uses the same dump/restore
 muscles: `cutover-sqlascii-to-utf8.sh` rebuilds a database whose server encoding
 is `SQL_ASCII` (which makes PostgreSQL reject non-ASCII `\uXXXX` inside `jsonb`,
-issue #233). Dev was rebuilt on 2026-08-16; **production is still `SQL_ASCII`**.
+issue #233). Dev, the deployment behind every public origin, was rebuilt on
+2026-08-16; the old RUC database host was last recorded as `SQL_ASCII`.
 Runbook — including the failure modes and the parts of the script that must not
 be "cleaned up" — in [`README-utf8-cutover.md`](README-utf8-cutover.md).
 
 ## Gaps / follow-ups
 
-- Production's unchanged, additive uploads mirror has no scheduler heartbeat.
-  Old object timestamps are not a freshness signal when no files change.
-  The dev runner can prove `prod-uploads` restores, but cannot prove the prod
-  mirror timer keeps running until the marker-enabled writer is deployed there.
 - The scheduled DB drill restores the configured dev prefix only. `--prefix
-  prod-db` provides a manual isolated entry; prod and the two etrip DBs get R2
-  age/size checks, not scheduled full schema recovery. etrip's main DB uses
-  ParadeDB pg16, unlike dev's pg17. Its uploads tar gets an age/size check, not
-  archive extraction verification. No etrip or prod box script changes here.
+  prod-db` provides a manual isolated entry for the old RUC box's dumps; those
+  and the two etrip DBs get R2 age/size checks, not scheduled full schema
+  recovery. etrip's main DB uses ParadeDB pg16, unlike dev's pg17. Its uploads
+  tar gets an age/size check, not archive extraction verification.
 - On dev the freshness check's uploads marker is the default
   `~/backups/.last-uploads-mirror-success`, refreshed from the dev unit's last
   successful exit; that unit mirrors `dev-uploads/`, and no check reads the
