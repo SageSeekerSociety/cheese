@@ -182,6 +182,7 @@ defineExpose({ open, locate })
       v-if="outside && outsidePrompt"
       class="doc-comments__outside"
       :names="outside.names(outsidePrompt.handles)"
+      :count="outsidePrompt.handles.length"
       :members-only="outsidePrompt.members_only"
       :may-add="outsidePrompt.may_add"
       :adding="outside.adding.value"

@@ -43,6 +43,7 @@
   "serviceHint": "支持兼容 Anthropic 接口的服务，如 GLM、Kimi、DeepSeek。密钥直接发送到这台设备，只保存在设备上。保存后，这台设备上多一份使用这个服务的模型连接",
   "storedOn": "存放在",
   "subscription": "Claude 订阅（{plan}）",
+  "subscriptionNoPlan": "Claude 订阅",
   "useService": "使用自定义模型服务",
   "title": "模型",
   "platformTitle": "平台模型",

@@ -565,6 +565,7 @@ function saveRename() {
 // 订阅档位按厂商的写法首字母大写（max → Max）。
 function kindLabel(c: ModelConnection): string {
   const plan = c.subscription_type ?? ''
+  if (!plan) return t('account.modelConnections.subscriptionNoPlan')
   return t('account.modelConnections.subscription', { plan: plan.charAt(0).toUpperCase() + plan.slice(1) })
 }
 

@@ -9,7 +9,7 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.agent_instance.models import AccountConnection, AgentInstance, OwnAgent
@@ -116,46 +116,35 @@ async def owned_instance(db: AsyncSession, instance_id: uuid.UUID) -> Owned | No
     )
 
 
-async def owned_in_project(
-    db: AsyncSession,
-    project_id: uuid.UUID,
-    *,
-    instances: Sequence[AgentInstance] | None = None,
-) -> list[tuple[AgentInstance, int]]:
-    """The project's personal agents and their owners, including inactive ones."""
-    owner_id = func.coalesce(
-        AccountConnection.owner_user_id, DeviceClaudeLoginRow.owner_user_id
-    )
-    if instances is not None:
-        by_id = {instance.id: instance for instance in instances}
-        if not by_id:
-            return []
-        rows = await db.execute(
-            select(OwnAgent.instance_id, owner_id)
-            .outerjoin(
-                AccountConnection,
-                AccountConnection.id == OwnAgent.account_connection_id,
-            )
-            .outerjoin(
-                DeviceClaudeLoginRow, DeviceClaudeLoginRow.id == OwnAgent.login_id
-            )
-            .where(OwnAgent.instance_id.in_(list(by_id)), owner_id.is_not(None))
-        )
-        return [
-            (by_id[instance_id], owner)
-            for instance_id, owner in rows
-            if instance_id in by_id
-        ]
+async def connection_owners(
+    db: AsyncSession, instance_ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, int | None]:
+    """Each of these teammates whose connection is still there, and that
+    connection's owner: a member for a personal connection (the teammate is
+    that member's assistant), None for a team connection (it is the team's;
+    owner ruling 2026-11-30). One whose connection is gone, or that is the
+    project's own, is not in the answer."""
+    if not instance_ids:
+        return {}
     rows = await db.execute(
-        select(AgentInstance, owner_id)
-        .join(OwnAgent, OwnAgent.instance_id == AgentInstance.id)
+        select(
+            OwnAgent.instance_id,
+            func.coalesce(
+                AccountConnection.owner_user_id, DeviceClaudeLoginRow.owner_user_id
+            ),
+        )
         .outerjoin(
             AccountConnection, AccountConnection.id == OwnAgent.account_connection_id
         )
         .outerjoin(DeviceClaudeLoginRow, DeviceClaudeLoginRow.id == OwnAgent.login_id)
-        .where(AgentInstance.project_id == project_id, owner_id.is_not(None))
+        .where(
+            OwnAgent.instance_id.in_(list(instance_ids)),
+            or_(
+                AccountConnection.id.is_not(None), DeviceClaudeLoginRow.id.is_not(None)
+            ),
+        )
     )
-    return [(instance, owner) for instance, owner in rows]
+    return {instance_id: owner for instance_id, owner in rows}
 
 
 async def owned_rows_in_project(
@@ -228,31 +217,12 @@ async def on_team_connections(
     db: AsyncSession, instance_ids: Sequence[uuid.UUID]
 ) -> set[uuid.UUID]:
     """Which of these teammates run on a team connection: one whose connection
-    is there and has no owner. Such a teammate is the team's, and whoever
-    added it is only recorded (owner ruling 2026-11-30). One whose connection
-    is gone stays its adder's, the side that asks and keeps a private channel
-    to its roster."""
-    if not instance_ids:
-        return set()
-    team = or_(
-        and_(
-            AccountConnection.id.is_not(None),
-            AccountConnection.owner_user_id.is_(None),
-        ),
-        and_(
-            DeviceClaudeLoginRow.id.is_not(None),
-            DeviceClaudeLoginRow.owner_user_id.is_(None),
-        ),
-    )
-    rows = await db.scalars(
-        select(OwnAgent.instance_id)
-        .outerjoin(
-            AccountConnection, AccountConnection.id == OwnAgent.account_connection_id
-        )
-        .outerjoin(DeviceClaudeLoginRow, DeviceClaudeLoginRow.id == OwnAgent.login_id)
-        .where(OwnAgent.instance_id.in_(list(instance_ids)), team)
-    )
-    return set(rows.all())
+    is there and has no owner (`connection_owners`). Such a teammate is the
+    team's, and whoever added it is only recorded (owner ruling 2026-11-30). One
+    whose connection is gone stays its adder's, the side that asks and keeps a
+    private channel to its roster."""
+    owners = await connection_owners(db, instance_ids)
+    return {instance_id for instance_id, owner in owners.items() if owner is None}
 
 
 @dataclass(frozen=True)

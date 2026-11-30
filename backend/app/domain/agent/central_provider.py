@@ -189,6 +189,7 @@ class CentralChannel(DeviceChannel):
             async with (self._session_factory or async_session_factory)() as db:
                 if not await session_restore.may_land(
                     db,
+                    session,
                     move.origin[0],
                     move.target[0],
                     from_session_host=move.from_session_host,

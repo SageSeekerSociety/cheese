@@ -37,6 +37,7 @@ function mount(place = ref('room-1')) {
         api.prompt.value
           ? h(MentionOutsidePrompt, {
               names: api.names(api.prompt.value.handles),
+              count: api.prompt.value.handles.length,
               membersOnly: api.prompt.value.members_only,
               mayAdd: api.prompt.value.may_add,
               adding: api.adding.value,
@@ -90,6 +91,14 @@ describe('naming someone who is not in the channel', () => {
     expect(addButton()).toBeNull()
     await api().add()
     expect(addTopicMember).not.toHaveBeenCalled()
+  })
+
+  it('tells someone who may not add members that they lack the permission', async () => {
+    // The sender can be in the channel and still not allowed to bring people in:
+    // their role decides (`may_bring_in`), so the reason is the permission.
+    const { api } = mount()
+    api().offer(sent({ room_id: 'room-1', handles: ['carol'], may_add: false, members_only: true }))
+    await vi.waitFor(() => expect(prompt()?.textContent).toContain(t('work.room.mentionOutside.noPermission')))
   })
 
   it('keeps asking about whoever could not be added', async () => {

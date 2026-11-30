@@ -42,7 +42,9 @@ const choices = computed(() =>
           : c.name ||
             c.service_host ||
             (c.kind === 'subscription'
-              ? t('account.modelConnections.subscription', { plan: c.plan ?? '' })
+              ? c.plan
+                ? t('account.modelConnections.subscription', { plan: c.plan })
+                : t('account.modelConnections.subscriptionNoPlan')
               : t('account.modelConnections.apiKey')),
     }))
 )

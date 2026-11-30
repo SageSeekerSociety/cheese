@@ -568,6 +568,9 @@ export interface ProjectMemberRow {
   instance_handle?: string
   // 成员自己的私人助手归谁（主人的 handle）。项目自己的队友和人都没有这一项。
   owner_handle?: string | null
+  // 用团队连接的队友：不是谁的助手，在任何房间里有人 @ 它就入座，私密频道也不要求
+  // 添加它的人在场。项目自己的队友、成员的助手、连接已经移除的队友都没有这一项。
+  team_connection?: boolean
   [key: string]: unknown
 }
 

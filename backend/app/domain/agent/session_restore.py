@@ -42,8 +42,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.storage import StorageBackend
 from app.domain.agent.harness import CLAUDE_CODE, SessionRef
+from app.domain.agent_instance.own import owned_by_session
 from app.domain.agent_session.models import AgentEnvironment
-from app.domain.device.models import DeviceRow, HostedDeviceRow
+from app.domain.device.models import DeviceClaudeLoginRow, DeviceRow, HostedDeviceRow
 from app.domain.device.supply import Supply
 from app.domain.environment.models import RELEASED, Environment
 from app.domain.project.models import Project
@@ -51,7 +52,7 @@ from app.domain.room_task.models import Task
 from app.domain.session_record import service as records
 from app.domain.session_record.images import image_key
 from app.domain.team.models import Team
-from app.domain.topic.models import Topic
+from app.domain.topic.models import Topic, is_private_chat
 
 #: The most a rebuilt conversation may hold, its files together, and the most
 #: of the record read to rebuild it: a bound that keeps the first turn after a
@@ -111,32 +112,71 @@ class Staged:
 
 async def may_land(
     db: AsyncSession,
+    session: SessionRef,
     origin: str,
     target: str,
     *,
     from_session_host: bool | None = False,
 ) -> bool:
-    """Whether the conversation a session had on computer ``origin`` may be
-    laid down on ``target``, where it starts now, without anyone new reading
-    it.
+    """Whether the conversation ``session`` had on computer ``origin`` may be
+    laid down on ``target``, where it starts now, without anyone reading it
+    who may not.
 
-    The deployment's session host is trusted with every member's content,
-    kept to its own seat: anything lands there. Within one computer (a room
-    reopened in a new generation) whoever reads it read the conversation
-    already. Otherwise only between two computers that are both one person's
-    own (`_own_computer_of`). Never off the session host or a team's computer
-    onto anyone's: what a session there was given is not that person's to
-    read, whoever enrolled the computers. A conversation that ran on the
-    session host as it was configured then (``from_session_host``) is
-    everyone's still, after the deployment has moved its session host: it goes
-    nowhere but onto the session host or within one computer, and so does one
-    whose row was written before that was recorded (None): it may have."""
+    - The deployment's session host is trusted with every member's content,
+      kept to its own seat: anything lands there.
+    - Within one computer (a room reopened in a new generation) whoever reads
+      it read the conversation already.
+    - A channel's or a task's conversation lands, from anywhere, on the
+      computer holding the team subscription login it runs on
+      (`_team_login_computer`): a computer that hosts a team's subscription
+      is the team's, chosen by its administrator to run the team's teammates.
+    - Between two computers that are both one person's own
+      (`_own_computer_of`), only that person reads either.
+    - Nothing else. A private chat does not go onto a team's computer: it
+      carried its person's whole private memory
+      (`turn_speakers.private_memory_for`), which nobody else's computer is
+      given. Nor does an
+      assistant's conversation (a teammate on a member's own connection) go
+      from the session host onto its owner's computer: there it carried other
+      members' communication notes, which `turn_speakers.talk_notes_for`
+      withholds on the owner's machine.
+
+    A conversation that ran on the session host as it was configured then
+    (``from_session_host``) is everyone's still, after the deployment has
+    moved its session host: of the last two rows only the team login's
+    takes it. The same holds for one whose row was written before that was
+    recorded (None): it may have run there."""
     if target == settings.agent_session_device_id or target == origin:
+        return True
+    if await _team_login_computer(db, session, target):
         return True
     if from_session_host is not False:
         return False
     owner = await _own_computer_of(db, origin)
     return owner is not None and owner == await _own_computer_of(db, target)
+
+
+async def _team_login_computer(
+    db: AsyncSession, session: SessionRef, target: str
+) -> bool:
+    """Whether ``target`` holds the team subscription login ``session`` runs
+    on, a login of its project's team (no owner: a team connection), and the
+    session is a channel's or a task's rather than a private chat's."""
+    room = await db.get(Topic, session.topic_id)
+    if room is None or is_private_chat(room):
+        return False
+    owned = await owned_by_session(db, session.project_id, session.agent_handle)
+    if owned is None or owned.login_id is None:
+        return False
+    login = await db.get(DeviceClaudeLoginRow, owned.login_id)
+    project = await db.get(Project, session.project_id)
+    return (
+        login is not None
+        and project is not None
+        and login.owner_user_id is None
+        and login.team_id == project.team_id
+        and login.host_id == target
+    )
 
 
 def _whole_machine_on(device: str):

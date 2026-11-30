@@ -78,6 +78,9 @@ class Member:
     name_source: str | None = None
     # A personal agent's owner; conversation is open to the team.
     owner_handle: str | None = None
+    # A teammate on a team connection: nobody's assistant, so naming it in any
+    # room seats it, a private channel included (``TeammateSeat.team_connection``).
+    team_connection: bool = False
 
     def as_dict(self) -> dict:
         """读名册的调用方拿到的那一行。
@@ -109,6 +112,8 @@ class Member:
             row["name_source"] = self.name_source
         if self.owner_handle is not None:
             row["owner_handle"] = self.owner_handle
+        if self.team_connection:
+            row["team_connection"] = True
         return row
 
 
@@ -233,6 +238,7 @@ async def _read_roster(
                     instance_handle=seat.session_handle,
                     name_source=seat.name_source,
                     owner_handle=seat.owner_handle,
+                    team_connection=seat.team_connection,
                 )
             )
             at[seat.seat] = len(rows) - 1
@@ -255,6 +261,7 @@ async def _read_roster(
             instance_handle=seat.session_handle,
             name_source=seat.name_source,
             owner_handle=seat.owner_handle,
+            team_connection=seat.team_connection,
         )
     return tuple(rows)
 
