@@ -523,6 +523,10 @@ SELECT '11111111-1111-1111-1111-111111111111','Acceptance','acceptance',id,
        'off','{}',now(),now()
 FROM team WHERE personal_owner_user_id = 42;
 INSERT INTO hosted_device (device_id,owner_user_id) VALUES ('acceptance-machine',42);
+-- The connector's credential lives on its connection record (model_credential_hosts);
+-- the owner reads only that. sha256('acceptance'), as app.domain.user.tokens.digest_token.
+INSERT INTO model_credential_hosts (id,token_digest,name)
+VALUES ('acceptance-machine','c1514c6cdad166c18aa557dc1d780ba84c0e32df7633235385023eb429377e74','acceptance');
 INSERT INTO topics (id,project_id,title,kind,status,is_private,created_at,updated_at)
 VALUES ('22222222-2222-2222-2222-222222222222','11111111-1111-1111-1111-111111111111',
         'Acceptance','room','active',false,now(),now());
