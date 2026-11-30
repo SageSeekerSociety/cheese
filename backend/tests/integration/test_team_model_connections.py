@@ -90,9 +90,11 @@ def setup_team(client):
                 team_id=p.team_id,
                 supply=Supply.self_hosted,
             )
+            await devices.issue_token(device.device_id)
             login = DeviceClaudeLoginRow(
                 team_id=p.team_id,
                 device_id=device.device_id,
+                host_id=device.device_id,
                 local_id="default",
                 installed=True,
                 logged_in=True,

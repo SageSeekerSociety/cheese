@@ -146,3 +146,45 @@ def test_closing_an_account_hangs_up_on_its_own_teams_connected_machine(
         frame = ws.receive()
         assert frame["type"] == "websocket.close"
         assert frame["code"] == 1008
+
+
+def test_closing_an_account_takes_the_team_subscriptions_it_logged_in(
+    client, monkeypatch
+):
+    """Bob logs a team subscription in on his laptop for a shared team, Alice
+    logs in another; Bob's account is closed. His subscription goes out of use
+    and his laptop, used for nothing else, loses its connection; Alice's
+    stays, and so does the team's execution machine."""
+    from app.domain.device.models import DeviceRow
+    from tests.integration.test_private_notes_follow_the_machines_owner import (
+        _logged_in,
+    )
+
+    _, team, device, _ = setup_team(client)
+    bobs = _logged_in(client, team, "bob", computer="bobs-laptop")
+    alices = _logged_in(client, team, "alice", computer="alices-laptop")
+    token = {"Authorization": f"Bearer {bobs['token']}"}
+
+    def usable() -> set[str]:
+        listed = client.get(path(team), headers=session_auth_headers("alice")).json()
+        return {
+            c["id"]
+            for c in listed["connections"]
+            if c.get("logged_in") and not c.get("revoking")
+        }
+
+    assert {bobs["login_id"], alices["login_id"]} <= usable()
+
+    _close(client, monkeypatch, "bob")
+
+    assert bobs["login_id"] not in usable()
+    assert alices["login_id"] in usable()
+    assert _until(
+        lambda: client.get("/connector/device/me", headers=token).status_code != 200
+    )
+
+    async def machine_kept():
+        async with client.test_factory() as db:
+            return await db.get(DeviceRow, device) is not None
+
+    assert client.portal.call(machine_kept)

@@ -117,7 +117,7 @@ async def logins_by_teams(
             DeviceRow.team_id,
             ModelCredentialHost.name,
         )
-        .outerjoin(DeviceRow, DeviceRow.device_id == DeviceClaudeLoginRow.device_id)
+        .outerjoin(DeviceRow, DeviceRow.device_id == DeviceClaudeLoginRow.host_id)
         .outerjoin(
             ModelCredentialHost, ModelCredentialHost.id == DeviceClaudeLoginRow.host_id
         )
@@ -148,9 +148,7 @@ async def logins_by_teams(
         )
     )
     for row, name, storage_team, host_name in rows:
-        login = _login(
-            row.transport_id, name or host_name or row.transport_id, row, storage_team
-        )
+        login = _login(row.host_id, name or host_name or row.host_id, row, storage_team)
         destinations = {r.team_id for r in refs if r.login_id == row.id}
         if row.team_id in team_ids:
             destinations.add(row.team_id)

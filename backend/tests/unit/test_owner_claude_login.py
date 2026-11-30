@@ -282,6 +282,7 @@ async def test_a_persons_machine_is_asked_as_it_connects_and_the_answer_kept(
             DeviceClaudeLoginRow(
                 id=device,
                 device_id=device,
+                host_id=device,
                 team_id=enrolled.team_id,
                 installed=False,
                 logged_in=False,

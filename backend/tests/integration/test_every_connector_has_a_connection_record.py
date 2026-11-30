@@ -286,12 +286,14 @@ def test_a_login_records_who_logged_it_in(client):
     assert logged_in_by == bob
 
 
-def test_a_machine_renamed_before_it_had_a_record_still_takes_a_login(
+def test_a_device_token_no_record_holds_opens_nothing_and_a_login_gets_its_own(
     client, monkeypatch
 ):
-    """A machine enrolled before connection records were written (or by the
-    release still serving during a deploy) is renamed, then a subscription
-    is logged in on it with its token: the login is registered on it."""
+    """A device whose token no connection record holds (one enrolled before
+    records were written that migration 0c24068a33a9 did not reach) is
+    renamed, then a subscription is logged in with that token: the token
+    opens nothing, as tokens are read from connection records alone, and the
+    login is registered on a connection of its own with a token of its own."""
     _, team, _, _ = setup_team(client)
 
     async def enrolled_before():
@@ -324,5 +326,8 @@ def test_a_machine_renamed_before_it_had_a_record_still_takes_a_login(
     monkeypatch.setattr("app.api.routes.connector.connections.device_hub", computer)
     login = _register(client, team, computer, transport_token="old-box-token")
 
-    assert login["device_id"] == "old-box"
-    assert _record(client, "old-box") == (digest_token("old-box-token"), "bench")
+    assert not _opens(client, "old-box-token")
+    assert login["device_id"] != "old-box"
+    assert login["token"] != "old-box-token"
+    assert _opens(client, login["token"])
+    assert _record(client, "old-box") is None

@@ -27,7 +27,7 @@ async def managed_login(db, team_id: int, user_id: int, connection_id: str):
     ):
         raise NotFoundError(say("ownAgentConnectionNotFound"))
     await manage(db, user_id, row)
-    return row.transport_id
+    return row.host_id
 
 
 async def manage(db, user_id: int, row):
