@@ -138,10 +138,10 @@ async def may_land(
       2026-11-30).
     - Between two computers that are both one person's own
       (`_own_computer_of`), only that person reads either.
-    - Nothing else. A private chat takes neither login row: on the session
-      host it carried its person's whole private memory
-      (`turn_speakers.private_memory_for`), which no computer but that
-      person's own is given.
+    - Nothing else. A private chat takes neither login row, and one that
+      ran on the session host stays there, its person's own computer
+      included: there it carried that person's whole private memory
+      (`turn_speakers.private_memory_for`).
 
     A conversation that ran on the session host as it was configured then
     (``from_session_host``) is everyone's still, after the deployment has

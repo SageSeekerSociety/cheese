@@ -9,8 +9,9 @@ its administrator, and an assistant's runs on its owner's own subscription on
 its owner's computer, which everyone in the channel already accepts (owner
 rulings 2026-11-30). Between two computers that are both one person's own,
 only that person reads either. Nothing else: not a private chat onto a
-subscription's computer that is not its person's, not from the session host,
-a team's computer or another person's computer onto anyone's. Who enrolled a
+subscription's computer, not a private chat from the session host onto any
+computer, not from the session host, a team's computer or another person's
+computer onto anyone's but by a subscription. Who enrolled a
 computer does not decide it alone: one account can enroll the session host, a
 team's computer and its own laptops, and a laptop an environment hands to
 agents to run on is no longer only its owner's.
@@ -99,7 +100,7 @@ def alice_machines(client, monkeypatch):
     Bob logged the team's subscription in on a computer that holds nothing
     else, and another team's on one more. The project seats the project's own
     agent, a teammate on the team's subscription, Bob's assistant on his own,
-    and one on the other team's."""
+    a teammate of Alice's on Bob's own, and one on the other team's."""
     project = post_project(client, json={"name": "Hers"}, owner="alice").json()["data"]
     channel = client.post(
         "/topics",
@@ -139,6 +140,9 @@ def alice_machines(client, monkeypatch):
                 team_id=(await team_service(db).ensure_personal_team(alice)).id,
                 by=alice,
             )
+            bobs_own = _login(
+                db, machines["bobs"], owner_user_id=bob, team_id=team, by=bob
+            )
             seats = {
                 "team_mate": await _teammate(
                     db,
@@ -148,14 +152,9 @@ def alice_machines(client, monkeypatch):
                         db, "team-login-host", owner_user_id=None, team_id=team, by=bob
                     ),
                 ),
-                "assistant": await _teammate(
-                    db,
-                    project["id"],
-                    bob,
-                    _login(
-                        db, machines["bobs"], owner_user_id=bob, team_id=team, by=bob
-                    ),
-                ),
+                "assistant": await _teammate(db, project["id"], bob, bobs_own),
+                # Alice's teammate seated on Bob's own subscription.
+                "borrowed_mate": await _teammate(db, project["id"], alice, bobs_own),
                 "elsewhere_mate": await _teammate(
                     db,
                     project["id"],
@@ -408,6 +407,19 @@ def test_a_private_chat_with_an_assistant_does_not_land_on_its_owners_computer(
     memory on the session host: Bob's laptop is not hers, so it starts a new
     conversation there."""
     session = _session(alice_machines, "assistant", room="private")
+
+    assert not _allows(
+        client, alice_machines, "center", "bobs", session, from_session_host=True
+    )
+    assert not _allows(client, alice_machines, "laptop", "bobs", session)
+
+
+def test_only_its_owners_teammate_takes_a_conversation_to_a_personal_subscription(
+    client, alice_machines
+):
+    """A teammate of Alice's seated on Bob's own subscription is no assistant
+    of Bob's: its channel conversation does not go onto his laptop."""
+    session = _session(alice_machines, "borrowed_mate")
 
     assert not _allows(
         client, alice_machines, "center", "bobs", session, from_session_host=True
