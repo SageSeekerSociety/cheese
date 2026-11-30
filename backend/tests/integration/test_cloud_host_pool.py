@@ -52,6 +52,7 @@ from tests.integration.conftest import post_project, session_auth_headers
 from tests.microcloud import FakeMicroCloud
 from tests.support.devices import enrollment_team
 from tests.support.environments import change_environment, unplaced_environment
+from tests.support.held_locks import parked_on
 
 
 class Case:
@@ -1141,6 +1142,36 @@ def test_a_host_given_up_loses_its_homes_in_one_statement(pool, monkeypatch):
             )
 
     assert pool.run(left) == []
+
+
+def test_the_provider_is_asked_about_each_host_with_nothing_held_on_device(
+    pool, monkeypatch
+):
+    """A host the provider forgot takes its machine's record with it; the
+    provider is not then asked about the next host while that transaction is
+    still open on `device` (#5507)."""
+    monkeypatch.setattr(settings, "microcloud_reconcile_interval_s", 0)
+    sessions = pool.room("alice", 3)
+    first = pool.place("alice", sessions[0])
+    pool.up(first)
+    pool.place("alice", sessions[1])
+    second = pool.place("alice", sessions[2])
+    assert second != first
+    pool.up(second)
+    pool.cloud.machines.pop(pool.host(first).machine_id)
+    asked = pool.cloud.get_machine
+    parked: list[list[str]] = []
+
+    async def get_machine(machine_id):
+        parked.append(await parked_on(pool.client.test_factory))
+        return await asked(machine_id)
+
+    monkeypatch.setattr(pool.cloud, "get_machine", get_machine)
+    pool.pool("refresh_due")
+
+    assert len(parked) == 2, "the provider was asked about both hosts"
+    assert parked == [[], []]
+    assert pool.host(first) is None, "the host the provider forgot is let go"
 
 
 def test_a_vanished_host_still_counted_as_failed_drops_its_homes_at_once(

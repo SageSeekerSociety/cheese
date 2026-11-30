@@ -476,6 +476,9 @@ async def check_my_sandbox(
     if not await service.may_manage(device, user_id):
         raise ForbiddenError(say("deviceTeamAdminOnly"))
     if device_hub.is_online(device_id):
+        # The read ends before the machine is asked, which takes seconds: a
+        # transaction left open meanwhile holds its lock on `device` (#5507).
+        await db.commit()
         try:
             await sandbox.refresh(
                 service, device_hub, device, executor_launch.sandbox_check_script()

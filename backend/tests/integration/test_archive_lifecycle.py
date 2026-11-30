@@ -40,6 +40,7 @@ from app.domain.user.tokens import digest_token
 from tests.integration.conftest import project_service, registered
 from tests.support.devices import enrollment_team
 from tests.support.environments import give_environment
+from tests.support.held_locks import parked_on
 
 _real_inventory = retire._inventory
 
@@ -899,6 +900,29 @@ async def test_an_archived_rooms_transcripts_are_in_the_bucket_after_they_expire
     assert not room.archive.exists()
     [body] = room.bucket.transcripts().values()
     assert _bundled(body, tmp_path) == sessions
+
+
+async def test_a_cleanup_asks_its_machine_with_nothing_held_on_the_machines_record(
+    client, session_host_room, monkeypatch
+):
+    """Each step a cleanup runs on the machine — stop, remove, expire the
+    kept transcripts — takes up to a minute there; none is waited out inside
+    a transaction that read the machine's record (#5507)."""
+    room = session_host_room
+    machine = LocalDevice(room.home.parents[3])
+    parked: list[list[str]] = []
+
+    async def asked(device_id, argv, **kwargs):
+        parked.append(await parked_on(client.test_factory))
+        return await machine.exec(device_id, argv, **kwargs)
+
+    monkeypatch.setattr(retire.device_hub, "exec", asked)
+    assert _sweep(client) == {"completed": 1, "pending": 0}
+    await _make_due(client, room.cleanup_id)
+    assert _sweep(client) == {"completed": 1, "pending": 0}
+
+    assert len(parked) >= 3, "stop, remove and expire each reached the machine"
+    assert all(held == [] for held in parked), parked
 
 
 async def test_transcripts_the_bucket_did_not_take_outlive_their_expiry(

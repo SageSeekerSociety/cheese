@@ -137,6 +137,10 @@ async def _check_sandbox(session_factory, device_id: str) -> None:
             device = await service.get_device(device_id)
             if device is None:
                 return
+            # Not held open while the machine answers: every machine connecting
+            # after a restart asks at once, and their reads overlapping on
+            # `device` kept a migration from ever getting its lock (#5507).
+            await session.commit()
             await sandbox.refresh(
                 service, device_hub, device, executor_launch.sandbox_check_script()
             )
