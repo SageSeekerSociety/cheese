@@ -3,6 +3,7 @@ computer they connected only to hold those loses its connection with them."""
 
 from app.domain.agent.harness.claude_code import owner_login
 from tests.integration.conftest import session_auth_headers, sign_in
+from tests.integration.test_a_removed_machine_is_disconnected import _until
 from tests.integration.test_personal_model_resources import personal_team
 from tests.integration.test_team_model_connections import path, setup_team
 
@@ -83,9 +84,35 @@ def test_closing_an_account_takes_its_subscriptions_and_their_computer_away(
     _close(client, monkeypatch, "carol")
 
     assert login["login_id"] not in _usable_in(client, team)
-    assert client.get("/connector/device/me", headers=token).status_code != 200
+    # The computer is let go just after the closing commits.
+    assert _until(
+        lambda: client.get("/connector/device/me", headers=token).status_code != 200
+    )
     running = client.get("/connector/device/running-sessions", headers=token)
     assert running.status_code == 401
+
+
+def test_a_machine_that_cannot_be_reached_does_not_fail_the_closing(
+    client, monkeypatch
+):
+    """The account is closed once the closing commits; a hub that cannot hang
+    up on a machine neither turns that into an error for the person nor
+    keeps the next machine from being let go."""
+    from app.domain.agent.device_hub import device_hub
+
+    async def unreachable(_device_id):
+        raise RuntimeError("connection owner unreachable")
+
+    monkeypatch.setattr(device_hub, "disconnect_device", unreachable)
+    _, team, _, _ = setup_team(client)
+    login = _personal_login_shared_into(client, team)
+    token = {"Authorization": f"Bearer {login['token']}"}
+
+    _close(client, monkeypatch, "carol")
+
+    assert _until(
+        lambda: client.get("/connector/device/me", headers=token).status_code != 200
+    )
 
 
 def test_closing_an_account_hangs_up_on_its_own_teams_connected_machine(
@@ -97,7 +124,6 @@ def test_closing_an_account_hangs_up_on_its_own_teams_connected_machine(
         _bearer,
         _enroll,
         _no_recovery,
-        _until,
     )
 
     _no_recovery(monkeypatch)

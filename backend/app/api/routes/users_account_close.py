@@ -11,12 +11,14 @@ from typing import Annotated
 
 from fastapi import APIRouter, Body, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.api.request_deps import AuthUser, DbSession
 from app.api.response import ok, typed_response
 from app.api.users_deps import _clear_refresh_cookie, _spend_sudo_ticket
 from app.api.write_access import ROUTE_DECIDES
 from app.common.auth import SudoPurpose
+from app.core import background
 from app.core.deleted_accounts import mark_deleted
 from app.core.errors import NotFoundError, UnprocessableEntityError
 from app.core.sentences import say
@@ -71,7 +73,14 @@ async def close_my_account(
         raise NotFoundError(say("accountAlreadyClosed"))
     await db.commit()
     await mark_deleted(closed.user_id)
-    await owner_login.let_go(db, device_hub, closed.machines)
+    background.spawn(
+        owner_login.let_go(
+            async_sessionmaker(db.bind, expire_on_commit=False),
+            device_hub,
+            closed.machines,
+        ),
+        name="let a closed account's machines go",
+    )
     _clear_refresh_cookie(response)
     return ok({"closed": True})
 
