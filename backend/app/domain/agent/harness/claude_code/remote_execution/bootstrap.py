@@ -952,8 +952,29 @@ def placed_bubblewrap():
     """The bwrap cheesehost places when it starts (`cli/internal/devenv`)."""
     found = execution_root(Path.home()) / "runtime/bubblewrap/bwrap"
     if not os.access(found, os.X_OK):
-        raise SandboxUnavailable("sandboxNotPlaced")
+        raise SandboxUnavailable("sandboxNotPlaced", **connector_identity())
     return str(found)
+
+
+def connector_identity():
+    """The account the connector runs as and the enrollment profile it was
+    connected with, for the command its owner runs to fix the sandbox
+    (`device.sandbox.fix_command`): `cheesehost --profile <name>` sets the
+    same `CHEESE_PROFILE_ROOT` this reads (`config.Root`), and `sandbox allow
+    --user` names whose bwrap the AppArmor profile is for."""
+    # deferred-import: `pwd` does not exist on Windows, where this file runs too
+    import pwd
+
+    root = Path(os.environ.get("CHEESE_PROFILE_ROOT", ".cheese"))
+    identity = {"profile": root.name if root.parent.name == "profiles" else "default"}
+    try:
+        identity["user"] = pwd.getpwuid(os.getuid()).pw_name
+    except KeyError:
+        # A uid with no passwd entry (a container run as a bare uid): the
+        # command then leaves --user to `sandbox allow`'s own default, and the
+        # machine still says why it cannot, rather than failing to say anything.
+        pass
+    return identity
 
 
 def enrolled_bubblewrap():
@@ -969,7 +990,9 @@ def enrolled_bubblewrap():
     )
     if probe.returncode:
         raise SandboxUnavailable(
-            user_namespaces_advice(), detail=probe.stderr.strip()[-300:]
+            user_namespaces_advice(),
+            detail=probe.stderr.strip()[-300:],
+            **connector_identity(),
         )
     return found
 

@@ -412,10 +412,23 @@ func linkCmd(cfgPath *string, withConfig func(*cobra.Command) *cobra.Command) *c
 			if err := service.Control(*cfgPath, "install"); err != nil {
 				return err
 			}
+			// What the machine answered before this start, so the answer it
+			// gives as the service connects is told apart from an older one.
+			// A server that cannot say is not asked again below.
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			previous, sandboxKnown := readSandbox(ctx, cfg.Base, cfg.Token)
+			cancel()
+			// A service already running is left running by `start` (systemd
+			// keeps an active unit as it is), so it does not connect again and
+			// what it answered on its connection is the answer that stands.
+			status, _ := serviceStatus(*cfgPath)
 			if err := service.Control(*cfgPath, "start"); err != nil {
 				return err
 			}
 			ui.OK("Connected. The server can now run work on this machine.")
+			if sandboxKnown {
+				reportSandbox(os.Stdout, cfg.Base, cfg.Token, previous, status == "running")
+			}
 			// Say what is true. Without linger this machine hosts until the
 			// session that started it ends, and a success line promising boot
 			// survival would be a lie the owner only catches after a reboot.

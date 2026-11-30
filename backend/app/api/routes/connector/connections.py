@@ -46,6 +46,7 @@ from app.domain.agent_instance.own.connections import logins_by_teams
 from app.domain.device import sandbox
 from app.domain.device.disconnect import disconnect_once_committed
 from app.domain.device.repository import Device
+from app.domain.device.service import DeviceService
 from app.domain.device.supply import Supply
 from app.domain.machine.session_work import screen_agent_name
 from app.domain.team import permissions as team_seats
@@ -116,6 +117,15 @@ async def _device_view(
     }
 
 
+async def _sandbox_view(service: DeviceService, device: Device) -> dict | None:
+    """Whether a machine a person enrolled can give a session a sandbox, and
+    if not its own reason and the command that fixes it, for the people who
+    manage it to act on. None for a Cloud machine, which is never asked."""
+    if device.supply != Supply.self_hosted:
+        return None
+    return sandbox.status(await service.sandbox_check(device.device_id))
+
+
 @router.get("/my/devices")
 async def my_devices(
     resolver: ActorResolverDep, service: DeviceServiceDep, db: DbSession
@@ -127,12 +137,7 @@ async def my_devices(
     views = []
     for device in devices:
         view = await _device_view(db, device, by_device.get(device.device_id, []))
-        if device.supply == Supply.self_hosted:
-            # Whether it can give a session a sandbox, and if not the machine's
-            # own reason, worded for its owner: theirs to act on.
-            view["sandbox"] = sandbox.status(
-                await service.sandbox_check(device.device_id)
-            )
+        view["sandbox"] = await _sandbox_view(service, device)
         # Its system, as its connector last said (`windows`, `darwin`,
         # `linux`), for the page to name a command that runs there; None
         # while it has not been heard from.
@@ -462,6 +467,23 @@ async def rename_my_claude_login(
 
 
 # The handler requires an administrator of the device's team.
+@router.get("/my/devices/{device_id}/sandbox")
+async def read_my_sandbox(
+    device_id: str, resolver: ActorResolverDep, service: DeviceServiceDep
+) -> dict[str, Any] | None:
+    """What one of the caller's machines last said about giving a session a
+    sandbox, without asking it again: the approval page reads it until the
+    machine, connecting after the approval, has answered. None until then."""
+    user_id = await _require_user(resolver)
+    device = await service.get_hosted_device(device_id)
+    if device is None:
+        raise NotFoundError(say("deviceNotFound"))
+    if not await service.may_manage(device, user_id):
+        raise ForbiddenError(say("deviceTeamAdminOnly"))
+    return await _sandbox_view(service, device)
+
+
+# The handler requires an administrator of the device's team.
 @router.post("/my/devices/{device_id}/sandbox", dependencies=[ROUTE_DECIDES])
 async def check_my_sandbox(
     device_id: str, resolver: ActorResolverDep, service: DeviceServiceDep, db: DbSession
@@ -552,12 +574,15 @@ async def team_devices(
         db, team_id, user_id, TeamPermission.manage_machines
     )
     by_device = _screens_by_device()
-    return {
-        "can_manage": may_manage,
-        "devices": [
-            await _device_view(db, d, by_device.get(d.device_id, [])) for d in devices
-        ],
-    }
+    views = []
+    for device in devices:
+        view = await _device_view(db, device, by_device.get(device.device_id, []))
+        if may_manage:
+            # The fix is a command run on the machine by someone who manages
+            # it, so only they are shown why it cannot give a sandbox.
+            view["sandbox"] = await _sandbox_view(service, device)
+        views.append(view)
+    return {"can_manage": may_manage, "devices": views}
 
 
 @router.put(

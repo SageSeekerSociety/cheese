@@ -12,6 +12,7 @@
 import type { LookedUpUser } from '@/api'
 import type { MyDevice } from '@/cx_types'
 import type { SpaceApplication, Team, TeamMember, TeamMembershipApplication } from '@/types'
+import type { DeviceSandbox } from '@/types/deviceSandbox'
 import type { User } from '@/types/users'
 
 /** 一个人：`types/users.ts` 的 `User`。只填画得到的那几格。 */
@@ -149,6 +150,36 @@ export const DEVICES: MyDevice[] = [
   {
     ...device({ device_id: 'dev-8b1c04', name: '客厅的 NUC', online: false }),
     last_seen_at: new Date(Date.now() - 3 * 3600_000).toISOString(),
+  } as MyDevice,
+]
+
+/** 一台设备上次答的能不能给会话沙箱：后端 `device.sandbox.status`。默认是 Ubuntu 的 AppArmor 拦住了。 */
+export function deviceSandbox(over: Partial<DeviceSandbox> = {}): DeviceSandbox {
+  return {
+    isolates: false,
+    reason: { key: 'sandboxAppArmor', params: { user: 'alice', profile: 'team-12' } },
+    command: 'sudo "$(command -v cheesehost)" --profile team-12 sandbox allow --user alice',
+    checked_at: '2026-11-30T08:00:00Z',
+    ...over,
+  }
+}
+
+/** 设备页上四台设备：一台 AppArmor 拦住、一台能放沙箱、一台 Windows（没有命令可给）、一台没问过。 */
+export const DEVICES_SANDBOX: MyDevice[] = [
+  { ...device({ device_id: 'dev-ubuntu', name: 'ubuntu-lab', online: true }), sandbox: deviceSandbox() } as MyDevice,
+  {
+    ...device({ device_id: 'dev-mac', name: 'andy-macbook', online: true }),
+    sandbox: deviceSandbox({ isolates: true, reason: null, command: null }),
+  } as MyDevice,
+  {
+    ...device({ device_id: 'dev-win', name: 'lab-windows', online: false }),
+    last_seen_at: new Date(Date.now() - 3 * 3600_000).toISOString(),
+    sandbox: deviceSandbox({ reason: { key: 'sandboxNoneOnWindows', params: { system: 'win32' } }, command: null }),
+  } as MyDevice,
+  {
+    ...device({ device_id: 'dev-gpu', name: 'gpu-box', online: false }),
+    last_seen_at: new Date(Date.now() - 2 * 86400_000).toISOString(),
+    sandbox: null,
   } as MyDevice,
 ]
 

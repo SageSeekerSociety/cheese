@@ -7,9 +7,11 @@ import BaseButton from '@/components/base/BaseButton.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 import BaseLoadError from '@/components/base/BaseLoadError.vue'
 import AdaptiveDialog from '@/components/common/AdaptiveDialog.vue'
+import DeviceSandboxCallout from '@/components/DeviceSandboxCallout.vue'
 import { t } from '@/i18n'
 import { relTime } from '@/lib/relTime'
 import { lastSeenOf } from '@/types/devices'
+import { sandboxOf } from '@/types/deviceSandbox'
 
 const props = defineProps<{
   devices: MyDevice[]
@@ -21,6 +23,8 @@ const props = defineProps<{
   reason: string | null
   forbidden: boolean
   busy: string | null
+  /** The machine being asked again whether it can give a session a sandbox. */
+  checking?: string | null
   desktop: boolean
   command: string
   windowsCommand?: string
@@ -29,10 +33,17 @@ const emit = defineEmits<{
   load: []
   rename: [device: MyDevice, name: string]
   'remove-machine': [device: MyDevice]
+  recheck: [device: MyDevice]
   connect: []
 }>()
 const error = defineModel<string | null>('error', { required: true })
 const adding = ref(false)
+
+/** 说过不能给会话沙箱的设备说的话；能给的、还没问过的都是 null，这一行什么也不加。 */
+function refusal(device: MyDevice) {
+  const sandbox = sandboxOf(device)
+  return sandbox && !sandbox.isolates ? sandbox : null
+}
 
 /** 离线的设备写上次在线的时间；在线的只说在线。 */
 function status(device: MyDevice): string {
@@ -118,6 +129,10 @@ watch(
           <div class="compute-row__status">
             <span class="compute-dot" :class="{ 'compute-dot--on': device.online }" aria-hidden="true" />
             <span :class="{ 'compute-row__online': device.online }">{{ status(device) }}</span>
+            <template v-if="refusal(device)">
+              <span aria-hidden="true">·</span>
+              <span class="compute-chip">{{ t('teams.compute.sandbox.unavailable') }}</span>
+            </template>
           </div>
         </div>
         <div v-if="canManage" class="compute-row__actions">
@@ -133,6 +148,13 @@ watch(
             >{{ t('teams.compute.remove') }}</BaseButton
           >
         </div>
+        <DeviceSandboxCallout
+          v-if="refusal(device)"
+          class="compute-row__sandbox"
+          :sandbox="refusal(device)!"
+          :checking="checking === device.device_id"
+          @recheck="emit('recheck', device)"
+        />
       </li>
     </ul>
 
@@ -197,8 +219,9 @@ watch(
 }
 
 .compute-row {
-  display: flex;
-  gap: 12px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: 12px;
   align-items: center;
   min-height: 64px;
   padding: 12px 16px 12px 24px;
@@ -230,6 +253,7 @@ watch(
 
 .compute-row__status {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   align-items: center;
   margin-top: 2px;
@@ -240,6 +264,19 @@ watch(
 
 .compute-row__online {
   color: var(--ok-ink);
+}
+
+.compute-chip {
+  padding: 0 6px;
+  font-weight: 500;
+  color: var(--warn-ink);
+  background: var(--warn-wash);
+  border-radius: var(--radius-sm);
+}
+
+.compute-row__sandbox {
+  grid-column: 2 / 4;
+  margin: 8px 8px 0 0;
 }
 
 .compute-dot {
@@ -269,8 +306,16 @@ watch(
     padding: 12px 8px 12px 16px;
   }
 
+  .compute-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
   .compute-row__icon {
     display: none;
+  }
+
+  .compute-row__sandbox {
+    grid-column: 1 / -1;
   }
 }
 </style>

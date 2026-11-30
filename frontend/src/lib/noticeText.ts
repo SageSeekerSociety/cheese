@@ -14,7 +14,7 @@
 
 import type { Block } from '../cx_types'
 
-import i18n from '@/i18n'
+import i18n, { platformSentencesLanded } from '@/i18n'
 
 /** A stored sentence: its `roomNotice` or `apiError` key and its parameters. */
 export interface NoticeMessage {
@@ -80,6 +80,8 @@ function entryOf(key: string): string | null {
 /** `message` in the reader's language, or `fallback` when it is not a sentence the catalog has. */
 export function renderNoticeMessage(message: unknown, fallback: string): string {
   if (!isMessage(message)) return fallback
+  // Read so a computed or render that ran before the backend's sentences landed runs again then.
+  void platformSentencesLanded.value
   const entry = entryOf(message.key)
   if (!entry) return fallback
   const params: Record<string, unknown> = {}

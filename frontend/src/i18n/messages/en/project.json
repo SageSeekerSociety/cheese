@@ -40,7 +40,6 @@
     "nameLabel": "Device name",
     "namePlaceholder": "e.g. andy-macbook",
     "approve": "Approve enrollment",
-    "done": "Device connected",
     "bound": "“{name}” is enrolled in the team",
     "finishing": "{command} on the command line finishes the setup; the device then stays online and takes tasks",
     "viewDevices": "View devices",

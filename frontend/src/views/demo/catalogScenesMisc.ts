@@ -17,6 +17,7 @@ import type { CatalogEntry, CatalogNeed } from './catalog'
 import {
   APPLICATIONS,
   DEVICES,
+  DEVICES_SANDBOX,
   FOUND_USER,
   MY_TEAMS,
   SEARCH_TEAMS,
@@ -193,6 +194,18 @@ export const SCENES_MISC_ENTRIES: CatalogEntry[] = [
     states: [
       { name: '管理员', note: '团队管理员改名、移除每次接入。', props: {}, expect: '重命名' },
       { name: '成员', note: '成员只读。', props: { canManage: false }, expect: '书房的 Mac mini' },
+      {
+        name: '沙箱不可用',
+        note: '说过不能放沙箱的设备在状态后面标「沙箱不可用」，下面一块黄底写后果、原因和要运行的命令；Windows 没有命令可给，只写原因。能放沙箱的、没问过的什么也不加。',
+        props: { devices: DEVICES_SANDBOX },
+        expect: '沙箱不可用',
+      },
+      {
+        name: '重新检查中',
+        note: '点了「重新检查」，在等这台设备答：按钮换成「检查中…」，答完在原地换上结果。',
+        props: { devices: DEVICES_SANDBOX, checking: 'dev-ubuntu' },
+        expect: '检查中…',
+      },
       { name: '读取中', note: '正在读取。', props: { loading: true }, expectSelector: '.v-progress-circular' },
       {
         name: '读取失败',

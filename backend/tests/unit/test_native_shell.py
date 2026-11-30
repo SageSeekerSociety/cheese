@@ -1699,7 +1699,7 @@ def test_a_members_own_claude_code_that_cannot_be_kept_does_not_start(
 
     assert done.returncode != 0
     assert "hidden" not in done.stdout and "mine" not in done.stdout
-    assert "sudo ~/.local/bin/cheesehost sandbox allow" in done.stderr
+    assert "sandbox allow` once" in done.stderr
 
 
 def test_a_new_command_id_is_new(machine):

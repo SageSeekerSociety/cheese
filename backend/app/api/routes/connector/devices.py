@@ -42,6 +42,7 @@ from starlette.websockets import WebSocketState
 from app.api.auth import ActorResolverDep, PresentedCredential
 from app.api.request_deps import DbSession
 from app.api.routes.connector.schemas import (
+    ConnectorSandboxOut,
     ConnectRequest,
     DevicePollRequest,
     DeviceStartRequest,
@@ -399,6 +400,24 @@ async def device_me(
     ):
         return Response(status_code=410, content=REVOKED_BODY)
     raise UnauthorizedError("unknown or missing device token")
+
+
+@router.get(
+    "/device/sandbox",
+    response_model=None,
+    responses={200: {"model": ConnectorSandboxOut}},
+)
+async def device_sandbox(
+    db: DbSession, service: DeviceServiceDep, token: PresentedCredential
+) -> dict[str, Any] | None:
+    """What this machine last said about giving a session a sandbox, for
+    `cheesehost link connect` to print once the machine, connecting, has been
+    asked (`_check_sandbox`): in English, with the command that fixes it.
+    None until it has answered."""
+    device = await owner_reads.device_for_token(db, token)
+    if device is None:
+        raise UnauthorizedError(say("deviceCredentialUnknown"))
+    return sandbox.for_connector(await service.sandbox_check(device.device_id))
 
 
 #: Sent by a connector that tells a revoked credential from an unknown one
