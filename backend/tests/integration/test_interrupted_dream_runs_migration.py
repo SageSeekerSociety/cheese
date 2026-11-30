@@ -15,7 +15,7 @@ import asyncpg
 
 from tests.integration.migration_replay import ReplayDatabase, database_at
 
-BEFORE = "31c52d33d132"
+BEFORE = "c6d2a8e4f190"
 AFTER = "e5a7c3d91b20"
 
 

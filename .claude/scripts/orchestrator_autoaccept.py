@@ -67,7 +67,6 @@ REASONS = {
 }
 #: The production deploy chain (etrip and the shared docker deploy). Prefixes end in "/".
 PROD_DEPLOY = (
-    ".github/workflows/deploy-prod.yml",
     ".github/workflows/deploy.yml",
     "deploy/deploy.sh",
     "deploy/deploy-docker.sh",
@@ -87,7 +86,7 @@ HIGH_RISK = (
     ("部署链", "deploy/"),
     ("部署链", ".github/workflows/deploy"),
     ("部署链", "scripts/redeploy.sh"),
-    # The gates deploy-prod.yml runs (uses: test.yml) and check-auto-deploy.py reads by name.
+    # The workflows check-auto-deploy.py reads by name, and the suite required-ci.yml calls.
     ("部署链", ".github/workflows/test.yml"),
     ("部署链", ".github/workflows/build.yml"),
     ("部署链", ".github/workflows/required-ci.yml"),
@@ -634,7 +633,7 @@ def self_test():
         ("deploy/deploy.sh", "prod_deploy"), ("deploy/deploy-docker.sh", "prod_deploy"),
         ("deploy/docker-compose.prod.yml", "prod_deploy"), ("deploy/.env.prod.example", "prod_deploy"),
         ("deploy/compose/docker-compose.gateway.yml", "prod_deploy"),
-        (".github/workflows/deploy.yml", "prod_deploy"), (".github/workflows/deploy-prod.yml", "prod_deploy"),
+        (".github/workflows/deploy.yml", "prod_deploy"),
         ("deploy/gateway/config.yaml", "high_risk"), ("deploy/check-auto-deploy.py", "high_risk"),
         ("scripts/redeploy.sh", "high_risk"), (".github/workflows/deploy-drift.yml", "high_risk"),
         (".github/workflows/test.yml", "high_risk"), (".github/workflows/build.yml", "high_risk"),

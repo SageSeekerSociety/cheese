@@ -1,7 +1,7 @@
 # Subscription overlay — lets a box run agent turns on a Claude subscription
 # through the on-box metering proxy. Layered on top of docker-compose.base.yml
 # via COMPOSE_OVERLAYS (set in the box-local ops/deploy.env); a box that does not
-# set it — e.g. the old RUC box — is completely unaffected.
+# set it is completely unaffected.
 #
 # Why this cannot be an env file: the box's backend/.env names WORKSPACE_ROOT as
 # a HOST path, while the base compose mounts the workspace tree only at

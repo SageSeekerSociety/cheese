@@ -1,7 +1,7 @@
 # etrip (ruc-etrip.cn, 8.217.1.152 Aliyun HK) — the reconciled, git-tracked truth
 # for what was a hand-drifted /opt/cheese-deploy/docker-compose.prod.yml.
 #
-# etrip differs structurally from dev and the old RUC box, so it has its OWN compose, not
+# etrip differs structurally from dev, so it has its OWN compose, not
 # the shared base: its Postgres + Valkey run IN-compose (externalizing the DB is
 # tracked tech debt), uploads live in a docker VOLUME (not a host bind), and the
 # frontend container IS the public entry on :80 (no edge in front; plain HTTP).

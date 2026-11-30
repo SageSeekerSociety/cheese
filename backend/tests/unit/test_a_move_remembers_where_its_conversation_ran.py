@@ -1,6 +1,7 @@
 """A move from a place recorded as the deployment's session host says so,
-whatever that computer is now, so its conversation is never laid down on a
-member's computer (`session_restore.may_land`)."""
+whatever that computer is now, so its conversation is laid down on no
+member's computer but the one holding the team subscription it runs on
+(`session_restore.may_land`)."""
 
 from types import SimpleNamespace
 

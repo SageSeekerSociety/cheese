@@ -1,7 +1,7 @@
 """Dream runs no process will close are recorded as interrupted
 
 Revision ID: e5a7c3d91b20
-Revises: 31c52d33d132
+Revises: c6d2a8e4f190
 Create Date: 2026-11-30
 
 A `memory_dream_runs` row is closed by the process that opened it, in the
@@ -27,7 +27,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "e5a7c3d91b20"
-down_revision: str | Sequence[str] | None = "31c52d33d132"
+down_revision: str | Sequence[str] | None = "c6d2a8e4f190"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

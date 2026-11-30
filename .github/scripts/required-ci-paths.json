@@ -89,7 +89,6 @@
     ".github/workflows/desktop.yml",
     ".github/workflows/release-metering-proxy.yml",
     ".github/workflows/deploy.yml",
-    ".github/workflows/deploy-prod.yml",
     ".github/workflows/build.yml",
     ".github/scripts/plan-image-builds.sh",
     ".github/scripts/test-plan-image-builds.sh",

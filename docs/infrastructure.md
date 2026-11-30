@@ -28,10 +28,9 @@ Notes:
   object storage; its project files are in the files bucket
   (`FILES_STORE=bucket`). See [`deploy/README-backup.md`](../deploy/README-backup.md).
 - The old RUC hosts, `cheese-prod-app` (192.168.16.8) and
-  `cheese-prod-postgresql` (192.168.16.10), serve none of these origins.
-  `deploy-prod.yml` and the `production` target of the owner-release
-  workflows still point at `cheese-prod-app` (see
-  [deploy-prod.yml](#deploy-prodyml--the-old-ruc-box)).
+  `cheese-prod-postgresql` (192.168.16.10), serve none of these origins, and no
+  workflow deploys to or runs on them. Their database backups still arrive in R2
+  `prod-db/`, and `deploy/r2-check.py` checks that prefix's freshness.
 
 ## Shipping
 
@@ -96,7 +95,7 @@ grants), so a config change no longer drops every device link and tunnel. The ex
 `/connector/agent` and live-terminal paths go to the owner's loopback port;
 other API paths continue through the active backend switch. Updating the owner
 itself is a separate release operation because it closes the connections it
-owns. Dispatch **Release device connection owner** with a tested ref and target;
+owns. Dispatch **Release device connection owner** with a tested ref;
 that workflow runs `deploy/release-device-connection.sh`, which pulls and
 force-recreates only `device-connection`, then waits for its health check. It
 waits for the owner to atomically enter draining after all device calls finish,
@@ -477,24 +476,6 @@ A rollback is an ordinary release of that commit's own script, so naming one
 from before the two slots per service behaves as
 [the runtime section](#the-runtime-docker-deploy-by-sha) describes.
 
-### `deploy-prod.yml` — the old RUC box
-
-`deploy-prod.yml` targets `cheese-prod-app` (192.168.16.8), the old RUC app box,
-which serves none of the public origins: what it deploys reaches nobody using
-`okcheese.com`, `okcheese.cn` or `cheese.ruc.edu.cn`. Publishing a GitHub
-Release (or a manual `workflow_dispatch`, with a `dry_run` input) starts it: it
-gates on the release commit's CI, then **a human approval** (auto-opened issue,
-same mechanism as etrip), then the self-hosted runner on that box (label
-`cheese-prod`) runs `deploy/deploy-docker.sh`. The release recorded for that box
-is **v0.16.4** (images under the pre-rename `cheese-backend-py/*` path, set via
-the compose's `BACKEND_IMAGE`/`FRONTEND_IMAGE` overrides). The same runner label
-is what the `production` target of **Release device connection owner**,
-**Release preview connection owner**, **Release model tunnel** and **Release cloud
-control** runs on, and what the `prod-box` jobs of `box-heartbeat.yml` and
-`box-diag.yml` run on. On 2026-11-30 the `cheese-prod` runner read offline,
-while R2 `prod-db/` still received new dumps (the daily freshness check of
-2026-11-29 UTC found one 36 minutes old).
-
 ### etrip — release-gated
 
 `deploy.yml` fires on a **published GitHub Release** (or manual
@@ -611,8 +592,7 @@ heartbeat, backup checks) — its single slot used to serialize every heavy job
   runs that shard-coverage check itself, one hop fewer. They run seconds of work and used to wait 3-20
   min (#4101) in the shared hosted queue. The boxes have python3, git and curl but no
   gh, jq or node on PATH (JS actions use the runner's bundled node), so those
-  jobs' `run:` steps must not call them. deploy-prod's x86 run of `test.yml`
-  keeps its own `Backend coverage complete` job, on hosted machines. #2257 did this on 09-30 and
+  jobs' `run:` steps must not call them. #2257 did this on 09-30 and
   #2439 reverted it because two slots on one box shared the `ci` user's
   pre-commit cache ("database is locked"); these jobs never run
   `uvx pre-commit` (`guards` does, and stays hosted). Anything someone adds to them
@@ -932,8 +912,8 @@ dev 使用 `db-backup.sh`，etrip 使用独立脚本；恢复步骤见
   nothing reads or writes either.
 - **Monitoring** (code-enforced tripwires): `backup-freshness.yml` (daily, fails
   if last backup > 26h), `box-uptime.yml` (twice hourly at :25/:50, fails when
-  the last **two** heartbeats both failed to complete — dev box, the old RUC box, or
-  the cheese-ci pool; one queued heartbeat is ordinary contention, not an
+  the last **two** heartbeats both failed to complete — dev box or the cheese-ci
+  pool; one queued heartbeat is ordinary contention, not an
   outage, so it does not alert),
   `backup-restore-test.yml` (weekly, restores the newest dump into a throwaway
   postgres and fails if it doesn't come back).
