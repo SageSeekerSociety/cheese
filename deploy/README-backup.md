@@ -111,12 +111,20 @@ production 和 etrip 保持现有脚本，每次备份均上传。
 dev 本地恢复点仍为每小时；整机丢失时，异地恢复点目标（RPO）为约 6 小时。
 由于每小时才检查一次是否到期，实际窗口可能接近 7 小时，另加备份和上传耗时；连续失败会继续延长窗口。
 新鲜度检查的额外 2 小时用于告警容差。
-Off-site retention of the dumps is the bucket's one lifecycle rule,
+Off-site retention of the dumps is the bucket's lifecycle rule
 `expire-db-dumps-30d`: objects under `db/` expire 30 days after upload (maxAge
-2592000 s, read from the Cloudflare API on 2026-10-19). It runs server-side, so
-the box needs no delete permission. The rule reaches `db/` and nothing else:
-nothing under `session-records/`, `transcripts/`, `archive/` or a `prod-*`
-prefix expires, and no rule may be added that reaches them. The upload uses a **scoped R2 API token** (Object
+2592000 s). It runs server-side, so the box needs no delete permission. The
+bucket has one other rule, `restore-expire-1d`: objects under `restore/` expire
+one day after upload (maxAge 86400 s). On dev this bucket is also the backend's
+private bucket (`TRANSCRIPT_S3_BUCKET`), and `restore/` is where
+`agent.session_restore` stages a conversation rebuilt from the session record
+for a runner to download. The backend deletes that object once the session has
+started; the rule removes one left behind when the backend dies between the
+upload and the delete. Production does not have this rule yet; where its
+private bucket lives has not been checked. Both rules were read
+back from the Cloudflare API on 2026-11-30. They reach `db/` and `restore/` and
+nothing else: nothing under `session-records/`, `transcripts/`, `archive/` or a
+`prod-*` prefix expires, and no rule may be added that reaches them. The upload uses a **scoped R2 API token** (Object
 Read & Write, that bucket only) stored in `~/ops/r2.env` (chmod 600, NOT in git —
 see `r2.env.example`). The off-site leg is best-effort: if it fails, the local
 backup still counts as a success and the failure is logged as `WARN` in
