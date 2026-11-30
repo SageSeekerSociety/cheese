@@ -104,12 +104,11 @@ def test_a_machine_removed_while_it_dials_in_does_not_stay_connected(
     with client.websocket_connect(
         "/connector/agent", headers=_bearer(machine["token"])
     ) as ws:
-        # The link came up: the removal had committed by then.
-        assert ws.receive_json()["t"] == "welcome"
-        assert _until(lambda: not device_hub.is_online(device_id))
+        # Refused before it is told it is in.
         frame = ws.receive()
-        assert frame["type"] == "websocket.close"
+        assert frame["type"] == "websocket.close", frame
         assert frame["code"] == 1008
+        assert not device_hub.is_online(device_id)
 
 
 def test_a_machine_that_keeps_a_subscription_stays_connected(client, monkeypatch):
