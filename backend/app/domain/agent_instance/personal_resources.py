@@ -18,7 +18,8 @@ async def managed_login(db, team_id: int, user_id: int, connection_id: str):
     from app.domain.agent_instance.own.connections import logins_by_teams
 
     row = await credential(db, connection_id)
-    if not isinstance(row, DeviceClaudeLoginRow):
+    # A device login is managed through the machine it is stored on.
+    if not isinstance(row, DeviceClaudeLoginRow) or row.host_id is None:
         raise NotFoundError(say("ownAgentConnectionNotFound"))
     visible = await logins_by_teams(db, {team_id})
     if (
