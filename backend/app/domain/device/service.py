@@ -256,6 +256,10 @@ class DeviceService:
         if device.owner_user_id != actor_user_id:
             raise ForbiddenError("Only the device owner may manage this device")
         await self._repo.delete_device(device_id)
+        # Its connection record goes with it, so its token opens nothing: the
+        # platform is disposing of the machine, and nothing it carried is
+        # kept. The caller hangs up on it once this commits.
+        await self._repo.delete_connection(device_id)
 
     async def note_last_seen(self, device_id: str, at: datetime) -> None:
         """Keep when the machine was last heard from."""
