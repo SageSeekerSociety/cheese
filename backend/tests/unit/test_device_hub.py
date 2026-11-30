@@ -1443,3 +1443,19 @@ async def test_a_program_is_not_sent_to_a_connector_that_cannot_run_it():
     with pytest.raises(DeviceNotReady):
         await hub.run("dev1", ["true"], stdin="")
     assert [m["t"] for m in transport.sent] == ["welcome"]
+
+
+async def test_an_exec_whose_program_is_a_shell_word_is_refused_before_it_is_sent():
+    """An exec runs its argv with no shell on the machine, so the platform's
+    Python spelled for a shell names no program there: refused here, at
+    once, rather than failing on the machine as 「executable file not found」
+    (#5460 on dev)."""
+    from app.domain.agent.place import PLATFORM_PYTHON
+
+    hub = DeviceHub()
+    transport = FakeDeviceTransport()
+    await hub.attach_device("dev1", transport)
+    await hub.on_device_message("dev1", {"t": "hello", "python": True})
+    with pytest.raises(ValueError, match="no shell"):
+        await hub.exec("dev1", [PLATFORM_PYTHON, "-"], stdin="print(1)")
+    assert [m["t"] for m in transport.sent] == ["welcome"]

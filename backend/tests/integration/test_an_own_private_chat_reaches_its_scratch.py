@@ -8,8 +8,8 @@ machine).
 
 import json
 import os
-import re
 import subprocess
+import sys
 import uuid
 from urllib.parse import urlsplit
 
@@ -19,7 +19,7 @@ from sqlalchemy import delete
 from app.core.config import settings
 from app.core.device_failures import DeviceCallError
 from app.core.sandbox_auth import bind_resource_token, scoped_token_claims
-from app.domain.agent import private_chat
+from app.domain.agent import device_link, private_chat
 from app.domain.agent.device_provider import DeviceChannel, unconfined
 from app.domain.agent.harness import SessionRef
 from app.domain.agent.harness.channel import mint_session_token
@@ -33,35 +33,81 @@ pytestmark = pytest.mark.anyio
 
 HOST = "session-host"
 
-# The session host's docker, for what the platform asks of it: whether a
-# container is there (`container inspect`), and a call run in one (`exec`),
+# The session host's docker, enough of it for what the platform asks: the
+# private chats' network and egress proxy, the chat's container started and
+# found (`private.ensure`, `private.make_room`), and a call run in it (`exec`),
 # which answers which container it ran in. A file named with docker's own
 # words fails the way a missing file does, with the container still there.
 _DOCKER = r"""#!/usr/bin/env python3
 import json, os, sys
-state = json.load(open(os.environ["FAKE_DOCKER_STATE"]))
+path = os.environ["FAKE_DOCKER_STATE"]
+state = json.load(open(path)) if os.path.exists(path) else {"containers": []}
+def save():
+    json.dump(state, open(path, "w"))
+def find(name):
+    return next((c for c in state["containers"] if c["name"] == name), None)
 args = sys.argv[1:]
-if args[:2] == ["container", "inspect"]:
-    sys.exit(0 if args[2] in state["containers"] else 1)
-if args[:2] == ["exec", "-i"]:
-    name = args[2]
-    if name not in state["containers"]:
+if args[:2] == ["network", "inspect"]:
+    print(json.dumps([{
+        "Internal": True,
+        "Options": {"com.docker.network.bridge.inhibit_ipv4": "true"},
+        "IPAM": {"Config": [{"Subnet": "172.30.0.0/16", "Gateway": "172.17.0.1"}]},
+    }]))
+elif args[:2] == ["network", "connect"]:
+    pass
+elif args[:2] == ["image", "inspect"]:
+    print("sha256:fake")
+elif args[:2] == ["container", "inspect"]:
+    found = find(args[-1])
+    if found is None:
+        sys.exit("Error: No such object: " + args[-1])
+    if "--format" in args:
+        print("true " + found["labels"].get("com.cheese.private-egress", ""))
+    else:
+        print(json.dumps([{"Config": {"Labels": found["labels"]},
+                           "State": {"Running": True},
+                           "HostConfig": {"NetworkMode": "cheese-private-chats"}}]))
+elif args[0] == "run":
+    name = args[args.index("--name") + 1]
+    labels = dict(args[i + 1].split("=", 1) for i, a in enumerate(args) if a == "--label")
+    state["containers"].append({"name": name, "labels": labels,
+                                "created": "2026-11-29 %02d:00:00" % len(state["containers"])})
+    state.setdefault("started", []).append(name)
+    save()
+elif args[:2] == ["rm", "--force"]:
+    state["containers"] = [c for c in state["containers"] if c["name"] != args[2]]
+    save()
+elif args[0] == "ps":
+    key, value = args[args.index("--filter") + 1].split("=", 1)[1].split("=", 1)
+    for c in state["containers"]:
+        if c["labels"].get(key) == value:
+            print(c["created"] + "\t" + c["name"])
+elif args[0] == "exec":
+    name = args[2] if args[1] == "-i" else args[1]
+    if find(name) is None:
         sys.exit("Error response from daemon: No such container: " + name)
+    if "-c" in args:  # the egress proxy's readiness probe
+        sys.exit(0)
     call = json.load(sys.stdin)
+    if "start" in args:
+        print(json.dumps({"workspace": "/work"}))
+        sys.exit(0)
     path = (call["params"].get("args") or {}).get("file_path", "")
     if "No such container" in path:
         sys.exit("FileNotFoundError: " + path)
     print(json.dumps({"ran_in": name, "method": call["method"]}))
-    sys.exit(0)
-sys.exit("unsupported: " + " ".join(args))
+else:
+    sys.exit("unsupported: " + " ".join(args))
 """
 
 
 class _SessionHost:
-    """The platform's link to the session host and to Bob's laptop. A program
-    the platform runs on the host (`DeviceHub.run`) runs here, against the
-    docker above, and fails as the connector words a failed program; the
-    container start (`hub.exec`) puts the chat's container there."""
+    """The platform's link to the session host and to Bob's laptop, run here
+    the way the connector runs it (`cli/internal/host`): an exec's argv is
+    run as it is, with no shell, the platform's Python by its program name
+    (`device_link.PYTHON`); a program the platform runs (`DeviceHub.run`)
+    fails as the connector words a failed program. Both reach the docker
+    above, and the host's home is a directory of the test's."""
 
     def __init__(self, tmp_path):
         bin_dir = tmp_path / "host-bin"
@@ -69,17 +115,49 @@ class _SessionHost:
         (bin_dir / "docker").write_text(_DOCKER)
         (bin_dir / "docker").chmod(0o755)
         self.state = tmp_path / "docker.json"
+        home = tmp_path / "host-home"
+        home.mkdir()
         self.env = {
             **os.environ,
+            "HOME": str(home),
             "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
             "FAKE_DOCKER_STATE": str(self.state),
         }
-        self.containers = []
-        self.started = []
         self.ran = 0
 
-    def _save(self):
-        self.state.write_text(json.dumps({"containers": self.containers}))
+    def _read(self):
+        return json.loads(self.state.read_text()) if self.state.exists() else {}
+
+    @property
+    def chats(self):
+        """The chats' containers there, the egress proxy aside."""
+        return [
+            c["name"]
+            for c in self._read().get("containers", [])
+            if "com.cheese.private-chat" in c["labels"]
+        ]
+
+    @property
+    def started(self):
+        """The chats' containers started since the last `since_now`."""
+        return [
+            name
+            for name in self._read().get("started", [])
+            if name != "cheese-private-egress"
+        ]
+
+    def since_now(self, *, restarted=False):
+        """Count starts from here; ``restarted``: the host lost every chat's
+        container."""
+        state = self._read()
+        if restarted:
+            state["containers"] = [
+                c
+                for c in state.get("containers", [])
+                if "com.cheese.private-chat" not in c["labels"]
+            ]
+        state["started"] = []
+        self.state.write_text(json.dumps(state))
 
     def target(self, _device):
         return "linux-amd64"
@@ -93,20 +171,28 @@ class _SessionHost:
     def all_online_screens(self):
         return []
 
-    async def exec(self, device, argv, **kwargs):
-        topic = re.search(r'"topic": "([0-9a-f-]{36})"', kwargs.get("stdin") or "")
-        if device == HOST and topic:
-            name = "cheese-private-" + uuid.UUID(topic.group(1)).hex
-            self.started.append(name)
-            if name not in self.containers:
-                self.containers.append(name)
-            self._save()
-        return {"exit": 0, "stdout": json.dumps({"taken": []})}
+    async def exec(self, device, argv, *, stdin=None, timeout=60, **_):
+        assert device == HOST
+        program = [sys.executable, *argv[1:]] if argv[0] == device_link.PYTHON else argv
+        try:
+            done = subprocess.run(
+                program,
+                input=stdin,
+                env=self.env,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+        except FileNotFoundError:
+            return {
+                "exit": -1,
+                "stderr": f'exec: "{argv[0]}": executable file not found in $PATH',
+            }
+        return {"exit": done.returncode, "stdout": done.stdout, "stderr": done.stderr}
 
     async def run(self, device, command, *, stdin, timeout=660, trace_id=None):
         assert device == HOST
         self.ran += 1
-        self._save()
         done = subprocess.run(
             command, input=stdin, env=self.env, capture_output=True, text=True
         )
@@ -252,8 +338,7 @@ async def test_an_archived_chats_credential_starts_no_container(client, host):
     start a container that nothing would release."""
     own = await _own_session(client, environment_on="bob")
     target, token, _ = await _placed(client, own, host)
-    host.containers.clear()
-    host.started.clear()
+    host.since_now(restarted=True)
     async with client.test_factory() as db:
         room = await db.get(Topic, own.topic_id)
         room.status = TopicStatus.archived
@@ -270,8 +355,7 @@ async def test_a_container_that_was_taken_is_started_again_empty(client, host):
     gone with its host, is started again and the call made there."""
     own = await _own_session(client, environment_on="bob")
     target, token, _ = await _placed(client, own, host)
-    host.containers.clear()
-    host.started.clear()
+    host.since_now(restarted=True)
 
     response = _call(client, target, token)
 
@@ -286,7 +370,7 @@ async def test_a_failure_that_names_docker_is_not_a_missing_container(client, ho
     scratch is left as it is."""
     own = await _own_session(client, environment_on="bob")
     target, token, _ = await _placed(client, own, host)
-    host.started.clear()
+    host.since_now()
 
     response = _call(
         client,
