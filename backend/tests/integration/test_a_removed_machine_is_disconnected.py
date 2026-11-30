@@ -93,7 +93,9 @@ def test_a_machine_removed_while_it_dials_in_does_not_stay_connected(
         async with client.test_factory() as db:
             service = sql_device_service(db)
             device = await service.get_device(device_id)
-            assert await service.remove(device_id, actor_user_id=device.owner_user_id)
+            assert not await service.remove(
+                device_id, actor_user_id=device.owner_user_id
+            )
             disconnect_once_committed(db, device_hub, device_id)
             await db.commit()
         monkeypatch.setattr(device_hub, "attach_device", attach)

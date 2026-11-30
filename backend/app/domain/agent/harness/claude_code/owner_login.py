@@ -24,7 +24,9 @@ Its owner can log a subscription out from any browser (「模型连接」), thro
 the connector's `cheesehost claude logout <id>` and the same `hub.exec`.
 A logout asked for while the machine is
 away is recorded (``revoked_at``) and carried out as it next connects; the
-login is out of use from the moment it is asked for.
+login is out of use from the moment it is asked for, and the computer keeps
+its connection until then so that it can be (`credential_host`), unless its
+owner revokes it without waiting (`revoke_now`).
 """
 
 import json
@@ -360,10 +362,10 @@ async def revoke(session: AsyncSession, hub, login_id: str) -> None:
     logs it out now if it is online, or as it next connects. The name its owner
     gave it goes with it: a login made there later is another connection.
 
-    A computer connected only to hold logins (a ``ModelCredentialHost``) whose
-    last one this was, and that nothing else uses, loses its connection with
-    it (`credential_host.release`): its connector is told to stop and remove
-    itself now if it is online, or learns it on its next dial."""
+    A computer whose last use this was (`credential_host.release`) loses its
+    connection once its machine has logged the login out: at once if it is
+    online, else when it next connects and has done so — unless its owner
+    revokes it without waiting (`revoke_now`)."""
     row = await session.get(DeviceClaudeLoginRow, login_id)
     if row is None:
         return
@@ -386,29 +388,57 @@ async def revoke(session: AsyncSession, hub, login_id: str) -> None:
         await release_host(session, hub, host_id)
 
 
-async def release_host(session: AsyncSession, hub, host_id: str) -> None:
+async def revoke_now(session: AsyncSession, hub, login_id: str) -> bool:
+    """Its owner stops waiting for the machine holding a removed login to come
+    back and log it out (「不等上线，立即吊销」): the removal is settled, the
+    login left on the machine, and the computer loses its connection now if
+    nothing else uses it. A machine that is online logs the login out first,
+    as on any removal. False when the removal still waits: something else on
+    the platform still uses that computer, which keeps its connection, and
+    its machine logs the login out as it next connects."""
+    row = await session.get(DeviceClaudeLoginRow, login_id)
+    if row is None or row.revoked_at is None:
+        return False
+    device_id, host_id = row.transport_id, row.host_id
+    if hub.is_online(device_id):
+        try:
+            await settle(session, hub, device_id)
+        except Exception:
+            logger.warning(
+                "claude logout not carried out on %s", device_id, exc_info=True
+            )
+    if host_id is None:
+        return False
+    return await release_host(session, hub, host_id, now=True)
+
+
+async def release_host(
+    session: AsyncSession, hub, host_id: str, *, now: bool = False
+) -> bool:
     """Revoke a credential host nothing uses any more
-    (`credential_host.release`) and tell its connector to stop and remove
-    itself if it is online; one that misses this learns it on its next dial."""
-    if not await credential_host.release(session, host_id):
-        return
+    (`credential_host.release`, ``now`` as there), tell its connector to stop
+    and remove itself if it is online — one that misses this learns it on its
+    next dial — and end its live link. True when it was revoked now."""
+    if not await credential_host.release(session, host_id, now=now):
+        return False
     logger.info("credential host %s revoked: nothing uses it any more", host_id)
-    if not hub.is_online(host_id):
-        return
-    try:
-        # The connector checks with the server that its credential is revoked
-        # before it stops and removes its service (`cheesehost link revoked`);
-        # one that misses this learns it on its next dial.
-        await _run(hub, host_id, ["link", "revoked"], timeout=60)
-    except Exception:
-        logger.warning(
-            "credential host %s left to learn of its revocation on its next dial",
-            host_id,
-            exc_info=True,
-        )
+    if hub.is_online(host_id):
+        try:
+            # The connector checks with the server that its credential is
+            # revoked before it stops and removes its service (`cheesehost
+            # link revoked`); one that misses this learns it on its next dial.
+            await _run(hub, host_id, ["link", "revoked"], timeout=60)
+        except Exception:
+            logger.warning(
+                "credential host %s left to learn of its revocation on its next dial",
+                host_id,
+                exc_info=True,
+            )
     try:
         # Its live link goes too, whether or not its connector could remove
-        # itself (one built before `link revoked` cannot).
+        # itself (one built before `link revoked` cannot), and whatever this
+        # process last heard of it being online: the revocation is committed,
+        # and the hub is the one that knows whether a link is up.
         await hub.disconnect_device(host_id)
     except Exception:
         logger.warning(
@@ -416,6 +446,7 @@ async def release_host(session: AsyncSession, hub, host_id: str) -> None:
             host_id,
             exc_info=True,
         )
+    return True
 
 
 async def refresh(session_factory, hub, device_id: str) -> None:
@@ -435,8 +466,9 @@ async def refresh(session_factory, hub, device_id: str) -> None:
 
 
 async def release_if_wanted(session: AsyncSession, hub, host_id: str) -> None:
-    """Once the machine has answered for its logins, check again a credential
-    host that a removal left held only by a recent login
+    """Once the machine has answered for its logins — having logged out what
+    was removed while it was away — check again a credential host that a
+    removal left kept only by that wait or by a recent login
     (`credential_host.release_wanted`)."""
     if await credential_host.release_wanted(session, host_id):
         await release_host(session, hub, host_id)
