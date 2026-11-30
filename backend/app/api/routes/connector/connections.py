@@ -27,7 +27,7 @@ from app.api.routes.connector.schemas import (
     ModelConnectionsOut,
     RenameDeviceRequest,
 )
-from app.api.write_access import ROUTE_DECIDES
+from app.api.write_access import ROUTE_DECIDES, Can
 from app.core.device_failures import DeviceOffline
 from app.core.errors import (
     ConflictError,
@@ -441,10 +441,12 @@ async def revoke_my_claude_login(
     return _login_out(await owner_login.status(db, login_id))
 
 
-# The handler requires an administrator of the login's team.
+# A member of the team reaches the handler, which then requires the login's
+# owner (a personal connection) or a team administrator (a team one), as its
+# removal does (`personal_resources.manage`).
 @router.post(
     "/teams/{team_id}/claude-logins/{login_id}/revoke-now",
-    dependencies=[ROUTE_DECIDES],
+    dependencies=[Can(TeamPermission.view_members, at="team_id")],
 )
 async def revoke_my_claude_login_now(
     team_id: int,
