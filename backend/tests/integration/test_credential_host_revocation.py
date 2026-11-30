@@ -76,14 +76,6 @@ def _remove(client, team, login: dict) -> None:
     assert response.status_code == 200, response.text
 
 
-def _revoke_now(client, team, login: dict):
-    """「不等上线，立即吊销」 on a removed login's row."""
-    return client.post(
-        f"/connector/teams/{team}/claude-logins/{login['login_id']}/revoke-now",
-        headers=session_auth_headers("bob"),
-    )
-
-
 def _asked_who(client, token: str, *, understands_revoked: bool = True) -> int:
     """What the server answers the connector holding ``token`` when it asks
     whether its credential still stands; one built before revocation existed
@@ -355,8 +347,8 @@ def test_a_login_removed_on_an_enrolled_machine_leaves_its_enrollment(client, co
 
 def test_removing_the_last_login_on_an_offline_computer_waits_for_it(client, computer):
     """Its Claude login is still on the computer, and only the computer can
-    log it out: its connection stays until it comes back to do so, and the
-    login shows as being removed."""
+    log it out: its connection stays until it comes back to do so, while the
+    login is gone from the team's list at once."""
     _, team, _, _ = setup_team(client)
     login = _register(client, team, computer)
     computer.online = False
@@ -364,19 +356,6 @@ def test_removing_the_last_login_on_an_offline_computer_waits_for_it(client, com
     _remove(client, team, login)
 
     assert _asked_who(client, login["token"]) == 200
-    assert _rows(client, team)[login["login_id"]]["revoking"] is True
-
-
-def test_revoking_now_does_not_wait_for_the_computer(client, computer):
-    _, team, _, _ = setup_team(client)
-    login = _register(client, team, computer)
-    computer.online = False
-    _remove(client, team, login)
-
-    response = _revoke_now(client, team, login)
-
-    assert response.status_code == 200, response.text
-    assert _asked_who(client, login["token"]) == 410
     assert login["login_id"] not in _rows(client, team)
 
 
@@ -393,34 +372,6 @@ def test_an_offline_removal_is_logged_out_when_the_computer_connects(client, com
     assert computer.removed_itself
     assert not computer.online
     assert login["login_id"] not in _rows(client, team)
-
-
-def test_revoking_now_keeps_waiting_while_another_login_uses_the_computer(
-    client, computer
-):
-    """The computer's connection is still another subscription's, so there is
-    nothing to revoke: the removed login waits to be logged out there."""
-    _, team, _, _ = setup_team(client)
-    removed = _register(client, team, computer)
-    _register(client, team, computer, transport_token=removed["token"])
-    computer.online = False
-    _remove(client, team, removed)
-
-    response = _revoke_now(client, team, removed)
-
-    assert response.status_code == 409, response.text
-    assert _asked_who(client, removed["token"]) == 200
-    assert _rows(client, team)[removed["login_id"]]["revoking"] is True
-
-
-def test_revoking_now_needs_a_removal_waiting(client, computer):
-    _, team, _, _ = setup_team(client)
-    login = _register(client, team, computer)
-
-    response = _revoke_now(client, team, login)
-
-    assert response.status_code == 409, response.text
-    assert _asked_who(client, login["token"]) == 200
 
 
 # An execution machine on the same computer is removed.
@@ -467,7 +418,6 @@ def test_removing_a_machine_leaves_a_subscription_on_it_working(client, computer
     assert computer.online
     row = _rows(client, team)[login["login_id"]]
     assert row["logged_in"] is True
-    assert row["revoking"] is False
 
 
 def test_a_machine_removed_under_an_environment_goes_once_that_is_released(

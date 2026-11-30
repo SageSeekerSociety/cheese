@@ -54,8 +54,6 @@
   "modelPathNotProxied": "The model proxy forwards only model calls ({path} is not one)",
   "taskMachinePreparing": "The task's environment is being prepared. Try again once it is ready",
   "taskMachinePrepareFailed": "The task's environment could not be prepared. Try again later",
-  "connectorStillUpdating": "This computer's connector is still updating, and the platform's programs run there once it has; try again shortly",
-  "claudeLoginNotAnswered": "This computer could not answer the login check (exit code {code}); its logins stay as last checked",
-  "claudeLoginNotBeingRemoved": "This subscription is not waiting for its computer to log it out, so there is nothing to revoke now",
-  "claudeLoginComputerStillUsed": "Something else on the platform still uses this computer, so its connection stays; it logs this subscription out when it next connects"
+  "connectorStillUpdating": "Cheese on this computer is updating; try again shortly",
+  "claudeLoginNotAnswered": "This computer could not answer the login check (exit code {code}); its logins stay as last checked"
 }

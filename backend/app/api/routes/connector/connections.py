@@ -27,11 +27,10 @@ from app.api.routes.connector.schemas import (
     ModelConnectionsOut,
     RenameDeviceRequest,
 )
-from app.api.write_access import ROUTE_DECIDES, Can
+from app.api.write_access import ROUTE_DECIDES
 from app.core import background
 from app.core.device_failures import DeviceOffline
 from app.core.errors import (
-    ConflictError,
     ForbiddenError,
     NotFoundError,
     UnauthorizedError,
@@ -440,35 +439,6 @@ async def revoke_my_claude_login(
     await _team_login(db, resolver, service, team_id, login_id)
     await owner_login.revoke(db, device_hub, login_id)
     return _login_out(await owner_login.status(db, login_id))
-
-
-# A member of the team reaches the handler, which then requires the login's
-# owner (a personal connection) or a team administrator (a team one), as its
-# removal does (`personal_resources.manage`).
-@router.post(
-    "/teams/{team_id}/claude-logins/{login_id}/revoke-now",
-    dependencies=[Can(TeamPermission.view_members, at="team_id")],
-)
-async def revoke_my_claude_login_now(
-    team_id: int,
-    login_id: str,
-    resolver: ActorResolverDep,
-    service: DeviceServiceDep,
-    db: DbSession,
-) -> ClaudeCodeLoginOut | None:
-    """「不等上线，立即吊销」 on a removed login (``revoking``) whose machine
-    has not come back to log it out: stop waiting, leave the login on that
-    machine, and take the computer's connection away now. 409 while something
-    else on the platform still uses that computer: the removal keeps waiting
-    for it to connect."""
-    await _team_login(db, resolver, service, team_id, login_id)
-    if not (await owner_login.status(db, login_id) or {}).get("revoking"):
-        raise ConflictError(say("claudeLoginNotBeingRemoved"))
-    await owner_login.revoke_now(db, device_hub, login_id)
-    login = await owner_login.status(db, login_id)
-    if login is not None and login["revoking"]:
-        raise ConflictError(say("claudeLoginComputerStillUsed"))
-    return _login_out(login)
 
 
 # The handler requires an administrator of the login's team.

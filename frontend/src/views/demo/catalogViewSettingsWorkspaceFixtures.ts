@@ -284,7 +284,6 @@ export const MODEL_CONNECTIONS: ModelConnection[] = [
     name: null,
     checked_at: ago(HOUR / 4),
     last_used_at: ago(2 * HOUR),
-    revoking: false,
   },
   {
     id: 'dev-laptop',
@@ -295,7 +294,7 @@ export const MODEL_CONNECTIONS: ModelConnection[] = [
     local_id: 'default',
     allowed_models: ['sonnet', 'opus'],
     device_id: 'dev-laptop',
-    device_name: 'credential-host-7c821a',
+    device_name: '王小明的 MacBook',
     online: true,
     installed: true,
     logged_in: true,
@@ -304,7 +303,6 @@ export const MODEL_CONNECTIONS: ModelConnection[] = [
     name: '王小明的 Claude',
     checked_at: ago(HOUR),
     last_used_at: null,
-    revoking: false,
   },
   {
     id: 'dev-lab',
@@ -322,7 +320,6 @@ export const MODEL_CONNECTIONS: ModelConnection[] = [
     name: null,
     checked_at: ago(3 * DAY),
     last_used_at: ago(3 * DAY),
-    revoking: false,
   },
   {
     id: 'login-desk-pro',
@@ -340,7 +337,6 @@ export const MODEL_CONNECTIONS: ModelConnection[] = [
     name: '实验室的 Pro',
     checked_at: ago(HOUR / 4),
     last_used_at: null,
-    revoking: false,
   },
 ]
 

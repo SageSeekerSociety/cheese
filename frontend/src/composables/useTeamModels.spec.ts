@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { useTeamModels } from './useTeamModels'
 
+import { t } from '@/i18n'
 import { teamDataInjectionKey } from '@/keys'
 
 const mocks = vi.hoisted(() => ({
@@ -15,6 +16,8 @@ const mocks = vi.hoisted(() => ({
   personal: vi.fn(),
   native: true,
   toast: vi.fn(),
+  success: vi.fn(),
+  revoke: vi.fn(),
 }))
 vi.mock('@/api', () => ({ listTeamDevices: mocks.devices }))
 vi.mock('@/api/modelConnections', () => ({
@@ -29,11 +32,11 @@ vi.mock('@/api/modelConnections', () => ({
   removeAccountConnection: vi.fn(),
   renameAccountConnection: vi.fn(),
   renameModelConnection: vi.fn(),
-  revokeModelConnection: vi.fn(),
+  revokeModelConnection: mocks.revoke,
   setConnectionModels: vi.fn(),
 }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }), useRouter: () => ({ replace: vi.fn() }) }))
-vi.mock('vuetify-sonner', () => ({ toast: { error: mocks.toast, info: vi.fn() } }))
+vi.mock('vuetify-sonner', () => ({ toast: { error: mocks.toast, info: vi.fn(), success: mocks.success } }))
 vi.mock('@/lib/desktop', () => ({
   desktopBridge: () =>
     mocks.native ? { claudeLogin: mocks.login, enrollmentProfiles: mocks.profiles, modelCredentialLogin: true } : null,
@@ -104,4 +107,20 @@ it('signs in without enrolling this computer as an execution device', async () =
     expect.objectContaining({ ticket: 'authorization' })
   )
   expect(mocks.devices).not.toHaveBeenCalled()
+})
+
+it('says a removed subscription is removed and lists it no more, its computer off as well', async () => {
+  const offline = { id: 'lab', online: false }
+  mocks.list
+    .mockResolvedValueOnce({ connections: [offline], account_connections: [], platform_models: [], can_manage: true })
+    .mockResolvedValue({ connections: [], account_connections: [], platform_models: [], can_manage: true })
+  const state = mount()
+  await vi.waitFor(() => expect(state.connections.value).toEqual([offline]))
+
+  await state.revoke('lab')
+
+  expect(mocks.revoke).toHaveBeenCalledWith(42, 'lab')
+  expect(state.connections.value).toEqual([])
+  expect(mocks.success).toHaveBeenCalledWith(t('account.modelConnections.removed'))
+  expect(mocks.toast).not.toHaveBeenCalled()
 })

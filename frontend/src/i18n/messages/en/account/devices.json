@@ -1,6 +1,5 @@
 {
   "offline": "Offline",
-  "online": "Online",
   "os": {
     "unix": "Mac / Linux",
     "windows": "Windows (PowerShell)"

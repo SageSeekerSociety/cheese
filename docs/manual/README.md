@@ -37,6 +37,7 @@
 │   ├── 验收与采纳 accept.md
 │   ├── 环境 environment.md
 │   ├── 自有设备 devices.md
+│   ├── 模型 models.md
 │   ├── 额度 quota.md
 │   ├── 额度奖励 rewards.md
 │   ├── 反馈中心 feedback.md
@@ -92,7 +93,7 @@
 | `publish-a-challenge.md` | 建空间、发加入链接、发布题目、批准申请、评审提交 | 详细规则链接空间、提交 |
 | `guide-the-teammate.md` | 设置整块板和单道题的「AI 队友辅导」 | 字段说明见 `spaces.md` |
 | `publish-a-site.md` | 让芝士做网页、预览、采纳、发布和更新网站 | 限制见 `sites.md` |
-| `use-your-computer.md` | 接入自己的 Mac 或 Windows 电脑，让频道改用它，把本地数据交给芝士 | 服务器接入、隔离和自己的 Claude Code 见 `devices.md`；任务环境见 `environment.md` |
+| `use-your-computer.md` | 接入自己的 Mac 或 Windows 电脑，让频道改用它，把本地数据交给芝士 | 服务器接入和隔离见 `devices.md`；任务环境见 `environment.md` |
 | `connect-a-service.md` | 以 Notion 为例：让芝士在项目里声明 MCP 服务、在项目设置里连接、让芝士读页面、断开 | 连接的种类、状态和权限见 `connections.md` |
 | `add-a-skill.md` | 以组会周报为例：新建一项技能、让芝士照着做、修改技能 | 提议、导入、版本规则见 `skills.md` |
 
@@ -115,7 +116,8 @@
 | `submissions.md` | 学生提交条件、入口、表单与文件要求、已验证的提交限制；发布者查看提交与提交记录 | 与 Agent 交付的验收与采纳分开；不把单一赛题的限制推断成所有赛题通用规则 |
 | `accept.md` | Agent 交付后的验收、采纳、实际入口与操作结果 | 不负责赛题提交或普通文件下载；未验证的验收与合并关系不能写成正式规则 |
 | `environment.md` | 两种环境与沙箱规格、每位 AI 队友的环境和项目 → 频道 → 任务三层的新 AI 队友默认环境、项目的环境分布、环境准备失败、云端资源紧张 | 接入设备和隔离归 `devices.md`；计费归 `quota.md` |
-| `devices.md` | 接入 Mac / Windows 电脑和服务器、网页批准、设备的团队归属、隔离环境与整台电脑、用自己的 Claude Code、设备离线 | 环境的选择归 `environment.md`；不能把选择设备写成选择本地目录 |
+| `devices.md` | 接入 Mac / Windows 电脑和服务器、网页批准、设备的团队归属、隔离环境与整台电脑、设备离线 | 环境的选择归 `environment.md`；模型连接归 `models.md`；不能把选择设备写成选择本地目录 |
+| `models.md` | 团队的「模型」页：团队与个人的模型连接、添加 Claude 订阅、加入个人连接、用连接添加 AI 队友、查看和解除连接、平台保存的 API key 与模型服务 | 设备归 `devices.md`；额度归 `quota.md` |
 | `quota.md` | 团队「额度」页、个人团队「额度」、耗尽提示和当前可操作范围 | 设备连接归 `devices.md`；不编造自行调整或发放额度入口 |
 | `rewards.md` | 额度奖励是什么、内测体验额度、反馈奖励、邀请好友（个人邀请码、名额、双方奖励、邀请进度、分享文档的注册链接）、额度奖励的使用顺序与有效期、查看位置、每月上限 | 额度的扣除和用完归 `quota.md`；提交反馈归 `feedback.md`；空间加入链接归 `spaces.md` |
 | `sites.md` | 导出与发布中的 Site 发布、发布结果与管理入口、当前能力和限制 | 普通文件下载归 `files.md`；不承诺整个项目导出 |
