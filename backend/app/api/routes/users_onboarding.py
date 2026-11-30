@@ -106,6 +106,7 @@ async def finish_onboarding(
     teammate = None
     if not payload.to_starters:
         if payload.project_id is None or not payload.project_name.strip():
+            # i18n-exempt: the guide always sends both; only a hand-made request lacks them
             raise BadRequestError("project_id and project_name are required")
         projects = ProjectService(
             session, default_teammate=default_teammate, overview=seed_overview
