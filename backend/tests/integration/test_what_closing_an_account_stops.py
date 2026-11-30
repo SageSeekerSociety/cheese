@@ -154,3 +154,33 @@ def test_each_team_that_holds_the_closing_says_what_holds_it(client):
         for k in ("has_other_members", "pending_invitations", "open_to_join")
     } == {"has_other_members": False, "pending_invitations": 1, "open_to_join": True}
     assert blocking[crowded]["handle"]
+
+
+def test_a_teammate_in_a_project_they_left_is_not_named(client):
+    """Alice adds a teammate on the team subscription Bob logged in. The list
+    names it while Bob is in its project; once he has left that project the
+    subscription is still listed, as closing still stops it, but the
+    teammate and its project are not named to him."""
+    from app.domain.project.models import ProjectMemberExclusion
+
+    project, team, _, _ = setup_team(client)
+    bob = {"Authorization": f"Bearer {seed_user(client, 'bob')}"}
+    login = _logged_in(client, team, "bob", computer="bobs-laptop")["login_id"]
+    teammate = _added_by(client, project, "alice", login)
+
+    def named() -> list[str]:
+        listed = {c["id"]: c for c in _preview(client, bob)["model_connections"]}
+        return [a["id"] for a in listed[login]["assistants"]]
+
+    assert named() == [str(teammate)]
+
+    async def leave():
+        async with client.test_factory() as db:
+            db.add(
+                ProjectMemberExclusion(project_id=uuid.UUID(project), user_handle="bob")
+            )
+            await db.commit()
+
+    client.portal.call(leave)
+
+    assert named() == []

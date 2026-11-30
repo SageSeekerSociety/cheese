@@ -20,7 +20,9 @@ from app.domain.agent_instance.models import (
     PersonalModelResource,
 )
 from app.domain.project.models import Project
+from app.domain.project.repositories import ProjectRepository
 from app.domain.team.models import Team
+from app.domain.user.models import User
 
 
 async def close_preview(session: AsyncSession, user_id: int) -> dict:
@@ -77,7 +79,17 @@ async def close_preview(session: AsyncSession, user_id: int) -> dict:
         # Their own team first, the shared ones by name.
         return sorted(listed, key=lambda t: (not t["personal"], t["name"], t["id"]))
 
-    # The AI teammates still working on each of them.
+    # The AI teammates still working on each of them, named only in the
+    # projects the person can see: a teammate added on their subscription in
+    # a project they left, or of a team they left, stops as well, but its
+    # project is not theirs to read about.
+    handle = await session.scalar(select(User.username).where(User.id == user_id))
+    visible = {
+        project.id
+        for project in await ProjectRepository(session).list_visible_to(
+            handle=handle, user_id=user_id
+        )
+    }
     on_connection: dict[str | uuid.UUID, list[dict]] = defaultdict(list)
     for agent in await session.execute(
         select(
@@ -97,6 +109,7 @@ async def close_preview(session: AsyncSession, user_id: int) -> dict:
             OwnAgent.login_id.in_(login_ids)
             | OwnAgent.account_connection_id.in_(connection_ids),
             AgentInstance.is_active.is_(True),
+            Project.id.in_(visible),
         )
         .order_by(AgentInstance.display_name, AgentInstance.id)
     ):

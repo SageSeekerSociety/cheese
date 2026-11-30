@@ -78,9 +78,9 @@ const title = computed(() =>
 const usernameMatches = computed(
   () => !!props.username && typed.value.trim().toLowerCase() === props.username.toLowerCase()
 )
-// Nothing is closed that the person has not seen the list for.
+// Nothing is closed that the person has not seen the list for, and once is enough.
 const canConfirm = computed(
-  () => !!props.preview && !props.loading && !props.failed && !blocked.value && usernameMatches.value
+  () => !!props.preview && !props.loading && !props.failed && !props.closing && !blocked.value && usernameMatches.value
 )
 
 function submit() {
