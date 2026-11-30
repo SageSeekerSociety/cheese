@@ -100,6 +100,7 @@ async def register(db, ticket: str, transport_token: str, computer_name: str):
         host_id=host.id,
         team_id=claims["team"],
         owner_user_id=claims.get("owner"),
+        logged_in_by_user_id=claims["user"],
         installed=False,
         logged_in=False,
         checked_at=datetime.now(UTC),
