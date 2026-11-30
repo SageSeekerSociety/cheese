@@ -15,7 +15,7 @@ import threading
 from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.domain.device.models import (
     DeviceClaudeLoginRow,
@@ -83,6 +83,26 @@ def test_an_enrolled_machine_has_a_record_of_its_token_and_name(client):
     assert _record(client, machine["device_id"]) == (
         digest_token(machine["token"]),
         "bench",
+    )
+
+
+def test_an_enrolled_machines_token_is_issued_once(client):
+    """A machine a person enrolled is handed its token once: asked again, the
+    server issues none, and the token it holds keeps working."""
+    owner = seed_user(client, "noor")
+    machine = _enroll(client, owner)
+
+    async def again():
+        async with client.test_factory() as db:
+            token = await sql_device_service(db).issue_token(machine["device_id"])
+            await db.commit()
+            return token
+
+    assert client.portal.call(again) is None
+    assert _opens(client, machine["token"])
+    assert _record(client, machine["device_id"]) == (
+        digest_token(machine["token"]),
+        "lab-box",
     )
 
 
@@ -290,7 +310,8 @@ def test_a_device_token_no_record_holds_opens_nothing_and_a_login_gets_its_own(
     client, monkeypatch
 ):
     """A device whose token no connection record holds (one enrolled before
-    records were written that migration 0c24068a33a9 did not reach) is
+    records were written that migration 0c24068a33a9 did not reach, its
+    digest left in the device's own column, which nothing reads) is
     renamed, then a subscription is logged in with that token: the token
     opens nothing, as tokens are read from connection records alone, and the
     login is registered on a connection of its own with a token of its own."""
@@ -303,7 +324,6 @@ def test_a_device_token_no_record_holds_opens_nothing_and_a_login_gets_its_own(
                 DeviceRow(
                     device_id="old-box",
                     name="old box",
-                    token_digest=digest_token("old-box-token"),
                     team_id=team,
                     owner_user_id=bob.id,
                     created_at=datetime.now(UTC),
@@ -312,6 +332,12 @@ def test_a_device_token_no_record_holds_opens_nothing_and_a_login_gets_its_own(
             )
             await db.flush()
             db.add(HostedDeviceRow(device_id="old-box", owner_user_id=bob.id))
+            # No model maps the column any more; the database keeps it until
+            # it is dropped.
+            await db.execute(
+                text("UPDATE device SET token_digest = :digest WHERE device_id = :id"),
+                {"digest": digest_token("old-box-token"), "id": "old-box"},
+            )
             await db.commit()
 
     client.portal.call(enrolled_before)

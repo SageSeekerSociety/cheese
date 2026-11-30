@@ -77,7 +77,6 @@ async def _own_agent_and_laptop(factory, project_id, topic_id):
             DeviceClaudeLoginRow(
                 team_id=(await db.get(Project, project_id)).team_id,
                 allowed_models=["sonnet"],
-                device_id=laptop,
                 host_id=laptop,
                 installed=True,
                 logged_in=True,

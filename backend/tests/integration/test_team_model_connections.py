@@ -96,7 +96,6 @@ def setup_team(client):
             await db.flush()
             login = DeviceClaudeLoginRow(
                 team_id=p.team_id,
-                device_id=device.device_id,
                 host_id=device.device_id,
                 local_id="default",
                 installed=True,

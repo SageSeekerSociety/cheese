@@ -40,13 +40,6 @@ class DeviceRow(Base):
     cloud_control_private: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="false", nullable=False
     )
-    # The SHA-256 digest of the durable device token (`user.tokens.digest_token`).
-    # The token itself is handed to the machine once, when it is minted
-    # (`DeviceService.issue_token`), and stored nowhere: a read of this table
-    # cannot act as a device. None until then.
-    token_digest: Mapped[str | None] = mapped_column(
-        String(64), nullable=True, unique=True, index=True
-    )
     # Enrollment provenance; device management is authorized by team_id.
     team_id: Mapped[int] = mapped_column(
         BigInteger,
@@ -150,7 +143,7 @@ def _login_record_id(context) -> str:
     given = context.get_current_parameters()
     # ``local_id``'s own default is not applied yet when this one runs.
     if (given.get("local_id") or FIRST_LOGIN) == FIRST_LOGIN:
-        return given.get("device_id") or uuid.uuid4().hex
+        return given.get("host_id") or uuid.uuid4().hex
     return uuid.uuid4().hex
 
 
@@ -204,20 +197,12 @@ class DeviceClaudeLoginRow(Base):
     )
     __table_args__ = (
         UniqueConstraint(
-            "device_id", "local_id", name="uq_claude_logins_device_id_local_id"
+            "host_id", "local_id", name="uq_claude_logins_host_id_local_id"
         ),
     )
 
     id: Mapped[str] = mapped_column(
         String(64), primary_key=True, default=_login_record_id
-    )
-    device_id: Mapped[str | None] = mapped_column(
-        ForeignKey(
-            "device.device_id",
-            ondelete="SET NULL",
-            name="fk_claude_logins_device_id_device",
-        ),
-        nullable=True,
     )
     # What the machine calls it: the name of its directory there
     # (`login_kind.FIRST_LOGIN` for the first one).
@@ -270,7 +255,11 @@ class ModelCredentialHost(Base):
 
     __tablename__ = "model_credential_hosts"
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    # The digest of the token the host connects with, as on ``DeviceRow``.
+    # The SHA-256 digest of the one token the connector dials with
+    # (`user.tokens.digest_token`). The token itself is handed to the machine
+    # once, when it is minted (`DeviceService.issue_token`,
+    # `agent.credential_login.register`), and stored nowhere: a read of this
+    # table cannot act as a machine.
     token_digest: Mapped[str | None] = mapped_column(
         String(64), nullable=True, unique=True, index=True
     )

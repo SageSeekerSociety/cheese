@@ -131,7 +131,6 @@ def _laptop(client, owner: str, *more: str) -> str:
                         team_id=device.team_id,
                         owner_user_id=user.id,
                         allowed_models=["sonnet", "opus", "haiku"],
-                        device_id=device.device_id,
                         host_id=device.device_id,
                         local_id=local_id,
                         installed=True,
@@ -365,7 +364,7 @@ def _login_id(client, laptop, local_id) -> str:
         async with client.test_factory() as db:
             return await db.scalar(
                 select(DeviceClaudeLoginRow.id).where(
-                    DeviceClaudeLoginRow.device_id == laptop,
+                    DeviceClaudeLoginRow.host_id == laptop,
                     DeviceClaudeLoginRow.local_id == local_id,
                 )
             )
