@@ -16,7 +16,19 @@
     "rename": "Rename",
     "renameTitle": "Rename device",
     "offlineSince": "Offline · last online {time}",
-    "ownershipPersonal": "Devices of your own; only you manage them"
+    "ownershipPersonal": "Devices of your own; only you manage them",
+    "sandbox": {
+      "title": "Sandbox mode isn't available on this device",
+      "consequence": "AI teammates won't work on this device by default; they still run here when the environment is \"Use a specific device\".",
+      "unavailable": "Sandbox unavailable",
+      "copy": "Copy command",
+      "copied": "Copied",
+      "recheck": "Check again",
+      "checking": "Checking…",
+      "recheckFailed": "Check failed",
+      "ok": "Sandbox mode is available",
+      "okHint": "AI teammates can work on this device"
+    }
   },
   "members": {
     "invite": "Invite member",

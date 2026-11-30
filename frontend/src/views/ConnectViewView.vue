@@ -4,11 +4,13 @@
 // `ConnectView.vue` reads the address, prefills the proposed name and calls the
 // backend. This half receives props and emits `approve`.
 import type { DeviceApproval } from '@/cx_types'
+import type { DeviceSandbox } from '@/types/deviceSandbox'
 
 import { ref, watch } from 'vue'
 import { I18nT } from 'vue-i18n'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import DeviceSandboxCallout from '@/components/DeviceSandboxCallout.vue'
 import { t } from '@/i18n'
 
 const props = defineProps<{
@@ -20,10 +22,16 @@ const props = defineProps<{
   /** The name the cli proposed (this machine's hostname), or '' while unknown. */
   teams: import('@/types/devices').MyTeam[]
   proposedName: string
+  /** What the approved machine said about giving a session a sandbox; null until it has answered. */
+  sandbox?: DeviceSandbox | null
+  sandboxChecking?: boolean
+  /** It said it can after 重新检查, so the card says so. */
+  sandboxFixed?: boolean
 }>()
 
 defineEmits<{
   approve: [name: string]
+  recheck: []
 }>()
 
 const loginLink = { name: 'SignIn' }
@@ -112,26 +120,42 @@ watch(
         </BaseButton>
       </v-card>
 
-      <v-card v-else class="pa-5 text-center">
-        <v-icon size="40" color="success" class="mb-2"> mdi-check-circle-outline </v-icon>
-        <h2 class="t-title mb-1">{{ t('project.connect.done') }}</h2>
-        <div class="t-body c-muted mb-3">
-          <i18n-t keypath="project.connect.bound" tag="span" scope="global">
-            <template #name
-              ><strong>{{ approved.device_name }}</strong></template
-            >
-          </i18n-t>
+      <v-card v-else class="connect-done">
+        <div class="connect-done__head">
+          <v-icon class="connect-done__mark" icon="mdi-check-circle-outline" size="24" aria-hidden="true" />
+          <div>
+            <h2 class="connect-done__title">{{ t('project.connect.bound', { name: approved.device_name }) }}</h2>
+            <p class="connect-done__text">
+              <i18n-t keypath="project.connect.finishing" tag="span" scope="global">
+                <template #command><code>cheesehost link connect</code></template>
+              </i18n-t>
+            </p>
+          </div>
         </div>
-        <div class="t-caption c-muted mb-4">
-          <i18n-t keypath="project.connect.finishing" tag="span" scope="global">
-            <template #command><code>cheesehost link connect</code></template>
-          </i18n-t>
+        <DeviceSandboxCallout
+          v-if="sandbox && !sandbox.isolates"
+          class="connect-done__sandbox"
+          :sandbox="sandbox"
+          :checking="sandboxChecking"
+          title
+          @recheck="$emit('recheck')"
+        />
+        <div v-else-if="sandbox && sandboxFixed" class="connect-done__fixed">
+          <v-icon class="connect-done__fixed-mark" icon="mdi-check-circle" size="20" aria-hidden="true" />
+          <div>
+            <div class="connect-done__fixed-title">{{ t('teams.compute.sandbox.ok') }}</div>
+            <div class="connect-done__text">{{ t('teams.compute.sandbox.okHint') }}</div>
+          </div>
         </div>
-        <BaseButton
-          kind="secondary"
-          :to="`/teams/${teams.find((team) => team.id === approved?.team_id)?.handle ?? ''}/compute`"
-          >{{ t('project.connect.viewDevices') }}</BaseButton
-        >
+        <v-alert v-if="error" type="error" density="compact" class="mt-4">{{ error }}</v-alert>
+        <div class="connect-done__foot">
+          <BaseButton
+            kind="secondary"
+            size="sm"
+            :to="`/teams/${teams.find((team) => team.id === approved?.team_id)?.handle ?? ''}/compute`"
+            >{{ t('project.connect.viewDevices') }}</BaseButton
+          >
+        </div>
       </v-card>
     </v-container>
   </div>
@@ -145,5 +169,77 @@ watch(
   background: var(--fill);
   padding: 8px 10px;
   border-radius: 6px;
+}
+
+.connect-done {
+  padding: 20px;
+}
+
+.connect-done__head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.connect-done__mark {
+  margin-top: 1px;
+  color: var(--ok);
+}
+
+.connect-done__title {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: var(--lh-15);
+  color: var(--ink);
+}
+
+.connect-done__text {
+  margin-top: 2px;
+  font-size: 13px;
+  line-height: var(--lh-13);
+  color: var(--muted);
+}
+
+.connect-done__text code {
+  padding: 1px 5px;
+  font-size: 13px;
+  background: var(--fill);
+  border-radius: var(--radius-sm);
+}
+
+.connect-done__sandbox {
+  margin-top: 16px;
+}
+
+.connect-done__fixed {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.connect-done__fixed-mark {
+  color: var(--ok);
+}
+
+.connect-done__fixed-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: var(--lh-14);
+  color: var(--ok-ink);
+}
+
+.connect-done__foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 20px;
+}
+
+@media (max-width: 767.98px) {
+  .connect-done {
+    padding: 16px;
+  }
 }
 </style>

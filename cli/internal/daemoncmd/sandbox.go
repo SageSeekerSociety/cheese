@@ -37,9 +37,11 @@ func sandboxCmd(cfgPath *string, withConfig func(*cobra.Command) *cobra.Command)
 		Short: "Let this machine's AppArmor allow the rooms' sandboxes (run with sudo)",
 		Long: "Writes an AppArmor profile that lets the bubblewrap cheesehost placed for\n" +
 			"you make a user namespace, which it makes each room's sandbox in, and loads\n" +
-			"it. Needs root: run it as `sudo ~/.local/bin/cheesehost sandbox allow`.\n" +
-			"An administrator doing it for the account the connector runs as names that\n" +
-			"account, with a cheesehost of their own: `sudo \"$(command -v cheesehost)\" sandbox allow --user <account>`.\n" +
+			"it. Needs root, and the --profile the machine was connected with:\n" +
+			"`sudo \"$(command -v cheesehost)\" --profile <profile> sandbox allow --user <account>`,\n" +
+			"which the team's Devices page shows filled in.\n" +
+			"An administrator doing it for the account the connector runs as runs it with a\n" +
+			"cheesehost of their own.\n" +
 			"Not that account's copy: it can rewrite it, and sudo would run what it wrote as root.",
 		Args: cobra.NoArgs,
 		RunE: func(_ *cobra.Command, _ []string) error {
@@ -51,12 +53,18 @@ func sandboxCmd(cfgPath *string, withConfig func(*cobra.Command) *cobra.Command)
 				if me, err := user.Current(); err == nil {
 					name = me.Username
 				}
+				// The same profile, or root's run looks for the bwrap of another
+				// enrollment (`place.CurrentRoot`).
+				profile := ""
+				if p := config.Profile(*cfgPath); p != "default" {
+					profile = " --profile " + p
+				}
 				// The administrator is pointed at a cheesehost of their own, never at
 				// this account's: a binary this account can rewrite, run under sudo,
 				// would hand it root.
 				return fmt.Errorf("sandbox allow: needs root. Run it with sudo, or, without sudo on this machine, "+
 					"ask an administrator to run, with a cheesehost they installed themselves (not this account's copy):\n"+
-					"  sudo \"$(command -v cheesehost)\" sandbox allow --user %s", name)
+					"  sudo \"$(command -v cheesehost)\"%s sandbox allow --user %s", profile, name)
 			}
 			owner, err := sandboxOwner(forUser, os.Getenv("SUDO_USER"), user.Lookup, user.Current)
 			if err != nil {

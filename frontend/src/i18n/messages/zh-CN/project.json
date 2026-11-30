@@ -40,7 +40,6 @@
     "nameLabel": "设备名称",
     "namePlaceholder": "例如：andy-macbook",
     "approve": "批准接入",
-    "done": "设备已连接",
     "bound": "设备「{name}」已接入团队",
     "finishing": "命令行里的 {command} 会接着完成接入，设备随即保持在线、接受任务",
     "viewDevices": "查看设备",

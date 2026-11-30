@@ -187,11 +187,15 @@ def _join_kept(narrowed):
     held = holder.stdout.readline().strip()
     if not held.isdigit():
         _, said = holder.communicate()
+        # The enrollment's own profile, or `sandbox allow` writes the profile
+        # for another enrollment's bwrap (`config.Root` sets this variable).
+        root = Path(os.environ.get("CHEESE_PROFILE_ROOT", ".cheese"))
+        profile = f" --profile {root.name}" if root.parent.name == "profiles" else ""
         # i18n-exempt: runner bundle: execution machine, stdlib only, no catalog
         raise SystemExit(
             "This session cannot be kept to its own seat: bubblewrap could not "
             f"make its namespaces ({said.strip()}). On Ubuntu, run "
-            "`sudo ~/.local/bin/cheesehost sandbox allow` once."
+            f'`sudo "$(command -v cheesehost)"{profile} sandbox allow` once.'
         )
     libc, check, _ = _syscalls()
     for name, kind in (("user", _CLONE_NEWUSER), ("mnt", _CLONE_NEWNS)):
