@@ -16,7 +16,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domain.agent_instance.own import on_team_connections, owned_in_project
+from app.domain.agent_instance.own import connection_owners
 from app.domain.agent_instance.services import AgentInstanceService
 from app.domain.identity.handles import CHEESE_NAME, agent_instance_handle
 from app.domain.membership.ports import TeammateSeat
@@ -136,8 +136,12 @@ async def project_team(
     instances = await AgentInstanceService(session).list_for_project(project_id)
     if not instances:
         return []
-    owners = await _own_owners(session, project_id, instances=instances)
-    team = await on_team_connections(session, [instance.id for instance in instances])
+    # One read answers both: a personal connection's owner names whose
+    # assistant it is, a team connection's absent owner marks the team's
+    # teammates (`own.on_team_connections` reads the same answer).
+    connections = await connection_owners(session, [i.id for i in instances])
+    team = {i for i, owner in connections.items() if owner is None}
+    owners = await _owner_handles(session, connections)
     seats: list[TeammateSeat] = []
     for instance in instances:
         own = owners.get(instance.id)
@@ -158,19 +162,15 @@ async def project_team(
     return seats
 
 
-async def _own_owners(
-    session: AsyncSession,
-    project_id: uuid.UUID,
-    *,
-    instances: list | None = None,
+async def _owner_handles(
+    session: AsyncSession, connections: dict[uuid.UUID, int | None]
 ) -> dict[uuid.UUID, str]:
     """这个项目里哪些队友是成员自己的：归谁（按 handle）。"""
-
-    owned = await owned_in_project(session, project_id, instances=instances)
+    owned = {i: owner for i, owner in connections.items() if owner is not None}
     if not owned:
         return {}
     rows = await session.execute(
-        select(User.id, User.username).where(User.id.in_({owner for _, owner in owned}))
+        select(User.id, User.username).where(User.id.in_(set(owned.values())))
     )
     users: dict[int, str] = {user_id: name for user_id, name in rows.all()}
-    return {instance.id: users[owner] for instance, owner in owned if owner in users}
+    return {i: users[owner] for i, owner in owned.items() if owner in users}

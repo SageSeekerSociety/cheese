@@ -29,14 +29,14 @@ from app.domain.agent_instance.own.ownership import _nickname as _nickname
 from app.domain.agent_instance.own.ownership import _nickname_of as _nickname_of
 from app.domain.agent_instance.own.ownership import connection_of as connection_of
 from app.domain.agent_instance.own.ownership import (
+    connection_owners as connection_owners,
+)
+from app.domain.agent_instance.own.ownership import (
     on_team_connections as on_team_connections,
 )
 from app.domain.agent_instance.own.ownership import owned_by_seat as owned_by_seat
 from app.domain.agent_instance.own.ownership import (
     owned_by_session as owned_by_session,
-)
-from app.domain.agent_instance.own.ownership import (
-    owned_in_project as owned_in_project,
 )
 from app.domain.agent_instance.own.ownership import owned_instance as owned_instance
 from app.domain.agent_instance.own.ownership import owner_of as owner_of
