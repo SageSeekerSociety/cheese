@@ -331,12 +331,17 @@ class MemoryDreamRunStatus(enum.StrEnum):
     就判了「这一次删得不像人删的」，于是整轮作废、平台上一条都没少。它和
     ``failed`` 分开，因为读的人要做的下一步不一样——失败要去查会话，被拦下来
     要去看看是不是真的想删那么多。
+
+    ``interrupted`` 是**没有收尾**：跑它的进程中途没了（发布换掉了它、它被杀了），
+    或中途出错没走到收尾，下一次占锁时补记（`dream.claim`）。它和 ``failed`` 分开，因为它说明不了模型
+    那边好坏，接连失败的计数跳过它（`dream.failure_streak`）。
     """
 
     running = "running"
     completed = "completed"
     failed = "failed"
     refused = "refused"
+    interrupted = "interrupted"
 
 
 class MemoryDreamState(UuidPk, Timestamps, Base):

@@ -30,6 +30,7 @@ import { useTopicHeader } from './topicView/header'
 import { useTopicLive } from './topicView/live'
 import { useTopicPanelState } from './topicView/panel'
 import { useReviewChat } from './topicView/reviewChat'
+import { useSubscriptionNotice } from './topicView/subscriptionNotice'
 import { useSkillProposals } from './useSkillProposals'
 
 import { newTask } from '@/commands/topicActions'
@@ -37,6 +38,7 @@ import HandInDialog from '@/components/accept/HandInDialog.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 import ChannelOverview from '@/components/channel/ChannelOverview.vue'
 import NewThreadDialog from '@/components/channel/NewThreadDialog.vue'
+import SubscriptionNotice from '@/components/channel/SubscriptionNotice.vue'
 import { roomTabs } from '@/components/panels/panelTabList'
 import PanelThreads from '@/components/panels/PanelThreads.vue'
 import PushPermissionPrompt from '@/components/PushPermissionPrompt.vue'
@@ -299,6 +301,9 @@ const live = useTopicLive({
 })
 const { working, activity, agentControl, siteTurns, activityTick, roomConnected } = live
 const { handleWorking, handleTurnDone, handleStateChanged } = live
+
+// ---- 私密频道顶上「对话保存在谁的电脑上」那一条（见 topicView/subscriptionNotice.ts）----
+const subscriptionNotice = useSubscriptionNotice({ room: () => selectedTopic.value, roomAgents })
 
 // ---- 页头和这一页的标题（见 topicView/header.ts）----
 const { taskHeaderBinding, topicHeaderBinding } = useTopicHeader({
@@ -870,6 +875,7 @@ void openPlace()
          什么时候出现（这一轮跑过一分钟、而且这个浏览器还没问过），平常什么都不
          画。放在这里而不是首屏：见组件自己的说明。 -->
       <PushPermissionPrompt :working="working" />
+      <SubscriptionNotice :notes="subscriptionNotice.notes.value" @dismiss="subscriptionNotice.dismiss" />
 
       <Teleport v-if="taskId && !currentTask" :to="conversationTarget" :disabled="!conversationTarget">
         <div class="task-state room-state flex-grow-1">

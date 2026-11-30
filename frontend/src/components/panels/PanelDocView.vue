@@ -162,7 +162,7 @@ const props = withDefaults(
     restoreVersion?: (version: number, expected: number) => Promise<unknown>
     // ---- 我在文档里 @ 了打不开它的人 ----
     /** 要不要把他们加进频道：名字已经连成一串；没有就是 null。 */
-    mentionOutside?: { names: string; membersOnly: boolean; mayAdd: boolean; adding: boolean } | null
+    mentionOutside?: { names: string; count: number; membersOnly: boolean; mayAdd: boolean; adding: boolean } | null
   }>(),
   {
     document: null,
@@ -624,6 +624,7 @@ defineExpose({
           class="doc-mention-outside"
           in-document
           :names="mentionOutside.names"
+          :count="mentionOutside.count"
           :members-only="mentionOutside.membersOnly"
           :may-add="mentionOutside.mayAdd"
           :adding="mentionOutside.adding"

@@ -60,7 +60,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -88,6 +88,11 @@ DEFAULT_MIN_INTERVAL = timedelta(hours=4)
 #: 一把锁最多被占这么久。占着它的进程没了（重启、机器没了）时，锁自己会过期——
 #: 不然一次被打断的整理会把一个项目永远锁住，而那条记录的 owner 早就没了。
 CLAIM_TTL = timedelta(hours=6)
+
+#: 一场没收尾的整理被补记成 `interrupted` 时写进 `summary` 的那句交代（`claim`）。
+INTERRUPTED_SUMMARY = (
+    "这次整理没有收尾：跑它的进程中途没了（多半是一次发布或重启），下一次整理开始时补记"
+)
 
 #: 整理失败之后，下一次至少等这么久；接连失败一次翻一倍（见模块开头）。
 FAILURE_BACKOFF_FIRST = timedelta(minutes=30)
@@ -207,13 +212,20 @@ async def state_of(
 
 async def failure_streak(session: AsyncSession, project_id: uuid.UUID) -> FailureStreak:
     """这个项目最近接连失败了几次：从最新一条已收尾的整理记录往回数，数到第一条
-    不是失败的为止。还在跑的那条（或被打断、永远停在 running 的那条）不算。"""
+    不是失败的为止。还在跑的那条不算；被打断的那条（`interrupted`）也不算——它
+    既不说明模型那边坏了，也不说明好了，数成失败会让一次发布把项目推进退避，
+    数成成功又会把真在接连失败的项目从头算。"""
     rows = (
         await session.execute(
             select(MemoryDreamRun.status, MemoryDreamRun.finished_at)
             .where(
                 MemoryDreamRun.project_id == project_id,
-                MemoryDreamRun.status != MemoryDreamRunStatus.running.value,
+                MemoryDreamRun.status.notin_(
+                    (
+                        MemoryDreamRunStatus.running.value,
+                        MemoryDreamRunStatus.interrupted.value,
+                    )
+                ),
             )
             .order_by(MemoryDreamRun.started_at.desc())
             .limit(_STREAK_LOOKBACK)
@@ -238,6 +250,12 @@ async def claim(
     所以一个跑了几分钟的整理不会挡到这个项目别的事。
 
     `claimed_at` 过期（`CLAIM_TTL`）当成没占：被打断的一次整理不该把项目锁死。
+
+    **锁到手的这一刻，这个项目还停在 `running` 的记录都没人会再收尾了。** 一个项目
+    同时只有一场整理，而它的记录和它的锁在同一个事务里收（`finish` / `release` 和
+    `close_run`）；锁空着或已过期，说明上一个占锁的进程没收尾就没了（发布换掉了
+    它、它被杀了、它中途出了错）。那几条在这里记成 `interrupted`，和新开的那场
+    记录在同一个事务里落下——不然它们会永远停在 `running`，看着像还有一场在跑。
     """
     now = now or datetime.now(UTC)
     await session.execute(
@@ -261,6 +279,17 @@ async def claim(
     if state.claimed_at is not None and now - state.claimed_at < CLAIM_TTL:
         return None
     state.claimed_at = now
+    await session.execute(
+        update(MemoryDreamRun)
+        .where(
+            MemoryDreamRun.project_id == project_id,
+            MemoryDreamRun.status == MemoryDreamRunStatus.running.value,
+        )
+        .values(
+            status=MemoryDreamRunStatus.interrupted.value,
+            summary=INTERRUPTED_SUMMARY,
+        )
+    )
     await session.flush()
     return state
 
@@ -480,6 +509,7 @@ __all__ = [
     "EPOCH",
     "FAILURE_BACKOFF_FIRST",
     "FAILURE_BACKOFF_MAX",
+    "INTERRUPTED_SUMMARY",
     "PROMPT_SCOPE_MAX",
     "DreamDue",
     "DreamSettings",
