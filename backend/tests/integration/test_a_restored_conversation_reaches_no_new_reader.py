@@ -339,6 +339,20 @@ def test_a_channel_conversation_lands_on_its_team_subscriptions_computer(
     assert _allows(client, alice_machines, origin, "team_login", session)
 
 
+def test_a_team_subscriptions_conversation_lands_on_no_other_computer(
+    client, alice_machines
+):
+    """The same teammate's channel conversation does not go onto a computer
+    that does not hold its subscription: not someone's laptop, not a
+    computer of the team."""
+    session = _session(alice_machines, "team_mate")
+
+    assert not _allows(client, alice_machines, "laptop", "bobs", session)
+    assert not _allows(
+        client, alice_machines, "center", "team", session, from_session_host=True
+    )
+
+
 def test_a_private_chat_does_not_land_on_its_team_subscriptions_computer(
     client, alice_machines
 ):
