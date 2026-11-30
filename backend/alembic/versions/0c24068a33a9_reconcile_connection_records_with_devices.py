@@ -12,12 +12,10 @@ three kinds of row may be left over, and each is put right here:
 
 - a device holding a token with no record of its id (approved by that
   release): it gets one with its id, token digest and name, as f1de88e1b848
-  gave the others — unless its digest is already on another record, which
-  then answers for that token;
+  gave the others;
 - a device's record holding a digest other than the device's (a cloud
   machine that release bootstrapped again): the record takes the device's
-  digest, the token the machine dials with now — unless another record holds
-  that digest;
+  digest, the token the machine dials with now;
 - a record whose device is gone, still holding a token, that nothing
   references (a cloud machine that release disposed of): it is revoked as
   b5e83c1f7a62 revokes one, by the same rule — its digest moves to
@@ -29,6 +27,14 @@ three kinds of row may be left over, and each is put right here:
   nothing from `app`); or an environment on it not released, or that anything
   is still attached to.
 
+A device whose digest sits on a record with another id stops the upgrade,
+naming both ids: once tokens are read from records alone, that record would
+answer for the device's token, the device would look offline, and revoking
+the record would make the device's connector remove itself. No code path
+writes that shape (a device's record always has its id), and there was none
+on dev; one found here is a state to understand before going on, not one to
+skip.
+
 The release still serving reads tokens from `device` first (f1de88e1b848's
 `owner_reads.token_holders`) and writes a device's record with its token
 (`SqlDeviceRepository._write_connection`), so nothing it does undoes these,
@@ -39,6 +45,8 @@ reconciled.
 
 from collections.abc import Sequence
 
+import sqlalchemy as sa
+
 from alembic import op
 
 revision: str = "0c24068a33a9"
@@ -48,6 +56,27 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
+    crossed = (
+        op.get_bind()
+        .execute(
+            sa.text(
+                """
+                SELECT d.device_id, h.id
+                FROM device AS d
+                JOIN model_credential_hosts AS h
+                  ON h.token_digest = d.token_digest AND h.id <> d.device_id
+                """
+            )
+        )
+        .all()
+    )
+    if crossed:
+        pairs = ", ".join(
+            f"device {device} / record {record}" for device, record in crossed
+        )
+        raise RuntimeError(
+            "a device's token is held by a connection record with another id: " + pairs
+        )
     op.execute(
         """
         INSERT INTO model_credential_hosts (id, token_digest, name)
@@ -56,10 +85,6 @@ def upgrade() -> None:
         WHERE d.token_digest IS NOT NULL
           AND NOT EXISTS (
             SELECT 1 FROM model_credential_hosts AS h WHERE h.id = d.device_id
-          )
-          AND NOT EXISTS (
-            SELECT 1 FROM model_credential_hosts AS h
-            WHERE h.token_digest = d.token_digest
           )
         """
     )
@@ -71,10 +96,6 @@ def upgrade() -> None:
         WHERE d.device_id = h.id
           AND d.token_digest IS NOT NULL
           AND h.token_digest IS DISTINCT FROM d.token_digest
-          AND NOT EXISTS (
-            SELECT 1 FROM model_credential_hosts AS other
-            WHERE other.token_digest = d.token_digest
-          )
         """
     )
     op.execute(

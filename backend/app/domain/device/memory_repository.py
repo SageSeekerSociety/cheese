@@ -66,7 +66,8 @@ class InMemoryDeviceRepository:
         return self._devices.get(device_id)
 
     async def get_device_by_token_digest(self, digest: str) -> Device | None:
-        for device_id, held in self._digests.items():
+        # Read from the connection records, as the SQL repository does.
+        for device_id, held in self.connections.items():
             if held == digest:
                 return self._devices.get(device_id)
         return None
