@@ -265,8 +265,12 @@ export function useRoomMentionPicker(deps: MentionPickerDeps) {
     // （后端 `own_calls.seat_if_named`）；人在公开频道里照样收到通知，在私密频道里
     // 收不到、也看不到这条（`TopicMemberService.reached`）。人发完之后发的人还会被
     // 问要不要把他加进来（`MentionOutsidePrompt`）。
+    //
+    // 这几句只说「发送」这一下：改一条已经发出的消息不让谁入座，也不按这里的规矩通知
+    // 频道外的人。改消息的那个框不给 `topic`（`MessageEditor`），那里副标题照旧写 handle。
     const outsideGroup = t('work.room.mention.outsideGroup')
-    const privateChannel = !!deps.topic()?.members_only
+    const room = deps.topic()
+    const privateChannel = !!room?.members_only
     const outcome = (i: MentionItem) =>
       i.agent
         ? t('work.room.mention.outsideJoins')
@@ -279,7 +283,11 @@ export function useRoomMentionPicker(deps: MentionPickerDeps) {
       ...[...outside.filter((i) => i.agent), ...outside.filter((i) => !i.agent)].map((i) => ({
         ...i,
         group: outsideGroup,
-        sub: i.originalName && i.originalName !== i.label ? `${i.originalName} · ${outcome(i)}` : outcome(i),
+        sub: !room
+          ? i.sub
+          : i.originalName && i.originalName !== i.label
+            ? `${i.originalName} · ${outcome(i)}`
+            : outcome(i),
       })),
     ]
     // 没打字：资料库是一行入口。打了字：文件和人、话题一起被搜出来。

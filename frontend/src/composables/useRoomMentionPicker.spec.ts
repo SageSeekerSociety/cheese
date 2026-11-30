@@ -18,7 +18,7 @@ beforeEach(() => {
 const channel = { id: 'c1', title: '标注讨论', kind: 'room', status: 'active', members_only: false } as unknown as Topic
 const secret = { id: 'c2', title: '合作洽谈', kind: 'room', status: 'active', members_only: true } as unknown as Topic
 
-function picker(text: string, pool: MentionPoolEntry[] = DEFAULT_POOL, room: Topic = channel) {
+function picker(text: string, pool: MentionPoolEntry[] = DEFAULT_POOL, room: Topic | null = channel) {
   const draft = ref(text)
   const scope = effectScope()
   const p = scope.run(() =>
@@ -137,5 +137,12 @@ describe('@ 候选：频道外那一组', () => {
     const sub = (label: string) => p.matches.value.find((m) => m.label === label)?.sub
     expect(sub('Carol')).toBe(t('work.room.mention.outsideCantSee'))
     expect(sub('Kimi 写作')).toBe(t('work.room.mention.outsideJoins'))
+  })
+
+  it('改消息的框（不给频道）不说发送之后会怎样：改一条消息不让谁入座', () => {
+    const { p } = picker('@', pool, null)
+    const sub = (label: string) => p.matches.value.find((m) => m.label === label)?.sub
+    expect(sub('Kimi 写作')).toBe('cheese-kimi')
+    expect(sub('Carol')).toBe('carol')
   })
 })
