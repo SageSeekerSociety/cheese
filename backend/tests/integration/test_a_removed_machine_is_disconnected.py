@@ -8,7 +8,6 @@ subscription login stays connected — the subscription uses the same connection
 and removing the execution machine does not remove the subscription.
 """
 
-import threading
 import time
 
 from app.core import background
@@ -78,20 +77,13 @@ def test_removing_a_connected_machine_takes_it_offline(client, monkeypatch):
         assert ws.receive_json()["t"] == "welcome"
         assert device_hub.is_online(device_id)
 
-        responses = []
-        removal = threading.Thread(
-            target=lambda: responses.append(
-                client.delete(
-                    f"/connector/my/devices/{device_id}", headers=_bearer(owner)
-                )
-            )
+        removed = client.delete(
+            f"/connector/my/devices/{device_id}", headers=_bearer(owner)
         )
-        removal.start()
+        assert removed.status_code == 200, removed.text
         # Nothing else uses its connection: the connector is told to remove
         # itself, then hung up on.
         answer_revoked(ws)
-        removal.join(SETTLE_S)
-        assert responses and responses[0].status_code == 200
 
         assert _until(lambda: not device_hub.is_online(device_id))
         # Refused, as a dial with its token now is.

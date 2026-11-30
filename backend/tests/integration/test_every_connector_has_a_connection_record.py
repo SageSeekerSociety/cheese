@@ -10,6 +10,9 @@ something still on that computer uses its connection. What is read back is
 what the server answers the machine's token, and the record as stored.
 """
 
+import asyncio
+import threading
+
 import pytest
 from sqlalchemy import select
 
@@ -22,11 +25,15 @@ from app.domain.user.tokens import digest_token
 from tests.conftest import seed_user
 from tests.integration.conftest import session_auth_headers
 from tests.integration.test_a_removed_machine_is_disconnected import (
+    SETTLE_S,
     _bearer,
     _enroll,
     _until,
 )
 from tests.integration.test_account_closure_revokes_subscriptions import _close
+from tests.integration.test_closing_an_account import (  # noqa: F401 - autouse: a closing is forgotten after each test
+    _forget_closings,
+)
 from tests.integration.test_credential_host_revocation import (
     _asked_who,
     _connects,
@@ -134,7 +141,8 @@ def test_a_removed_machine_with_nothing_on_it_opens_nothing(client):
     )
     assert removed.status_code == 200, removed.text
 
-    assert not _opens(client, machine["token"])
+    # Settled just after the removal answers.
+    assert _until(lambda: not _opens(client, machine["token"]))
 
 
 def test_a_closed_accounts_own_machine_opens_nothing(client, monkeypatch):
@@ -146,6 +154,57 @@ def test_a_closed_accounts_own_machine_opens_nothing(client, monkeypatch):
 
     # Its connection is let go just after the closing commits.
     assert _until(lambda: not _opens(client, machine["token"]))
+
+
+class SilentComputer(ConnectedComputer):
+    """A connected computer whose connector never answers when told its
+    credential was revoked, until the test lets it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.told: asyncio.Event | None = None
+
+    async def exec(self, device_id: str, argv: list[str], **kwargs) -> dict:
+        if argv[:3] == ["cheesehost", "link", "revoked"]:
+            self.told = asyncio.Event()
+            await self.told.wait()
+            return {"exit": 1, "stdout": "", "stderr": "no answer"}
+        return await super().exec(device_id, argv, **kwargs)
+
+
+def test_removing_a_machine_does_not_wait_for_its_connector(client, monkeypatch):
+    """The person removing a connected machine gets their answer at once,
+    though its connector never answers being told to remove itself; its
+    token stops working all the same."""
+    silent = SilentComputer()
+    monkeypatch.setattr("app.api.routes.connector.connections.device_hub", silent)
+    owner = seed_user(client, "lior")
+    machine = _enroll(client, owner)
+    silent.device_id = machine["device_id"]
+    responses = []
+    removal = threading.Thread(
+        target=lambda: responses.append(
+            client.delete(
+                f"/connector/my/devices/{machine['device_id']}",
+                headers=_bearer(owner),
+            )
+        )
+    )
+    removal.start()
+    removal.join(SETTLE_S)
+    try:
+        assert responses, "the removal waited for the connector"
+        assert responses[0].status_code == 200, responses[0].text
+        assert _until(lambda: not _opens(client, machine["token"]))
+    finally:
+
+        async def answer():
+            if silent.told is not None:
+                silent.told.set()
+
+        assert _until(lambda: silent.told is not None)
+        client.portal.call(answer)
+        removal.join(SETTLE_S)
 
 
 @pytest.fixture
