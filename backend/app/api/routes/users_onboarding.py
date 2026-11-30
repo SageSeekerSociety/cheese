@@ -15,12 +15,10 @@ answers here in one request:
 * `onboarded_at` is stamped the first time, so the guide is not shown again on
   any device. Opening it again from the help menu makes another project.
 
-Or, with ``starter``, the person takes one of the platform's new-user starters
-(`app.domain.onboarding.starters`) instead of describing a project: they join
-the starters' board, the 题目 is claimed and started at once, and the project
-is the one taking a 题目 makes (requirements as its brief, materials under
-「题目/」, the pack's model and credits). Taking the same starter again answers
-with the project already made, which is also what a retry gets.
+Every finish also makes the person a member of the platform's 「新手题」 board
+(`app.domain.onboarding.starters`), so it sits in their sidebar; the guide's
+second question sends them there to pick a starter. With ``to_starters`` the
+finish makes no project at all: they take one on the board.
 
 The page picks the project id once per pass through the guide, so a retry after
 a lost answer finishes the same project instead of making a second one.
@@ -39,17 +37,15 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.response import ok, typed_response
-from app.api.task_claims import start_claim
-from app.api.task_deps import get_task_membership_service
 from app.api.write_access import ROUTE_DECIDES
 from app.auth.checker import require_auth_user
 from app.auth.core import AuthUserInfo
-from app.core.errors import NotFoundError
+from app.core.errors import BadRequestError, NotFoundError
 from app.db.session import get_db
 from app.domain.agent_instance.adapters import default_teammate
 from app.domain.agent_instance.services import AgentInstanceService
 from app.domain.living_doc.overview import seed_overview
-from app.domain.onboarding.starters import StarterKey, seat_on_board, starter_task
+from app.domain.onboarding.starters import join_board
 from app.domain.project.protection import BRANCH_PROTECTION_KEY
 from app.domain.project.services import ProjectService
 from app.domain.usage import referrals
@@ -61,25 +57,29 @@ router = APIRouter(prefix="/users", tags=["Users"], dependencies=[ROUTE_DECIDES]
 
 
 class OnboardingIn(BaseModel):
-    project_id: uuid.UUID
-    project_name: str = Field(min_length=1, max_length=200)
+    #: The project to make; not used with ``to_starters``.
+    project_id: uuid.UUID | None = None
+    project_name: str = Field(default="", max_length=200)
     #: What they want to get done first; the project's brief.
     intent: str = Field(default="", max_length=2000)
     work_role: WorkRole | None = None
     organization: str | None = Field(default=None, max_length=100)
-    #: Take this new-user starter instead of making a project from ``intent``;
-    #: ``project_id``, ``project_name`` and ``intent`` are then not used.
-    starter: StarterKey | None = None
+    #: Make no project: the person goes to the starters' board and takes one
+    #: there.
+    to_starters: bool = False
 
 
 class OnboardingOut(BaseModel):
-    project_id: uuid.UUID
+    #: The project made; None with ``to_starters``.
+    project_id: uuid.UUID | None
     root_topic_id: uuid.UUID | None
+    #: The 「新手题」 board, which the person is now a member of.
+    space_id: int
     #: The stored name of the project's default teammate, the one an ``@名字``
     #: in a message is matched against on the roster (``expand_mention_names``):
     #: the page writes the first request to it, and a name nobody on the roster
-    #: carries would leave that request unanswered.
-    teammate: str
+    #: carries would leave that request unanswered. None without a project.
+    teammate: str | None
 
 
 @router.post(
@@ -101,50 +101,35 @@ async def finish_onboarding(
     if user is None:
         raise NotFoundError()
 
-    projects = ProjectService(
-        session, default_teammate=default_teammate, overview=seed_overview
-    )
-    if payload.starter is not None:
-        task = await starter_task(session, payload.starter)
-        await seat_on_board(session, task, user.id)
-        memberships = await get_task_membership_service(db=session)
-        membership = await memberships.create_membership(
-            task=task,
-            member_id=user.id,
-            is_team=False,
-            email=None,
-            phone=None,
-            apply_reason=None,
-            personal_advantage=None,
-            remark=None,
+    space_id = await join_board(session, user.id)
+    project = None
+    teammate = None
+    if not payload.to_starters:
+        if payload.project_id is None or not payload.project_name.strip():
+            raise BadRequestError("project_id and project_name are required")
+        projects = ProjectService(
+            session, default_teammate=default_teammate, overview=seed_overview
         )
-        # A starter has no mentors, so there is nothing to agree to.
-        project = await start_claim(
-            session,
-            task=task,
-            membership=membership,
-            acting_user_id=user.id,
-            agreed_mentors=False,
-        )
-    else:
         project = await projects.create(
             name=payload.project_name,
             owner_handle=user.username,
             intent=payload.intent,
             project_id=payload.project_id,
         )
-    await projects.lock_settings(project)
-    settings = {**(project.settings or {})}
-    rules = settings.get(BRANCH_PROTECTION_KEY)
-    settings[BRANCH_PROTECTION_KEY] = {
-        **(rules if isinstance(rules, dict) else {}),
-        "default_reviewer": user.username,
-    }
-    project.settings = settings
+        await projects.lock_settings(project)
+        settings = {**(project.settings or {})}
+        rules = settings.get(BRANCH_PROTECTION_KEY)
+        settings[BRANCH_PROTECTION_KEY] = {
+            **(rules if isinstance(rules, dict) else {}),
+            "default_reviewer": user.username,
+        }
+        project.settings = settings
+        teammate = (
+            await AgentInstanceService(session).for_project(project)
+        ).display_name
 
     if user.onboarded_at is None:
         user.onboarded_at = datetime.now(UTC)
-    teammate = (await AgentInstanceService(session).for_project(project)).display_name
     # An invited newcomer's first project pays their 50 credits; anyone else's
     # finish leaves the invitation ledger alone.
     await referrals.on_onboarded(session, user.id)
@@ -153,8 +138,9 @@ async def finish_onboarding(
     await session.commit()
     return ok(
         OnboardingOut(
-            project_id=project.id,
-            root_topic_id=project.root_topic_id,
+            project_id=project.id if project else None,
+            root_topic_id=project.root_topic_id if project else None,
+            space_id=space_id,
             teammate=teammate,
         ).model_dump(mode="json")
     )
