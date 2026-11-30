@@ -20,7 +20,7 @@ from app.domain.agent_instance.models import (
     PersonalModelResource,
 )
 from app.domain.project.models import Project
-from app.domain.project.repositories import ProjectRepository
+from app.domain.project.services import ProjectService
 from app.domain.team.models import Team
 from app.domain.user.models import User
 
@@ -86,7 +86,7 @@ async def close_preview(session: AsyncSession, user_id: int) -> dict:
     handle = await session.scalar(select(User.username).where(User.id == user_id))
     visible = {
         project.id
-        for project in await ProjectRepository(session).list_visible_to(
+        for project in await ProjectService(session).list_visible_to(
             handle=handle, user_id=user_id
         )
     }
