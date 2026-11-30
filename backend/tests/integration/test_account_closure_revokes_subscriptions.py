@@ -11,13 +11,13 @@ from tests.integration.test_personal_model_resources import personal_team
 from tests.integration.test_team_model_connections import path, setup_team
 
 
-def _personal_login_shared_into(client, team) -> dict:
-    """Carol logs a subscription into her own team on her laptop, as
+def _personal_login_shared_into(client, team, who: str = "carol") -> dict:
+    """``who`` logs a subscription into their own team on their laptop, as
     `cheesehost claude login --ticket` does, the laptop reports it logged in,
-    and she shares it into ``team``."""
-    home = personal_team(client, "carol")
+    and they share it into ``team``."""
+    home = personal_team(client, who)
     start = client.post(
-        f"/connector/teams/{home}/claude-login", headers=session_auth_headers("carol")
+        f"/connector/teams/{home}/claude-login", headers=session_auth_headers(who)
     ).json()
     registered = client.post(
         "/connector/model-login/register",
@@ -46,7 +46,7 @@ def _personal_login_shared_into(client, team) -> dict:
     client.portal.call(report)
     shared = client.put(
         f"/connector/teams/{team}/personal-model-resources/{login['login_id']}",
-        headers=session_auth_headers("carol"),
+        headers=session_auth_headers(who),
     )
     assert shared.status_code == 200, shared.text
     return login

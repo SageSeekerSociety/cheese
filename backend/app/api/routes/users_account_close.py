@@ -4,10 +4,11 @@ Closing is the person's own decision, made once, behind the same
 re-authentication as every other operation that cannot be taken back
 (``SudoPurpose.ACCOUNT_DELETE``), and after typing their own username so a
 stray click cannot do it. What goes and what stays is
-``app.domain.account.deletion``.
+``app.domain.account.deletion``; what the person reads before deciding is
+``app.domain.account.close_preview``, read from the same selection.
 """
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Body, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -22,6 +23,7 @@ from app.core import background
 from app.core.deleted_accounts import mark_deleted
 from app.core.errors import NotFoundError, UnprocessableEntityError
 from app.core.sentences import say
+from app.domain.account.close_preview import close_preview
 from app.domain.account.deletion import close_account, closed_handles
 from app.domain.agent.device_hub import device_hub
 from app.domain.agent.harness.claude_code import owner_login
@@ -42,11 +44,67 @@ class ClosedHandlesOut(BaseModel):
     handles: list[str]
 
 
+class BlockingTeamOut(BaseModel):
+    id: int
+    handle: str | None
+    name: str
+    has_other_members: bool
+    pending_invitations: int
+    open_to_join: bool
+
+
+class PreviewTeamOut(BaseModel):
+    id: int
+    name: str
+    personal: bool
+
+
+class PreviewAssistantOut(BaseModel):
+    id: str
+    name: str
+    project: str
+    team: str
+    team_personal: bool
+
+
+class PreviewConnectionOut(BaseModel):
+    id: str
+    name: str | None
+    kind: Literal["subscription", "api_key", "model_service"]
+    subscription_type: str | None
+    model: str | None
+    key_last4: str | None
+    #: False: a team's connection that they logged in.
+    personal: bool
+    logged_in_by_you: bool
+    teams: list[PreviewTeamOut]
+    assistants: list[PreviewAssistantOut]
+
+
+class PreviewComputerOut(BaseModel):
+    id: str
+    name: str
+
+
+class ClosePreviewOut(BaseModel):
+    blocking_teams: list[BlockingTeamOut]
+    model_connections: list[PreviewConnectionOut]
+    computers: list[PreviewComputerOut]
+
+
 class CloseAccountIn(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     sudo_ticket: str | None = Field(default=None, alias="sudoTicket")
     username: str = ""
+
+
+@router.get("/users/me/close-preview", **typed_response(ClosePreviewOut))
+async def preview_closing_my_account(db: DbSession, auth_user: AuthUser) -> dict:
+    """What closing the caller's account would do, without doing it: the teams
+    that hold it until handed on, and the model connections, AI teammates
+    and machines of their own team it takes out of use."""
+    return ok(await close_preview(db, auth_user.user_id))
 
 
 @router.delete("/users/me", **typed_response(AccountClosedOut))
