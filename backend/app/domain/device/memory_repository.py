@@ -24,6 +24,8 @@ class InMemoryDeviceRepository:
         self._codes: dict[str, AuthCode] = {}
         self._devices: dict[str, Device] = {}
         self._digests: dict[str, str] = {}
+        # Each device's connection record: its id, with the digest it holds.
+        self.connections: dict[str, str | None] = {}
         self._hosted_device_ids: set[str] = set()
         self._health: dict[str, HostHealth] = {}
         self._sandbox: dict[str, SandboxCheck] = {}
@@ -39,6 +41,7 @@ class InMemoryDeviceRepository:
 
     async def save_device(self, device: Device) -> None:
         self._devices[device.device_id] = device
+        self.connections.setdefault(device.device_id, None)
         if device.supply is Supply.self_hosted:
             self._hosted_device_ids.add(device.device_id)
 
@@ -73,16 +76,21 @@ class InMemoryDeviceRepository:
         if device_id not in self._devices or device_id in self._digests:
             return False
         self._digests[device_id] = digest
+        self.connections[device_id] = digest
         return True
 
     async def replace_token_digest(self, device_id: str, digest: str) -> None:
         if device_id in self._devices:
             self._digests[device_id] = digest
+            self.connections[device_id] = digest
 
     async def delete_device(self, device_id: str) -> None:
         self._devices.pop(device_id, None)
         self._digests.pop(device_id, None)
         self._hosted_device_ids.discard(device_id)
+
+    async def delete_connection(self, device_id: str) -> None:
+        self.connections.pop(device_id, None)
 
     async def token_kept_by_credential_host(self, device_id: str) -> bool:
         # Model-credential hosts are not kept here; a device's token is its own.

@@ -177,6 +177,19 @@ class DeviceClaudeLoginRow(Base):
         nullable=True,
         index=True,
     )
+    # Who logged it in: the person whose ticket registered it
+    # (`agent.credential_login.register`), the subscription's owner. Unlike
+    # ``owner_user_id``, set on a team connection too. None for a login
+    # registered before this was kept whose owner could not be inferred.
+    logged_in_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey(
+            "user.id",
+            ondelete="SET NULL",
+            name="fk_claude_logins_logged_in_by_user_id_user",
+        ),
+        nullable=True,
+        index=True,
+    )
     host_id: Mapped[str | None] = mapped_column(
         ForeignKey(
             "model_credential_hosts.id",
@@ -251,7 +264,11 @@ class DeviceClaudeLoginRow(Base):
 
 
 class ModelCredentialHost(Base):
-    """A model-process connection, with no execution-device enrollment."""
+    """A connector's connection to the platform: the machine's identity and
+    the one token it dials with. Every enrolled device has one with its own
+    id, token and name (written with it, `SqlDeviceRepository`); a computer
+    connected only for subscription logins has one and no device. The logins
+    stored there point at it (``DeviceClaudeLoginRow.host_id``)."""
 
     __tablename__ = "model_credential_hosts"
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
