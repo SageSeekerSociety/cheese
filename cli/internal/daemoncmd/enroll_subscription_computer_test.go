@@ -105,7 +105,7 @@ func TestConnectingAsksForApprovalOnlyForASubscriptionComputer(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			cfg, err := doLogin(path, "")
+			cfg, err := doLogin(&path, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -117,5 +117,82 @@ func TestConnectingAsksForApprovalOnlyForASubscriptionComputer(t *testing.T) {
 				t.Fatalf("the computer's credential changed: %+v", cfg)
 			}
 		})
+	}
+}
+
+// Where the server enrolls a new machine though the flow carried the
+// computer's token (it cannot enroll that computer under its old id), the
+// subscriptions keep their credential and the new machine gets a profile of
+// its own.
+func TestANewMachineDoesNotTakeTheSubscriptionsCredential(t *testing.T) {
+	isolatedProfiles(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/device/me":
+			fmt.Fprint(w, `{"device_id":"computer","name":"laptop","enrolled":false}`)
+		case "/auth/device/start":
+			fmt.Fprint(w, `{"device_code":"one","approve_url":"https://example.test/approve","interval":1}`)
+		default:
+			fmt.Fprint(w, `{"status":"approved","token":"new-token","device_id":"new-machine"}`)
+		}
+	}))
+	defer server.Close()
+	path := config.DefaultPath()
+	if err := config.Save(path, &config.Config{Base: server.URL, Token: "subscription", DeviceID: "computer"}); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := doLogin(&path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if old, err := config.Load(config.DefaultPath()); err != nil || old.Token != "subscription" || old.DeviceID != "computer" {
+		t.Fatalf("the subscriptions lost their credential: %+v, %v", old, err)
+	}
+	if path == config.DefaultPath() || cfg.Token != "new-token" || cfg.DeviceID != "new-machine" {
+		t.Fatalf("the new machine is not in a profile of its own: %s %+v", path, cfg)
+	}
+	if saved, err := config.Load(path); err != nil || saved.Token != "new-token" {
+		t.Fatalf("the new machine's profile is not usable: %+v, %v", saved, err)
+	}
+}
+
+// `link connect` decided to approve a subscription-only computer; when the
+// server cannot be asked again once the profile is locked, the command fails
+// rather than going on with the old credential and reporting it connected.
+func TestAnUnansweredRecheckIsAnError(t *testing.T) {
+	isolatedProfiles(t)
+	var asked, starts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/device/me":
+			if asked.Add(1) > 1 {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			fmt.Fprint(w, `{"device_id":"computer","name":"laptop","enrolled":false}`)
+		case "/auth/device/start":
+			starts.Add(1)
+			fmt.Fprint(w, `{"device_code":"one","approve_url":"https://example.test/approve","interval":1}`)
+		default:
+			fmt.Fprint(w, `{"status":"approved","token_kept":true,"device_id":"computer"}`)
+		}
+	}))
+	defer server.Close()
+	path := config.DefaultPath()
+	saved := &config.Config{Base: server.URL, Token: "subscription", DeviceID: "computer"}
+	if err := config.Save(path, saved); err != nil {
+		t.Fatal(err)
+	}
+	if !subscriptionsOnly(saved, "") {
+		t.Fatal("the first answer did not say subscriptions only")
+	}
+
+	if cfg, err := doLogin(&path, ""); err == nil {
+		t.Fatalf("went on with the old credential: %+v", cfg)
+	}
+	if starts.Load() != 0 {
+		t.Fatalf("started %d approvals without knowing where the credential stands", starts.Load())
 	}
 }

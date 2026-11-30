@@ -163,23 +163,47 @@ func Forgotten(ctx context.Context, base, token string) bool {
 	return status == http.StatusUnauthorized || status == http.StatusGone
 }
 
-// Unenrolled reports whether the server accepts the token as a computer
-// connected only for subscription logins, not yet an execution machine: it
-// answers `GET /device/me` with `"enrolled": false`. A server built before it
-// said so, one that cannot be reached, or any other answer is not that, and
-// the caller goes on as before.
-func Unenrolled(ctx context.Context, base, token string) bool {
-	if token == "" {
-		return false
-	}
+// Standing is what the server says about a stored token (Enrollment).
+type Standing int
+
+const (
+	// Unanswered: the server could not be asked, or answered something that
+	// says nothing about the token.
+	Unanswered Standing = iota
+	// Enrolled: the token is an execution machine's, or the server accepts it
+	// and does not say whether it is (one built before it said so).
+	Enrolled
+	// SubscriptionsOnly: the token is a computer's connected only for
+	// subscription logins, not yet an execution machine (`"enrolled": false`).
+	SubscriptionsOnly
+	// Refused: the server no longer accepts the token (Forgotten).
+	Refused
+)
+
+// Enrollment asks the server (`GET /device/me`) where the token stands.
+func Enrollment(ctx context.Context, base, token string) Standing {
 	status, body := deviceMe(ctx, base, token)
-	if status != http.StatusOK {
-		return false
+	switch status {
+	case http.StatusUnauthorized, http.StatusGone:
+		return Refused
+	case http.StatusOK:
+		var me struct {
+			Enrolled *bool `json:"enrolled"`
+		}
+		if json.Unmarshal([]byte(body), &me) == nil && me.Enrolled != nil && !*me.Enrolled {
+			return SubscriptionsOnly
+		}
+		return Enrolled
 	}
-	var me struct {
-		Enrolled *bool `json:"enrolled"`
-	}
-	return json.Unmarshal([]byte(body), &me) == nil && me.Enrolled != nil && !*me.Enrolled
+	return Unanswered
+}
+
+// Unenrolled reports whether the server accepts the token as a computer
+// connected only for subscription logins (SubscriptionsOnly). A server built
+// before it said so, one that cannot be reached, or any other answer is not
+// that, and the caller goes on as before.
+func Unenrolled(ctx context.Context, base, token string) bool {
+	return token != "" && Enrollment(ctx, base, token) == SubscriptionsOnly
 }
 
 // Revoked reports whether the platform revoked the token on purpose: a
