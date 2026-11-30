@@ -40,6 +40,7 @@ from sqlalchemy import (
     Subquery,
     Uuid,
     column,
+    exists,
     literal,
     select,
     table,
@@ -64,12 +65,15 @@ class DeviceIdentity:
 
 
 def token_holders(digest) -> Subquery:
-    """Who connects with the token whose digest is ``digest``: an enrolled
-    device, or a model-credential host, as rows of ``device_id``, ``name``
-    and ``credential_host``. A device is the answer before a host: ordered
-    by ``credential_host``, the first row is the holder. The one rule for
-    which machine a connector token is; the busiest poll there is reads it
-    joined to what runs there (`agent.device_sessions.running_for_token`)."""
+    """Who connects with the token whose digest is ``digest``, as one row of
+    ``device_id``, ``name`` and ``credential_host``: the enrolled device
+    holding it, else the model-credential host holding it. A device's own
+    connection record holds its token too (`SqlDeviceRepository`), and is
+    left out while the device answers, so a machine is one row however many
+    records name it. The one rule for which machine a connector token is;
+    the busiest poll there is reads it joined to what runs there
+    (`agent.device_sessions.running_for_token`)."""
+    enrolled = select(DeviceRow.device_id).where(DeviceRow.token_digest == digest)
     return union_all(
         select(
             DeviceRow.device_id.label("device_id"),
@@ -77,7 +81,7 @@ def token_holders(digest) -> Subquery:
             literal(False).label("credential_host"),
         ).where(DeviceRow.token_digest == digest),
         select(ModelCredentialHost.id, ModelCredentialHost.name, literal(True)).where(
-            ModelCredentialHost.token_digest == digest
+            ModelCredentialHost.token_digest == digest, ~exists(enrolled)
         ),
     ).subquery("holder")
 

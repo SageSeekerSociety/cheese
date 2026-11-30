@@ -162,10 +162,11 @@ async def _destroyed(session, entry: dict) -> bool:
 
 async def _machine_gone(session, device_id: str) -> bool:
     """Whether nothing can connect as this machine again: it has no device
-    record, and no record of Claude Code logins either, a machine holding only
-    those having no device record and still connecting as itself, its rooms'
-    homes and transcripts on it — unless the platform revoked that record's
-    credential (`device.credential_host`), after which it never connects."""
+    record, and its connection record (`device.models.ModelCredentialHost`)
+    is gone or holds no token. A removed machine keeps that record while the
+    subscription logins on it still use it, connecting as itself with its
+    rooms' homes and transcripts on it, until the platform revokes it
+    (`device.credential_host`), after which it never connects."""
     if await sql_device_service(session).get_device(device_id) is not None:
         return False
     host = await session.get(ModelCredentialHost, device_id)

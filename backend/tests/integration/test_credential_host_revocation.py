@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 import pytest
 from sqlalchemy import select
 
+from app.core import background
 from app.domain.agent.harness.claude_code import owner_login
 from app.domain.device import credential_host
 from app.domain.device.models import DeviceClaudeLoginRow
@@ -21,6 +22,7 @@ from app.domain.environment import services as environment_rows
 from app.domain.environment.models import READY, Environment
 from app.domain.topic.models import Topic
 from tests.integration.conftest import session_auth_headers
+from tests.integration.test_a_removed_machine_is_disconnected import _until
 from tests.integration.test_team_model_connections import path, setup_team
 from tests.support.connected_computer import ConnectedComputer
 
@@ -425,11 +427,13 @@ def test_revoking_now_needs_a_removal_waiting(client, computer):
 
 
 def _remove_machine(client, device: str) -> None:
-    """「移除」 on 「算力」."""
+    """「移除」 on 「算力」, and what it sets going once it answers has run."""
+    running = background.inflight_count()
     response = client.delete(
         f"/connector/my/devices/{device}", headers=session_auth_headers("bob")
     )
     assert response.status_code == 200, response.text
+    assert _until(lambda: background.inflight_count() <= running)
 
 
 def test_removing_a_machine_whose_subscriptions_are_gone_revokes_its_connection(
