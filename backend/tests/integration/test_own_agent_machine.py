@@ -664,15 +664,17 @@ async def _take_the_laptop_away(db, own, change):
     team with its Claude Code login kept (a bare credential host under the
     same id), or ``given_to_another_team``."""
     if change == "unbound":
-        # The login stays on the machine, now a bare credential host.
-        db.add(
-            ModelCredentialHost(
-                id=own.bobs_laptop,
-                token_digest=digest_token("bobs-laptop"),
-                name="bobs-laptop",
+        # The login stays on the machine, now a bare credential host: its
+        # connection record, which an enrolled machine has already.
+        if await db.get(ModelCredentialHost, own.bobs_laptop) is None:
+            db.add(
+                ModelCredentialHost(
+                    id=own.bobs_laptop,
+                    token_digest=digest_token("bobs-laptop"),
+                    name="bobs-laptop",
+                )
             )
-        )
-        await db.flush()
+            await db.flush()
         login = await db.scalar(
             select(DeviceClaudeLoginRow).where(
                 DeviceClaudeLoginRow.device_id == own.bobs_laptop

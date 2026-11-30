@@ -261,7 +261,7 @@ jobs:
     name: CI required
     if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.event.pull_request.draft) }}
     # pull-requests: read is for the title step, which reads the PR's title.
-    # actions: read is for listing and downloading this run's backend shard artifacts.
+    # actions: read is for listing and downloading this run's backend case lists.
     permissions:
       actions: read
       contents: read
@@ -285,18 +285,22 @@ jobs:
       # fewer on the critical path. `needs.backend.result == 'success'` already
       # says no shard failed, and an integration layer skipped when it was due
       # leaves its cases missing from the shards, which this step fails on.
-      # One request at a time, each retried: the cheese-ci pool's link to GitHub
+      # It downloads only each partition's verified case list and the plan's
+      # (backend-cases-*, about 0.7 MB in all), never the full shard results
+      # (about 8 MB): this pool's link to GitHub's artifact storage ran at
+      # about 30 KB/s on 2026-11-30, which put the full download past this
+      # job's five minutes. One request at a time, each retried: the same link
       # resets a connection now and then, and download-artifact fails its whole
       # call on one reset (download_artifacts.py says more).
-      - name: Download backend shard artifacts
+      - name: Download backend case lists
         if: needs.backend.result == 'success'
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 .github/scripts/download_artifacts.py 'backend-*' "$RUNNER_TEMP/backend-artifacts"
+        run: python3 .github/scripts/download_artifacts.py 'backend-cases-*' "$RUNNER_TEMP/backend-artifacts"
       - name: Backend coverage complete
         if: needs.backend.result == 'success'
         working-directory: backend
-        run: python3 -m scripts.assert_shards_complete "$RUNNER_TEMP/backend-artifacts" --plan backend-expected
+        run: python3 -m scripts.assert_shards_complete "$RUNNER_TEMP/backend-artifacts" --plan backend-cases-expected
       # This repo's own commit convention (docs/workflows.md §5); the platform
       # leaves a hosted repo's titles to that repo. On a main push it reads the
       # squash commits that landed, which is what main says. On a PR it fetches

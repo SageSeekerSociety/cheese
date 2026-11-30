@@ -4,6 +4,9 @@ computer they connected only to hold those loses its connection with them."""
 from app.domain.agent.harness.claude_code import owner_login
 from tests.integration.conftest import session_auth_headers, sign_in
 from tests.integration.test_a_removed_machine_is_disconnected import _until
+from tests.integration.test_closing_an_account import (  # noqa: F401 - autouse: a closing is forgotten after each test
+    _forget_closings,
+)
 from tests.integration.test_personal_model_resources import personal_team
 from tests.integration.test_team_model_connections import path, setup_team
 
@@ -123,6 +126,7 @@ def test_closing_an_account_hangs_up_on_its_own_teams_connected_machine(
         _bearer,
         _enroll,
         _no_recovery,
+        answer_revoked,
     )
 
     _no_recovery(monkeypatch)
@@ -136,6 +140,8 @@ def test_closing_an_account_hangs_up_on_its_own_teams_connected_machine(
 
         _close(client, monkeypatch, "dora")
 
+        # Nothing else uses its connection: told to remove itself, then hung up on.
+        answer_revoked(ws)
         assert _until(lambda: not device_hub.is_online(machine["device_id"]))
         frame = ws.receive()
         assert frame["type"] == "websocket.close"

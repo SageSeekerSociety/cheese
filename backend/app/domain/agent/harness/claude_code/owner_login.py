@@ -35,7 +35,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.device_failures import DeviceCallError, DeviceOffline
@@ -458,6 +458,25 @@ async def let_go(
             )
 
 
+async def release_hosts(session_factory, hub, host_ids: Sequence[str]) -> None:
+    """Once an execution machine's removal is committed: each connection it
+    leaves (`release_host`) is revoked and hung up on if nothing uses it any
+    more. Run in the background, one session per connection, so the person
+    removing the machine does not wait for its connector to answer; one that
+    fails is left to the machine's next dial and logged, the removal being
+    done already."""
+    for host_id in host_ids:
+        try:
+            async with session_factory() as session:
+                await release_host(session, hub, host_id)
+        except Exception:
+            logger.warning(
+                "connection %s of a removed machine left to its next dial",
+                host_id,
+                exc_info=True,
+            )
+
+
 async def release_host(
     session: AsyncSession, hub, host_id: str, *, now: bool = False
 ) -> bool:
@@ -527,14 +546,36 @@ async def release_if_wanted(session: AsyncSession, hub, host_id: str) -> None:
 
 
 async def refresh_on_connect(session_factory, hub, device_id: str) -> None:
-    """Settle and ask a machine a person enrolled, as it connects. Cloud
-    machines are the platform's and carry no one's login. A machine that goes
-    again before it answers is asked on its next connection."""
+    """Settle and ask a machine, as it connects, when it may hold a login: a
+    machine a person enrolled, one with a subscription login registered on
+    it, or one whose connection a removal left to be checked again
+    (`release_if_wanted`). Not a cloud machine with none of these: those are
+    the platform's and carry no one's login, and every machine has a
+    connection record, so having one says nothing. A machine that goes again
+    before it answers is asked on its next connection."""
     async with session_factory() as session:
-        device = await session.get(DeviceRow, device_id)
-        host = await session.get(ModelCredentialHost, device_id)
-        if host is None and (device is None or device.supply != Supply.self_hosted):
-            return
+        asked = await session.scalar(
+            select(
+                or_(
+                    exists().where(
+                        DeviceRow.device_id == device_id,
+                        DeviceRow.supply == Supply.self_hosted,
+                    ),
+                    exists().where(
+                        or_(
+                            DeviceClaudeLoginRow.device_id == device_id,
+                            DeviceClaudeLoginRow.host_id == device_id,
+                        )
+                    ),
+                    exists().where(
+                        ModelCredentialHost.id == device_id,
+                        ModelCredentialHost.release_wanted_at.is_not(None),
+                    ),
+                )
+            )
+        )
+    if not asked:
+        return
     try:
         await refresh(session_factory, hub, device_id)
     except DeviceOffline:

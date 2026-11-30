@@ -598,7 +598,11 @@ heartbeat, backup checks) — its single slot used to serialize every heavy job
   #2439 reverted it because two slots on one box shared the `ci` user's
   pre-commit cache ("database is locked"); these jobs never run
   `uvx pre-commit` (`guards` does, and stays hosted). Anything someone adds to them
-  that writes under `~/.cache` must point its cache at `$RUNNER_TEMP`.
+  that writes under `~/.cache` must point its cache at `$RUNNER_TEMP`. The
+  boxes download from GitHub's artifact storage slowly (about 30 KB/s on
+  2026-11-30), so these jobs download only small artifacts: `CI required`
+  reads each backend partition's verified case list (`backend-cases-*`), not
+  its full results.
 - **Memory**: 8G per box, shared by its two runner slots, plus 4G of swap
   (`/swapfile`, in `/etc/fstab`, applied by `runner-swap.yml`). Without the swap
   two jobs that together want more than 8G did not slow down — the kernel killed
