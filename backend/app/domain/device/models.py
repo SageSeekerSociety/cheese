@@ -258,10 +258,6 @@ class DeviceClaudeLoginRow(Base):
         DateTime(timezone=True), nullable=True
     )
 
-    @property
-    def transport_id(self) -> str:
-        return self.host_id or self.device_id or ""
-
 
 class ModelCredentialHost(Base):
     """A connector's connection to the platform: the machine's identity and

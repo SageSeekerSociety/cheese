@@ -273,7 +273,7 @@ def test_personal_subscription_in_another_team_hides_computer_name_and_keeps_tea
             await db.commit()
             row = await db.get(DeviceClaudeLoginRow, login, populate_existing=True)
             assert row.team_id == home
-            assert row.transport_id == device
+            assert row.host_id == device
 
     client.portal.call(forget_device)
     listed = client.get(path(team), headers=session_auth_headers("bob")).json()[

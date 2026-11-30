@@ -10,7 +10,7 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.domain.agent_instance import account_connections
 from app.domain.agent_instance.own.ownership import connection_of, owned_instance
-from app.domain.device.models import DeviceClaudeLoginRow
+from app.domain.device.models import DeviceClaudeLoginRow, ModelCredentialHost
 from app.domain.device.supply import Supply
 from app.domain.device.wiring import sql_device_service
 from app.domain.project.models import Project
@@ -90,9 +90,14 @@ def setup_team(client):
                 team_id=p.team_id,
                 supply=Supply.self_hosted,
             )
+            # The connection record its login is stored on; its token is
+            # issued later, by the tests that dial with it.
+            db.add(ModelCredentialHost(id=device.device_id, name=device.name))
+            await db.flush()
             login = DeviceClaudeLoginRow(
                 team_id=p.team_id,
                 device_id=device.device_id,
+                host_id=device.device_id,
                 local_id="default",
                 installed=True,
                 logged_in=True,

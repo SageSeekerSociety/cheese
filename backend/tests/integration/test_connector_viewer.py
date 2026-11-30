@@ -16,6 +16,7 @@ from app.domain.user.repositories import UserRepository
 from app.domain.user.sessions import SessionService
 from tests.conftest import seed_user
 from tests.integration.conftest import post_project, session_token
+from tests.integration.test_a_removed_machine_is_disconnected import _until
 
 
 def _login(client, handle: str) -> str:
@@ -384,10 +385,15 @@ def test_a_machine_learns_its_approval_was_withdrawn(client):
     assert held.status_code == 200 and held.json()["device_id"] == device_id
 
     client.delete(f"/connector/my/devices/{device_id}", headers=_bearer(alice))
-    gone = client.get(
-        "/connector/device/me", headers={"Authorization": f"Bearer {token}"}
+    # Its connection is let go once the removal has answered (`release_hosts`).
+    assert _until(
+        lambda: (
+            client.get(
+                "/connector/device/me", headers={"Authorization": f"Bearer {token}"}
+            ).status_code
+            == 401
+        )
     )
-    assert gone.status_code == 401
     assert (
         client.get(
             "/connector/device/me", headers={"Authorization": f"Bearer {''}"}

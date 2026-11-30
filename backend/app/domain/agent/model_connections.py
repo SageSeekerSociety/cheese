@@ -27,7 +27,7 @@ async def of_team(
                 DeviceRow.team_id,
                 ModelCredentialHost.name,
             )
-            .outerjoin(DeviceRow, DeviceRow.device_id == DeviceClaudeLoginRow.device_id)
+            .outerjoin(DeviceRow, DeviceRow.device_id == DeviceClaudeLoginRow.host_id)
             .outerjoin(
                 ModelCredentialHost,
                 ModelCredentialHost.id == DeviceClaudeLoginRow.host_id,
@@ -56,7 +56,7 @@ async def of_team(
         )
     ).all()
     used = await AgentSessionService(db).last_used_on(
-        OWNER_CHANNEL, [row.transport_id for row, *_ in rows]
+        OWNER_CHANNEL, [row.host_id for row, *_ in rows]
     )
 
     def shown(login: DeviceClaudeLoginRow, storage_team: int | None) -> bool:
@@ -80,15 +80,15 @@ async def of_team(
             "owner_user_id": login.owner_user_id,
             "home_team_id": login.team_id,
             "allowed_models": login.allowed_models,
-            "device_id": login.transport_id,
-            "device_name": (name or host_name or login.transport_id)
+            "device_id": login.host_id,
+            "device_name": (name or host_name or login.host_id)
             if shown(login, storage_team)
-            else login.transport_id,
+            else login.host_id,
             "account_email": login.account_email if account_shown(login) else None,
             "account_org": login.account_org if account_shown(login) else None,
-            "online": hub.is_online(login.transport_id),
-            "last_used_at": used[login.transport_id].isoformat()
-            if login.transport_id in used
+            "online": hub.is_online(login.host_id),
+            "last_used_at": used[login.host_id].isoformat()
+            if login.host_id in used
             else None,
         }
         for login, name, storage_team, host_name in rows

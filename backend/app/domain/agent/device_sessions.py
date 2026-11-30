@@ -122,7 +122,7 @@ def _running_for_token_statement() -> Select:
         select(holder.c.device_id, running)
         .select_from(holder)
         .outerjoin(running, true())
-        .order_by(holder.c.credential_host, running.c.since)
+        .order_by(running.c.since)
     )
 
 
@@ -169,5 +169,5 @@ async def running_for_token(db: AsyncSession, token: str) -> list[dict] | None:
     return [
         _described(device_id, row._mapping)
         for row in rows
-        if row.device_id == device_id and row.session_id is not None
+        if row.session_id is not None
     ]

@@ -222,9 +222,9 @@ class DeviceService:
     async def remove(self, device_id: str, *, actor_user_id: int) -> list[str]:
         """The HUMAN's door: an owner removing their hosted machine.
 
-        Answers the model-credential hosts that connect as the same machine
-        (same id or token). None: its token stopped working with it, so its
-        live link is to end. Otherwise the subscription logins kept there may
+        Answers its connection record (`credential_hosts_sharing`) while that
+        holds a token. None: it has no token to stop, so its live link is to
+        end. Otherwise the subscription logins kept there may
         still use the connection — an execution machine and the subscriptions
         on it are removed apart — so once this is committed each host is
         checked for whether anything still uses it (`credential_host`)."""
