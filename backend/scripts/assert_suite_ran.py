@@ -455,6 +455,16 @@ def executed_nodeids(
     return list(run.nodeids)
 
 
+def write_cases(path: Path, nodeids: list[str]) -> None:
+    """A run's case list, in the form ``assert_shards_complete`` reads back.
+
+    Only node IDs, compact: CI's coverage check downloads one of these per
+    partition, and that download, not the check, is what its time goes on.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(nodeids) + "\n")
+
+
 def not_clean(junit_xml: Path, reruns: Path | None) -> list[str]:
     """One line per case that kept the suite green without passing cleanly:
     retried and passed, or quarantined. Empty when the run was clean."""
@@ -524,9 +534,20 @@ def main() -> int:
         action="store_true",
         help="accept a shard assigned no case (a narrowed selection)",
     )
+    parser.add_argument(
+        "--executed-output",
+        type=Path,
+        help=(
+            "once the report passes, write the node IDs it executed here: the "
+            "partition's evidence for assert_shards_complete, so a partition that "
+            "did not pass leaves none"
+        ),
+    )
     arguments = parser.parse_args()
     if arguments.at_least is None and arguments.expected is None:
         parser.error("give --at-least, --expected, or both")
+    if arguments.executed_output is not None and arguments.selection_dir is None:
+        parser.error("--executed-output needs --selection-dir to name each case")
     try:
         unclean = not_clean(arguments.junit_xml, arguments.reruns)
     except SuiteDidNotRun as exc:
@@ -553,6 +574,15 @@ def main() -> int:
             expected=arguments.expected,
             allow_empty=arguments.allow_empty,
         )
+        if arguments.executed_output is not None:
+            write_cases(
+                arguments.executed_output,
+                executed_nodeids(
+                    arguments.junit_xml,
+                    arguments.reruns,
+                    allow_empty=arguments.allow_empty,
+                ),
+            )
     except SuiteDidNotRun as exc:
         print(f"::error::{exc}")
         return 1
