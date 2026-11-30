@@ -68,11 +68,7 @@ def _close(client, monkeypatch, handle: str) -> None:
 
 def _usable_in(client, team) -> set[str]:
     listed = client.get(path(team), headers=session_auth_headers("bob")).json()
-    return {
-        c["id"]
-        for c in listed["connections"]
-        if c.get("logged_in") and not c.get("revoking")
-    }
+    return {c["id"] for c in listed["connections"]}
 
 
 def test_closing_an_account_takes_its_subscriptions_and_their_computer_away(
@@ -167,11 +163,7 @@ def test_closing_an_account_takes_the_team_subscriptions_it_logged_in(
 
     def usable() -> set[str]:
         listed = client.get(path(team), headers=session_auth_headers("alice")).json()
-        return {
-            c["id"]
-            for c in listed["connections"]
-            if c.get("logged_in") and not c.get("revoking")
-        }
+        return {c["id"] for c in listed["connections"]}
 
     assert {bobs["login_id"], alices["login_id"]} <= usable()
 

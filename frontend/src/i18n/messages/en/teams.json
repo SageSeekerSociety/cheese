@@ -11,7 +11,7 @@
     "connectHere": "Enroll this computer",
     "cliHint": "On another computer, install the connector, run this command, and select this team when approving.",
     "remove": "Remove",
-    "removeConfirm": "Remove “{name}”? The team will no longer run work on it.",
+    "removeConfirm": "Remove “{name}”? The team will no longer run tasks on it.",
     "downloadDesktop": "Download desktop app",
     "rename": "Rename",
     "renameTitle": "Rename device",

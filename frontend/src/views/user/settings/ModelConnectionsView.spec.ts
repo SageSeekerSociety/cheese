@@ -1,6 +1,6 @@
 // 「模型连接」上人说得出的几条：每份连接收起时只是一行，点开才有它的操作，再点收起；
-// 解除要先确认，取消了就什么也没发生，确认解除的是点开的那一份；已在解除中的那一份不能再
-// 解除；检查没通过的那一份收起时就看得出，点开看得到原因；两类连接各自空着时各说各的；
+// 解除要先确认，取消了就什么也没发生，确认解除的是点开的那一份；电脑关着的那一份写明要哪台
+// 电脑开机，照样能解除；检查没通过的那一份收起时就看得出，点开看得到原因；两类连接各自空着时各说各的；
 // 自定义模型服务填齐了才交出去，交出去的就是选的设备和填的三样。
 import type { AccountConnection, ModelConnection } from '@/types/modelConnections'
 
@@ -42,7 +42,6 @@ function connection(deviceId: string, extra: Partial<ModelConnection> = {}): Mod
     name: null,
     checked_at: new Date().toISOString(),
     last_used_at: null,
-    revoking: false,
     ...extra,
   }
 }
@@ -160,12 +159,20 @@ describe('ModelConnectionsView', () => {
     expect(view.emitted('revoke')).toEqual([['laptop']])
   })
 
-  it('offers no second removal of a connection already being removed', async () => {
-    mount([connection('lab', { online: false, logged_in: false, revoking: true })])
-
-    expect(summary('lab').textContent).toContain(t('account.modelConnections.revoking'))
+  it('says which computer an offline subscription needs on, and removes it all the same', async () => {
+    const view = mount([connection('lab', { online: false, device_name: '林一的 MacBook' })])
     await expand('lab')
-    expect(within(row('lab')).queryByRole('button', REMOVE())).toBeNull()
+
+    expect(row('lab').textContent).toContain(t('account.modelConnections.needsOnline', { computer: '林一的 MacBook' }))
+    const recheck = within(row('lab')).getByRole('button', {
+      name: t('account.modelConnections.recheck'),
+    }) as HTMLButtonElement
+    expect(recheck.disabled).toBe(true)
+
+    await fireEvent.click(within(row('lab')).getByRole('button', REMOVE()))
+    const dialog = await screen.findByRole('alertdialog')
+    await fireEvent.click(within(dialog).getByRole('button', REMOVE()))
+    expect(view.emitted('revoke')).toEqual([['lab']])
   })
 
   it('does not call a subscription ready while the computer holding it is offline', () => {

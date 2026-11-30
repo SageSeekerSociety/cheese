@@ -11,7 +11,7 @@
     "connectHere": "接入这台电脑",
     "cliHint": "其他电脑：安装连接器后，在那台电脑的终端运行命令，并在批准时选择这个团队。",
     "remove": "移除",
-    "removeConfirm": "移除「{name}」？团队将不再用它跑任务。",
+    "removeConfirm": "移除「{name}」？团队将不再用它运行任务。",
     "downloadDesktop": "下载桌面端",
     "rename": "重命名",
     "renameTitle": "重命名设备",

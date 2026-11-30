@@ -24,6 +24,7 @@ import pytest
 # that only for `client`/`python_client` (the layer ceiling counts wall clock).
 import app.main  # noqa: F401
 from app.core.config import settings
+from app.core.sentences import say
 from app.domain.agent import (
     device_link,
     device_provider,
@@ -1241,7 +1242,9 @@ async def test_a_connector_that_never_answers_the_launcher_is_named_in_the_error
     text = str(raised.value)
     assert "写启动脚本" in text, text
     assert "andy 的笔记本" in text and "dev1" in text, text
-    assert "没有应答" in text and "最近一帧是 3 秒前" in text, text
+    assert "没有应答" in text, text
+    # How long ago the machine last answered.
+    assert say("deviceLinkLastFrame", seconds="3") in text, text
     assert "TimeoutError" not in text, "the exception class is not a reason"
     assert not hub.opened, "no screen is opened on a machine that did not answer"
 

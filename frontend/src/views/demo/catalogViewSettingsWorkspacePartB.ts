@@ -181,6 +181,7 @@ export const VIEW_SETTINGS_WORKSPACE_ENTRIES_B: CatalogEntry[] = [
             kind: 'subscription',
             name: 'Lab Max',
             plan: 'Max',
+            machine_name: 'Lab MacBook',
             allowed_models: ['sonnet', 'opus'],
           },
           { id: 'api-demo', kind: 'api_key', name: 'Research API', allowed_models: ['sonnet'] },
@@ -245,8 +246,8 @@ export const VIEW_SETTINGS_WORKSPACE_ENTRIES_B: CatalogEntry[] = [
         get note() {
           return t('catalog.modelConnectionsView.s2.note')
         },
-        props: { connections: [{ ...MODEL_CONNECTIONS[2], logged_in: false, revoking: true }] },
-        expect: '解除中',
+        props: { connections: [MODEL_CONNECTIONS[2]] },
+        expect: '离线',
         expectSelector: '.mc-state--pending',
       },
       {

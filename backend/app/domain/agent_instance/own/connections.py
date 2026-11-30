@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.agent_instance import account_connections
 from app.domain.agent_instance.models import AccountConnection, PersonalModelResource
+from app.domain.device.claude_login import computer_name
 from app.domain.device.login_kind import (
     FIRST_LOGIN,
     ConnectionKind,
@@ -41,14 +42,6 @@ class Login:
     name: str | None = None
     allowed_models: tuple[str, ...] = ()
     owner_user_id: int | None = None
-    storage_team_id: int | None = None
-
-    def storage_name(self, team_id: int, viewer: int | None) -> str | None:
-        if self.storage_team_id == team_id or (
-            self.owner_user_id is not None and self.owner_user_id == viewer
-        ):
-            return self.device_name
-        return self.device_id
 
     @property
     def on_account(self) -> bool:
@@ -59,7 +52,6 @@ def _login(
     device_id: str,
     name: str,
     row: DeviceClaudeLoginRow,
-    storage_team_id: int | None = None,
 ) -> Login:
     return Login(
         id=row.id,
@@ -71,7 +63,6 @@ def _login(
         name=row.name,
         allowed_models=tuple(row.allowed_models),
         owner_user_id=row.owner_user_id,
-        storage_team_id=storage_team_id,
     )
 
 
@@ -114,7 +105,6 @@ async def logins_by_teams(
         select(
             DeviceClaudeLoginRow,
             DeviceRow.name,
-            DeviceRow.team_id,
             ModelCredentialHost.name,
         )
         .outerjoin(DeviceRow, DeviceRow.device_id == DeviceClaudeLoginRow.host_id)
@@ -147,8 +137,8 @@ async def logins_by_teams(
             )
         )
     )
-    for row, name, storage_team, host_name in rows:
-        login = _login(row.host_id, name or host_name or row.host_id, row, storage_team)
+    for row, name, host_name in rows:
+        login = _login(row.host_id, computer_name(name, host_name, row.host_id), row)
         destinations = {r.team_id for r in refs if r.login_id == row.id}
         if row.team_id in team_ids:
             destinations.add(row.team_id)

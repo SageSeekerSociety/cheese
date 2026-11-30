@@ -115,6 +115,5 @@ parts:
 :::cards
 - [自有设备](/devices#devices)：接入服务器、设备的团队归属、隔离环境的要求。
 - [环境](/environment#topic-environment)：频道和任务怎样选环境。
-- [用自己的 Claude Code](/devices#own-claude-code)：在接入的电脑上用你自己的 Claude 账号。
 - [额度](/quota#compute)：云端环境和模型调用分别怎么计算额度。
 :::

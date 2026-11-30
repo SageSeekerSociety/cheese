@@ -187,7 +187,7 @@ def test_only_its_owner_sees_or_changes_a_connection(client, monkeypatch):
 
     machines.exec.assert_not_awaited()
     (still,) = _connections(client, alice)
-    assert still["logged_in"] is True and still["revoking"] is False
+    assert still["logged_in"] is True
 
 
 def test_a_connection_removed_from_a_browser_logs_out_an_online_machine(
@@ -225,8 +225,7 @@ def test_a_connection_removed_while_its_machine_is_away_is_logged_out_when_it_co
     )
 
     assert removed.status_code == 200, removed.text
-    (pending,) = _connections(client, alice)
-    assert pending["revoking"] is True and pending["logged_in"] is False
+    assert _connections(client, alice) == []
     machines.exec.assert_not_awaited()
 
     machines.online.add(laptop)
@@ -323,8 +322,7 @@ def test_a_removed_connection_starts_no_session(client, monkeypatch):
         headers=alice,
     )
     assert recheck.status_code == 200, recheck.text
-    (still,) = _connections(client, alice)
-    assert still["revoking"] is True and still["logged_in"] is False
+    assert _connections(client, alice) == []
 
     async def written_back_by_an_older_backend():
         # The device-connection owner outlives an app release: a backend that
@@ -405,7 +403,7 @@ def test_removing_one_login_leaves_the_other_on_the_same_machine(client, monkeyp
     )
     (left,) = _connections(client, alice)
     assert left["id"] == laptop
-    assert left["logged_in"] is True and left["revoking"] is False
+    assert left["logged_in"] is True
 
     # Asked again, the machine still holds the first one only.
     recheck = client.post(
