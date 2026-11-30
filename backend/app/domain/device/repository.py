@@ -38,7 +38,9 @@ class Device:
 @dataclass
 class AuthCode:
     """A short-lived device-flow code. ``pending`` until a human approves it, then
-    ``approved`` with the minted device's id recorded."""
+    ``approved`` with the minted device's id recorded. A code started by a
+    computer connected only for subscription logins names, while pending, the
+    connection record it is to be enrolled on (`DeviceService.start`)."""
 
     code: str
     device_name: str
@@ -97,6 +99,14 @@ class DeviceRepository(Protocol):
     # The device's connection record (its id), while it holds a token: that
     # token still works once the device is deleted, until nothing uses it.
     async def credential_hosts_sharing(self, device_id: str) -> list[str]: ...
+    # The id of the live connection record holding ``digest`` while no device
+    # is enrolled on it: a computer connected only for subscription logins.
+    async def unenrolled_connection(self, digest: str) -> str | None: ...
+    # Whether that record is still live and unenrolled, with no environment
+    # left placed on the machine under its id, held so for the rest of the
+    # transaction: nothing revokes it (`device.credential_host`) or enrolls
+    # it again before the device made on it is committed.
+    async def lock_unenrolled_connection(self, connection_id: str) -> bool: ...
     async def list_enrolled_by(self, owner_user_id: int) -> list[Device]: ...
     async def list_devices_by_project(self, project_id: uuid.UUID) -> list[Device]: ...
     async def serves_project(self, device_id: str, project_id: uuid.UUID) -> bool: ...

@@ -78,7 +78,10 @@ hands back a durable credential representing this device (it does not expire —
 revoke it server-side). The credential is stored at
 `~/.config/cheese/config.json`; both the long-running host and `cheese api` read
 it, so a machine is configured once. How the user authenticates on that link is
-entirely the server's business.
+entirely the server's business. A profile that so far only holds subscription
+logins (the server says `enrolled: false` for its credential) runs the same flow
+carrying that credential, and on approval keeps it: the same profile, credential
+and machine id, now also running work.
 
 **Self-contained tmux.** The host takes its tmux only from places it trusts:
 the copy it placed itself (`<root>/runtime/tmux/bin`, which it places on Linux

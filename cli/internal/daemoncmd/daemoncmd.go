@@ -141,7 +141,11 @@ func authCmd(cfgPath *string, withConfig func(*cobra.Command) *cobra.Command) *c
 			if err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
-			if previous != nil && previous.Token != "" {
+			// A profile connected only for subscription logins is enrolled
+			// on its own connection, keeping its token (`completeLogin`):
+			// one computer, one profile.
+			inPlace := subscriptionsOnly(previous, serverArg)
+			if previous != nil && previous.Token != "" && !inPlace {
 				if cmd.Flags().Changed("profile") || cmd.Flags().Changed("config") || config.CLIProfileSet {
 					return fmt.Errorf("profile %s is already enrolled; choose a new --profile", config.Profile(*cfgPath))
 				}
@@ -168,7 +172,7 @@ func authCmd(cfgPath *string, withConfig func(*cobra.Command) *cobra.Command) *c
 					return err
 				}
 			}
-			if _, err := completeLogin(*cfgPath, serverArg); err != nil {
+			if _, err := completeLogin(cfgPath, serverArg, inPlace); err != nil {
 				return err
 			}
 			ui.OK("Logged in.")
@@ -211,42 +215,74 @@ func authCmd(cfgPath *string, withConfig func(*cobra.Command) *cobra.Command) *c
 
 // doLogin runs the device flow and persists the result. serverArg overrides the
 // stored base; an empty serverArg requires a stored base (e.g. from install.sh).
-func doLogin(cfgPath, serverArg string) (*config.Config, error) {
-	if err := os.MkdirAll(filepath.Dir(cfgPath), 0700); err != nil {
+//
+// The token the profile holds is asked about again under the lock: another
+// connect may have completed its browser approval before this call. A
+// server that cannot say is an error, not the old credential: the caller
+// would report connected a machine it set out to approve.
+func doLogin(cfgPath *string, serverArg string) (*config.Config, error) {
+	if err := os.MkdirAll(filepath.Dir(*cfgPath), 0700); err != nil {
 		return nil, err
 	}
-	unlock, err := lockEnrollment(filepath.Join(filepath.Dir(cfgPath), ".enrollment.lock"))
+	unlock, err := lockEnrollment(filepath.Join(filepath.Dir(*cfgPath), ".enrollment.lock"))
 	if err != nil {
 		return nil, fmt.Errorf("cannot lock this profile for enrollment: %w", err)
 	}
 	defer unlock()
-	// Another connect may have completed its browser approval before this call.
-	if cfg, err := config.Load(cfgPath); err == nil && cfg.Token != "" && (serverArg == "" || cfg.Base == serverArg) && !auth.Forgotten(context.Background(), cfg.Base, cfg.Token) {
-		return cfg, nil
+	if cfg, err := config.Load(*cfgPath); err == nil && cfg.Token != "" && (serverArg == "" || cfg.Base == serverArg) {
+		switch auth.Enrollment(context.Background(), cfg.Base, cfg.Token) {
+		case auth.Enrolled:
+			return cfg, nil
+		case auth.SubscriptionsOnly:
+			return completeLogin(cfgPath, serverArg, true)
+		case auth.Unanswered:
+			return nil, fmt.Errorf("could not ask %s about this machine's credential; nothing was changed — try again", cfg.Base)
+		}
 	}
-	return completeLogin(cfgPath, serverArg)
+	return completeLogin(cfgPath, serverArg, false)
 }
 
-func completeLogin(cfgPath, serverArg string) (*config.Config, error) {
+// subscriptionsOnly reports whether cfg holds a token the server, at the
+// server this command is for, accepts as a computer connected only for
+// subscription logins: one to enroll on its own connection rather than skip
+// or give a second profile. A server that does not say (one built before
+// this) answers no, and the command goes on as it always did.
+func subscriptionsOnly(cfg *config.Config, serverArg string) bool {
+	return cfg != nil && cfg.Token != "" && (serverArg == "" || cfg.Base == serverArg) &&
+		auth.Unenrolled(context.Background(), cfg.Base, cfg.Token)
+}
+
+// completeLogin runs the device flow for the profile at *cfgPath. inPlace:
+// the profile holds a token the server accepts as a computer connected only
+// for subscription logins, and the flow carries it, to enroll that computer
+// on its own connection and keep the token. Should the server enroll a new
+// machine instead (it does when that computer cannot be enrolled under its
+// old id), the new credential goes to a profile of its own, *cfgPath is set
+// to it, and the subscriptions keep theirs.
+func completeLogin(cfgPath *string, serverArg string, inPlace bool) (*config.Config, error) {
 	// A config outside the profiles is the default profile's: its workspace,
 	// service and screens are the default's. A second credential there would
 	// run as the same machine on the same files.
-	if config.Profile(cfgPath) == "default" && !samePath(cfgPath, config.DefaultPath()) {
+	if config.Profile(*cfgPath) == "default" && !samePath(*cfgPath, config.DefaultPath()) {
 		if enrolled, err := config.Load(config.DefaultPath()); err == nil && enrolled.Token != "" {
 			return nil, fmt.Errorf("the default profile is already enrolled (%s); enroll this one with --profile <name> instead of --config", config.DefaultPath())
 		}
 	}
-	cfg, _ := config.Load(cfgPath)
+	cfg, _ := config.Load(*cfgPath)
 	if cfg == nil {
 		cfg = &config.Config{}
 	}
 	if serverArg != "" {
 		cfg.Base = serverArg
 	}
+	held := ""
+	if inPlace {
+		held = cfg.Token
+	}
 	if cfg.Base == "" {
 		return nil, fmt.Errorf("no server known yet — run `cheesehost auth login <server-url>` once (installers can pre-set it)")
 	}
-	res, err := auth.Login(context.Background(), cfg.Base, func(approveURL string) {
+	res, err := auth.Login(context.Background(), cfg.Base, held, func(approveURL string) {
 		fmt.Println("Open this link and approve this machine:")
 		fmt.Println("\n    " + approveURL + "\n")
 		fmt.Println("Waiting for approval…")
@@ -254,9 +290,21 @@ func completeLogin(cfgPath, serverArg string) (*config.Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	if held != "" && res.Token != held {
+		path, err := config.ReserveEnrollment()
+		if err != nil {
+			return nil, err
+		}
+		if err := config.Activate(path); err != nil {
+			return nil, err
+		}
+		*cfgPath = path
+		cfg = &config.Config{Base: cfg.Base, WS: cfg.WS}
+		ui.Warn("This computer could not be enrolled on its subscription connection; it was enrolled as a new machine in profile %s.", config.Profile(path))
+	}
 	cfg.Token = res.Token
 	cfg.DeviceID = res.DeviceID
-	if err := config.Save(cfgPath, cfg); err != nil {
+	if err := config.Save(*cfgPath, cfg); err != nil {
 		return nil, err
 	}
 	return cfg, nil
@@ -321,15 +369,21 @@ func linkCmd(cfgPath *string, withConfig func(*cobra.Command) *cobra.Command) *c
 			// dial while this command reported it connected.
 			forgotten := cfg != nil && cfg.Token != "" && (serverArg == "" || cfg.Base == serverArg) &&
 				auth.Forgotten(context.Background(), cfg.Base, cfg.Token)
-			if forgotten {
+			// A computer connected only for subscription logins is approved
+			// as an execution machine on that same connection.
+			subscriptions := !forgotten && subscriptionsOnly(cfg, serverArg)
+			switch {
+			case forgotten:
 				fmt.Println("This machine's earlier approval is no longer valid — approving it again.")
+			case subscriptions:
+				fmt.Println("This computer is connected for subscriptions only — approving it to run work too.")
 			}
-			if forgotten || cfg == nil || cfg.Token == "" || serverArg != "" && cfg != nil && cfg.Base != serverArg {
-				if !forgotten {
+			if forgotten || subscriptions || cfg == nil || cfg.Token == "" || serverArg != "" && cfg != nil && cfg.Base != serverArg {
+				if !forgotten && !subscriptions {
 					fmt.Println("Not logged in yet — starting login first.")
 				}
 				var err error
-				if cfg, err = doLogin(*cfgPath, serverArg); err != nil {
+				if cfg, err = doLogin(cfgPath, serverArg); err != nil {
 					return err
 				}
 				ui.OK("Logged in.")

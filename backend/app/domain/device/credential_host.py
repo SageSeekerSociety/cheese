@@ -82,6 +82,19 @@ def _on(host_id: str):
     return DeviceClaudeLoginRow.host_id == host_id
 
 
+def placed_on(machine_id: str):
+    """The environments placed on the machine with this id that are not
+    released, or that sessions are still attached to: a placement may bring
+    a released one back there."""
+    return select(Environment.id).where(
+        Environment.device_id == machine_id,
+        or_(
+            Environment.status != RELEASED,
+            exists().where(EnvironmentAttachment.environment_id == Environment.id),
+        ),
+    )
+
+
 async def use_of(
     session: AsyncSession, host: ModelCredentialHost, *, now: bool = False
 ) -> Use:
@@ -94,13 +107,7 @@ async def use_of(
     live = select(DeviceClaudeLoginRow.id).where(
         *kept, DeviceClaudeLoginRow.logged_in.is_(True)
     )
-    placed = select(Environment.id).where(
-        Environment.device_id == host.id,
-        or_(
-            Environment.status != RELEASED,
-            exists().where(EnvironmentAttachment.environment_id == Environment.id),
-        ),
-    )
+    placed = placed_on(host.id)
     pending = select(DeviceClaudeLoginRow.id).where(
         _on(host.id), DeviceClaudeLoginRow.revoked_at.is_not(None)
     )
