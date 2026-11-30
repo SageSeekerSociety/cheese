@@ -132,6 +132,67 @@ async def test_the_lock_expires_so_one_interrupted_dream_does_not_own_a_project(
         )
 
 
+async def test_a_dream_cut_off_midway_does_not_stay_running(business_db_factory):
+    """跑整理的进程没收尾就没了（一次发布换掉了它）：它那条记录没人会再收尾。
+
+    下一次有人拿到这个项目的锁，那条记录就成了 `interrupted`，而不是永远停在
+    `running`，看着像还有一场在跑；它也不算一次失败，接连失败的计数不因一次
+    发布就让项目等。
+    """
+    async with business_db_factory() as session:
+        project = await _project(session)
+        await dream.claim(session, project.id, now=_NOW)
+        cut_off = await dream.open_run(
+            session, project.id, tokens_at_start=1_000, now=_NOW
+        )
+        await session.commit()
+        project_id, cut_off_id = project.id, cut_off.id
+
+    later = _NOW + dream.CLAIM_TTL + timedelta(minutes=1)
+    async with business_db_factory() as session:
+        assert await dream.claim(session, project_id, now=later) is not None
+        await dream.open_run(session, project_id, tokens_at_start=2_000, now=later)
+        await session.commit()
+
+    async with business_db_factory() as session:
+        stored = await dream.run_of(session, cut_off_id)
+        assert stored is not None
+        assert stored.status != MemoryDreamRunStatus.running.value
+        assert stored.status == MemoryDreamRunStatus.interrupted.value
+        assert await dream.failure_streak(session, project_id) == dream.NO_FAILURES
+
+
+async def test_an_interrupted_dream_does_not_reset_a_failing_streak(
+    business_db_factory,
+):
+    """一场被打断的整理说明不了模型那边好了：它前面接连的失败照样数。"""
+    async with business_db_factory() as session:
+        project = await _project(session)
+        for minutes in (30, 20):
+            failed = await dream.open_run(
+                session,
+                project.id,
+                tokens_at_start=1_000,
+                now=_NOW - timedelta(minutes=minutes),
+            )
+            await dream.close_run(
+                session,
+                failed,
+                status=MemoryDreamRunStatus.failed,
+                summary="模型网关返回了 400",
+                now=_NOW - timedelta(minutes=minutes - 1),
+            )
+        interrupted = await dream.open_run(
+            session, project.id, tokens_at_start=1_000, now=_NOW - timedelta(minutes=5)
+        )
+        interrupted.status = MemoryDreamRunStatus.interrupted.value
+        await session.commit()
+
+        streak = await dream.failure_streak(session, project.id)
+        assert streak.count == 2
+        assert streak.last_failed_at == _NOW - timedelta(minutes=19)
+
+
 async def test_two_projects_do_not_share_one_lock(business_db_factory):
     async with business_db_factory() as session:
         one = await _project(session, "alice")

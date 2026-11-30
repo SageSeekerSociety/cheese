@@ -14,10 +14,12 @@ import pytest
 from sqlalchemy import select
 
 from app.domain.agent import own_calls
+from app.domain.agent_instance.adapters import project_team
 from app.domain.agent_instance.models import AccountConnection, AgentInstance, OwnAgent
 from app.domain.block.models import Block
 from app.domain.device.models import DeviceClaudeLoginRow
 from app.domain.identity.handles import agent_instance_handle
+from app.domain.membership.roster import roster
 from app.domain.project.models import Project
 from app.domain.topic.models import Topic
 from app.domain.topic_membership.services import TopicMemberService
@@ -221,3 +223,35 @@ async def test_naming_a_teammate_whose_connection_is_gone_asks_its_adder(db_fact
         asked = await _said_by(session, gone)
         assert len(asked) == 1
         assert (asked[0].meta or {}).get("asked") == ["u"]
+
+
+async def test_the_project_roster_marks_only_team_teammates_as_seated_by_naming(
+    db_factory,
+):
+    """The composer lists a teammate outside the room only when naming it seats
+    it there without anyone's say-so, so the roster marks a teammate on a team
+    connection, and neither a member's assistant nor one whose connection is
+    gone."""
+    topic_id = await a_topic(db_factory)
+    async with db_factory() as session:
+        topic = await session.get(Topic, topic_id)
+        _me, other = await _people(session)
+        team = await _teammate(session, topic.project_id, other, personal=False)
+        login = await _teammate(
+            session, topic.project_id, other, personal=False, on="login"
+        )
+        assistant = await _teammate(session, topic.project_id, other)
+        gone = await _teammate(session, topic.project_id, other, on="gone")
+        rows = {
+            row["handle"]: row
+            for row in (
+                m.as_dict()
+                for m in await roster(session, topic.project_id, team=project_team)
+            )
+        }
+    marked = {
+        handle
+        for handle in map(agent_instance_handle, (team, login, assistant, gone))
+        if rows[handle].get("team_connection")
+    }
+    assert marked == {agent_instance_handle(team), agent_instance_handle(login)}

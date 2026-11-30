@@ -568,6 +568,9 @@ export interface ProjectMemberRow {
   instance_handle?: string
   // 成员自己的私人助手归谁（主人的 handle）。项目自己的队友和人都没有这一项。
   owner_handle?: string | null
+  // 用团队连接的队友：不是谁的助手，在任何房间里有人 @ 它就入座，私密频道也不要求
+  // 添加它的人在场。项目自己的队友、成员的助手、连接已经移除的队友都没有这一项。
+  team_connection?: boolean
   [key: string]: unknown
 }
 
@@ -603,6 +606,10 @@ export interface TopicMemberRow {
   avatar_id?: number | null
   agent?: boolean
   instance_handle?: string // 队友自己的 handle（`cheese`），同 ProjectMemberRow；人没有这一项
+  // 私密频道里用某台电脑上的 Claude 订阅运行的队友：那台电脑归谁（昵称）；项目团队里没人认领
+  // 的机器给机器名；团队以外又没有主人的电脑两样都不给。它的会话、这个房间的对话都保存在
+  // 那台电脑上。公开频道、别的队友和人没有这一项。
+  subscription_computer?: { owner_name?: string; machine_name?: string }
 }
 
 // GET /api/projects/{id}/inbox?target_handle=

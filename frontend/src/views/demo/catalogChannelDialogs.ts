@@ -1,5 +1,5 @@
 /**
- * 频道那两个弹窗在预览站里的条目。
+ * 频道那两个弹窗，和私密频道顶上那一条提示，在预览站里的条目。
  *
  * 单独一份是因为 `catalog.ts` 已经九百多行，再塞两条会顶到 `frontend/src` 那一千行
  * 的上限 —— 和 `catalogRoom.ts`、`catalogChannelFiles.ts` 同一个理由。
@@ -14,6 +14,7 @@ import type { CatalogEntry, CatalogNeed } from './catalog'
 
 import DeleteChannelDialog from '@/components/channel/DeleteChannelDialog.vue'
 import NewThreadDialog from '@/components/channel/NewThreadDialog.vue'
+import SubscriptionNotice from '@/components/channel/SubscriptionNotice.vue'
 
 /** 两件都要 vuetify（`v-text-field` 和按钮），也都用目录里的字（标题、按钮名）。 */
 const UI_T: CatalogNeed[] = ['vuetify', 'i18n']
@@ -69,6 +70,48 @@ export const CHANNEL_DIALOG_ENTRIES: CatalogEntry[] = [
         note: '建的时候主按钮转圈，这时候关不掉；建完去哪由打开它的页面决定。',
         props: { busy: true },
         expectSelector: '.v-btn--loading',
+      },
+    ],
+  },
+  {
+    id: 'subscription-notice',
+    title: 'SubscriptionNotice',
+    about:
+      '私密频道顶上那一条：频道里的队友用某位成员电脑上的 Claude 订阅运行，这里的对话保存在那台电脑上。插在话题头下面，× 关掉。',
+    file: 'src/components/channel/SubscriptionNotice.vue',
+    component: SubscriptionNotice,
+    needs: UI_T,
+    args: {
+      notes: [
+        {
+          handle: 'cheese-kimi',
+          text: '「Kimi 写作」用张三电脑上的 Claude 订阅运行，这个频道的对话会保存在那台电脑上',
+        },
+      ],
+    },
+    states: [
+      {
+        name: '一位队友，电脑有主人',
+        note: '写电脑归谁；文字是页面按名册那一行拼好交进来的。',
+        props: {},
+        expect: '张三电脑上',
+      },
+      {
+        name: '两位队友，一台是没人认领的团队机器',
+        note: '一位一句；团队机器没有主人时写机器名。× 关掉的是此刻列出的这几句。',
+        props: {
+          notes: [
+            {
+              handle: 'cheese-kimi',
+              text: '「Kimi 写作」用张三电脑上的 Claude 订阅运行，这个频道的对话会保存在那台电脑上',
+            },
+            {
+              handle: 'cheese-codex',
+              text: '「Codex 评审」用「实验室工作站」这台电脑上的 Claude 订阅运行，这个频道的对话会保存在那台电脑上',
+            },
+          ],
+        },
+        expect: '实验室工作站',
       },
     ],
   },

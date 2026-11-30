@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import { useRoomMentionPicker } from './useRoomMentionPicker'
 
-import { setLocale } from '@/i18n'
+import { setLocale, t } from '@/i18n'
 
 const DEFAULT_POOL: MentionPoolEntry[] = [{ handle: 'liming', label: '李明', agent: false, avatar: null }]
 
@@ -18,14 +18,14 @@ beforeEach(() => {
 const channel = { id: 'c1', title: '标注讨论', kind: 'room', status: 'active', members_only: false } as unknown as Topic
 const secret = { id: 'c2', title: '合作洽谈', kind: 'room', status: 'active', members_only: true } as unknown as Topic
 
-function picker(text: string, pool: MentionPoolEntry[] = DEFAULT_POOL) {
+function picker(text: string, pool: MentionPoolEntry[] = DEFAULT_POOL, room: Topic | null = channel) {
   const draft = ref(text)
   const scope = effectScope()
   const p = scope.run(() =>
     useRoomMentionPicker({
       draft,
       writeTokens: true,
-      topic: () => channel,
+      topic: () => room,
       mentionPool: () => pool,
       topicList: () => [channel, secret],
       documentList: () => [
@@ -107,5 +107,42 @@ describe('@ 候选：不截断，频道外的人单独一组', () => {
     expect(p.matches.value[0].label).toBe('芝士')
     expect(p.matches.value.map((m) => m.label)).toEqual(['芝士', '所有人', '在线成员', 'Alice', '芝士ni'])
     expect(p.matches.value.find((m) => m.label === '芝士ni')?.group).toBe('不在频道')
+  })
+})
+
+describe('@ 候选：频道外那一组', () => {
+  const outsider = (handle: string, label: string, agent = false): MentionPoolEntry => ({
+    handle,
+    label,
+    agent,
+    avatar: null,
+    outsideTopic: true,
+  })
+  const pool = [outsider('carol', 'Carol'), outsider('cheese-kimi', 'Kimi 写作', true), outsider('dave', 'Dave')]
+
+  it('和频道里一样，AI 队友在前、人在后', () => {
+    const { p } = picker('@', pool)
+    expect(p.matches.value.filter((m) => m.group).map((m) => m.label)).toEqual(['Kimi 写作', 'Carol', 'Dave'])
+  })
+
+  it('每一行说发出去之后会怎样：队友加入频道，人在公开频道里收到通知', () => {
+    const { p } = picker('@', pool)
+    const sub = (label: string) => p.matches.value.find((m) => m.label === label)?.sub
+    expect(sub('Kimi 写作')).toBe(t('work.room.mention.outsideJoins'))
+    expect(sub('Carol')).toBe(t('work.room.mention.outsideNotified'))
+  })
+
+  it('私密频道里的人看不到这条消息，副标题照实说', () => {
+    const { p } = picker('@', pool, secret)
+    const sub = (label: string) => p.matches.value.find((m) => m.label === label)?.sub
+    expect(sub('Carol')).toBe(t('work.room.mention.outsideCantSee'))
+    expect(sub('Kimi 写作')).toBe(t('work.room.mention.outsideJoins'))
+  })
+
+  it('改消息的框（不给频道）不说发送之后会怎样：改一条消息不让谁入座', () => {
+    const { p } = picker('@', pool, null)
+    const sub = (label: string) => p.matches.value.find((m) => m.label === label)?.sub
+    expect(sub('Kimi 写作')).toBe('cheese-kimi')
+    expect(sub('Carol')).toBe('carol')
   })
 })
