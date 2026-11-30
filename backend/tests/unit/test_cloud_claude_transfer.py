@@ -9,6 +9,7 @@ import tarfile
 import pytest
 
 from app.api.routes.installer import download_toolchain
+from app.core.sentences import say
 from app.domain.machine import enrollment, toolchain_dist
 
 # The connector target of the machine these tests run on, which the fake ssh
@@ -312,7 +313,8 @@ async def test_the_machine_runs_the_connector_the_platform_serves_for_it(
         progress=progress,
     )
     assert output == f"served {target}"
-    assert "正在下载连接器" in seen
+    # The download is reported as a step of its own.
+    assert say("cloudStepConnector") in seen
 
 
 async def test_a_retry_replaces_a_connector_an_earlier_attempt_left(
