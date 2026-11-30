@@ -5,7 +5,7 @@ import { computed, inject, onMounted, ref, watch } from 'vue'
 
 import ComputeView from './ComputeView.vue'
 
-import { listTeamDevices, renameMyDevice, unbindMyDevice } from '@/api'
+import { checkSandbox, listTeamDevices, renameMyDevice, unbindMyDevice } from '@/api'
 import { t } from '@/i18n'
 import { teamDataInjectionKey } from '@/keys'
 import { desktopBridge, deviceFlow, requestConnecting } from '@/lib/desktop'
@@ -33,6 +33,14 @@ const windowsCommand = computed(
     `irm ${window.location.origin}/connector/install.ps1 | iex\ncheesehost --profile team-${teamId.value} link connect ${window.location.origin}/connector`
 )
 
+// 能不能给会话沙箱，是电脑连上时自己答的；机主照 `cheesehost sandbox allow` 补上之后，
+// 管理员打开这一页时让在线的电脑再答一次，不必等它重连。答案留在服务器上，这里不等它。
+function recheckSandboxes(list: MyDevice[]) {
+  for (const { device_id: id, online } of list) {
+    if (online) checkSandbox(id).catch(() => {})
+  }
+}
+
 let loadSeq = 0
 async function load(fresh = false) {
   const id = teamId.value
@@ -52,6 +60,7 @@ async function load(fresh = false) {
     if (seq !== loadSeq || teamId.value !== id) return
     devices.value = result.devices
     canManage.value = result.can_manage
+    if (!fresh && result.can_manage) recheckSandboxes(result.devices)
   } catch (cause) {
     if (seq !== loadSeq || teamId.value !== id) return
     loadError.value = cause

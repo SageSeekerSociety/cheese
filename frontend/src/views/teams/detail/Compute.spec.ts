@@ -7,12 +7,17 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import Compute from './Compute.vue'
 
-import { listTeamDevices, renameMyDevice, unbindMyDevice } from '@/api'
+import { checkSandbox, listTeamDevices, renameMyDevice, unbindMyDevice } from '@/api'
 import i18n, { setLocale } from '@/i18n'
 import { teamDataInjectionKey } from '@/keys'
 
 const { confirm } = vi.hoisted(() => ({ confirm: vi.fn() }))
-vi.mock('@/api', () => ({ listTeamDevices: vi.fn(), renameMyDevice: vi.fn(), unbindMyDevice: vi.fn() }))
+vi.mock('@/api', () => ({
+  checkSandbox: vi.fn(),
+  listTeamDevices: vi.fn(),
+  renameMyDevice: vi.fn(),
+  unbindMyDevice: vi.fn(),
+}))
 vi.mock('@/lib/desktop', () => ({
   desktopBridge: () => null,
   requestConnecting: vi.fn(),
@@ -42,6 +47,7 @@ beforeEach(() => {
   setLocale('zh-CN')
   vi.mocked(listTeamDevices).mockResolvedValue({ devices: [device], can_manage: true })
   confirm.mockReturnValue({ wait: async () => true })
+  vi.mocked(checkSandbox).mockResolvedValue(null)
 })
 afterEach(() => {
   cleanup()
@@ -113,4 +119,23 @@ it('members can see the team device but cannot change its enrollment', async () 
   expect(view.queryByRole('button', { name: '重命名' })).toBeNull()
   expect(view.queryByRole('button', { name: '移除' })).toBeNull()
   expect(view.queryByRole('button', { name: '添加设备' })).toBeNull()
+})
+
+// A machine says whether it can give a session a sandbox as it connects. After its owner runs
+// `cheesehost sandbox allow`, opening the devices page has the server ask it again, as the
+// command tells them, instead of the old answer standing until the connector reconnects (#5472).
+it('opening the devices page has each online machine asked again whether it can give a sandbox', async () => {
+  const away = { ...device, device_id: 'away-computer', name: 'Away computer', online: false }
+  vi.mocked(listTeamDevices).mockResolvedValue({ devices: [device, away], can_manage: true })
+  const view = mount()
+  await view.findByText('Lab computer')
+  await waitFor(() => expect(checkSandbox).toHaveBeenCalledWith('team-computer'))
+  expect(checkSandbox).not.toHaveBeenCalledWith('away-computer')
+})
+
+it('a member who cannot manage the devices does not ask the machines', async () => {
+  vi.mocked(listTeamDevices).mockResolvedValue({ devices: [device], can_manage: false })
+  const view = mount()
+  await view.findByText('Lab computer')
+  expect(checkSandbox).not.toHaveBeenCalled()
 })

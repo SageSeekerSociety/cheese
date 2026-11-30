@@ -15,7 +15,7 @@ import threading
 from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import select
 
 from app.domain.device.models import (
     DeviceClaudeLoginRow,
@@ -309,10 +309,9 @@ def test_a_login_records_who_logged_it_in(client):
 def test_a_device_token_no_record_holds_opens_nothing_and_a_login_gets_its_own(
     client, monkeypatch
 ):
-    """A device whose token no connection record holds (one enrolled before
-    records were written that migration 0c24068a33a9 did not reach, its
-    digest left in the device's own column, which nothing reads) is
-    renamed, then a subscription is logged in with that token: the token
+    """A device with no connection record (one enrolled before records were
+    written that migration 0c24068a33a9 did not reach) is renamed, then a
+    subscription is logged in with the token it was once given: the token
     opens nothing, as tokens are read from connection records alone, and the
     login is registered on a connection of its own with a token of its own."""
     _, team, _, _ = setup_team(client)
@@ -332,12 +331,6 @@ def test_a_device_token_no_record_holds_opens_nothing_and_a_login_gets_its_own(
             )
             await db.flush()
             db.add(HostedDeviceRow(device_id="old-box", owner_user_id=bob.id))
-            # No model maps the column any more; the database keeps it until
-            # it is dropped.
-            await db.execute(
-                text("UPDATE device SET token_digest = :digest WHERE device_id = :id"),
-                {"digest": digest_token("old-box-token"), "id": "old-box"},
-            )
             await db.commit()
 
     client.portal.call(enrolled_before)

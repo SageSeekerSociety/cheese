@@ -150,7 +150,7 @@ dev 只读计数（2026-11-29）：`device` 85 行，其中云机 57；host 15 �
 | 4 | 连接记录覆盖所有连接器（扩展） | 每台 device 补同 id 的连接记录；签发门禁卡的地方同时写两处；`refresh_on_connect` 改为看这台机器有没有订阅登录（否则 57 台云机每次连上都会被问 Claude 登录）；`claude_logins.logged_in_by_user_id` 加列、register 写入、回填 | 加列 + 回填 |
 | 5 | 读迁到连接记录 | 先跑一次对账迁移：PR 4 部署时旧版本仍在服务，它批准的 device 没有连接记录，它给云机换的门禁卡没写进连接记录，它回收云机时留下了连接记录。对账给没有连接记录的 device 补上，把摘要与 device 不一致的连接记录改成 device 的，把 device 已删除、也没有别的引用的连接记录吊销（判断条件同迁移 `b5e83c1f7a62`）。然后：认卡、refresh、`in_use` 只读连接记录；注销账号按 `logged_in_by_user_id` 撤销由他登录的团队连接（PR 4 起写入）；登录只读 `host_id`；`turn_speakers` 按第 5 节读主人；`_machine_gone` 把门禁卡已吊销的连接记录算作“不会再连上来”（第 0 步已经这样做） | 对账迁移 |
 | 6 | 停写旧列 | 不再写 `device.token_digest`、`claude_logins.device_id`，去掉映射；唯一约束 `uq_claude_logins_device_id_local_id` 换成 `(host_id, local_id)` | 先放开 NOT NULL（若有）；新唯一索引 `CONCURRENTLY` |
-| 7 | 删旧列 | `drop_column` | 收缩迁移 |
+| 7 | 删旧列 | `drop_column` 删 `device.token_digest`（连同唯一索引和填它的触发器）、`claude_logins.device_id`（连同外键） | 收缩迁移 |
 | 8 | 只存订阅的机器登记成执行机 | 后端：设备流接受携带的已有门禁卡，批准时在原连接记录上建执行机；`/device/me` 返回是否已登记。连接器：`link connect` 和 `doLogin` 在未登记时带着现有令牌走登记，不另开 profile | 无 |
 | 9 | 页面 | 第 7 节的文案和控件；去掉 PR 3 的“立即吊销”接口，列表不再返回已移除的订阅 | 无 |
 
