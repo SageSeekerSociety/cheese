@@ -22,13 +22,19 @@ from app.domain.device.models import (
     DeviceRow,
     ModelCredentialHost,
 )
+from app.domain.environment.models import Environment
 from app.domain.user.models import User
 from tests.integration.conftest import session_auth_headers
 from tests.integration.test_a_removed_machine_is_disconnected import (
     _bearer,
     _no_recovery,
 )
-from tests.integration.test_credential_host_revocation import _register
+from tests.integration.test_credential_host_revocation import (
+    _device_token,
+    _place,
+    _register,
+    _remove_machine,
+)
 from tests.integration.test_team_model_connections import setup_team
 from tests.support.connected_computer import ConnectedComputer
 
@@ -219,3 +225,48 @@ def test_any_other_token_enrolls_a_new_machine(
         "name": "laptop",
         "enrolled": True,
     }
+
+
+def test_a_machine_removed_with_an_environment_on_it_comes_back_under_a_new_id(
+    client, computer: ConnectedComputer
+):
+    """An execution machine removed while a room's environment was still
+    placed on it keeps its connection (a subscription login uses it).
+    Enrolled again — here into another team — it is a new machine with an id
+    of its own: the environment names the old machine by id alone, and must
+    not reach whoever enrolls the computer next."""
+    project, team, device, _ = setup_team(client)
+    token = _device_token(client, device)
+    environment = _place(client, project, device)
+    _remove_machine(client, device)
+    assert _me(client, token).json()["enrolled"] is False
+
+    code = _start(client, token)
+    connect = client.post(
+        "/connector/connect",
+        json={"device_code": code},
+        headers=session_auth_headers("bob"),
+    )
+    assert connect.status_code == 200, connect.text
+    polled = _poll(client, code, token).json()
+
+    assert connect.json()["team_id"] != team
+    assert polled["device_id"] == connect.json()["device_id"] != device
+    assert polled["token"] and polled["token"] != token
+    # The old machine stays gone: its environment's machine is enrolled
+    # nowhere, and the subscription keeps the old connection.
+    assert _machine(client, device) is None
+    assert _environment_machine(client, environment) == device
+    assert _me(client, token).json() == {
+        "device_id": device,
+        "name": "Team executor",
+        "enrolled": False,
+    }
+
+
+def _environment_machine(client, environment_id) -> str | None:
+    async def query(db):
+        row = await db.get(Environment, environment_id)
+        return row.device_id
+
+    return _read(client, query)

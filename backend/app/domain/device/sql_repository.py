@@ -5,10 +5,11 @@ import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, literal, select, update
+from sqlalchemy import delete, exists, literal, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domain.device.credential_host import placed_on
 from app.domain.device.models import (
     DeviceAuthCodeRow,
     DeviceHealthRow,
@@ -232,7 +233,13 @@ class SqlDeviceRepository:
             )
             .with_for_update()
         )
-        return live is not None and await self._session.get(DeviceRow, live) is None
+        if live is None or await self._session.get(DeviceRow, live) is not None:
+            return False
+        # A machine removed while an environment was still placed on it is
+        # never enrolled under its old id again: that environment names the
+        # machine by id alone, and would reach whoever enrolls it next
+        # (`machine.session_work`, a re-bind is a new device id).
+        return not await self._session.scalar(select(exists(placed_on(live))))
 
     async def list_enrolled_by(self, owner_user_id: int) -> list[Device]:
         rows = (
