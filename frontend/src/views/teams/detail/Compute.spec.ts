@@ -147,6 +147,12 @@ const refused = {
   checked_at: '2026-11-30T08:00:00Z',
 }
 
+/** The element whose whole text is `text`, however it is split into spans. */
+function wholeText(text: string) {
+  return (_: string, element: Element | null) =>
+    element?.textContent?.trim() === text && ![...element.children].some((child) => child.textContent?.trim() === text)
+}
+
 it('a machine that cannot give a sandbox says why and what to run, and 重新检查 replaces the answer in place', async () => {
   vi.mocked(listTeamDevices).mockResolvedValue({ devices: [{ ...device, sandbox: refused }], can_manage: true })
   vi.mocked(checkSandbox)
@@ -154,12 +160,12 @@ it('a machine that cannot give a sandbox says why and what to run, and 重新检
     .mockResolvedValueOnce({ ...refused, isolates: true, reason: null, command: null })
   const view = mount()
   await view.findByText('沙箱不可用')
-  expect(view.getByText(refused.command)).toBeTruthy()
+  expect(view.getByText(wholeText(refused.command))).toBeTruthy()
   expect(view.getByText(/系统的 AppArmor 策略阻止了启用沙箱模式/)).toBeTruthy()
   await waitFor(() => expect(checkSandbox).toHaveBeenCalledTimes(1))
   await fireEvent.click(view.getByRole('button', { name: '重新检查' }))
   await waitFor(() => expect(view.queryByText('沙箱不可用')).toBeNull())
-  expect(view.queryByText(refused.command)).toBeNull()
+  expect(view.queryByText(wholeText(refused.command))).toBeNull()
 })
 
 it('a Windows machine is told why, with no command to copy', async () => {

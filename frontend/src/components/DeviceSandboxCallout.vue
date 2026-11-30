@@ -40,13 +40,25 @@ async function copy() {
       <div v-if="title" class="sandbox-callout__title">{{ t('teams.compute.sandbox.title') }}</div>
       <div class="sandbox-callout__text">{{ t('teams.compute.sandbox.consequence') }}</div>
       <div v-if="reason" class="sandbox-callout__reason">{{ reason }}</div>
-      <div v-if="sandbox.command" class="sandbox-callout__command">{{ sandbox.command }}</div>
+      <!-- One unbreakable span per word: a narrow box wraps between words, never inside a flag. -->
+      <div v-if="sandbox.command" class="sandbox-callout__command">
+        <template v-for="(word, index) in sandbox.command.split(' ')" :key="index"
+          ><span class="sandbox-callout__word">{{ word }}</span
+          >{{ ' ' }}</template
+        >
+      </div>
     </div>
     <div v-if="sandbox.command" class="sandbox-callout__actions">
       <BaseButton kind="secondary" size="sm" prepend-icon="mdi-content-copy" @click="copy">{{
         copied ? t('teams.compute.sandbox.copied') : t('teams.compute.sandbox.copy')
       }}</BaseButton>
-      <BaseButton kind="secondary" size="sm" :disabled="checking" @click="$emit('recheck')">
+      <BaseButton
+        kind="secondary"
+        size="sm"
+        :class="{ 'sandbox-callout__checking': checking }"
+        :aria-disabled="checking"
+        @click="checking || $emit('recheck')"
+      >
         <v-progress-circular v-if="checking" class="sandbox-callout__spin" indeterminate size="12" width="2" />
         {{ checking ? t('teams.compute.sandbox.checking') : t('teams.compute.sandbox.recheck') }}
       </BaseButton>
@@ -116,6 +128,15 @@ async function copy() {
 
 .sandbox-callout__actions :deep(.v-btn) {
   background: var(--surface);
+}
+
+.sandbox-callout__word {
+  white-space: nowrap;
+}
+
+.sandbox-callout__checking {
+  color: var(--muted);
+  pointer-events: none;
 }
 
 .sandbox-callout__spin {

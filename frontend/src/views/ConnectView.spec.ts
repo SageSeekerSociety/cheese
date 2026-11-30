@@ -31,6 +31,12 @@ const refused = {
   checked_at: '2026-11-30T08:00:00Z',
 }
 
+/** The element whose whole text is `text`, however it is split into spans. */
+function wholeText(text: string) {
+  return (_: string, element: Element | null) =>
+    element?.textContent?.trim() === text && ![...element.children].some((child) => child.textContent?.trim() === text)
+}
+
 function mount() {
   return render(ConnectView, {
     global: { plugins: [createVuetify({ components, directives }), i18n], stubs: { RouterLink: true } },
@@ -62,7 +68,7 @@ it('shows why the machine cannot give a sandbox once it has answered, and 重新
 
   await vi.advanceTimersByTimeAsync(6000)
   await view.findByText('无法以沙箱模式使用这台设备')
-  expect(view.getByText(refused.command)).toBeTruthy()
+  expect(view.getByText(wholeText(refused.command))).toBeTruthy()
   expect(readSandbox).toHaveBeenCalledWith('dev-1')
 
   await fireEvent.click(view.getByRole('button', { name: '重新检查' }))
