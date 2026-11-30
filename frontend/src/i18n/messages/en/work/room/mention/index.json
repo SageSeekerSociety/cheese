@@ -14,5 +14,8 @@
   "noMatch": "No matches",
   "outsideGroup": "Not in this channel",
   "channelGroup": "Channels",
-  "docGroup": "Documents"
+  "docGroup": "Documents",
+  "outsideJoins": "Joins the channel when you send",
+  "outsideNotified": "Will be notified",
+  "outsideCantSee": "Can't see this message"
 }

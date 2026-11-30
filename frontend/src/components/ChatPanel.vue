@@ -780,6 +780,7 @@ useComposerShortcut({
             <MentionOutsidePrompt
               docked
               :names="mentionOutside.names(outsidePrompt.handles)"
+              :count="outsidePrompt.handles.length"
               :members-only="outsidePrompt.members_only"
               :may-add="outsidePrompt.may_add"
               :adding="outsideAdding"

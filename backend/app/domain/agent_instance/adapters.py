@@ -16,7 +16,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domain.agent_instance.own import owned_in_project
+from app.domain.agent_instance.own import on_team_connections, owned_in_project
 from app.domain.agent_instance.services import AgentInstanceService
 from app.domain.identity.handles import CHEESE_NAME, agent_instance_handle
 from app.domain.membership.ports import TeammateSeat
@@ -137,6 +137,7 @@ async def project_team(
     if not instances:
         return []
     owners = await _own_owners(session, project_id, instances=instances)
+    team = await on_team_connections(session, [instance.id for instance in instances])
     seats: list[TeammateSeat] = []
     for instance in instances:
         own = owners.get(instance.id)
@@ -151,6 +152,7 @@ async def project_team(
                 active=instance.is_active,
                 is_default=instance.id == default_instance_id,
                 owner_handle=own,
+                team_connection=instance.id in team,
             )
         )
     return seats
