@@ -1,0 +1,220 @@
+"""Every machine that connects to the platform has one connection record: its
+id, the token it dials with, and its name — an enrolled execution machine as
+much as a computer connected only for subscription logins
+(docs/plans/2026-11-29-execution-machines-and-subscriptions.md §3).
+
+So the record existing says nothing any more, and each way a machine goes
+must take its record's token with it: a machine removed, disposed of by the
+platform, or left by a closed account stops opening anything, unless
+something still on that computer uses its connection. What is read back is
+what the server answers the machine's token, and the record as stored.
+"""
+
+import pytest
+from sqlalchemy import select
+
+from app.domain.device.models import DeviceClaudeLoginRow, ModelCredentialHost
+from app.domain.device.supply import Supply
+from app.domain.device.wiring import sql_device_service
+from app.domain.team.services import team_service
+from app.domain.user.models import User
+from app.domain.user.tokens import digest_token
+from tests.conftest import seed_user
+from tests.integration.conftest import session_auth_headers
+from tests.integration.test_a_removed_machine_is_disconnected import (
+    _bearer,
+    _enroll,
+    _until,
+)
+from tests.integration.test_account_closure_revokes_subscriptions import _close
+from tests.integration.test_credential_host_revocation import (
+    _asked_who,
+    _connects,
+    _place,
+    _release_environment,
+    _remove_machine,
+)
+from tests.integration.test_team_model_connections import setup_team
+from tests.support.connected_computer import ConnectedComputer
+
+
+def _record(client, machine: str) -> tuple[str | None, str] | None:
+    async def read():
+        async with client.test_factory() as db:
+            row = await db.get(ModelCredentialHost, machine)
+            return (row.token_digest, row.name) if row is not None else None
+
+    return client.portal.call(read)
+
+
+def _opens(client, token: str) -> bool:
+    return client.get("/connector/device/me", headers=_bearer(token)).status_code == 200
+
+
+def test_an_enrolled_machine_has_a_record_of_its_token_and_name(client):
+    owner = seed_user(client, "ines")
+    machine = _enroll(client, owner)
+
+    assert _record(client, machine["device_id"]) == (
+        digest_token(machine["token"]),
+        "lab-box",
+    )
+
+    renamed = client.patch(
+        f"/connector/my/devices/{machine['device_id']}",
+        json={"name": "bench"},
+        headers=_bearer(owner),
+    )
+    assert renamed.status_code == 200, renamed.text
+    assert _record(client, machine["device_id"]) == (
+        digest_token(machine["token"]),
+        "bench",
+    )
+
+
+def _cloud_machine(client) -> tuple[str, int, str]:
+    async def open_one():
+        async with client.test_factory() as db:
+            owner = await db.scalar(select(User).where(User.username == "pool"))
+            devices = sql_device_service(db)
+            device = await devices.approve(
+                await devices.start("pool-host"),
+                owner_user_id=owner.id,
+                team_id=(await team_service(db).ensure_personal_team(owner.id)).id,
+                supply=Supply.cloud,
+                name="pool-host",
+            )
+            token = await devices.bootstrap_token(device.device_id)
+            await db.commit()
+            return device.device_id, owner.id, token
+
+    seed_user(client, "pool")
+    return client.portal.call(open_one)
+
+
+def test_a_cloud_machine_bootstrapped_again_dials_with_its_latest_token_only(client):
+    machine, _owner, first = _cloud_machine(client)
+
+    async def again():
+        async with client.test_factory() as db:
+            token = await sql_device_service(db).bootstrap_token(machine)
+            await db.commit()
+            return token
+
+    latest = client.portal.call(again)
+
+    assert _record(client, machine) == (digest_token(latest), "pool-host")
+    assert _opens(client, latest)
+    assert not _opens(client, first)
+
+
+def test_a_cloud_machine_the_platform_disposes_of_opens_nothing(client):
+    machine, owner, token = _cloud_machine(client)
+    assert _opens(client, token)
+
+    async def dispose():
+        async with client.test_factory() as db:
+            await sql_device_service(db).delete_platform_provisioned(
+                machine, actor_user_id=owner
+            )
+            await db.commit()
+
+    client.portal.call(dispose)
+
+    assert not _opens(client, token)
+
+
+def test_a_removed_machine_with_nothing_on_it_opens_nothing(client):
+    owner = seed_user(client, "kemal")
+    machine = _enroll(client, owner)
+    assert _opens(client, machine["token"])
+
+    removed = client.delete(
+        f"/connector/my/devices/{machine['device_id']}", headers=_bearer(owner)
+    )
+    assert removed.status_code == 200, removed.text
+
+    assert not _opens(client, machine["token"])
+
+
+def test_a_closed_accounts_own_machine_opens_nothing(client, monkeypatch):
+    owner = seed_user(client, "dora")
+    machine = _enroll(client, owner)
+    assert _opens(client, machine["token"])
+
+    _close(client, monkeypatch, "dora")
+
+    # Its connection is let go just after the closing commits.
+    assert _until(lambda: not _opens(client, machine["token"]))
+
+
+@pytest.fixture
+def computer(monkeypatch) -> ConnectedComputer:
+    machine = ConnectedComputer()
+    monkeypatch.setattr("app.api.routes.connector.connections.device_hub", machine)
+    return machine
+
+
+def test_a_machine_removed_under_an_environment_goes_once_that_is_released(
+    client, computer
+):
+    """An execution machine that never held a subscription, removed while a
+    room's environment is still on it: its connection stays for that
+    environment, and once it is released the machine's next connection takes
+    the connection away."""
+    project, team, _, _ = setup_team(client)
+
+    async def enroll():
+        async with client.test_factory() as db:
+            bob = await db.scalar(select(User).where(User.username == "bob"))
+            devices = sql_device_service(db)
+            device = await devices.approve(
+                await devices.start("lab-box"),
+                owner_user_id=bob.id,
+                team_id=team,
+                supply=Supply.self_hosted,
+            )
+            token = await devices.issue_token(device.device_id)
+            await db.commit()
+            return device.device_id, token
+
+    device, token = client.portal.call(enroll)
+    computer.device_id = device
+    environment = _place(client, project, device)
+
+    _remove_machine(client, device)
+    assert _asked_who(client, token) == 200
+    assert computer.online
+
+    _release_environment(client, environment, device)
+    _connects(client, computer)
+
+    assert _asked_who(client, token) != 200
+    assert not computer.online
+
+
+def test_a_login_records_who_logged_it_in(client):
+    _, team, _, _ = setup_team(client)
+    start = client.post(
+        f"/connector/teams/{team}/claude-login", headers=session_auth_headers("bob")
+    ).json()
+    registered = client.post(
+        "/connector/model-login/register",
+        json={"ticket": start["ticket"], "computer_name": "laptop"},
+    )
+    assert registered.status_code == 200, registered.text
+
+    async def read():
+        async with client.test_factory() as db:
+            login = await db.scalar(
+                select(DeviceClaudeLoginRow).where(
+                    DeviceClaudeLoginRow.local_id == registered.json()["login_id"]
+                )
+            )
+            bob = await db.scalar(select(User.id).where(User.username == "bob"))
+            return login.owner_user_id, login.logged_in_by_user_id, bob
+
+    owner, logged_in_by, bob = client.portal.call(read)
+    # A team connection: nobody's own, logged in by Bob.
+    assert owner is None
+    assert logged_in_by == bob

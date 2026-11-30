@@ -32,7 +32,6 @@ from app.domain.device.models import DeviceClaudeLoginRow, DeviceRow
 from app.domain.device.supply import Supply
 from app.domain.device.wiring import sql_device_service
 from app.domain.user.models import User
-from app.domain.user.tokens import digest_token
 from tests.support.devices import enrollment_team
 
 pytestmark = pytest.mark.skipif(
@@ -246,29 +245,31 @@ class _Hub:
 
 
 async def _device(factory, supply: Supply) -> str:
-    device_id = uuid.uuid4().hex[:12]
+    """A machine enrolled as each kind is: a person's through the device flow,
+    a cloud machine by the platform with a bootstrap token."""
+    suffix = uuid.uuid4().hex[:12]
     async with factory() as session:
         owner = User(
-            username=f"u{device_id}",
-            email=f"{device_id}@example.io",
+            username=f"u{suffix}",
+            email=f"{suffix}@example.io",
             created_at=datetime.now(UTC),
             updated_at=datetime.now(UTC),
         )
         session.add(owner)
         await session.flush()
-        session.add(
-            DeviceRow(
-                team_id=await enrollment_team(sql_device_service(session), owner.id),
-                device_id=device_id,
-                name="laptop",
-                token_digest=digest_token(f"tok-{device_id}"),
-                owner_user_id=owner.id,
-                created_at=datetime.now(UTC),
-                supply=supply,
-            )
+        devices = sql_device_service(session)
+        device = await devices.approve(
+            await devices.start("laptop"),
+            owner_user_id=owner.id,
+            team_id=await enrollment_team(devices, owner.id),
+            supply=supply,
         )
+        if supply is Supply.cloud:
+            await devices.bootstrap_token(device.device_id)
+        else:
+            await devices.issue_token(device.device_id)
         await session.commit()
-    return device_id
+    return device.device_id
 
 
 async def test_a_persons_machine_is_asked_as_it_connects_and_the_answer_kept(
