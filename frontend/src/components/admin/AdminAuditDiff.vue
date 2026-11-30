@@ -8,8 +8,9 @@ import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 //
 // 审计区从「谁动了」升级成「动了什么」就靠这一块。三条规定：
 //
-//   1. **只显示有变化的字段**。两份快照各有十几个键，逐键全列出来，变化反而
-//      淹没在没动的字段里。并集键集合里筛掉两边相等的，剩下的一行一条。
+//   1. **只显示有变化的字段**。`before` 是写前整份快照，`after` 只是这次提交的
+//      字段，所以候选键是 `after` 的键（删除没有 `after`，候选是 `before` 的键），
+//      再筛掉两边相等的，剩下的一行一条。
 //   2. **字段名说人话**。`upstream_model` 这类键名是实现词，界面给「上游模型」。
 //      映射是**字面量表**（catalog.spec.ts 靠 grep 认键，拼接键会被判死键）；
 //      表里没有的键收进「其它字段」，值照原样给 —— 一个没认出的字段不该整行丢掉。
@@ -85,7 +86,10 @@ function same(a: unknown, b: unknown): boolean {
 const rows = computed<DiffRow[]>(() => {
   const before = props.before ?? {}
   const after = props.after ?? {}
-  const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])]
+  // `after` 只装这次写提交的字段（改名只带名字、停用只带 `blocked`），`before` 是
+  // 写前整份快照：有 `after` 时只有它的键可能变了，快照里别的键是没动。没有
+  // `after` 的（删除）才是写前的每个字段都没了。
+  const keys = props.after === null ? Object.keys(before) : Object.keys(after)
   return keys
     .filter((key) => !same(before[key], after[key]))
     .map((key) => {
