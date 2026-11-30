@@ -76,17 +76,24 @@ const sandboxFixed = ref(false)
 const SANDBOX_READ_EVERY_MS = 3000
 const SANDBOX_READS = 60
 let sandboxTimer: number | undefined
+let left = false
 function awaitSandbox(deviceId: string, reads = SANDBOX_READS) {
   sandboxTimer = window.setTimeout(async () => {
     const answer = await readSandbox(deviceId).catch(() => null)
+    // A read still on its way when the page was left starts no further one.
+    if (left) return
     if (answer) sandbox.value = answer
     else if (reads > 1) awaitSandbox(deviceId, reads - 1)
   }, SANDBOX_READ_EVERY_MS)
 }
-onBeforeUnmount(() => window.clearTimeout(sandboxTimer))
+onBeforeUnmount(() => {
+  left = true
+  window.clearTimeout(sandboxTimer)
+})
 
 async function recheck() {
   if (!approved.value) return
+  error.value = null
   checking.value = true
   try {
     const answer = await checkSandbox(approved.value.device_id)

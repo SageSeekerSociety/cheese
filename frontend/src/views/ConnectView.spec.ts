@@ -71,6 +71,19 @@ it('shows why the machine cannot give a sandbox once it has answered, and 重新
   expect(view.queryByText('无法以沙箱模式使用这台设备')).toBeNull()
 })
 
+it('stops reading once the page is left, even with a read on its way', async () => {
+  let answer: (value: null) => void = () => {}
+  vi.mocked(readSandbox).mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+  const view = mount()
+  await approve(view)
+  await vi.advanceTimersByTimeAsync(3500)
+  expect(readSandbox).toHaveBeenCalledTimes(1)
+  view.unmount()
+  answer(null)
+  await vi.advanceTimersByTimeAsync(30000)
+  expect(readSandbox).toHaveBeenCalledTimes(1)
+})
+
 it('adds nothing when the machine can give a sandbox from the start', async () => {
   vi.mocked(readSandbox).mockResolvedValue({ ...refused, isolates: true, reason: null, command: null })
   const view = mount()
