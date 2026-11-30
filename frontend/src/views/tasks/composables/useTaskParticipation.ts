@@ -5,8 +5,9 @@ import { useRouter } from 'vue-router'
 
 import { useEvents } from '../events'
 
-import { TaskBoardApi } from '@/api/taskBoard'
+import { type StartedProject, TaskBoardApi } from '@/api/taskBoard'
 import { t } from '@/i18n'
+import { loadComposerDraft, saveComposerDraft } from '@/lib/composerDrafts'
 import { toast } from '@/lib/toast'
 import { useDialog } from '@/plugins/dialog'
 import AccountService from '@/services/account'
@@ -23,9 +24,19 @@ export function useTaskParticipation(taskDataModule: ReturnType<typeof useTaskDa
   /** 直接开始的题点了就开始；申请制的题先申请，等出题人通过。 */
   const direct = () => taskData.value?.startMode === 'DIRECT'
 
-  /** 开始了就进项目；申请制的题申请时还没有项目（通过后点「开始做这道题」才建），留在题目页。 */
-  const opened = async (project: { id: string } | null) => {
-    if (project) {
+  /** 开始了就进项目；申请制的题申请时还没有项目（通过后点「开始做这道题」才建），留在题目页。
+   *  新手题的项目带着第一句（`first_request`）：写进「综合」的输入框、点名项目里的队友，
+   *  直接进「综合」，人点发送就开始。输入框里已经有人写过的东西不盖掉。 */
+  const opened = async (project: StartedProject | null) => {
+    if (project?.first_request && project.root_topic_id) {
+      const room = project.root_topic_id
+      if (!loadComposerDraft(room)?.draft) {
+        const { teammate, text } = project.first_request
+        saveComposerDraft(room, { draft: `@${teammate} ${text}`, reply: null, atts: [] })
+      }
+      toast.success(t('tasks.participation.started'))
+      await router.push({ name: 'workspace-topic', params: { projectId: project.id, topicId: room } })
+    } else if (project) {
       toast.success(t('tasks.participation.started'))
       await router.push(`/projects/${project.id}`)
     } else {
