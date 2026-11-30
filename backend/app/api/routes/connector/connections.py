@@ -12,7 +12,7 @@ from typing import Any
 
 from fastapi import APIRouter
 from pydantic import BaseModel
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.auth import ActorResolverDep
 from app.api.request_deps import DbSession
@@ -28,6 +28,7 @@ from app.api.routes.connector.schemas import (
     RenameDeviceRequest,
 )
 from app.api.write_access import ROUTE_DECIDES, Can
+from app.core import background
 from app.core.device_failures import DeviceOffline
 from app.core.errors import (
     ConflictError,
@@ -541,7 +542,9 @@ async def unbind_my_device(
     stops working and its live link ends, unless something else on the
     platform still uses the same machine's connection — a subscription login
     kept there, a removal waiting for the machine to log one out
-    (`credential_host`)."""
+    (`credential_host`). That is settled once this answers, in the
+    background: an online connector is asked to remove itself first, and
+    the person removing the machine does not wait for it to answer."""
     user_id = await _require_user(resolver)
     hosts = await service.remove(device_id, actor_user_id=user_id)
     if not hosts:
@@ -549,8 +552,12 @@ async def unbind_my_device(
         return {"deleted": True, "device_id": device_id}
     # The machine is gone before what it leaves on that connection is judged.
     await db.commit()
-    for host_id in hosts:
-        await owner_login.release_host(db, device_hub, host_id)
+    background.spawn(
+        owner_login.release_hosts(
+            async_sessionmaker(db.bind, expire_on_commit=False), device_hub, hosts
+        ),
+        name="release a removed machine's connection",
+    )
     return {"deleted": True, "device_id": device_id}
 
 

@@ -458,6 +458,25 @@ async def let_go(
             )
 
 
+async def release_hosts(session_factory, hub, host_ids: Sequence[str]) -> None:
+    """Once an execution machine's removal is committed: each connection it
+    leaves (`release_host`) is revoked and hung up on if nothing uses it any
+    more. Run in the background, one session per connection, so the person
+    removing the machine does not wait for its connector to answer; one that
+    fails is left to the machine's next dial and logged, the removal being
+    done already."""
+    for host_id in host_ids:
+        try:
+            async with session_factory() as session:
+                await release_host(session, hub, host_id)
+        except Exception:
+            logger.warning(
+                "connection %s of a removed machine left to its next dial",
+                host_id,
+                exc_info=True,
+            )
+
+
 async def release_host(
     session: AsyncSession, hub, host_id: str, *, now: bool = False
 ) -> bool:
