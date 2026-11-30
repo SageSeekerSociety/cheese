@@ -42,6 +42,7 @@ from starlette.websockets import WebSocketState
 from app.api.auth import ActorResolverDep, PresentedCredential
 from app.api.request_deps import DbSession
 from app.api.routes.connector.schemas import (
+    ConnectorSandboxOut,
     ConnectRequest,
     DevicePollRequest,
     DeviceStartRequest,
@@ -401,7 +402,11 @@ async def device_me(
     raise UnauthorizedError("unknown or missing device token")
 
 
-@router.get("/device/sandbox", response_model=None)
+@router.get(
+    "/device/sandbox",
+    response_model=None,
+    responses={200: {"model": ConnectorSandboxOut}},
+)
 async def device_sandbox(
     db: DbSession, service: DeviceServiceDep, token: PresentedCredential
 ) -> dict[str, Any] | None:

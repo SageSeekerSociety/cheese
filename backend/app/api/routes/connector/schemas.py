@@ -6,7 +6,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, RootModel, StringConstraints
 
 from app.domain.device.login_kind import ConnectionKind
 
@@ -105,6 +105,20 @@ class EnrollmentDeviceOut(BaseModel):
 
 class AccessibleDevicesOut(BaseModel):
     devices: list[EnrollmentDeviceOut]
+
+
+class ConnectorSandboxAnswer(BaseModel):
+    """What a machine last said about giving a session a sandbox, for its own
+    connector to print: the reason in English and the command that fixes it."""
+
+    isolates: bool
+    reason: str | None = None
+    command: str | None = None
+    checked_at: str
+
+
+class ConnectorSandboxOut(RootModel[ConnectorSandboxAnswer | None]):
+    """``null`` until the machine has answered."""
 
 
 class AccountConnectionOut(BaseModel):
