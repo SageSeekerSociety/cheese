@@ -505,6 +505,8 @@ def image_owner(options, root: Path, *, start_runtime=True, origin=None):
                         "state": str(state),
                     }
                 ),
+                "-v",
+                "executor=" + json.dumps({"home": str(work), "state": str(state)}),
                 input="""
 INSERT INTO "user" (id,username,email,created_at,updated_at)
 VALUES (42,'acceptance','acceptance@example.test',now(),now());
@@ -523,6 +525,10 @@ SELECT '11111111-1111-1111-1111-111111111111','Acceptance','acceptance',id,
        'off','{}',now(),now()
 FROM team WHERE personal_owner_user_id = 42;
 INSERT INTO hosted_device (device_id,owner_user_id) VALUES ('acceptance-machine',42);
+-- The connector's credential lives on its connection record (model_credential_hosts);
+-- the owner reads only that. sha256('acceptance'), as app.domain.user.tokens.digest_token.
+INSERT INTO model_credential_hosts (id,token_digest,name)
+VALUES ('acceptance-machine','c1514c6cdad166c18aa557dc1d780ba84c0e32df7633235385023eb429377e74','acceptance');
 INSERT INTO topics (id,project_id,title,kind,status,is_private,created_at,updated_at)
 VALUES ('22222222-2222-2222-2222-222222222222','11111111-1111-1111-1111-111111111111',
         'Acceptance','room','active',false,now(),now());
@@ -531,6 +537,20 @@ INSERT INTO agent_sessions
   created_at,updated_at)
 VALUES ('33333333-3333-3333-3333-333333333333','22222222-2222-2222-2222-222222222222',
         'acceptance-agent','claude-code',:'lease'::json,:'lease'::json,now(),now());
+-- The owner finds a session's machine through the environment it is attached
+-- to, and admits a credential only for that attachment's generation.
+INSERT INTO environments
+ (id,topic_id,project_id,device_id,resource_id,room_resource_id,choice,executor,
+  status,created_at,updated_at)
+VALUES ('55555555-5555-5555-5555-555555555555','22222222-2222-2222-2222-222222222222',
+        '11111111-1111-1111-1111-111111111111','acceptance-machine',
+        '22222222-2222-2222-2222-222222222222','22222222-2222-2222-2222-222222222222',
+        '{}',:'executor'::jsonb,'ready',now(),now());
+INSERT INTO environment_attachments
+ (id,environment_id,session_id,conversation_id,generation,acted_at)
+VALUES ('33333333-3333-3333-3333-333333333333','55555555-5555-5555-5555-555555555555',
+        '33333333-3333-3333-3333-333333333333','22222222-2222-2222-2222-222222222222',
+        '66666666-6666-6666-6666-666666666666',now());
 """,
             )
             started = time.monotonic()
@@ -809,7 +829,7 @@ def refused_connection_acceptance(endpoint, token, work, log):
 def image_acceptance(options, root: Path) -> int:
     with image_owner(options, root) as owner:
         # The context sets the signing secret before application imports cache it.
-        from app.core.sandbox_auth import mint_scoped_token
+        from app.core.sandbox_auth import bind_resource_token, mint_scoped_token
         from app.domain.agent import execution
         from app.domain.agent.device_hub import DeviceCallError
         from app.domain.agent.device_hub_rpc import RemoteDeviceHub
@@ -861,10 +881,16 @@ def image_acceptance(options, root: Path) -> int:
         record(log, "roundtrip_started")
         topic = "22222222-2222-2222-2222-222222222222"
         endpoint = f"{url}/topics/{topic}/execution/{topic}"
-        token = mint_scoped_token(
-            project_id="11111111-1111-1111-1111-111111111111",
-            topic_id=topic,
-            resource_id=topic,
+        # The session and attachment generation seeded above: the owner admits
+        # a credential only for the attachment it names.
+        token = bind_resource_token(
+            mint_scoped_token(
+                project_id="11111111-1111-1111-1111-111111111111",
+                topic_id=topic,
+            ),
+            topic,
+            session_id="33333333-3333-3333-3333-333333333333",
+            lease_generation="66666666-6666-6666-6666-666666666666",
         )
         wrong_project = mint_scoped_token(
             project_id="44444444-4444-4444-4444-444444444444",

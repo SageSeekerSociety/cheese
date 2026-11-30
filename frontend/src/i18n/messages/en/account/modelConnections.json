@@ -46,6 +46,7 @@
   "models": "Available models",
   "addSubscription": "Add Claude subscription",
   "loginHint": "The subscription signs in on the computer where you run the command, and works only while that computer is on and online",
+  "storedOnComputer": "Session history, private channels included, is saved on the computer you log in on. Log in only on a computer you trust.",
   "loginTerminal": "Run this command on the computer that will hold the subscription login, then recheck. The command expires in 15 minutes and can be used once.",
   "saveModels": "Save models",
   "addPersonal": "Add my connection",

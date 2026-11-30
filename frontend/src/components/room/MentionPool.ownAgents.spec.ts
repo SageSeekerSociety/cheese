@@ -74,3 +74,25 @@ describe('@ 候选里成员自己的 Claude Code', () => {
     expect(await poolFor('alice', MEMBERS, false)).toContain('cheese-carols')
   })
 })
+
+describe('@ 候选里用团队连接的队友', () => {
+  // 团队连接的队友不是谁的助手：任何频道里有人 @ 它就入座（#5477），私密频道也一样。
+  // 项目自己的队友（没有主人、也不是团队连接）只在自己坐着的房间里叫得动。
+  const WITH_TEAMMATES = [
+    ...MEMBERS,
+    { user_handle: 'cheese-kimi', name: 'Kimi 写作', agent: true, team_connection: true },
+    { user_handle: 'cheese-proj', name: '芝士', agent: true },
+  ] as ProjectMemberRow[]
+
+  it('不在频道里也列出', async () => {
+    expect(await poolFor('alice', WITH_TEAMMATES)).toContain('cheese-kimi')
+  })
+
+  it('私密频道里也列出，不看添加它的人在不在', async () => {
+    expect(await poolFor('alice', WITH_TEAMMATES, true)).toContain('cheese-kimi')
+  })
+
+  it('项目自己的队友不在这个房间时不列', async () => {
+    expect(await poolFor('alice', WITH_TEAMMATES)).not.toContain('cheese-proj')
+  })
+})

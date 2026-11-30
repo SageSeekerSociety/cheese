@@ -110,6 +110,7 @@ const outsidePrompt = computed(() => {
   if (!asked) return null
   return {
     names: asked.handles.map((h) => people.names.value[h] ?? h).join(t('work.room.roster.listSeparator')),
+    count: asked.handles.length,
     membersOnly: asked.members_only,
     mayAdd: asked.may_add,
     adding: doc.mentionOutside.adding.value,
