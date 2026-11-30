@@ -19,6 +19,10 @@ const props = defineProps<{
 defineEmits<{ recheck: [] }>()
 
 const reason = computed(() => renderNoticeMessage(props.sandbox.reason, ''))
+// Each word with the space after it, the last one bare: joined, they are the command exactly.
+const words = computed(() =>
+  (props.sandbox.command ?? '').split(' ').map((word, i, all) => (i < all.length - 1 ? `${word} ` : word))
+)
 const copied = ref(false)
 
 async function copy() {
@@ -40,12 +44,10 @@ async function copy() {
       <div v-if="title" class="sandbox-callout__title">{{ t('teams.compute.sandbox.title') }}</div>
       <div class="sandbox-callout__text">{{ t('teams.compute.sandbox.consequence') }}</div>
       <div v-if="reason" class="sandbox-callout__reason">{{ reason }}</div>
-      <!-- One unbreakable span per word: a narrow box wraps between words, never inside a flag. -->
+      <!-- One inline-block per word, its own space inside it: a narrow box wraps between words, never
+           inside a flag, and the command's text (read aloud, selected, copied) keeps every space. -->
       <div v-if="sandbox.command" class="sandbox-callout__command">
-        <template v-for="(word, index) in sandbox.command.split(' ')" :key="index"
-          ><span class="sandbox-callout__word">{{ word }}</span
-          >{{ ' ' }}</template
-        >
+        <span v-for="(word, index) in words" :key="index" class="sandbox-callout__word">{{ word }}</span>
       </div>
     </div>
     <div v-if="sandbox.command" class="sandbox-callout__actions">
@@ -136,7 +138,9 @@ async function copy() {
 }
 
 .sandbox-callout__word {
-  white-space: nowrap;
+  display: inline-block;
+  max-width: 100%;
+  white-space: pre;
 }
 
 .sandbox-callout__checking {
