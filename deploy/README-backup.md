@@ -115,13 +115,14 @@ Off-site retention of the dumps is the bucket's lifecycle rule
 `expire-db-dumps-30d`: objects under `db/` expire 30 days after upload (maxAge
 2592000 s). It runs server-side, so the box needs no delete permission. The
 bucket has one other rule, `restore-expire-1d`: objects under `restore/` expire
-one day after upload (maxAge 86400 s). On dev this bucket is also the backend's
-private bucket (`TRANSCRIPT_S3_BUCKET`), and `restore/` is where
+one day after upload (maxAge 86400 s). This bucket is also the private bucket
+(`TRANSCRIPT_S3_BUCKET`) of the backend on the dev box, the one deployment that
+serves `okcheese.com` and, as aliases, `okcheese.cn` and `cheese.ruc.edu.cn`
+(`FRONTEND_ALIASES`), so the rule covers every origin. `restore/` is where
 `agent.session_restore` stages a conversation rebuilt from the session record
 for a runner to download. The backend deletes that object once the session has
 started; the rule removes one left behind when the backend dies between the
-upload and the delete. Production does not have this rule yet; where its
-private bucket lives has not been checked. Both rules were read
+upload and the delete. Both rules were read
 back from the Cloudflare API on 2026-11-30. They reach `db/` and `restore/` and
 nothing else: nothing under `session-records/`, `transcripts/`, `archive/` or a
 `prod-*` prefix expires, and no rule may be added that reaches them. The upload uses a **scoped R2 API token** (Object
