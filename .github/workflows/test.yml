@@ -197,12 +197,16 @@ jobs:
             --ignore=tests/forgejo -k 'not kotlin' "${mark_args[@]}" \
             -p scripts.ci_shard --ci-integration-files="$RUNNER_TEMP/integration-files.json" \
             --ci-selection-output="$RUNNER_TEMP/backend-expected"
+          uv run python -m scripts.assert_shards_complete \
+            --write-plan "$RUNNER_TEMP/backend-expected" "$RUNNER_TEMP/backend-cases-expected/cases.json"
 
+      # The plan as a bare case list, the form the coverage check downloads
+      # (assert_shards_complete says why it is kept small).
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: ${{ !cancelled() && steps.collect.outcome == 'success' }}
         with:
-          name: backend-expected-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/backend-expected/
+          name: backend-cases-expected-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/backend-cases-expected/
           if-no-files-found: error
           retention-days: 14
 
@@ -687,6 +691,18 @@ jobs:
           --at-least "$LAYER_FLOOR"
           --selection-dir "$RUNNER_TEMP/backend-results"
           --reruns "$RUNNER_TEMP/backend-results/reruns.jsonl"
+          --executed-output "$RUNNER_TEMP/backend-cases/cases.json"
+
+      # What the coverage check reads of this partition: the cases the step
+      # above verified, written only when it passed. The full results below
+      # are for people reading a failure.
+      - name: Preserve the verified case list
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: backend-cases-${{ matrix.layer }}-${{ strategy.job-index }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/backend-cases/
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Preserve test results and selection
         if: ${{ !cancelled() }}
@@ -991,6 +1007,18 @@ jobs:
           --at-least "$LAYER_FLOOR" $ALLOW_EMPTY
           --selection-dir "$RUNNER_TEMP/backend-results"
           --reruns "$RUNNER_TEMP/backend-results/reruns.jsonl"
+          --executed-output "$RUNNER_TEMP/backend-cases/cases.json"
+
+      # As in the test job: the cases the step above verified, for the
+      # coverage check. A traced run verifies nothing, so it has none.
+      - name: Preserve the verified case list
+        if: ${{ success() && !inputs.trace-coverage }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: backend-cases-integration-${{ strategy.job-index }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/backend-cases/
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Preserve test results and selection
         if: ${{ !cancelled() }}
@@ -1017,14 +1045,14 @@ jobs:
           ref: ${{ inputs.ref }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          pattern: backend-*
+          pattern: backend-cases-*
           path: ${{ runner.temp }}/backend-artifacts
       - name: Compare executed partitions with independent collection
         env:
           TEST_RESULT: ${{ needs.test.result }}
           INTEGRATION_RESULT: ${{ needs.integration.result }}
           EXPECT_INTEGRATION: ${{ inputs.integration-files != '[]' }}
-          PLAN_ARTIFACT: backend-expected
+          PLAN_ARTIFACT: backend-cases-expected
         run: |
           python3 -m scripts.assert_shards_complete "$RUNNER_TEMP/backend-artifacts" --plan "$PLAN_ARTIFACT"
           test "$TEST_RESULT" = success
