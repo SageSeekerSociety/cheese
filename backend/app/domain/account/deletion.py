@@ -239,6 +239,9 @@ async def close_account(session: AsyncSession, user_id: int) -> Closed | None:
     machines = {(login.transport_id, login.host_id) for login in logins}
     for login in logins:
         login.revoked_at, login.logged_in, login.name = now, False, None
+        # Removed, it no longer keeps its host (`credential_host.HOLD`), as
+        # in `owner_login.revoke`.
+        login.confirmed_at = None
     devices = (
         await session.scalars(
             select(DeviceRow.device_id).where(DeviceRow.team_id.in_(personal_teams))
