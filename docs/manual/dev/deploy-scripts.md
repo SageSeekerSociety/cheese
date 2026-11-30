@@ -53,7 +53,7 @@ covers:
 
 ## 发版：deploy-docker.sh {#deploy-docker}
 
-用法 `deploy/deploy-docker.sh <image-sha> [compose-file]`，第二个参数默认 `deploy/compose/docker-compose.base.yml`（`deploy/deploy-docker.sh:1-20`）。dev 和 prod 跑的是同一个脚本、同一套 compose，差别只在门禁：`.github/workflows/deploy-dev.yml:249` 与 `.github/workflows/deploy-prod.yml:148`。
+用法 `deploy/deploy-docker.sh <image-sha> [compose-file]`，第二个参数默认 `deploy/compose/docker-compose.base.yml`（`deploy/deploy-docker.sh:1-20`）。dev（服务全部线上地址的部署）和旧 RUC 机器（`deploy-prod.yml` 的目标，不服务线上地址）跑的是同一个脚本、同一套 compose，差别只在门禁：`.github/workflows/deploy-dev.yml:249` 与 `.github/workflows/deploy-prod.yml:148`。
 
 一次发版按下面的顺序走，每步失败都在换流量之前退出：
 
@@ -116,7 +116,7 @@ covers:
 
 | 脚本 | 一句话 |
 |---|---|
-| `deploy-docker.sh` | dev 与 prod 共用的统一发版；滚动替换 app 层，健康检查失败会回滚 |
+| `deploy-docker.sh` | dev 与旧 RUC 机器共用的统一发版；滚动替换 app 层，健康检查失败会回滚 |
 | `registry-retry.sh` | 被 source 的 `retry_pull`：重试到时间预算用完，被拒（凭证、不存在的 ref）不重试；`deploy-docker.sh` 的 pull、`ghcr-login.sh` 和 `git-fetch.sh` 共用 |
 | `ghcr-login.sh` | 发版前登录 ghcr，token 走 stdin，用 `retry_pull` 重试；dev 的 workflow 在检出要发布的提交之前用 main 的这份 |
 | `git-fetch.sh` | dev 发版 job 的两次检出（main 的发版策略、要发布的提交）：从 github.com 取一个提交，用 `retry_pull` 重试，token 走凭证助手，不进命令行、配置和日志；跑的是 eligibility job 从 main 交过来的那份，放在工作区之外 |
@@ -213,4 +213,4 @@ covers:
 - **发版脚本会主动拒绝而不是自动纠正**：`read_slots` 发现 app-router 指着的端口不是两个槽位之一，就直接失败，要人工恢复。槽位之前的版本中断后留下的 `cheese-backend-next`/`cheese-frontend-next`，app-router 没指着它就由 `clear_interrupted_release` 在拉镜像、迁移之前删掉，指着它就在那里失败。手动发布两个槽位之前的旧提交时，旧脚本会先装上自己的 `app-router.conf` 并 reload（30 秒后断开 app-router 上的连接），拉镜像、跑迁移，然后在 `-b` 槽位服务期间拒绝切流量。如果回滚是在 `-b` 槽位服务期间合进 main 的，main 上已经没有带槽位的提交，此后每次自动发版都会这样走一遍再拒绝。补发那一步不再重复它：`deploy-drift.yml` 调 `deploy/converge-deploy-drift.sh`，识别出盒子上是 `-b` 槽位而 main 的树里已经没有槽位，就派发最后一个带槽位的提交（写进 `ref` 输入）把服务换回第一组槽位，main 的下一次发版才能过；最近十个动过 `deploy-docker.sh` 的提交里都没有槽位时，它报错停下，不再每小时重发。`deploy/tests/test-pre-slot-release.sh` 用最后一个这样的提交的脚本验证两种状态，`deploy/tests/test-converge-drift.sh` 验证上面这个选择。同理 `switch_app_router` 的 `nginx -s reload` 失败会把上游文件改回去、失败整个发版，而不是让配置生效一半。
 - **`check-app-tier.sh` 证明的是"跑着的镜像对不对"，不是"服务活不活"**。它读的是 `docker ps` 输出的 tag。健康探针是另一个东西：后端的 `/healthz` 只说进程活着；`/readyz`（`backend/app/api/routes/health.py`）在数据库、Redis 连不上或有路由模块没挂上时返回 503。数据库和 Redis 的探测每个进程同一时刻只跑一份、结果复用 1 秒，每项最多等 2.5 秒，所以公网刷它不会多占数据库连接，两个依赖都卡死时也在发版 curl 的 3 秒内答出 503。发版的 `wait_for_ready`、`deploy.sh` 和后端容器的 compose healthcheck 都看 `/readyz`。
 - **没有 systemd 的主机上，归档清理不会发生**：`deploy-docker.sh:1009-1013` 检测不到 `/run/systemd/system` 时只在日志里说一句"自己安排每分钟触发"，不会失败也不会兜底。
-- **`deploy.sh` 与 `deploy-docker.sh` 是两条不同的路**：前者是 etrip 盒子的发版入口，只做拉镜像、迁移、重启、健康检查，没有滚动、没有排空、没有回滚；dev 和 prod 走的是后者。
+- **`deploy.sh` 与 `deploy-docker.sh` 是两条不同的路**：前者是 etrip 盒子的发版入口，只做拉镜像、迁移、重启、健康检查，没有滚动、没有排空、没有回滚；dev 和旧 RUC 机器走的是后者。
