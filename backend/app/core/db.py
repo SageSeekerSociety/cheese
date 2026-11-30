@@ -301,7 +301,7 @@ def _given_up_by_a_retry_loop(exc: DBAPIError) -> bool:
 
 
 #: Retries start only within this long of the first attempt, so the upgrade
-#: fails inside the deploy job's budget (deploy-prod.yml: 30 minutes); the last
+#: fails well inside the deploy job's budget (deploy-dev.yml: 180 minutes); the last
 #: attempt can still run a ``with_lock_retries`` loop of about 320 s after it.
 MIGRATION_RETRY_BUDGET_S = 600.0
 

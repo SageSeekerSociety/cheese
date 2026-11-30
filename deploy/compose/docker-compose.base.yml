@@ -150,9 +150,7 @@ services:
     labels:
       li.zhifei.cheese.room-cleanup: "true"
     # Default is the current-path image by sha. Override BACKEND_IMAGE for an env
-    # pinned to a different release/path — e.g. the old RUC box (deploy-prod.yml)
-    # is recorded at the v0.16.4 release, whose image is under the pre-rename path
-    # `cheese-backend-py/*`; it deploys RELEASES, not main commits.
+    # pinned to a different release/path (box-local ~/ops/deploy.env).
     image: ${BACKEND_IMAGE:-ghcr.io/sageseekersociety/cheese/backend:${IMAGE_TAG:-main}}
     env_file:
       - ${BACKEND_ENV_FILE:-/home/nictheboy/cheese-backend-py/backend/.env}

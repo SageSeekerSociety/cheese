@@ -197,7 +197,7 @@ jobs:
       - name: Repo rules (datetime, HTTPException, platform CLI, …)
         run: uvx pre-commit run --all-files repo-rules
 
-      # Third-party actions run on the dev and prod boxes themselves (build.yml,
+      # Third-party actions run on the dev box itself (build.yml,
       # build-tmux.yml and deploy-dev.yml all target self-hosted runners), so a
       # repointed upstream tag executes with the docker socket and the ghcr
       # credentials in reach. Pins make that an upgrade we review, not one that

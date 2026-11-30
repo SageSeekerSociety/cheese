@@ -112,7 +112,6 @@ jobs:
       integration-files: ${{ needs.scope.outputs.integration_files }}
       integration-shards: ${{ needs.scope.outputs.integration_shards }}
       integration-floor: ${{ fromJSON(needs.scope.outputs.integration_floor) }}
-      coverage-job: false
 
   # Two questions about the backend's OpenAPI document, asked of every backend
   # change: the document printed at the diff's base and at this commit,
@@ -279,10 +278,9 @@ jobs:
         env:
           CI_NEEDS: ${{ toJSON(needs) }}
         run: python3 .github/scripts/required-ci.py check
-      # test.yml's `Backend coverage complete`, run here instead of as a job of
-      # its own (the backend job passes coverage-job: false): every case the
-      # independent collection names ran on exactly one shard. One runner hop
-      # fewer on the critical path. `needs.backend.result == 'success'` already
+      # The backend suite's shard-coverage check, run here rather than as a job
+      # of test.yml: every case the independent collection names ran on
+      # exactly one shard. One runner hop fewer on the critical path. `needs.backend.result == 'success'` already
       # says no shard failed, and an integration layer skipped when it was due
       # leaves its cases missing from the shards, which this step fails on.
       # It downloads only each partition's verified case list and the plan's
