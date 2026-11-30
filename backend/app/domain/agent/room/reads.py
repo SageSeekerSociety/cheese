@@ -10,17 +10,8 @@ the order it was read: the event log and the room's timeline
 (``turn_inputs``), what a compacted session has to be told again
 (``agent_sessions.told``), the waiting-for-the-machine notes, and the live
 frames.
-
-What reaches people from here — the live frames, and every line, notice and
-frame the room's books make of an event — is shown with credentials taken out
-(``shown``), by the rule a session's stored record is read with
-(`session_record.service.scrubbed`): a teammate reading ``.env`` shows the
-room ``***`` while it works, as its record does afterwards. The record itself
-is kept as written (`session_record`), and nothing here reaches the session.
 """
 
-import asyncio
-import dataclasses
 import uuid
 from collections.abc import Awaitable, Callable
 from typing import Protocol
@@ -41,48 +32,8 @@ from app.domain.agent.reads import (
     Working,
     Writing,
 )
-from app.domain.agent.service import (
-    AgentCompacting,
-    AgentEvent,
-    AgentMessage,
-    AgentResult,
-    AgentRetrying,
-    AgentStepFailed,
-    AgentToolResult,
-    AgentToolUse,
-)
+from app.domain.agent.service import AgentEvent
 from app.domain.delivery.input_identity import InputReceipt
-from app.domain.session_record.service import scrubbed
-
-#: What of each event people are shown: its words, a call's arguments, what a
-#: failed step or a subagent said, why the work, a retry or a compaction
-#: failed. The rest of an event is how the room keeps its books (ids, the
-#: conversation it names) and passes as it came; so does a native user entry,
-#: a person's own input, whose text carries the marker it is bound by
-#: (`agent.nonce`).
-_SHOWN: dict[type, tuple[str, ...]] = {
-    AgentMessage: ("text",),
-    AgentToolUse: ("input",),
-    AgentStepFailed: ("text",),
-    AgentToolResult: ("text", "description"),
-    AgentResult: ("text", "errors", "log"),
-    AgentRetrying: ("error",),
-    AgentCompacting: ("error",),
-}
-
-
-def shown(event: AgentEvent) -> AgentEvent:
-    """``event`` as the room shows it: a copy whose shown fields (``_SHOWN``)
-    are `scrubbed`. Only what is shown is scrubbed, never the record it came
-    from: a tool's return stays in the raw record, so a large one costs the
-    room nothing here (the scrub runs at about 50 ms a megabyte)."""
-    names = _SHOWN.get(type(event))
-    if not names:
-        return event
-    return dataclasses.replace(
-        event, **{name: scrubbed(getattr(event, name)) for name in names}
-    )
-
 
 # Where the room hears its sessions: one item at a time, each for the session
 # that produced it, in the order its sessions were read. What the session said
@@ -198,10 +149,7 @@ def reader(chat: RoomBooks) -> RoomReader:
                 session.conversation_id,
                 work,
                 event.author or session.agent_handle,
-                # In a thread, so the loop keeps its turns: a block is resent
-                # whole on every change, and a long file being written makes
-                # it as large as the file.
-                await asyncio.to_thread(scrubbed, list(event.blocks)),
+                list(event.blocks),
             )
             if work is not None and event.blocks:
                 chat.writing_shown(session.conversation_id, work)
@@ -230,7 +178,7 @@ def reader(chat: RoomBooks) -> RoomReader:
                     session.project_id,
                     session.conversation_id,
                     work,
-                    shown(event),
+                    event,
                     read.eid,
                     read.text_seen,
                     read.unsolicited,
