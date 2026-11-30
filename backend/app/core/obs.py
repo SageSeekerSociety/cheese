@@ -56,14 +56,39 @@ _SECRET_KEY = r"(?:[A-Za-z0-9]+_)*(?:" + "|".join(_SECRET_KEY_TAILS) + r")"
 #
 # Anchored to `?`/`&` it still covers the flow it was added for and nothing else.
 _OAUTH_CODE_RE = re.compile(r"([?&]code=)[^\s&#]+", re.IGNORECASE)
+# Where a key or a credential can start: a word boundary, or right after an
+# escape sequence written out as text. In `printf 'a=1\npassword=x'` and in
+# JSON-escaped output the `n` of `\n` is a word character glued to the next
+# word, so `\b` alone never sees `password` start there. Spelled "not after a
+# word character, unless that character ends `\n`/`\t`/`\r`" rather than
+# `(?:(?<=\\[ntr])|\b)`: every pattern below starts with a word character, so
+# the two mean the same, and one assertion costs less than the alternation at
+# every position of a megabyte of text.
+_START = r"(?<!\w(?<!\\[ntr]))"
+# A quote, plain or escaped any number of times (`"`, `\"`, `\\\"`): JSON
+# inside a string, or a string inside a shell command, escapes its quotes.
+_QUOTE = r"(?:\\*[\"'])"
 # `key=value`, `key: value`, and the QUOTED forms a repr produces: `token='x'`,
-# `{"token": "x"}`. The original pattern excluded quotes from the value, which
-# meant it matched the query-string form and nothing else — a repr put the quote
-# right where the value should start, so it matched zero characters and gave up.
+# `{"token": "x"}`, `{\"token\": \"x\"}`. The original pattern excluded quotes
+# from the value, which meant it matched the query-string form and nothing else —
+# a repr put the quote right where the value should start, so it matched zero
+# characters and gave up.
+#
+# A value also ends at a written-out escape — `\n`, `\t`, `\r`, an escaped quote,
+# however many backslashes deep. Without that, `TOKEN=a\npassword="b"` read as
+# one value up to the `"`, and the password after it went out in the clear. A
+# backslash before anything else (`C:\Users`) stays part of the value.
 _SECRET_KV_RE = re.compile(
     # The trailing `\3?` eats the value's own closing quote so the replacement
     # can put one back — otherwise a repr comes out as `token='***''`.
-    r"\b(" + _SECRET_KEY + r")([\"']?\s*[=:]\s*)([\"']?)[^\"'\s,;&}\])>]+\3?",
+    _START
+    + r"("
+    + _SECRET_KEY
+    + r")("
+    + _QUOTE
+    + r"?\s*[=:]\s*)("
+    + _QUOTE
+    + r"?)(?:[^\"'\s,;&}\])>\\]|\\+(?![\\ntr\"']))+\3?",
     re.IGNORECASE,
 )
 # `postgresql://user:pw@host` — the shape a DSN takes in the traceback of a
@@ -71,13 +96,13 @@ _SECRET_KV_RE = re.compile(
 _URL_CRED_RE = re.compile(r"(://[^\s:/@]+:)[^\s@/]+(@)")
 # `Bearer <token>` carries no key name at all, so no key list can reach it.
 _AUTH_SCHEME_RE = re.compile(
-    r"\b(bearer|basic)(\s+)[A-Za-z0-9._~+/=-]{4,}", re.IGNORECASE
+    _START + r"(bearer|basic)(\s+)[A-Za-z0-9._~+/=-]{4,}", re.IGNORECASE
 )
 # Last line: match the VALUE's shape, no key name involved. This is the only rule
 # that survives a field name nobody predicted — and in a traceback the field
 # names are unpredictable by construction (locals, reprs, third-party kwargs).
 _SECRET_VALUE_RE = re.compile(
-    r"\b(?:"
+    _START + r"(?:"
     r"sk-[A-Za-z0-9_-]{8,}"  # Anthropic / OpenAI style
     r"|gh[pousr]_[A-Za-z0-9]{8,}"  # GitHub PAT / OAuth / server / refresh
     r"|github_pat_[A-Za-z0-9_]{8,}"
