@@ -71,12 +71,6 @@ export function createProject(
   })
 }
 
-// The 2.0 projects created from one 赛题 — what the 赛题 page shows instead of
-// blindly offering to create another.
-export function listProjectsForTask(taskId: number): Promise<ListPayload<Project>> {
-  return request<ListPayload<Project>>(`/projects/by-task/${taskId}`)
-}
-
 // Single project card.
 export function getProject(projectId: string): Promise<Project> {
   return request<Project>(`/projects/${encodeURIComponent(projectId)}`)

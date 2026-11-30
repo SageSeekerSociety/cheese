@@ -31,6 +31,7 @@ from dataclasses import replace
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import auth as pkg
+from app.auth import task_roles
 from app.auth.audience import rooms_its_audience_may_read
 from app.auth.audience import seats_only as _private
 from app.auth.caller import handle_named_by
@@ -943,8 +944,9 @@ class ActorResolver:
         ):
             raise ForbiddenError(say("projectReadsWithOutsiders"))
 
-    async def authorize_task(self, actor: Actor, *, task_id: int) -> None:
-        """Require a verified caller who may see this 赛题.
+    async def authorize_task(self, actor: Actor, *, task_id: int) -> bool:
+        """Require a verified caller who may see this 赛题; answer whether they
+        may see every project made from it.
 
         ``GET /projects/by-task/{task_id}`` is the 赛题 page asking what already
         exists for a task, and every row it answers with carries a project id, a
@@ -957,17 +959,23 @@ class ActorResolver:
         A task that does not exist is let through: the route answers an empty
         page for it either way, and a 403 there would turn this into a probe
         for which task ids are real.
+
+        Seeing the task is not seeing everyone's work on it. The answer is True
+        only for whoever teaches it (``task_roles.teaches``: its setter or a
+        teacher of its space); a claimant gets False and the route keeps only
+        the projects they may read themselves — the 赛题 page's 「我的进度」
+        once listed every claimant's project to every claimant.
         """
         if not settings.authz_enforce_topic_access:
-            return
+            return True
         self.reject_failed_credential(actor)
         if not actor.authenticated:
             if is_global_sandbox_token(self._cheese_token):
-                return  # Trusted development credential; anonymous access stays denied.
+                return True  # Trusted development credential; anonymous access stays denied.
             raise AuthenticationRequiredError(say("signInForTask"))
         task = await TaskRepository(self._session).get_by_id(task_id)
         if task is None:
-            return
+            return False
         user_id = actor.user_id
         if user_id is None:
             # A handle-only session token carries no int user id, and task
@@ -978,7 +986,7 @@ class ActorResolver:
         if user_id is not None and await TaskVisibilityService(
             self._session
         ).can_view_task(task=task, user_id=user_id):
-            return
+            return await task_roles.teaches(self._session, task, user_id)
         _log.info("task_access_denied", handle=actor.handle, task=task_id)
         raise ForbiddenError(say("challengeViewForbidden"))
 
