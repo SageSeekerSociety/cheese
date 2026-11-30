@@ -95,7 +95,7 @@ AI 队友以席位的身份参与房间，和人走同一套判定。有几项�
 
 ## 团队模型连接和成员归属 {#own-agent}
 
-模型连接归项目所属团队（#3717）。平台保存的 API key 和模型服务通过 `account_model_connections.team_id` 归属团队，设备登录通过 `claude_logins.device_id` 对应设备的 `team_id` 归属团队。团队成员可读，团队管理员可添加、重新检查、改名、解除连接，并修改 `allowed_models`。
+模型连接归项目所属团队（#3717）。平台保存的 API key 和模型服务通过 `account_model_connections.team_id` 归属团队，设备登录通过 `claude_logins.team_id` 归属团队。团队成员可读，团队管理员可添加、重新检查、改名、解除连接，并修改 `allowed_models`。
 
 `POST /projects/{id}/own-agents` 接收 `connection_id`、`model` 和 `device_id`。三项均从项目所属团队选择；`platform` 表示平台模型来源，平台模型的范围沿用团队方案。执行设备在沙箱中执行工具，不因创建队友而授予整台机器权限。同一连接可以实例化多位队友。添加、编辑、停用和设为默认沿用项目的 `configure_agents` 权限。
 

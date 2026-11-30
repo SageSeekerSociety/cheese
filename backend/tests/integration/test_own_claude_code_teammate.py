@@ -49,7 +49,6 @@ def _log_in_claude_code(client, handle: str, machine: str = "", **login) -> str:
                 DeviceClaudeLoginRow(
                     team_id=device.team_id,
                     owner_user_id=user.id,
-                    device_id=device.device_id,
                     host_id=device.device_id,
                     installed=True,
                     logged_in=True,
@@ -72,7 +71,7 @@ def _add(client, project_id, handle: str, connection: str, model: str = "sonnet"
             if row is None:
                 return model, "missing"
             await place_in_project_team(
-                sql_device_service(db), row.device_id, uuid.UUID(project_id)
+                sql_device_service(db), row.host_id, uuid.UUID(project_id)
             )
             # 这份连接跟着机器归队：`logins(team_id)` 认的是**登录行**的 team_id，
             # 只把机器挪过去，连接还在原来那个团队名下，加队友时就看不着它。
@@ -81,7 +80,7 @@ def _add(client, project_id, handle: str, connection: str, model: str = "sonnet"
             team = await db.get(Project, uuid.UUID(project_id))
             row.team_id = team.team_id
             await db.commit()
-            return model, row.device_id
+            return model, row.host_id
 
     model, device = client.portal.call(setup)
     return client.post(

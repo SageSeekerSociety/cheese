@@ -5,7 +5,7 @@ import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, literal, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -101,15 +101,8 @@ class SqlDeviceRepository:
 
     async def _write_connection(self, device_id: str, **changed: str) -> None:
         """Write ``changed`` onto the device's connection record — the
-        ``ModelCredentialHost`` with its id — creating it when there is none.
-
-        Written beside the device's own columns on purpose, for one release
-        (docs/plans/2026-11-29-execution-machines-and-subscriptions.md §9):
-        the device-connection owner runs the previous image across a release
-        (`owner_reads`), so connector tokens can be read from the connection
-        record alone only once every machine has one. Until then the token is
-        still read from ``device.token_digest``; the change that stops
-        writing that column (PR 6 of that plan) removes this double write."""
+        ``ModelCredentialHost`` with its id, where its token is kept —
+        creating it when there is none."""
         name = (
             select(DeviceRow.name)
             .where(DeviceRow.device_id == device_id)
@@ -175,24 +168,25 @@ class SqlDeviceRepository:
 
     async def set_token_digest(self, device_id: str, digest: str) -> bool:
         # One statement, so two polls racing for the same device cannot both
-        # be handed a token.
-        done = await self._session.execute(
-            update(DeviceRow)
-            .where(DeviceRow.device_id == device_id, DeviceRow.token_digest.is_(None))
-            .values(token_digest=digest)
-            .returning(DeviceRow.device_id)
+        # be handed a token: its connection record takes the first, and one
+        # that has held a token (now or before it was revoked) takes none.
+        stmt = pg_insert(ModelCredentialHost).from_select(
+            ["id", "name", "token_digest"],
+            select(DeviceRow.device_id, DeviceRow.name, literal(digest)).where(
+                DeviceRow.device_id == device_id
+            ),
         )
-        if done.first() is None:
-            return False
-        await self._write_connection(device_id, token_digest=digest)
-        return True
+        done = await self._session.execute(
+            stmt.on_conflict_do_update(
+                index_elements=[ModelCredentialHost.id],
+                set_={"token_digest": stmt.excluded.token_digest},
+                where=ModelCredentialHost.token_digest.is_(None)
+                & ModelCredentialHost.revoked_token_digest.is_(None),
+            ).returning(ModelCredentialHost.id)
+        )
+        return done.first() is not None
 
     async def replace_token_digest(self, device_id: str, digest: str) -> None:
-        await self._session.execute(
-            update(DeviceRow)
-            .where(DeviceRow.device_id == device_id)
-            .values(token_digest=digest)
-        )
         await self._write_connection(device_id, token_digest=digest)
 
     async def delete_device(self, device_id: str) -> None:
