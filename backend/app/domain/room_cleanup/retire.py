@@ -598,6 +598,8 @@ async def _advance(
         try:
             for entry in operation.resources:
                 if entry["kind"] == "device" and not await _destroyed(session, entry):
+                    # Not held open on the machine's record while it stops (#5507).
+                    await session.commit()
                     await _device_action(
                         entry["device_id"],
                         operation.project_id,
@@ -676,6 +678,7 @@ async def _advance(
             if retry_claim:
                 # A delayed append may have prevented the previous removal.
                 # Reconcile only the recorded old generation, even after reopen.
+                await session.commit()
                 await _device_action(
                     entry["device_id"],
                     operation.project_id,
@@ -831,7 +834,8 @@ async def _expire_transcripts(session, operation: RoomCleanup) -> None:
                 continue
         if not gone:
             # A gone machine's copy went with it; the bucket holds the one it
-            # sent.
+            # sent. Not held open on the machine's record meanwhile (#5507).
+            await session.commit()
             await _device_action(
                 entry["device_id"],
                 operation.project_id,

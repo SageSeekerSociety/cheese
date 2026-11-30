@@ -887,6 +887,9 @@ class PoolSweep:
             - timedelta(seconds=settings.microcloud_reconcile_interval_s),
         )
         for host in hosts:
+            # The provider is asked with no transaction open: one host forgotten
+            # just before took its machine's `device` row with it (#5507).
+            await self._session.commit()
             try:
                 if host.status not in GONE:
                     await self.refresh(host)

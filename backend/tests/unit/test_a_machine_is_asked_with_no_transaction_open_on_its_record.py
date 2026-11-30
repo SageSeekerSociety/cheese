@@ -19,6 +19,7 @@ from types import SimpleNamespace
 from app.api.routes import machine_skills
 from app.api.routes.connector import connections
 from app.api.routes.connector import devices as device_routes
+from app.domain.agent import carried_bodies as carried
 from app.domain.agent.harness.claude_code import owner_login
 from app.domain.device.login_kind import FIRST_LOGIN
 from app.domain.device.models import DeviceClaudeLoginRow, DeviceRow
@@ -151,3 +152,25 @@ async def test_scanning_a_machine_for_skills_holds_nothing(db_factory, monkeypat
     async with db_factory() as db:
         indexed = await MachineSkillService(db).list(device)
     assert [row.name for row in indexed] == ["notes"]
+
+
+async def test_a_turn_reads_a_machine_skill_with_nothing_held(db_factory, monkeypatch):
+    device, _ = await _enrolled(db_factory)
+    async with db_factory() as db:
+        await MachineSkillService(db).record_scan(
+            device, [{"name": "notes", "source_root": "/home/me/notes", "digest": "d7"}]
+        )
+        await db.commit()
+    machine = _Machine(db_factory, {"say": "take notes"})
+    monkeypatch.setattr(carried, "device_hub", machine)
+    monkeypatch.setattr(carried, "room_device", lambda topic: device)
+    monkeypatch.setattr(carried, "_BODIES", {})
+
+    async with db_factory() as db:
+        # What a turn has read by then includes the machine it runs on.
+        await sql_device_service(db).get_device(device)
+        room = SimpleNamespace(id=uuid.uuid4())
+        body = await carried.carried_bodies(db, room, ["notes"])
+
+    assert machine.parked == [[]]
+    assert body == json.dumps({"say": "take notes"})
