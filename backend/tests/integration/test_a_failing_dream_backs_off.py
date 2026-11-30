@@ -11,12 +11,18 @@ failure in a row, until a dream goes through.
 from datetime import timedelta
 from typing import Any, cast
 
-from sqlalchemy import update
+import pytest
+from sqlalchemy import select, update
 
 from app.api import deps as session_turn_deps
+from app.domain.agent import memory_ledger
 from app.domain.agent.chat import ChatService
 from app.domain.agent.compute import ComputePool
-from app.domain.memory.models import MemoryDreamRun
+from app.domain.memory.models import (
+    MemoryDreamRun,
+    MemoryDreamRunStatus,
+    MemoryDreamState,
+)
 from tests.integration.test_gateway_usage import FakeGateway
 from tests.integration.test_what_a_dream_leaves_behind import WorstScreen, _dream
 from tests.support.dream_gateway import answer_dream_calls, refuse_dream_calls
@@ -91,3 +97,32 @@ def test_a_failed_dream_waits_longer_after_each_failure(client, tmp_path, monkey
     client.portal.call(lambda: _age_runs(client, project, FIRST_WAIT))
     answer_dream_calls(monkeypatch)
     assert client.portal.call(again)["status"] == "completed"
+
+
+def test_a_dream_that_errors_midway_is_closed_as_failed_and_frees_its_lock(
+    client, tmp_path, monkeypatch
+):
+    """A dream that raises in the middle (here: keeping its spend) is closed on
+    the spot: its run reads `failed` and the project's lock is free again,
+    instead of the run staying `running` and the lock held until it expires six
+    hours later."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    answer_dream_calls(monkeypatch)
+
+    async def broken(*_args, **_kwargs):
+        raise RuntimeError("the gateway's spend could not be read")
+
+    monkeypatch.setattr(memory_ledger, "drain_dream_spend", broken)
+    screen = WorstScreen(tmp_path)
+    with pytest.raises(RuntimeError):
+        client.portal.call(lambda: _dream(client, screen))
+
+    async def stored():
+        async with client.test_request_factory() as session:
+            runs = (await session.execute(select(MemoryDreamRun))).scalars().all()
+            states = (await session.execute(select(MemoryDreamState))).scalars().all()
+            return [r.status for r in runs], [s.claimed_at for s in states]
+
+    statuses, claims = client.portal.call(stored)
+    assert statuses == [MemoryDreamRunStatus.failed.value]
+    assert claims == [None]
