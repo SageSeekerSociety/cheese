@@ -30,7 +30,6 @@ async def _seed_device(
             team_id=await enrollment_team(sql_device_service(session), owner.id),
             device_id=device_id,
             name=device_id,
-            token_digest=digest_token(f"tok-{device_id}"),
             owner_user_id=owner.id,
             created_at=datetime.now(UTC),
         )

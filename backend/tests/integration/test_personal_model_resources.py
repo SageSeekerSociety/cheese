@@ -183,7 +183,6 @@ def test_subscription_login_registers_without_any_device_and_keeps_its_own_team(
             assert await db.get(DeviceRow, login["device_id"]) is None
             row = await db.get(DeviceClaudeLoginRow, login["login_id"])
             assert row.team_id == team
-            assert row.device_id is None
             await owner_login.remember(
                 db,
                 login["device_id"],

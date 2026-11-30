@@ -23,7 +23,6 @@ class InMemoryDeviceRepository:
         self.project_teams: dict[uuid.UUID, int] = {}
         self._codes: dict[str, AuthCode] = {}
         self._devices: dict[str, Device] = {}
-        self._digests: dict[str, str] = {}
         # Each device's connection record: its id, with the digest it holds.
         self.connections: dict[str, str | None] = {}
         self._hosted_device_ids: set[str] = set()
@@ -66,27 +65,23 @@ class InMemoryDeviceRepository:
         return self._devices.get(device_id)
 
     async def get_device_by_token_digest(self, digest: str) -> Device | None:
-        # Read from the connection records, as the SQL repository does.
         for device_id, held in self.connections.items():
             if held == digest:
                 return self._devices.get(device_id)
         return None
 
     async def set_token_digest(self, device_id: str, digest: str) -> bool:
-        if device_id not in self._devices or device_id in self._digests:
+        if device_id not in self._devices or self.connections.get(device_id):
             return False
-        self._digests[device_id] = digest
         self.connections[device_id] = digest
         return True
 
     async def replace_token_digest(self, device_id: str, digest: str) -> None:
         if device_id in self._devices:
-            self._digests[device_id] = digest
             self.connections[device_id] = digest
 
     async def delete_device(self, device_id: str) -> None:
         self._devices.pop(device_id, None)
-        self._digests.pop(device_id, None)
         self._hosted_device_ids.discard(device_id)
 
     async def delete_connection(self, device_id: str) -> None:

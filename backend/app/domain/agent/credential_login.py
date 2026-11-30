@@ -91,7 +91,6 @@ async def register(db, ticket: str, transport_token: str, computer_name: str):
     row = DeviceClaudeLoginRow(
         id=claims["id"],
         local_id=claims["id"],
-        device_id=device.device_id if device else None,
         host_id=host.id,
         team_id=claims["team"],
         owner_user_id=claims.get("owner"),

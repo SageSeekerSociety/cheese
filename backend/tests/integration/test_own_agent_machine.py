@@ -172,7 +172,6 @@ async def _own_session(client, *, environment_on):
             db.add(
                 DeviceClaudeLoginRow(
                     team_id=(await db.get(Project, project_id)).team_id,
-                    device_id=machine,
                     host_id=machine,
                     installed=True,
                     logged_in=True,
@@ -344,7 +343,6 @@ async def _bobs_desk(client, own) -> str:
         )
         db.add(
             DeviceClaudeLoginRow(
-                device_id=desk,
                 host_id=desk,
                 team_id=(await db.get(Project, own.project_id)).team_id,
                 installed=True,
@@ -450,7 +448,6 @@ async def _on_a_second_login(client, own) -> str:
     async with client.test_factory() as db:
         second = DeviceClaudeLoginRow(
             team_id=(await db.get(Project, own.project_id)).team_id,
-            device_id=own.bobs_laptop,
             host_id=own.bobs_laptop,
             local_id="B7QX",
             installed=True,

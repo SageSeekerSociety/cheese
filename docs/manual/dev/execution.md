@@ -132,7 +132,7 @@ On first start, the connector moves the old shared login directories into the si
 
 On macOS, migration writes `<login>/keychain/security` to map the moved login's OAuth and Console service names to its original Keychain items. CLI commands, probes and session launches use this command, so a session started before migration still refreshes the same items used by the enrollment. `CLAUDE_SECURESTORAGE_CONFIG_DIR` points to the new login directory, keeping `.credentials.json` fallback there. No command reads the removed directories. New logins use their own Keychain items without a mapping.
 
-The backend probe resolves `CHEESE_PROFILE_ROOT` on the device, and session launches find the login files under that same root. `claude_logins` already identifies a login by `(device_id, local_id)`, so identical local ids in different enrollments remain separate without a database migration. Uninstall removes that enrollment's login files while retaining other profiles and shared binaries.
+The backend probe resolves `CHEESE_PROFILE_ROOT` on the device, and session launches find the login files under that same root. `claude_logins` identifies a login by its connection record and local id, `(host_id, local_id)`, so identical local ids in different enrollments remain separate without a database migration. Uninstall removes that enrollment's login files while retaining other profiles and shared binaries.
 
 ## 环境与工具的发放 {#toolchain}
 
