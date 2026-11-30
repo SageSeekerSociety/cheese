@@ -73,6 +73,13 @@ async def exec(
     goes on the
     connection whose ``hello`` said so: one that replaced it while the command
     waited to be sent is asked in turn."""
+    if argv and "${" in argv[0]:
+        # An exec runs its argv with no shell (`cli/internal/host`): a shell
+        # word as the program, the platform's Python spelled for a shell
+        # (`place.PLATFORM_PYTHON`) among them, is no program on any machine.
+        # Its program name is `device_link.PYTHON`.
+        # i18n-exempt: a programming error, raised before anything is sent
+        raise ValueError(f"exec runs no shell; {argv[0]!r} is not a program")
     device = hub._device(device_id)
     platform = _runs_platform_python(argv)
     while True:
