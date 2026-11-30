@@ -3,16 +3,17 @@
 The deployment's session host is trusted with every member's content: any
 conversation may land on it. Within one computer, as when a room is reopened
 in a new generation, nobody new reads it either. A channel's or a task's
-conversation lands on the computer holding the team subscription login it
-runs on: a computer hosting a team's subscription is the team's, chosen by its
-administrator (owner ruling 2026-11-30). Between two computers that are both
-one person's own, only that person reads either. Nothing else: not a private
-chat onto a team's computer, not an assistant's conversation from the session
-host onto its owner's computer, not from the session host, a team's computer
-or another person's computer onto anyone's. Who enrolled a computer does not
-decide it alone: one account can enroll the session host, a team's computer
-and its own laptops, and a laptop an environment hands to agents to run on is
-no longer only its owner's.
+conversation lands on the computer holding the subscription login its
+teammate runs on: the team subscription's computer is the team's, chosen by
+its administrator, and an assistant's runs on its owner's own subscription on
+its owner's computer, which everyone in the channel already accepts (owner
+rulings 2026-11-30). Between two computers that are both one person's own,
+only that person reads either. Nothing else: not a private chat onto a
+subscription's computer that is not its person's, not from the session host,
+a team's computer or another person's computer onto anyone's. Who enrolled a
+computer does not decide it alone: one account can enroll the session host, a
+team's computer and its own laptops, and a laptop an environment hands to
+agents to run on is no longer only its owner's.
 """
 
 import uuid
@@ -367,18 +368,51 @@ def test_a_private_chat_does_not_land_on_its_team_subscriptions_computer(
     assert not _allows(client, alice_machines, "laptop", "team_login", session)
 
 
-def test_an_assistants_conversation_does_not_reach_its_owners_computer(
+@pytest.mark.parametrize("task", [False, True], ids=["channel", "task"])
+@pytest.mark.parametrize("origin", ["center", "laptop", "team"])
+def test_an_assistants_conversation_lands_on_its_owners_computer(
+    client, alice_machines, origin, task
+):
+    """Bob's assistant runs on his own subscription, stored on his laptop.
+    Everyone in the channel already accepts that it runs there, so its
+    channel or task conversation goes on there from wherever it ran, the
+    session host included."""
+    session = _session(alice_machines, "assistant", task=task)
+
+    assert _allows(
+        client, alice_machines, origin, "bobs", session, from_session_host=True
+    )
+    assert _allows(
+        client, alice_machines, origin, "bobs", session, from_session_host=None
+    )
+    assert _allows(client, alice_machines, origin, "bobs", session)
+
+
+def test_an_assistants_conversation_lands_on_no_other_computer(client, alice_machines):
+    """The same assistant's channel conversation does not go onto a computer
+    that does not hold its subscription: not another member's laptop, not a
+    computer of the team, not one holding the team's subscription."""
+    session = _session(alice_machines, "assistant")
+
+    for target in ("laptop", "team", "team_login"):
+        assert not _allows(
+            client, alice_machines, "center", target, session, from_session_host=True
+        )
+        assert not _allows(client, alice_machines, "bobs", target, session)
+
+
+def test_a_private_chat_with_an_assistant_does_not_land_on_its_owners_computer(
     client, alice_machines
 ):
-    """Bob's assistant runs on his own subscription, stored on his laptop. On
-    the session host its channel conversation carried other members'
-    communication notes, which his laptop is never given: it starts anew
-    there."""
-    session = _session(alice_machines, "assistant")
+    """Alice's private chat with Bob's assistant carried her whole private
+    memory on the session host: Bob's laptop is not hers, so it starts a new
+    conversation there."""
+    session = _session(alice_machines, "assistant", room="private")
 
     assert not _allows(
         client, alice_machines, "center", "bobs", session, from_session_host=True
     )
+    assert not _allows(client, alice_machines, "laptop", "bobs", session)
 
 
 def test_a_conversation_does_not_land_on_another_teams_subscription(

@@ -127,28 +127,30 @@ async def may_land(
     - Within one computer (a room reopened in a new generation) whoever reads
       it read the conversation already.
     - A channel's or a task's conversation lands, from anywhere, on the
-      computer holding the team subscription login it runs on
-      (`_team_login_computer`): a computer that hosts a team's subscription
-      is the team's, chosen by its administrator to run the team's teammates.
+      computer holding the subscription login its teammate runs on
+      (`_login_computer`): the project's team subscription, on a computer
+      its administrator chose to run the team's teammates, or, for an
+      assistant (a teammate on a member's own connection), its owner's own
+      subscription on its owner's computer. Everyone in a channel already
+      accepts that a teammate runs on the computer holding its subscription
+      and sees what is said there; the communication notes a conversation
+      carried from the session host are of that same kind (owner ruling
+      2026-11-30).
     - Between two computers that are both one person's own
       (`_own_computer_of`), only that person reads either.
-    - Nothing else. A private chat does not go onto a team's computer: it
-      carried its person's whole private memory
-      (`turn_speakers.private_memory_for`), which nobody else's computer is
-      given. Nor does an
-      assistant's conversation (a teammate on a member's own connection) go
-      from the session host onto its owner's computer: there it carried other
-      members' communication notes, which `turn_speakers.talk_notes_for`
-      withholds on the owner's machine.
+    - Nothing else. A private chat takes neither login row: on the session
+      host it carried its person's whole private memory
+      (`turn_speakers.private_memory_for`), which no computer but that
+      person's own is given.
 
     A conversation that ran on the session host as it was configured then
     (``from_session_host``) is everyone's still, after the deployment has
-    moved its session host: of the last two rows only the team login's
-    takes it. The same holds for one whose row was written before that was
+    moved its session host: of the last two rows only the login's takes
+    it. The same holds for one whose row was written before that was
     recorded (None): it may have run there."""
     if target == settings.agent_session_device_id or target == origin:
         return True
-    if await _team_login_computer(db, session, target):
+    if await _login_computer(db, session, target):
         return True
     if from_session_host is not False:
         return False
@@ -156,12 +158,11 @@ async def may_land(
     return owner is not None and owner == await _own_computer_of(db, target)
 
 
-async def _team_login_computer(
-    db: AsyncSession, session: SessionRef, target: str
-) -> bool:
-    """Whether ``target`` holds the team subscription login ``session`` runs
-    on, a login of its project's team (no owner: a team connection), and the
-    session is a channel's or a task's rather than a private chat's."""
+async def _login_computer(db: AsyncSession, session: SessionRef, target: str) -> bool:
+    """Whether ``target`` holds the subscription login ``session``'s teammate
+    runs on, and the session is a channel's or a task's rather than a private
+    chat's. The login is a team connection of its project's team (no owner),
+    or the teammate's owner's own connection: its assistant's."""
     room = await db.get(Topic, session.topic_id)
     if room is None or is_private_chat(room):
         return False
@@ -169,14 +170,12 @@ async def _team_login_computer(
     if owned is None or owned.login_id is None:
         return False
     login = await db.get(DeviceClaudeLoginRow, owned.login_id)
+    if login is None or login.host_id != target:
+        return False
+    if login.owner_user_id is not None:
+        return login.owner_user_id == owned.owner_user_id
     project = await db.get(Project, session.project_id)
-    return (
-        login is not None
-        and project is not None
-        and login.owner_user_id is None
-        and login.team_id == project.team_id
-        and login.host_id == target
-    )
+    return project is not None and login.team_id == project.team_id
 
 
 def _whole_machine_on(device: str):
