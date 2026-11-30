@@ -1,7 +1,12 @@
-"""The new-user starters: three 题目 on the platform's own 「新手题」 board.
+"""The new-user starters: four 题目 on the platform's own 「新手题」 board.
 
-A newcomer picks one on the welcome page (`frontend/src/views/welcome/`), and
-taking it is taking an ordinary 题目: the claim starts at once, the project is
+Three are made things with their materials ready (a web page, slides, a worked
+physics problem); the fourth, 「自己写第一件事」, is an open one whose project the
+newcomer fills with their own request. The welcome page
+(`frontend/src/views/welcome/`) introduces the board and sends the newcomer
+there; finishing the guide makes them a member (``join_board``), so the board
+sits in their sidebar. They pick a starter on the board and take it there, the
+way any 题目 is taken: the claim starts at once, the project is
 made with the requirements as its brief, the materials sit in its 资料库 under
 「题目/」, the default teammate carries the pacing below, and the 题目's pack
 pays for the run. Three things set these apart, all in the pack
@@ -19,9 +24,14 @@ the 题目 are ordinary data: people edit their text and materials on the board,
 and nothing here overwrites them. `OnboardingStarter` rows are how the code
 finds them again.
 
-Who reads the board: the person taking a starter is added as a member first,
-so the board, the 题目 page and the project's 「题目/」 folder read as they do
-for any member.
+Who reads the board: whoever finishes the new-user guide is added as a member
+(accounts made before the board are not added in bulk; opening the guide again
+from the help menu adds them), so the board, the 题目 page and the project's
+「题目/」 folder read as they do for any member.
+
+What a starter's project opens with: its 综合's composer holds the first request
+(``first_request``), the welcome page's old pre-filled sentence, read by key
+from this module so it does not depend on a board made by an older release.
 """
 
 from dataclasses import dataclass
@@ -39,7 +49,7 @@ from app.domain.task.inputs import APPROVE_APPROVED, START_DIRECT, SUBMITTER_USE
 from app.domain.task.models import Task
 from app.domain.task.task_service import TaskService
 
-StarterKey = Literal["web", "slides", "lesson"]
+StarterKey = Literal["web", "slides", "lesson", "own"]
 
 #: The model every starter runs on (decided 2026-11-08 by 马霄宇: a PPT starter
 #: took about six minutes on it, with a layout on a par with the Claude run).
@@ -55,8 +65,9 @@ STARTER_CREDITS: Final = 50
 BOARD_NAME: Final = "新手题"
 BOARD_INTRO: Final = "第一次用知是？领一道题，芝士带着你十分钟做完。"
 BOARD_DESCRIPTION: Final = (
-    "平台准备的三道新手题：活动主页网页、汇报 PPT、高中物理讲题网页。素材都已备好，"
-    "什么都不用补就能做完；做的过程中会用到选项按钮、任务页、预览和采纳。"
+    "平台准备的四道新手题：活动主页网页、汇报 PPT、高中物理讲题网页，三道素材都已备好，"
+    "什么都不用补就能做完；第四道「自己写第一件事」交给芝士你自己想做的事。"
+    "做的过程中会用到选项按钮、任务页、预览和采纳。"
     "每道题由平台出一笔只在这个项目里用的额度，每个账号只发一次。"
 )
 
@@ -69,6 +80,18 @@ PACING: Final = """你在带一位第一次用知是的新用户做新手题。�
 4. 对方提了修改，只接这一轮。做完直接递交付，告诉对方点「采纳」就收下了。
 说话简短，用对方听得懂的话，不讲代码和技术细节。"""
 
+#: The open starter's pacing: the same rhythm, around a request of their own.
+OWN_PACING: Final = """你在带一位第一次用知是的新用户做第一件自己的事。对方会在综合里写下想做成什么，按下面的节奏做：
+1. 第一条回复：三行以内的计划；有要对方选的（方向、风格、范围），用选项按钮给两三个明显不同的选择。只问真缺的信息，一次问完。
+2. 对方确认后，把这件事建成任务开工。
+3. 做到一半，摆一次预览或中间结果给对方看。
+4. 对方提了修改，只接这一轮。做完直接递交付，告诉对方点「采纳」就收下了。
+范围控制在十几分钟能做完；事情太大就先做最小的一版，说清后面还能接着做什么。
+说话简短，用对方听得懂的话，不讲代码和技术细节。"""
+
+#: What a made starter's 综合 opens with in its composer.
+FIRST_REQUEST: Final = "这道新手题的要求在项目目标里，素材在资料库的「题目/」文件夹。先给我三行计划和几套风格选。"
+
 
 @dataclass(frozen=True)
 class StarterSpec:
@@ -78,6 +101,10 @@ class StarterSpec:
     description: str
     #: Material files: (name, content).
     materials: tuple[tuple[str, str], ...]
+    #: The teammate's pacing (the pack's ``prompt``).
+    prompt: str = PACING
+    #: What the project's composer opens with, after the teammate's name.
+    first_request: str = FIRST_REQUEST
 
 
 _WEB_INFO = """# 校园技术分享会 · 活动信息
@@ -243,6 +270,27 @@ STARTERS: Final[tuple[StarterSpec, ...]] = (
 做完以后，可以拍照上传你自己的题，让芝士照这个样子再讲一道。""",
         materials=(("题目与标准解法.md", _LESSON_PROBLEM),),
     ),
+    StarterSpec(
+        key="own",
+        name="新手题：自己写第一件事",
+        intro="不用现成的题：把你自己想做成的一件事交给芝士，它先给计划，确认后再动手。",
+        description="""## 要做什么
+
+领题后进入项目的「综合」，在输入框里写下你想先做成的一件事，发给芝士。
+
+## 怎么写
+
+- 一句话说清要交出什么：一份报告、一页网页、一份 PPT、一张整理好的表格……
+- 有材料就一起拖进来：讲义、数据、要参考的文件。
+- 不确定怎么写也没关系，芝士会先给三行计划，有要选的会给你按钮。
+
+## 范围
+
+第一件事尽量小，十几分钟能做完；大的事情先做最小的一版，之后在同一个项目里接着做。""",
+        materials=(),
+        prompt=OWN_PACING,
+        first_request="我想先做成这件事：",
+    ),
 )
 _BY_KEY: Final = {spec.key: spec for spec in STARTERS}
 
@@ -250,10 +298,10 @@ _BY_KEY: Final = {spec.key: spec for spec in STARTERS}
 _LOCK_KEY: Final = "onboarding-starters"
 
 
-def _pack() -> dict:
+def _pack(spec: StarterSpec) -> dict:
     return {
         "compute_credits": STARTER_CREDITS,
-        "prompt": PACING,
+        "prompt": spec.prompt,
         "model": STARTER_MODEL,
         "once_per_person": True,
     }
@@ -300,12 +348,28 @@ async def starter_task(session: AsyncSession, key: StarterKey) -> Task:
     return task
 
 
-async def seat_on_board(session: AsyncSession, task: Task, user_id: int) -> None:
-    """Make the taker a member of the starters' board, so the 题目 and its
-    materials read for them as for any member. Idempotent."""
+async def join_board(session: AsyncSession, user_id: int) -> int:
+    """Make this person a member of the starters' board, making the board and
+    any missing starter first, and answer the board's id. Idempotent: the
+    guide calls it every time it is finished."""
+    space_id = 0
+    for spec in STARTERS:
+        space_id = (await starter_task(session, spec.key)).space_id
     await SpaceService.for_routes(session).add_member(
-        space_id=task.space_id, target_user_id=user_id
+        space_id=space_id, target_user_id=user_id
     )
+    return space_id
+
+
+async def first_request(session: AsyncSession, task_id: int) -> str | None:
+    """What a starter's project opens with in its composer; None for any 题目
+    that is not a starter."""
+    row = await session.scalar(
+        select(OnboardingStarter).where(OnboardingStarter.task_id == task_id)
+    )
+    if row is None or row.key not in _BY_KEY:
+        return None
+    return _BY_KEY[row.key].first_request  # type: ignore[index]
 
 
 async def _live_task(session: AsyncSession, key: StarterKey) -> Task | None:
@@ -383,7 +447,7 @@ async def _make_task(
         start_mode=START_DIRECT,
     )
     now = datetime.now(UTC)
-    task.protocol_override = {"resource_pack": _pack()}
+    task.protocol_override = {"resource_pack": _pack(spec)}
     task.approved = APPROVE_APPROVED
     task.published_at = now
     task.reviewed_at = now
