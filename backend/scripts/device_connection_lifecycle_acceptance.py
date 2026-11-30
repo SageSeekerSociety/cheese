@@ -861,6 +861,11 @@ def image_acceptance(options, root: Path) -> int:
 
         asyncio.run(recorded_state_roundtrip())
         record(log, "recorded_state_passed", unrecorded_state_rejected=True)
+        # The endpoint below runs where the backend infers the session's state,
+        # under the workspace's .cheese, which a connector's install creates on
+        # a real machine; the released connector resolves that directory rather
+        # than creating it.
+        (work / ".cheese").mkdir(exist_ok=True)
         started = time.monotonic()
         record(log, "roundtrip_started")
         topic = "22222222-2222-2222-2222-222222222222"
