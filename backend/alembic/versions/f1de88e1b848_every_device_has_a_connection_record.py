@@ -1,7 +1,7 @@
 """Every enrolled device has a connection record
 
 Revision ID: f1de88e1b848
-Revises: 7c4e1d2a9b30
+Revises: b5e83c1f7a62
 Create Date: 2026-11-29
 
 A connector's connection to the platform — its identity and the one token it
@@ -29,7 +29,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "f1de88e1b848"
-down_revision: str | Sequence[str] | None = "7c4e1d2a9b30"
+down_revision: str | Sequence[str] | None = "b5e83c1f7a62"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

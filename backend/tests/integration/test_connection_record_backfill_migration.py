@@ -9,7 +9,7 @@ import uuid
 
 from tests.integration.migration_replay import database_at, seed_room
 
-BEFORE = "7c4e1d2a9b30"
+BEFORE = "b5e83c1f7a62"
 AFTER = "f1de88e1b848"
 
 

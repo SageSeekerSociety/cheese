@@ -5,7 +5,7 @@ import json
 import uuid
 
 from app.core.config import settings
-from app.domain.agent import execution
+from app.domain.agent import device_link, execution
 from app.domain.agent.device_hub import device_hub
 from app.domain.agent.device_provider import device_home_dir
 from app.domain.agent.executor_transport import RemoteClient
@@ -133,7 +133,10 @@ async def ensure_relay(scratch: dict, env: dict, *, hub=None) -> list[str]:
     took to make room."""
     result = await (hub or device_hub).exec(
         scratch["device_id"],
-        [PLATFORM_PYTHON, "-"],
+        # The program name the connector runs its placed Python by: an exec
+        # runs no shell, so the shell word `place.PLATFORM_PYTHON` is no
+        # program there.
+        [device_link.PYTHON, "-"],
         stdin=launch.relay_script(
             scratch, env, cap=settings.private_relay_containers_per_member
         ),

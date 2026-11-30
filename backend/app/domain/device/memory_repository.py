@@ -92,9 +92,9 @@ class InMemoryDeviceRepository:
     async def delete_connection(self, device_id: str) -> None:
         self.connections.pop(device_id, None)
 
-    async def token_kept_by_credential_host(self, device_id: str) -> bool:
-        # Model-credential hosts are not kept here; a device's token is its own.
-        return False
+    async def credential_hosts_sharing(self, device_id: str) -> list[str]:
+        # Only each device's own connection record is kept here.
+        return [device_id] if self.connections.get(device_id) else []
 
     async def list_enrolled_by(self, owner_user_id: int) -> list[Device]:
         return [
