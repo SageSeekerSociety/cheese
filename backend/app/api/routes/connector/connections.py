@@ -396,11 +396,12 @@ async def _ask_again(db: DbSession, device_id: str) -> None:
     try:
         logins = await owner_login.ask(device_hub, device_id)
     except (DeviceOffline, TimeoutError):
-        # Gone or slow to answer: what it said last still stands.
+        # Gone or slow to answer: what it said last still stands, and a
+        # removal carried out above is still checked.
         logger.warning("claude login not checked on %s", device_id, exc_info=True)
-        return
-    await owner_login.remember(db, device_id, logins)
-    await db.commit()
+    else:
+        await owner_login.remember(db, device_id, logins)
+        await db.commit()
     await owner_login.release_if_wanted(db, device_hub, device_id)
 
 

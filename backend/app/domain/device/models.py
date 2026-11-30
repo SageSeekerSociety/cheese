@@ -265,8 +265,9 @@ class ModelCredentialHost(Base):
     # ``token_digest`` is cleared then, so nothing connects with that token
     # again; this lets its connector be told it was revoked, not unknown.
     revoked_token_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    # Set when removing a login left the host kept only by a recent login, so
-    # it is checked again as its machine answers (`credential_host`).
+    # Set when a removal left the host kept by something other than an
+    # enrollment or a login in use, so it is checked again as its machine
+    # answers (`credential_host`).
     release_wanted_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

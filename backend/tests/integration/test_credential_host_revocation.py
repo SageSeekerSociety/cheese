@@ -17,6 +17,7 @@ from app.domain.agent.harness.claude_code import owner_login
 from app.domain.device import credential_host
 from app.domain.device.models import DeviceClaudeLoginRow
 from app.domain.device.wiring import sql_device_service
+from app.domain.environment import services as environment_rows
 from app.domain.environment.models import READY, Environment
 from app.domain.topic.models import Topic
 from tests.integration.conftest import session_auth_headers
@@ -280,30 +281,47 @@ def test_a_sign_in_that_never_finished_does_not_hold_the_connection(client, comp
     assert _asked_who(client, first["token"]) == 410
 
 
-def test_a_computer_an_environment_is_placed_on_keeps_its_connection(client, computer):
-    project, team, _, _ = setup_team(client)
-    login = _register(client, team, computer)
+def _place(client, project: str, device_id: str) -> uuid.UUID:
+    """A room's environment is placed on the computer."""
 
     async def place():
         async with client.test_factory() as db:
             room = await db.scalar(
                 select(Topic).where(Topic.project_id == uuid.UUID(project)).limit(1)
             )
-            db.add(
-                Environment(
-                    id=uuid.uuid4(),
-                    topic_id=room.id,
-                    project_id=room.project_id,
-                    device_id=login["device_id"],
-                    resource_id=str(uuid.uuid4()),
-                    room_resource_id=str(room.resource_id or room.id),
-                    choice={"kind": "self_hosted", "device_id": login["device_id"]},
-                    status=READY,
-                )
+            environment = Environment(
+                id=uuid.uuid4(),
+                topic_id=room.id,
+                project_id=room.project_id,
+                device_id=device_id,
+                resource_id=str(uuid.uuid4()),
+                room_resource_id=str(room.resource_id or room.id),
+                choice={"kind": "self_hosted", "device_id": device_id},
+                status=READY,
             )
+            db.add(environment)
+            await db.commit()
+            return environment.id
+
+    return client.portal.call(place)
+
+
+def _release_environment(client, environment_id: uuid.UUID, device_id: str) -> None:
+    """Its sandbox on the computer is gone: the environment is released."""
+
+    async def release():
+        async with client.test_factory() as db:
+            await environment_rows.release(db, environment_id, device_id)
             await db.commit()
 
-    client.portal.call(place)
+    client.portal.call(release)
+
+
+def test_a_computer_an_environment_is_placed_on_keeps_its_connection(client, computer):
+    project, team, _, _ = setup_team(client)
+    login = _register(client, team, computer)
+    _place(client, project, login["device_id"])
+
     _remove(client, team, login)
     assert _asked_who(client, login["token"]) == 200
     assert computer.online
@@ -446,3 +464,47 @@ def test_removing_a_machine_leaves_a_subscription_on_it_working(client, computer
     row = _rows(client, team)[login["login_id"]]
     assert row["logged_in"] is True
     assert row["revoking"] is False
+
+
+def test_a_machine_removed_under_an_environment_goes_once_that_is_released(
+    client, computer
+):
+    """Removed while a room's environment was still on it, the computer keeps
+    its connection for that environment; once it is released, the computer's
+    next answer for its logins takes the connection away."""
+    project, team, device, seeded = setup_team(client)
+    device_token = _device_token(client, device)
+    login = _register(client, team, computer, transport_token=device_token)
+    computer.logged_in.add("default")
+    _remove(client, team, login)
+    _remove(client, team, {"login_id": seeded})
+    environment = _place(client, project, device)
+
+    _remove_machine(client, device)
+    assert _asked_who(client, device_token) == 200
+    assert computer.online
+
+    _release_environment(client, environment, device)
+    _connects(client, computer)
+
+    assert _asked_who(client, device_token) != 200
+    assert not computer.online
+
+
+def test_an_offline_removal_logged_out_goes_even_if_the_computer_cannot_answer(
+    client, computer
+):
+    """The computer logs the removed login out as it connects, then cannot
+    answer for its logins this time: the logout is done, and the connection
+    goes with it."""
+    _, team, _, _ = setup_team(client)
+    login = _register(client, team, computer)
+    computer.online = False
+    _remove(client, team, login)
+    computer.answers = False
+
+    _connects(client, computer)
+
+    assert login["login_id"] not in computer.logged_in
+    assert _asked_who(client, login["token"]) == 410
+    assert not computer.online

@@ -30,13 +30,12 @@ the platform still uses that computer:
 
 The check runs when its owner removes a login and when an execution machine
 on the same connection is removed. When only a removal waiting for the
-machine, or a recent login, kept the host, it is marked
-(``release_wanted_at``) and checked again each time the machine answers for
-its logins (`owner_login.remember`) — after it has logged out what was
-removed — so the connection goes once nothing is left to wait for; a login in
-use again clears the mark. A host that never had a login removed is never
-marked, so hosts left as they were before this check existed stay as they
-are.
+machine, an environment placed on it, or a recent login kept the host, it is
+marked (``release_wanted_at``) and checked again each time the machine
+answers for its logins (`owner_login.refresh`) — after it has logged out what
+was removed — so the connection goes once nothing is left to wait for; an
+enrollment or a login in use again clears the mark. Hosts nothing referenced
+before this check existed were revoked once (migration ``b5e83c1f7a62``).
 
 Revoking clears the host's ``token_digest``, so its token opens nothing, and
 keeps the digest in ``revoked_token_digest``, so its connector is told the
@@ -71,6 +70,8 @@ class Use(enum.Enum):
     used = "used"
     #: A removed login waits for the machine to log it out.
     waiting = "waiting"
+    #: An environment placed on it keeps it until that is released.
+    placed = "placed"
     #: Only a login inside its `HOLD` keeps it, for now.
     held = "held"
     #: Nothing does.
@@ -113,11 +114,12 @@ async def use_of(
     recent = select(DeviceClaudeLoginRow.id).where(
         *kept, DeviceClaudeLoginRow.confirmed_at > datetime.now(UTC) - HOLD
     )
-    used, waiting, held = (
+    used, waiting, environment, held = (
         await session.execute(
             select(
-                or_(exists(enrolled), exists(live), exists(placed)),
+                or_(exists(enrolled), exists(live)),
                 exists(pending),
+                exists(placed),
                 exists(recent),
             )
         )
@@ -126,13 +128,15 @@ async def use_of(
         return Use.used
     if waiting and not now:
         return Use.waiting
+    if environment:
+        return Use.placed
     return Use.held if held else Use.free
 
 
 async def release(session: AsyncSession, host_id: str, *, now: bool = False) -> bool:
     """Revoke the host's credential if nothing uses it any more; True when it
-    was revoked now. Only a removal waiting for the machine, or a recent login,
-    keeping it marks it to be checked again (module doc).
+    was revoked now. Only an enrollment or a login in use leaves it unmarked;
+    anything else keeping it marks it to be checked again (module doc).
 
     ``now`` is its owner choosing not to wait for the machine to come back
     and log a removed login out: a removal still waiting does not keep the
@@ -146,9 +150,7 @@ async def release(session: AsyncSession, host_id: str, *, now: bool = False) -> 
         return False
     use = await use_of(session, host, now=now)
     if use is not Use.free:
-        host.release_wanted_at = (
-            datetime.now(UTC) if use in (Use.waiting, Use.held) else None
-        )
+        host.release_wanted_at = None if use is Use.used else datetime.now(UTC)
         # Also ends the transaction holding the host's lock.
         await session.commit()
         return False

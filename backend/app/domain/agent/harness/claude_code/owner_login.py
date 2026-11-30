@@ -450,7 +450,10 @@ async def release_host(
 
 
 async def refresh(session_factory, hub, device_id: str) -> None:
-    """Carry out pending removals, then ask the machine and keep its answer."""
+    """Carry out pending removals, then ask the machine and keep its answer.
+    The credential host is checked again either way: a removal carried out
+    here is what it may have been waiting for, whether or not the machine
+    then answers the question."""
     async with session_factory() as session:
         try:
             await settle(session, hub, device_id)
@@ -458,17 +461,20 @@ async def refresh(session_factory, hub, device_id: str) -> None:
             logger.warning(
                 "claude logout not carried out on %s", device_id, exc_info=True
             )
-    logins = await ask(hub, device_id)
-    async with session_factory() as session:
-        await remember(session, device_id, logins)
-        await session.commit()
-        await release_if_wanted(session, hub, device_id)
+    try:
+        logins = await ask(hub, device_id)
+        async with session_factory() as session:
+            await remember(session, device_id, logins)
+            await session.commit()
+    finally:
+        async with session_factory() as session:
+            await release_if_wanted(session, hub, device_id)
 
 
 async def release_if_wanted(session: AsyncSession, hub, host_id: str) -> None:
-    """Once the machine has answered for its logins — having logged out what
-    was removed while it was away — check again a credential host that a
-    removal left kept only by that wait or by a recent login
+    """Once the machine has been asked for its logins — having logged out
+    what was removed while it was away — check again a credential host that a
+    removal left kept by something other than an enrollment or a login in use
     (`credential_host.release_wanted`)."""
     if await credential_host.release_wanted(session, host_id):
         await release_host(session, hub, host_id)

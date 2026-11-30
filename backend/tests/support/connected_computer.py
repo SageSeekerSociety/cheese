@@ -22,6 +22,9 @@ class ConnectedComputer:
         #: Logins logged in on the computer, by the id it knows them by.
         self.logged_in: set[str] = set()
         self.removed_itself = False
+        #: False: the platform's Python cannot run there (its connector still
+        #: updating), so the login question goes unanswered.
+        self.answers = True
 
     def is_online(self, device_id: str) -> bool:
         return self.online and device_id == self.device_id
@@ -37,6 +40,8 @@ class ConnectedComputer:
             self.logged_in.discard(argv[3])
         elif argv[:3] == ["cheesehost", "link", "revoked"]:
             self.removed_itself = True
+        elif argv[:1] == [device_link.PYTHON] and not self.answers:
+            return {"exit": 1, "stdout": "", "stderr": "connector still updating"}
         elif argv[:1] == [device_link.PYTHON]:
             answer = {
                 "installed": True,
