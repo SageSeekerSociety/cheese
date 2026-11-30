@@ -9,7 +9,7 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.agent_instance.models import AccountConnection, AgentInstance, OwnAgent
@@ -220,23 +220,44 @@ async def connections_of(
     }
 
 
+async def on_team_connections(
+    db: AsyncSession, instance_ids: Sequence[uuid.UUID]
+) -> set[uuid.UUID]:
+    """Which of these teammates run on a team connection: one whose connection
+    is there and has no owner. Such a teammate is the team's, and whoever
+    added it is only recorded (owner ruling 2026-11-30). One whose connection
+    is gone stays its adder's, the side that asks and keeps a private channel
+    to its roster."""
+    if not instance_ids:
+        return set()
+    team = or_(
+        and_(
+            AccountConnection.id.is_not(None),
+            AccountConnection.owner_user_id.is_(None),
+        ),
+        and_(
+            DeviceClaudeLoginRow.id.is_not(None),
+            DeviceClaudeLoginRow.owner_user_id.is_(None),
+        ),
+    )
+    rows = await db.scalars(
+        select(OwnAgent.instance_id)
+        .outerjoin(
+            AccountConnection, AccountConnection.id == OwnAgent.account_connection_id
+        )
+        .outerjoin(DeviceClaudeLoginRow, DeviceClaudeLoginRow.id == OwnAgent.login_id)
+        .where(OwnAgent.instance_id.in_(list(instance_ids)), team)
+    )
+    return set(rows.all())
+
+
 async def owner_of(db: AsyncSession, instance_id: uuid.UUID) -> tuple[str, str] | None:
-    """The handle and nickname of whoever this agent belongs to, or None when
-    it is the project's own."""
+    """The handle and nickname of the member this agent is the assistant of,
+    or None when it is the project's own or runs on a team connection
+    (`on_team_connections`)."""
 
     owned = await owned_instance(db, instance_id)
-    if owned is None:
-        return None
-    credential_owner = await db.scalar(
-        select(AccountConnection.owner_user_id).where(
-            AccountConnection.id == owned.account_connection_id
-        )
-        if owned.on_account
-        else select(DeviceClaudeLoginRow.owner_user_id).where(
-            DeviceClaudeLoginRow.id == owned.login_id
-        )
-    )
-    if credential_owner is None:
+    if owned is None or await on_team_connections(db, [instance_id]):
         return None
     user = await db.get(User, owned.owner_user_id)
     if user is None:

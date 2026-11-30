@@ -28,6 +28,9 @@ from app.domain.agent_instance.own.ownership import Owned as Owned
 from app.domain.agent_instance.own.ownership import _nickname as _nickname
 from app.domain.agent_instance.own.ownership import _nickname_of as _nickname_of
 from app.domain.agent_instance.own.ownership import connection_of as connection_of
+from app.domain.agent_instance.own.ownership import (
+    on_team_connections as on_team_connections,
+)
 from app.domain.agent_instance.own.ownership import owned_by_seat as owned_by_seat
 from app.domain.agent_instance.own.ownership import (
     owned_by_session as owned_by_session,
