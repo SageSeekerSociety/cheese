@@ -254,7 +254,7 @@ async def claim(
     **锁到手的这一刻，这个项目还停在 `running` 的记录都没人会再收尾了。** 一个项目
     同时只有一场整理，而它的记录和它的锁在同一个事务里收（`finish` / `release` 和
     `close_run`）；锁空着或已过期，说明上一个占锁的进程没收尾就没了（发布换掉了
-    它、它被杀了、它中途出了错）。那几条在这里记成 `interrupted`，和新开的那场
+    它、它被杀了；进程里出的错 `run_dream` 当场记成 `failed`）。那几条在这里记成 `interrupted`，和新开的那场
     记录在同一个事务里落下——不然它们会永远停在 `running`，看着像还有一场在跑。
     """
     now = now or datetime.now(UTC)

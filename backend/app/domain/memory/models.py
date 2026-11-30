@@ -333,8 +333,9 @@ class MemoryDreamRunStatus(enum.StrEnum):
     要去看看是不是真的想删那么多。
 
     ``interrupted`` 是**没有收尾**：跑它的进程中途没了（发布换掉了它、它被杀了），
-    或中途出错没走到收尾，下一次占锁时补记（`dream.claim`）。它和 ``failed`` 分开，因为它说明不了模型
-    那边好坏，接连失败的计数跳过它（`dream.failure_streak`）。
+    下一次占锁时补记（`dream.claim`）。进程里出的错不是这个，`run_dream` 当场记成
+    ``failed``。它和 ``failed`` 分开，因为它说明不了模型那边好坏，接连失败的计数
+    跳过它（`dream.failure_streak`）。
     """
 
     running = "running"

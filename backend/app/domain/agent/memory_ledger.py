@@ -464,6 +464,40 @@ class MemoryLedger:
             run_id = run.id
             await session.commit()
         logger.info("memory dream starting project=%s tokens=%s", project_id, tokens)
+        try:
+            return await self._dream_run(
+                project_id, run_id, root_topic_id, author, owners, tokens
+            )
+        except Exception as exc:
+            # 一场在进程里出了错的整理当场收尾：记成 failed、放锁，在同一个事务
+            # 里。不收的话那条记录要等锁过期（`CLAIM_TTL`，六小时）才在下一次
+            # 占锁时补记，而且会被记成 interrupted——那是给进程没了留的。
+            async with self._sessions() as session:
+                state = await dream.state_of(session, project_id)
+                if state is not None:
+                    await dream.release(session, state)
+                run = await dream.run_of(session, run_id)
+                if run is not None:
+                    await dream.close_run(
+                        session,
+                        run,
+                        status=MemoryDreamRunStatus.failed,
+                        summary=f"整理中途出错：{type(exc).__name__}: {exc}",
+                        now=datetime.now(UTC),
+                    )
+                await session.commit()
+            raise
+
+    async def _dream_run(
+        self,
+        project_id: uuid.UUID,
+        run_id: uuid.UUID,
+        root_topic_id: uuid.UUID,
+        author: str,
+        owners: list[str],
+        tokens: int,
+    ) -> dict:
+        """`run_dream` 开了记录之后的那一半：每一份调用、记账、收尾。"""
 
         team = await self._dream_scope(
             project_id,
