@@ -1140,26 +1140,26 @@
     }
   },
   "modelConnectionsView": {
-    "about": "Team Models lists platform models, device logins, and encrypted API keys and model services. Administrators add, recheck, rename and remove connections, and choose their available models.",
+    "about": "Team Models lists platform models, subscription logins on computers, and encrypted API keys and model services. Administrators add, recheck, rename and remove connections, and choose their available models.",
     "s1": {
       "name": "No connections",
       "note": "Each connection card shows its own empty state and keeps its add actions."
     },
     "s2": {
-      "name": "Removing on an offline device",
-      "note": "Removed while its device is offline: no longer used, and its line is marked as removing; opened, it says it logs out when the device comes online, with no check or remove buttons."
+      "name": "A subscription whose computer is offline",
+      "note": "The computer holding the subscription is off: its line says offline; opened, it names the computer that has to be on, checking waits for the computer, and removing works as usual, the line disappearing once removed."
     },
     "s3": {
       "name": "A stored key failed its check",
       "note": "The service refused the key when it was tested again: its line is marked in red as failing the check; opened, it shows what the service said, and it can still be tested again, renamed or removed."
     },
     "s4": {
-      "name": "Two logins on one device",
+      "name": "Two logins on one computer",
       "note": "Two Claude accounts logged in on the workstation: one line each, each opened, checked again, renamed and removed on its own; removing one leaves the other in use."
     },
     "s5": {
       "name": "Both kinds of connection",
-      "note": "Sample data includes device subscriptions, services and API keys, plus platform-held keys and services, one row per connection."
+      "note": "Sample data includes subscriptions on computers, services and API keys, plus platform-held keys and services, one row per connection."
     },
     "s6": {
       "name": "Adding my connection",
@@ -1586,8 +1586,8 @@
   },
   "teamAgentPicker": {
     "name": "Choose a team connection",
-    "note": "Choose a connection, an available model, and the device that will execute tasks.",
-    "about": "AI teammates in project settings choose a team connection, one of its models, and an execution device."
+    "note": "Choose a connection, an available model and the execution environment; for a subscription, it names the computer that has to be on.",
+    "about": "AI teammates in project settings choose a team connection, one of its models, and an execution environment."
   },
   "assistantPanel": {
     "about": "The app's one Cheese panel, held by the app shell; its header just says Cheese. Each step of a turn is one line, folded into one when the answer is done; what it wrote into a draft is a card where every field can be undone; a message or task it drafted for the person is a card waiting for them, which they can edit and only then send; things left for the person to confirm and published results are cards too. Earlier topics sit above, set apart by New topic.",

@@ -102,7 +102,7 @@
   "messageUndeliveredStale": "消息未送达，已等待 {minutes} 分钟",
   "messageUndeliveredStaleDetail": "没有迹象表明消息已经送达。它等待的时间太久，自动重发可能已经不合适。需要继续的话可以重试，之前的消息会一起带上。",
   "noFirstOutput": "{seconds} 秒内没有任何输出，这次没能开始，平台不会自动重试。",
-  "noFirstOutputDetail": "{seconds} 秒内既没有模型输出，也没有工具调用，按环境没有启动处理。常见原因：模型的订阅登录过期（需要在设备上重新登录）、环境的容器无法创建、磁盘已满，或者连不上模型。任务没有开始，所以没有改过任何文件。平台不会自动重试，因为重试会遇到同一个没启动的环境。需要有人检查环境（容器、磁盘、模型连接），修好后可以重试。",
+  "noFirstOutputDetail": "{seconds} 秒内既没有模型输出，也没有工具调用，按环境没有启动处理。常见原因：模型的订阅登录过期（需要在那台电脑上重新登录）、环境的容器无法创建、磁盘已满，或者连不上模型。任务没有开始，所以没有改过任何文件。平台不会自动重试，因为重试会遇到同一个没启动的环境。需要有人检查环境（容器、磁盘、模型连接），修好后可以重试。",
   "promptReplayed": "这 {count} 条消息已经第 {attempt} 次送去处理，前面几次都没处理完{oldest}。",
   "promptReplayedOldestImage": "，最早的一条是 [{author}] 发的图片",
   "promptReplayedOldestText": "，最早的一条是 [{author}]「{text}」",
@@ -144,7 +144,7 @@
   "storageExhaustedDetail": "项目文件和已完成的改动都还在。清理完成后可以重试；如果反复出现，联系管理员。",
   "storageExhaustedTitle": "环境存储空间不足",
   "subscriptionCredentialExpired": "这次没有开始：模型的订阅登录已过期，需要重新登录。",
-  "subscriptionCredentialExpiredDetail": "需要有设备权限的人在设备上重新登录（claude setup-token，或恢复 .credentials.json）。这不是容器、磁盘或网络的问题，任务也没有开始，所以没有改过任何文件。重试没有作用；重新登录后，下一条消息会正常处理。",
+  "subscriptionCredentialExpiredDetail": "需要在存放这份订阅的电脑上重新登录（运行 claude setup-token）。这不是容器、磁盘或网络的问题，任务也没有开始，所以没有改过任何文件。重试没有作用；重新登录后，下一条消息会正常处理。",
   "subscriptionCredentialExpiredTitle": "模型订阅登录已过期",
   "toolsRecovered": "平台工具连接中断，刚才的回复没有发到频道，已恢复并正在重新发送",
   "toolsRecoveredDetail": "只重新发送一次。上次的回复没有发到频道。",
@@ -199,7 +199,7 @@
   "conversationNotCarriedReopened": "重新打开后，{agent}之前的对话没能接上，这次从新对话开始。之前的消息都还在，它会自己查看",
   "actedByTeammate": "{agent}代 {person}",
   "turnFailedLoginExpired": "这次没做完：它用的 Claude 账号登录已过期。重新登录后它会自动接着做，不用重发消息。",
-  "connectorUpdatingTitle": "连接器正在更新",
-  "connectorUpdating": "这次没有开始：这台电脑上的连接器还在更新。",
-  "connectorUpdatingDetail": "连接器连上平台时会自动更新，更新好之后重试即可；一直没更新好的，请在这台电脑上重启连接器。"
+  "connectorUpdatingTitle": "电脑上的知是正在更新",
+  "connectorUpdating": "这次没有开始：这台电脑上的知是还在更新。",
+  "connectorUpdatingDetail": "更新好之后重试即可。一直没更新好的，在这台电脑上重新打开桌面端，或重新运行 cheesehost link connect。"
 }

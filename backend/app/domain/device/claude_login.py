@@ -20,9 +20,6 @@ def view(row: DeviceClaudeLoginRow) -> dict:
         # What its owner named it.
         "name": row.name,
         "checked_at": row.checked_at.isoformat(),
-        # Removed while the machine was away: out of use on the platform
-        # already, logged out on the machine once it connects.
-        "revoking": row.revoked_at is not None,
     }
 
 

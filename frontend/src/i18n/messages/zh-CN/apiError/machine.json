@@ -54,8 +54,6 @@
   "modelPathNotProxied": "模型代理只转发调用模型的接口（{path} 不在其中）",
   "taskMachinePreparing": "任务的环境正在准备，准备好后再试",
   "taskMachinePrepareFailed": "任务的环境未能准备好，稍后重试",
-  "connectorStillUpdating": "这台电脑上的连接器还在更新，平台的程序要等它更新好才能运行；稍后再试",
-  "claudeLoginNotAnswered": "这台电脑没能回答登录状态的检查（退出码 {code}），登录状态保持上次检查的结果",
-  "claudeLoginNotBeingRemoved": "这份订阅没有在等电脑上线登出，没有可以立即吊销的",
-  "claudeLoginComputerStillUsed": "这台电脑上还有别的订阅、执行机或环境在用，连接不能吊销；它上线后会登出这份订阅"
+  "connectorStillUpdating": "这台电脑上的知是正在更新，稍后再试",
+  "claudeLoginNotAnswered": "这台电脑没能回答登录状态的检查（退出码 {code}），登录状态保持上次检查的结果"
 }

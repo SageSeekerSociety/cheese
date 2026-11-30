@@ -102,7 +102,7 @@
   "messageUndeliveredStale": "Message not delivered after waiting {minutes} min",
   "messageUndeliveredStaleDetail": "Nothing shows the message arrived. It has waited too long for an automatic resend to still make sense. To continue, retry; the earlier messages go along with it.",
   "noFirstOutput": "No output within {seconds} s, so this did not start. The platform will not retry on its own.",
-  "noFirstOutputDetail": "No model output and no tool call within {seconds} s, so the environment is treated as never having started. Common causes: an expired model subscription login (sign in again on the device), a container that could not be created, a full disk, or no connection to the model. The task never started, so no files were changed. The platform will not retry on its own, because a retry would hit the same environment. Someone needs to check the environment (container, disk, model connection); retry once it is fixed.",
+  "noFirstOutputDetail": "No model output and no tool call within {seconds} s, so the environment is treated as never having started. Common causes: an expired model subscription login (sign in again on that computer), a container that could not be created, a full disk, or no connection to the model. The task never started, so no files were changed. The platform will not retry on its own, because a retry would hit the same environment. Someone needs to check the environment (container, disk, model connection); retry once it is fixed.",
   "promptReplayed": "These messages ({count}) have now been sent for handling {attempt} times, and the earlier attempts did not finish{oldest}.",
   "promptReplayedOldestImage": "; the oldest is an image from [{author}]",
   "promptReplayedOldestText": "; the oldest is from [{author}]: “{text}”",
@@ -144,7 +144,7 @@
   "storageExhaustedDetail": "Project files and finished changes are all still there. Retry once the cleanup is done; if it keeps happening, contact an admin.",
   "storageExhaustedTitle": "The environment is out of disk space",
   "subscriptionCredentialExpired": "Nothing started: the model subscription login has expired and needs signing in again.",
-  "subscriptionCredentialExpiredDetail": "Someone with access to the device needs to sign in again on it (claude setup-token, or restore .credentials.json). This is not a container, disk or network problem, and the task never started, so no files were changed. Retrying will not help; once signed in again, the next message is handled normally.",
+  "subscriptionCredentialExpiredDetail": "Sign in again on the computer that holds this subscription (run claude setup-token). This is not a container, disk or network problem, and the task never started, so no files were changed. Retrying will not help; once signed in again, the next message is handled normally.",
   "subscriptionCredentialExpiredTitle": "The model subscription login has expired",
   "toolsRecovered": "The platform tools disconnected and the last reply never reached the channel; reconnected and resending now",
   "toolsRecoveredDetail": "It is resent only once. The last reply never reached the channel.",
@@ -199,7 +199,7 @@
   "conversationNotCarriedReopened": "After reopening, {agent} could not pick up its earlier conversation, so it starts a new one. Every earlier message is still here, and it reads them itself",
   "actedByTeammate": "{agent} on behalf of {person}",
   "turnFailedLoginExpired": "This turn did not finish: the Claude login it runs on has expired. Sign in again and it carries on by itself; there is no need to resend the message.",
-  "connectorUpdatingTitle": "The connector is updating",
-  "connectorUpdating": "Nothing started: the connector on this computer is still updating.",
-  "connectorUpdatingDetail": "The connector updates itself when it connects to the platform; retry once it has. If it never finishes, restart the connector on that computer."
+  "connectorUpdatingTitle": "Cheese is updating on the computer",
+  "connectorUpdating": "Nothing started: Cheese on this computer is still updating.",
+  "connectorUpdatingDetail": "Retry once it has finished. If it never finishes, reopen the desktop app on that computer, or run cheesehost link connect again."
 }

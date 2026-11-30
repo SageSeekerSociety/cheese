@@ -25,8 +25,7 @@ the connector's `cheesehost claude logout <id>` and the same `hub.exec`.
 A logout asked for while the machine is
 away is recorded (``revoked_at``) and carried out as it next connects; the
 login is out of use from the moment it is asked for, and the computer keeps
-its connection until then so that it can be (`credential_host`), unless its
-owner revokes it without waiting (`revoke_now`).
+its connection until then so that it can be (`credential_host`).
 """
 
 import json
@@ -353,8 +352,7 @@ async def revoke(session: AsyncSession, hub, login_id: str) -> None:
 
     A computer whose last use this was (`credential_host.release`) loses its
     connection once its machine has logged the login out: at once if it is
-    online, else when it next connects and has done so — unless its owner
-    revokes it without waiting (`revoke_now`)."""
+    online, else when it next connects and has done so."""
     row = await session.get(DeviceClaudeLoginRow, login_id)
     if row is None:
         return
@@ -392,30 +390,6 @@ async def settle_removed(
         await release_host(session, hub, host_id, now=now)
 
 
-async def revoke_now(session: AsyncSession, hub, login_id: str) -> bool:
-    """Its owner stops waiting for the machine holding a removed login to come
-    back and log it out (「不等上线，立即吊销」): the removal is settled, the
-    login left on the machine, and the computer loses its connection now if
-    nothing else uses it. A machine that is online logs the login out first,
-    as on any removal. False when the removal still waits: something else on
-    the platform still uses that computer, which keeps its connection, and
-    its machine logs the login out as it next connects."""
-    row = await session.get(DeviceClaudeLoginRow, login_id)
-    if row is None or row.revoked_at is None:
-        return False
-    machine = row.host_id
-    if machine is None:
-        return False
-    if hub.is_online(machine):
-        try:
-            await settle(session, hub, machine)
-        except Exception:
-            logger.warning(
-                "claude logout not carried out on %s", machine, exc_info=True
-            )
-    return await release_host(session, hub, machine, now=True)
-
-
 async def let_go(
     session_factory, hub, machines: Sequence[tuple[str, str | None]]
 ) -> None:
@@ -429,8 +403,8 @@ async def let_go(
     not wait out a logout on each machine, and one machine that fails leaves
     the others to be let go all the same — the account is closed already, so
     nothing would run this again. Nor is a machine that is away waited for
-    to log them out: nobody is left to revoke it without waiting
-    (`revoke_now`), so it is revoked at once, its logins left on it."""
+    to log them out: nobody is left whose removal it would be waiting on, so
+    it is revoked at once, its logins left on it."""
     for device_id, host_id in machines:
         try:
             async with session_factory() as session:

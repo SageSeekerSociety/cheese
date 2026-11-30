@@ -69,8 +69,6 @@ class ClaudeCodeLoginOut(BaseModel):
     #: What its owner named the connection; None until they do.
     name: str | None
     checked_at: str
-    #: Removed while the machine was away; it logs out as it next connects.
-    revoking: bool
 
 
 class ModelConnectionOut(ClaudeCodeLoginOut):
