@@ -23,30 +23,48 @@ const apparmorDir = "/etc/apparmor.d"
 // sandboxes. Ubuntu from 23.10 lets a program make a user namespace only when an
 // AppArmor profile names it, and the profile Ubuntu ships names /usr/bin/bwrap,
 // not the bwrap cheesehost places for its owner. `allow` writes the one that
-// names it. The server asks the machine again when its owner opens the devices
-// page, so nothing has to restart.
+// names it. The server asks the machine again when an administrator of its team
+// opens the team's Devices page (frontend `teams/detail/Compute.vue`), so
+// nothing has to restart.
+//
+// The profile is for the account the connector runs as. Under its owner's own
+// sudo that is SUDO_USER; an administrator doing it for another account, or a
+// root shell, names that account with --user.
 func sandboxCmd(cfgPath *string, withConfig func(*cobra.Command) *cobra.Command) *cobra.Command {
+	var forUser string
 	allow := withConfig(&cobra.Command{
 		Use:   "allow",
 		Short: "Let this machine's AppArmor allow the rooms' sandboxes (run with sudo)",
 		Long: "Writes an AppArmor profile that lets the bubblewrap cheesehost placed for\n" +
 			"you make a user namespace, which it makes each room's sandbox in, and loads\n" +
-			"it. Needs root: run it as `sudo ~/.local/bin/cheesehost sandbox allow`.",
+			"it. Needs root: run it as `sudo ~/.local/bin/cheesehost sandbox allow`.\n" +
+			"An administrator doing it for the account the connector runs as names it:\n" +
+			"`sudo /home/<account>/.local/bin/cheesehost sandbox allow --user <account>`.",
 		Args: cobra.NoArgs,
 		RunE: func(_ *cobra.Command, _ []string) error {
 			if runtime.GOOS != "linux" {
 				return errors.New("sandbox allow: only Linux restricts this with AppArmor")
 			}
 			if os.Geteuid() != 0 {
-				return errors.New("sandbox allow: needs root; run it with sudo")
+				name, self := "<account>", "cheesehost"
+				if me, err := user.Current(); err == nil {
+					name = me.Username
+				}
+				if path, err := os.Executable(); err == nil {
+					self = path
+				}
+				return fmt.Errorf("sandbox allow: needs root. Run it with sudo, or, without sudo on this machine, "+
+					"ask an administrator to run:\n  sudo %s sandbox allow --user %s", self, name)
 			}
-			owner, err := sandboxOwner(os.Getenv("SUDO_USER"), user.Lookup, user.Current)
+			owner, err := sandboxOwner(forUser, os.Getenv("SUDO_USER"), user.Lookup, user.Current)
 			if err != nil {
 				return fmt.Errorf("sandbox allow: %w", err)
 			}
 			bwrap := filepath.Join(owner.HomeDir, place.CurrentRoot(), "runtime", "bubblewrap", "bwrap")
 			if _, err := os.Stat(bwrap); err != nil {
-				return fmt.Errorf("sandbox allow: %s is not there yet; start cheesehost so it places it, then run this again", bwrap)
+				return fmt.Errorf("sandbox allow: %s is not there, so %s's connector has not placed it. "+
+					"If the connector runs as another account, name it with --user <account>. "+
+					"Otherwise start cheesehost so it places it, then run this again", bwrap, owner.Username)
 			}
 			name := "cheese-bwrap-" + owner.Username
 			if profile := config.Profile(*cfgPath); profile != "default" {
@@ -59,10 +77,12 @@ func sandboxCmd(cfgPath *string, withConfig func(*cobra.Command) *cobra.Command)
 			if out, err := exec.Command("apparmor_parser", "-r", path).CombinedOutput(); err != nil {
 				return fmt.Errorf("sandbox allow: loading %s: %v: %s", path, err, out)
 			}
-			ui.OK("AppArmor now lets %s make the rooms' sandboxes. Open your devices page to see it.", bwrap)
+			ui.OK("AppArmor now lets %s make the rooms' sandboxes. "+
+				"Open the team's Devices page as one of its administrators and the platform asks this machine again.", bwrap)
 			return nil
 		},
 	})
+	allow.Flags().StringVar(&forUser, "user", "", "the account the connector runs as (default: whoever ran sudo)")
 	group := &cobra.Command{
 		Use:   "sandbox",
 		Short: "The sandboxes rooms run in on this machine",
@@ -71,9 +91,12 @@ func sandboxCmd(cfgPath *string, withConfig func(*cobra.Command) *cobra.Command)
 	return group
 }
 
-// sandboxOwner is whose bwrap the profile names: the person who ran sudo, or
-// root itself when nobody did.
-func sandboxOwner(sudoUser string, lookup func(string) (*user.User, error), current func() (*user.User, error)) (*user.User, error) {
+// sandboxOwner is whose bwrap the profile names: the account named with
+// --user, else the person who ran sudo, else root itself.
+func sandboxOwner(named, sudoUser string, lookup func(string) (*user.User, error), current func() (*user.User, error)) (*user.User, error) {
+	if named != "" {
+		return lookup(named)
+	}
 	if sudoUser != "" && sudoUser != "root" {
 		return lookup(sudoUser)
 	}
