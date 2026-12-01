@@ -7,7 +7,9 @@ every running one as it was until its next message, and that message waited for
 the new session to come up — a cold resume with its tools reconnecting, about
 20 s on dev. The comparison is made here instead, as soon as the seat is quiet:
 after the process that took the room over has read it up, and whenever a
-session whose relaunch was put off stops working.
+session whose relaunch was put off stops working. The teammate's own
+configuration changing is compared here too, against what the session was
+started with, whenever its quiet seat is looked at.
 
 A session whose runner let it go after sitting idle is started again the same
 way when somebody opens its room or starts typing there (`room_active`): a
@@ -36,6 +38,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from app.domain.agent.admission import HostMemory
 from app.domain.agent.harness import SessionRef
+from app.domain.agent.room.sessions.records import AGENT_CONFIG
 from app.domain.agent.seat_admission import seat_admission
 
 if TYPE_CHECKING:
@@ -246,16 +249,30 @@ class SeatPrewarm:
         runtime = chat._compute.seat_runtime(topic_id, seat)
         if runtime is None:
             return "not_held"
+        read = chat.turn_preparation.launch_inputs
         async with (
             self._slots,
             seat_admission(chat.live.seat_lock_for(conversation_id, seat)),
         ):
             live = runtime.prewarm_due(session)
+            launch = None
             if live is None:
-                return "not_due"
-            launch = await chat.turn_preparation.launch_inputs(
-                conversation_id, seat, acting=live.acting
-            )
+                # Due too when its teammate's configuration changed since this
+                # process started it — an edit on the teammate's page, a model
+                # or connection moved — which only a start compares.
+                quiet = runtime.quiet(session)
+                started_with = runtime.started_with(session)
+                if quiet is None or started_with is None:
+                    return "not_due"
+                launch = await read(conversation_id, seat, acting=quiet.acting)
+                configuration = (
+                    (launch.env or {}).get(AGENT_CONFIG) if launch is not None else None
+                )
+                if configuration in (None, started_with):
+                    return "not_due"
+                live = quiet
+            if launch is None:
+                launch = await read(conversation_id, seat, acting=live.acting)
             if launch is None or launch.runtime is not runtime:
                 # Archived, gone, or now on another harness: that move is the
                 # next turn's to make (`ComputePool.activate`).

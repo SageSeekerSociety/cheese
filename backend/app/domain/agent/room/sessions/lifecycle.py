@@ -66,6 +66,7 @@ async def _detach(svc: pkg.RoomSessions, seat: Seat) -> None:
     svc.clocks.pop(seat, None)
     svc.told_waiting.pop(seat, None)
     svc.caught.pop(seat, None)
+    svc.configured.pop(seat, None)
 
 
 async def close(svc: pkg.RoomSessions, session: SessionRef) -> None:

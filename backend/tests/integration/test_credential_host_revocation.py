@@ -18,6 +18,7 @@ from app.domain.agent.harness.claude_code import owner_login
 from app.domain.device import credential_host
 from app.domain.device.models import DeviceClaudeLoginRow
 from app.domain.device.wiring import sql_device_service
+from app.domain.environment import released as environment_released
 from app.domain.environment import services as environment_rows
 from app.domain.environment.models import READY, Environment
 from app.domain.topic.models import Topic
@@ -300,15 +301,38 @@ def _place(client, project: str, device_id: str) -> uuid.UUID:
     return client.portal.call(place)
 
 
-def _release_environment(client, environment_id: uuid.UUID, device_id: str) -> None:
-    """Its sandbox on the computer is gone: the environment is released."""
+@pytest.fixture
+def let_go(client, computer):
+    """What the platform installs at startup: a commit that lets an
+    environment go lets go of a computer only it kept."""
+    owner_login.let_go_when_environments_released(computer)
+    yield
+    environment_released.install(None)
 
-    async def release():
+
+def _settled(client, change) -> None:
+    """Run ``change`` in a session it commits, and wait out what its commit
+    set going."""
+    running = background.inflight_count()
+
+    async def run():
         async with client.test_factory() as db:
-            await environment_rows.release(db, environment_id, device_id)
+            await change(db)
             await db.commit()
 
-    client.portal.call(release)
+    client.portal.call(run)
+    assert _until(lambda: background.inflight_count() <= running)
+
+
+def _release_environment(client, environment_id: uuid.UUID, device_id: str) -> None:
+    """Its sandbox on the computer is gone: the environment is released."""
+    _settled(client, lambda db: environment_rows.release(db, environment_id, device_id))
+
+
+def _forget_environment(client, environment_id: uuid.UUID) -> None:
+    """Nobody is attached to the environment and no conversation points to
+    it: it is deleted."""
+    _settled(client, lambda db: environment_rows.forget_if_unused(db, environment_id))
 
 
 def test_a_computer_an_environment_is_placed_on_keeps_its_connection(client, computer):
@@ -317,6 +341,75 @@ def test_a_computer_an_environment_is_placed_on_keeps_its_connection(client, com
     _place(client, project, login["device_id"])
 
     _remove(client, team, login)
+    assert _asked_who(client, login["token"]) == 200
+    assert computer.online
+
+
+def test_a_computer_only_an_environment_kept_goes_as_that_is_released(
+    client, computer, let_go
+):
+    """Its last login removed, the computer stays connected for a room's
+    environment on it; it is let go as soon as that environment is released,
+    while still online, not when it next connects."""
+    project, team, _, _ = setup_team(client)
+    login = _register(client, team, computer)
+    environment = _place(client, project, login["device_id"])
+    _remove(client, team, login)
+    assert computer.online
+
+    _release_environment(client, environment, login["device_id"])
+
+    assert _asked_who(client, login["token"]) == 410
+    assert computer.removed_itself
+    assert not computer.online
+
+
+def test_a_computer_only_an_environment_kept_goes_as_that_is_deleted(
+    client, computer, let_go
+):
+    project, team, _, _ = setup_team(client)
+    login = _register(client, team, computer)
+    environment = _place(client, project, login["device_id"])
+    _remove(client, team, login)
+
+    _forget_environment(client, environment)
+
+    assert _asked_who(client, login["token"]) == 410
+    assert not computer.online
+
+
+def test_releasing_its_environment_asks_the_computer_before_letting_it_go(
+    client, computer, let_go
+):
+    """The platform last heard a subscription on the computer as logged out,
+    long ago; the computer still holds it logged in. Releasing the
+    environment that kept the computer asks it first, and the subscription
+    keeps its connection."""
+    project, team, _, _ = setup_team(client)
+    working = _register(client, team, computer)
+    removed = _register(client, team, computer, transport_token=working["token"])
+    environment = _place(client, project, working["device_id"])
+    _lapse(client, working, removed)
+    _confirmed_long_ago(client, working)
+    _remove(client, team, removed)
+    assert working["login_id"] in computer.logged_in
+
+    _release_environment(client, environment, working["device_id"])
+
+    assert _asked_who(client, working["token"]) == 200
+    assert computer.online
+    assert _rows(client, team)[working["login_id"]]["logged_in"] is True
+
+
+def test_releasing_one_of_two_environments_keeps_the_computer(client, computer, let_go):
+    project, team, _, _ = setup_team(client)
+    login = _register(client, team, computer)
+    first = _place(client, project, login["device_id"])
+    _place(client, project, login["device_id"])
+    _remove(client, team, login)
+
+    _release_environment(client, first, login["device_id"])
+
     assert _asked_who(client, login["token"]) == 200
     assert computer.online
 
@@ -421,11 +514,11 @@ def test_removing_a_machine_leaves_a_subscription_on_it_working(client, computer
 
 
 def test_a_machine_removed_under_an_environment_goes_once_that_is_released(
-    client, computer
+    client, computer, let_go
 ):
     """Removed while a room's environment was still on it, the computer keeps
-    its connection for that environment; once it is released, the computer's
-    next answer for its logins takes the connection away."""
+    its connection for that environment; releasing it takes the connection
+    away at once, the computer still online."""
     project, team, device, seeded = setup_team(client)
     device_token = _device_token(client, device)
     login = _register(client, team, computer, transport_token=device_token)
@@ -439,7 +532,6 @@ def test_a_machine_removed_under_an_environment_goes_once_that_is_released(
     assert computer.online
 
     _release_environment(client, environment, device)
-    _connects(client, computer)
 
     assert _asked_who(client, device_token) != 200
     assert not computer.online
