@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from sqlalchemy import exists, or_, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core import background
 from app.core.device_failures import DeviceCallError, DeviceOffline
@@ -476,14 +476,15 @@ async def release_freed(session_factory, hub) -> None:
             )
 
 
-def let_go_when_environments_released(session_factory, hub) -> None:
+def let_go_when_environments_released(hub) -> None:
     """Installed at startup (`environment.released`): after each commit that
-    lets an environment go, `release_freed` runs in the background, so the
-    commit's own caller does not wait on a machine to answer."""
+    lets an environment go, `release_freed` runs in the background on the
+    engine that commit went through, so the commit's own caller does not
+    wait on a machine to answer."""
 
-    def run() -> None:
+    def run(engine) -> None:
         background.spawn(
-            release_freed(session_factory, hub),
+            release_freed(async_sessionmaker(engine, expire_on_commit=False), hub),
             name="release a connection an environment kept",
         )
 

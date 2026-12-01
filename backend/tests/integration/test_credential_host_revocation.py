@@ -305,7 +305,7 @@ def _place(client, project: str, device_id: str) -> uuid.UUID:
 def let_go(client, computer):
     """What the platform installs at startup: a commit that lets an
     environment go lets go of a computer only it kept."""
-    owner_login.let_go_when_environments_released(client.test_factory, computer)
+    owner_login.let_go_when_environments_released(computer)
     yield
     environment_released.install(None)
 

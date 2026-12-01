@@ -20,18 +20,19 @@ the way it hands the device hub in elsewhere (`device.disconnect`).
 from collections.abc import Callable
 
 from sqlalchemy import Delete, event, inspect
+from sqlalchemy.ext.asyncio import AsyncEngine, async_session
 from sqlalchemy.orm import ORMExecuteState, Session
 
 from app.domain.environment.models import RELEASED, Environment, EnvironmentAttachment
 
 _LET_GO = "environment.let_go_in_transaction"
 
-_installed: Callable[[], None] | None = None
+_installed: Callable[[AsyncEngine], None] | None = None
 
 
-def install(run: Callable[[], None] | None) -> None:
-    """Run ``run`` after each commit that let an environment go (module
-    doc); None runs nothing."""
+def install(run: Callable[[AsyncEngine], None] | None) -> None:
+    """Run ``run`` after each commit that let an environment go, with the
+    engine that commit went through (module doc); None runs nothing."""
     global _installed
     _installed = run
 
@@ -78,8 +79,15 @@ def _committed(session: Session) -> None:
     # A released savepoint commits nothing another connection can read.
     if session.in_nested_transaction():
         return
-    if session.info.pop(_LET_GO, False) and _installed is not None:
-        _installed()
+    if not session.info.pop(_LET_GO, False) or _installed is None:
+        return
+    # The engine the commit went through, not one this process built once:
+    # what runs next reads what this commit wrote, on this commit's event
+    # loop (a process that enters the app more than once, as the test suite
+    # does, has an engine per loop).
+    proxy = async_session(session)
+    if proxy is not None and isinstance(proxy.bind, AsyncEngine):
+        _installed(proxy.bind)
 
 
 @event.listens_for(Session, "after_transaction_end")

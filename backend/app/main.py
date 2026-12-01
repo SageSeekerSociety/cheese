@@ -491,7 +491,7 @@ async def lifespan(application: FastAPI):
     # A computer kept connected only for an environment placed on it is let
     # go once a commit lets that environment go (`environment/released.py`):
     # the domains that release environments cannot reach the device hub.
-    owner_login.let_go_when_environments_released(async_session_factory, device_hub)
+    owner_login.let_go_when_environments_released(device_hub)
     # What pool processes publish reaches the room sockets through this
     # process's broker (`realtime/relay.py`).
     relaying = asyncio.create_task(
