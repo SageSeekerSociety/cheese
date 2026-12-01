@@ -295,7 +295,8 @@ class _Room:
         self.task: asyncio.Task[None]
         #: The member watching, once the subscription is authorised.
         self.handle: str | None = None
-        #: The room to keep warm while it is watched; None for a task's channel.
+        #: The conversation to keep warm while it is watched (the room, or a
+        #: 支线 in it); None for a task's channel.
         self.room_id: uuid.UUID | None = None
         #: The room this subscription is in: itself, or its task's.
         self.within: uuid.UUID | None = None
@@ -405,7 +406,7 @@ class _Room:
                 except ForbiddenError as exc:
                     return ("forbidden", exc.args[0]), [], card, None, None
             self.handle = actor.handle
-            self.room_id = room_id if room_id == self.topic_id else None
+            self.room_id = self.topic_id if card is None else None
             self.within = room_id
             # The turns still running here, as the database has them. The
             # broker's own list lives in this process only, and a deploy replaces
