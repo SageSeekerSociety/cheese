@@ -3,11 +3,12 @@ import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
 import { render, waitFor } from '@testing-library/vue'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import SiteRecordRow from './SiteRecordRow.vue'
 
 import i18n, { setLocale } from '@/i18n'
+import { loadMarkdownReader } from '@/test/markdownReader'
 
 const SCRUBBED = 'printf \'GITHUB_TOKEN=***\\npassword="***"\\n\''
 
@@ -30,14 +31,15 @@ function mount(raw: boolean, parts: Record<string, unknown>[]) {
   })
 }
 
-// Markdown 的读法按需加载、排版也晚一步，到之前先显示原文：等它排完再看，
+// Markdown 的读法按需加载，到之前 MarkdownView 先原样显示（`.md-plain-first`）：等它不在了再看，
 // 否则就算被当成 Markdown 吃掉，也照样读得到 `***`。
 async function settled(raw: boolean, parts: Record<string, unknown>[]) {
-  const rendered = mount(raw, parts)
-  for (let i = 0; i < 20; i += 1) await new Promise((r) => setTimeout(r, 5))
-  return rendered.container
+  const { container } = mount(raw, parts)
+  await waitFor(() => expect(container.querySelector('.md-plain-first')).toBeNull())
+  return container
 }
 
+beforeAll(loadMarkdownReader)
 beforeEach(() => setLocale('zh-CN'))
 
 describe('原始记录里的一句话', () => {
