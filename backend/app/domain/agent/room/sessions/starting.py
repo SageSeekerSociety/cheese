@@ -23,7 +23,7 @@ from app.domain.agent.harness import SessionRef
 from app.domain.agent.harness.channel import Placement, mint_session_token
 from app.domain.agent.place import seat_key
 from app.domain.agent.room import sessions as pkg
-from app.domain.agent.room.sessions.records import Live, _home
+from app.domain.agent.room.sessions.records import AGENT_CONFIG, Live, _home
 from app.domain.agent.room.stopwatch import Stopwatch
 from app.domain.agent.session_host.contract import (
     EFFORT_ENV,
@@ -205,6 +205,7 @@ async def ensure(
             ref,
             prepared.agent_handle,
             status.conversation,
+            configuration=(env or {}).get(AGENT_CONFIG),
         )
     )
     mark("ensure_attach")

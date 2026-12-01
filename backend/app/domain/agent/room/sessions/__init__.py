@@ -271,14 +271,13 @@ class RoomSessions:
         process that owns the running work answers yes: the one handing it over
         must not start what the next one is about to read."""
         seat = self._seat_of(session)
-        provider = self._owns_sessions_provider
-        if provider is not None and not provider().owns_sessions:
+        if not self.starts_sessions():
             return None
         if seat in self.replace_due:
             # Its runner is another release's, settled and idle: replaced now.
             return self.replace_due[seat]
-        live = self.live.get(seat)
-        if live is None or seat in self.work:
+        live = self.quiet(session)
+        if live is None:
             return None
         ledger = getattr(self.channel, "screen_ledger", None)
         if (
@@ -288,6 +287,17 @@ class RoomSessions:
         ):
             return live
         return None
+
+    def quiet(self, session: SessionRef) -> Live | None:
+        """The seat's live session, when this process owns the running work
+        and nothing is running on it; else None. What `agent.prewarm`
+        compares with what a turn would start it with now
+        (``Live.configuration``) when it is not otherwise due."""
+        seat = self._seat_of(session)
+        live = self.live.get(seat)
+        if not self.starts_sessions() or live is None or seat in self.work:
+            return None
+        return live
 
     def starts_sessions(self) -> bool:
         """Whether this process is the one that starts sessions now: the one

@@ -52,6 +52,11 @@ class Clock:
                 self.returned = now
 
 
+#: The environment variable a turn hands the teammate's configuration in as
+#: (`gateway_usage`), which a session started with another is restarted for.
+AGENT_CONFIG = "CHEESE_AGENT_CONFIG"
+
+
 @dataclass(frozen=True)
 class Live:
     """A seat's session, as this process started or found it."""
@@ -69,6 +74,11 @@ class Live:
     #: Which reading of the seat its events come from (FB-56): a reading
     #: that was replaced is refused where the room's books change.
     attachment: str = field(default="", compare=False)
+    #: The teammate's configuration this process started it with
+    #: (``CHEESE_AGENT_CONFIG`` as the turn hands it in); None for one it
+    #: found running, which is compared by its next start instead
+    #: (`RoomSessions.unchecked`).
+    configuration: str | None = field(default=None, compare=False)
 
 
 @dataclass
