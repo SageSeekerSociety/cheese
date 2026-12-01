@@ -87,3 +87,15 @@ export function displayRecord(value: unknown): unknown {
       .map(([key, item]) => [key, displayRecord(item)])
   )
 }
+
+/** The credential scrubber leaves `***` where each value was (`backend/app/core/obs.py`).
+ *  Read as Markdown, two of those open and close bold italic and both disappear, so
+ *  every run of exactly three asterisks outside code is escaped and shows as written.
+ *  A record's own `***bold italic***` shows its asterisks too: nothing in the text
+ *  tells it apart from the scrubber's mark. */
+export function keepScrubMarks(text: string): string {
+  return text
+    .split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/)
+    .map((piece, i) => (i % 2 ? piece : piece.replace(/(?<!\*)\*\*\*(?!\*)/g, '\\*\\*\\*')))
+    .join('')
+}

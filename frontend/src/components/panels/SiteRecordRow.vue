@@ -4,7 +4,7 @@ import type { Block } from '../../cx_types'
 import { computed, onUnmounted, ref } from 'vue'
 
 import { noticeText } from '../../lib/noticeText'
-import { displayRecord, recordParts } from '../../lib/sessionRecords'
+import { displayRecord, keepScrubMarks, recordParts } from '../../lib/sessionRecords'
 import { toolLabel } from '../../lib/toolLabels'
 import MarkdownView from '../common/MarkdownView.vue'
 
@@ -163,12 +163,14 @@ onUnmounted(() => Object.values(images.value).forEach((url) => URL.revokeObjectU
             {{ t('work.room.site.expandAll', { count: part.text?.split('\n').length }) }}
           </summary>
           <pre v-if="raw">{{ part.text }}</pre>
-          <div v-else class="record-row__prose"><MarkdownView :source="part.text || ''" as="chat" /></div>
+          <div v-else class="record-row__prose">
+            <MarkdownView :source="keepScrubMarks(part.text || '')" as="chat" />
+          </div>
         </details>
         <pre class="record-row__preview">{{ head(part.text) }}</pre>
       </template>
       <pre v-else-if="part.kind === 'text' && raw">{{ part.text }}</pre>
-      <MarkdownView v-else-if="part.kind === 'text'" :source="part.text || ''" as="chat" />
+      <MarkdownView v-else-if="part.kind === 'text'" :source="keepScrubMarks(part.text || '')" as="chat" />
       <p v-else-if="part.kind === 'status'" class="record-row__status">
         {{ t(`work.room.site.status.${part.label}`) }} {{ part.text }}
       </p>
