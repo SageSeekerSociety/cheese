@@ -30,6 +30,9 @@ const emit = defineEmits<{ (e: 'settle'): void }>()
 function settleArrival(e: AnimationEvent) {
   if (e.animationName.startsWith('site-arrive')) emit('settle')
 }
+// 原始记录里的正文和思考逐字显示，不当 Markdown 渲染：记录里的字就是读的人要核对的东西，
+// 渲染会吃掉其中的记号。凭据清洗留下的 `***` 就是一例，渲染后成了空的粗斜体，看不见了。
+// 思考只在原始记录里出现，所以总是逐字。
 const parts = computed(() => recordParts(props.block).filter((p) => props.raw || p.kind !== 'thinking'))
 const json = computed(() =>
   props.block.meta?.before_launch
@@ -100,7 +103,7 @@ onUnmounted(() => Object.values(images.value).forEach((url) => URL.revokeObjectU
     <template v-for="(part, index) in parts" :key="index">
       <details v-if="part.kind === 'thinking'" class="record-row__thinking">
         <summary>{{ t(part.text ? 'work.room.site.thinking' : 'work.room.site.noThinking') }}</summary>
-        <MarkdownView v-if="part.text" :source="part.text" as="chat" />
+        <pre v-if="part.text">{{ part.text }}</pre>
       </details>
       <details v-else-if="part.kind === 'tool'" class="record-row__tool" :class="{ 'record-row--failed': part.failed }">
         <summary>
@@ -159,10 +162,12 @@ onUnmounted(() => Object.values(images.value).forEach((url) => URL.revokeObjectU
           <summary>
             {{ t('work.room.site.expandAll', { count: part.text?.split('\n').length }) }}
           </summary>
-          <div class="record-row__prose"><MarkdownView :source="part.text || ''" as="chat" /></div>
+          <pre v-if="raw">{{ part.text }}</pre>
+          <div v-else class="record-row__prose"><MarkdownView :source="part.text || ''" as="chat" /></div>
         </details>
         <pre class="record-row__preview">{{ head(part.text) }}</pre>
       </template>
+      <pre v-else-if="part.kind === 'text' && raw">{{ part.text }}</pre>
       <MarkdownView v-else-if="part.kind === 'text'" :source="part.text || ''" as="chat" />
       <p v-else-if="part.kind === 'status'" class="record-row__status">
         {{ t(`work.room.site.status.${part.label}`) }} {{ part.text }}

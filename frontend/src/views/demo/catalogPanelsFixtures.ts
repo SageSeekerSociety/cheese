@@ -869,6 +869,23 @@ export const SITE_RAW_RECORDS: Block[] = [
       },
     }) as Block
 )
+/** A person's message in 现场 after credential scrubbing: the record keeps `***` where each value was. Sample data. */
+export const SITE_SCRUBBED_RECORD: Block = (() => {
+  const text = 'printf \'GITHUB_TOKEN=***\\npassword="***"\\n\' > .env'
+  return {
+    ...turnFrame(4).site[0],
+    id: 'sample-record-scrubbed',
+    turn_id: 'sample-turn',
+    created_at: '2026-10-19T10:00:05Z',
+    content: '',
+    meta: {
+      record: { type: 'user', message: { content: [{ type: 'text', text }] } },
+      sequence: 6,
+      in_room: false,
+      parts: [{ kind: 'text', text }],
+    },
+  } as Block
+})()
 /** A platform line in 现场 that names a member: an edit the room's agent was told of. Sample data. */
 export const SITE_EDIT_RECORD: Block = {
   id: 'sample-run-record-edit',
