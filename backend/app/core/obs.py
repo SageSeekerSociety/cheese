@@ -69,6 +69,13 @@ _START = r"(?<!\w(?<!\\(?-i:[ntr])))"
 # A quote, plain or escaped any number of times (`"`, `\"`, `\\\"`): JSON
 # inside a string, or a string inside a shell command, escapes its quotes.
 _QUOTE = r"(?:\\*[\"'])"
+# The punctuation Chinese prose puts right after a value, with no space:
+# full-width comma, full stop, semicolon, colon, enumeration comma, brackets and
+# quotes. A value ends there, as it already ends at an ASCII quote, comma or
+# semicolon; without it `TOKEN=abc；第 2 到` lost the `；第` with the value.
+# Nothing wider: a password a person types can hold ＠, ！, ～ or a dash,
+# and ending the value at one would show the rest of it.
+_FULLWIDTH_PUNCT = "，。；：、（）「」『』【】《》〈〉“”‘’"
 # `key=value`, `key: value`, and the QUOTED forms a repr produces: `token='x'`,
 # `{"token": "x"}`, `{\"token\": \"x\"}`. The original pattern excluded quotes
 # from the value, which meant it matched the query-string form and nothing else —
@@ -93,7 +100,9 @@ _SECRET_KV_RE = re.compile(
     + _QUOTE
     + r"?\s*[=:]\s*)("
     + _QUOTE
-    + r"?)(?:[^\"'\s,;&}\])>\\]|(?:\\\\)+(?=(?-i:[ntr]))|\\+(?![\\\"']|(?-i:[ntr])))+\3?",
+    + r"?)(?:[^\"'\s,;&}\])>\\"
+    + _FULLWIDTH_PUNCT
+    + r"]|(?:\\\\)+(?=(?-i:[ntr]))|\\+(?![\\\"']|(?-i:[ntr])))+\3?",
     re.IGNORECASE,
 )
 # `postgresql://user:pw@host` — the shape a DSN takes in the traceback of a
