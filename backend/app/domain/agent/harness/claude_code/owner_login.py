@@ -35,8 +35,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from sqlalchemy import exists, or_, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core import background
 from app.core.device_failures import DeviceCallError, DeviceOffline
 from app.core.sentences import say
 from app.domain.agent import device_link
@@ -56,6 +57,7 @@ from app.domain.device.models import (
     ModelCredentialHost,
 )
 from app.domain.device.supply import Supply
+from app.domain.environment import released as environment_released
 
 logger = logging.getLogger(__name__)
 
@@ -446,6 +448,47 @@ async def release_hosts(session_factory, hub, host_ids: Sequence[str]) -> None:
                 host_id,
                 exc_info=True,
             )
+
+
+async def release_freed(session_factory, hub) -> None:
+    """Once a commit let an environment go: each connection it may have been
+    the last to keep (`credential_host.freed`) is settled with its machine
+    as if that had just connected (`refresh`) — asked for its logins first,
+    then revoked and hung up on if nothing uses it. One that is offline is
+    left to its next connection, which does the same; nothing is revoked
+    here on what the database last heard from a machine that was not asked."""
+    async with session_factory() as session:
+        host_ids = await credential_host.freed(session)
+        await session.commit()
+    for host_id in host_ids:
+        if not hub.is_online(host_id):
+            continue
+        try:
+            await refresh(session_factory, hub, host_id)
+        except DeviceOffline:
+            logger.info(
+                "connection %s not checked: it went offline before answering",
+                host_id,
+            )
+        except Exception:
+            logger.warning(
+                "connection %s left to its next dial", host_id, exc_info=True
+            )
+
+
+def let_go_when_environments_released(hub) -> None:
+    """Installed at startup (`environment.released`): after each commit that
+    lets an environment go, `release_freed` runs in the background on the
+    engine that commit went through, so the commit's own caller does not
+    wait on a machine to answer."""
+
+    def run(engine) -> None:
+        background.spawn(
+            release_freed(async_sessionmaker(engine, expire_on_commit=False), hub),
+            name="release a connection an environment kept",
+        )
+
+    environment_released.install(run)
 
 
 async def release_host(
