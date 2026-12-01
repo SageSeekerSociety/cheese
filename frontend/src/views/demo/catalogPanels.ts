@@ -529,6 +529,12 @@ export const PANEL_ENTRIES: CatalogEntry[] = [
         expect: 'GITHUB_TOKEN=***',
       },
       {
+        name: '概览里清洗过的凭据',
+        props: { block: SITE_SCRUBBED_RECORD, raw: false },
+        note: '示例数据：概览照旧按 Markdown 排版，凭据清洗留下的 *** 照样显示。',
+        expect: 'GITHUB_TOKEN=***',
+      },
+      {
         name: '平台记的一句点到成员',
         props: { block: SITE_EDIT_RECORD, raw: false, memberNames: { 'demo-alice': 'Alice' } },
         note: '示例数据：有人改了房间里 AI 队友读过的消息，句子里的成员按名册显示名字。',
