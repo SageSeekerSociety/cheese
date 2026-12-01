@@ -69,14 +69,13 @@ _START = r"(?<!\w(?<!\\(?-i:[ntr])))"
 # A quote, plain or escaped any number of times (`"`, `\"`, `\\\"`): JSON
 # inside a string, or a string inside a shell command, escapes its quotes.
 _QUOTE = r"(?:\\*[\"'])"
-# Full-width and CJK punctuation (，。；：、！？（）「」【】“”…— and the rest of
-# the CJK Symbols and Punctuation and Fullwidth Forms punctuation): Chinese text
-# puts these right after a value with no space, and no credential contains one,
-# so a value ends there. Without it `TOKEN=abc；第 2 到` lost the `；第` with the
-# value. Full-width letters and digits are not in the ranges.
-_FULLWIDTH_PUNCT = (
-    "\u2010-\u2027\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65"
-)
+# The punctuation Chinese prose puts right after a value, with no space:
+# full-width comma, full stop, semicolon, colon, enumeration comma, brackets and
+# quotes. A value ends there, as it already ends at an ASCII quote, comma or
+# semicolon; without it `TOKEN=abc；第 2 到` lost the `；第` with the value.
+# Nothing wider: a password a person types can hold ＠, ！, ～ or a dash,
+# and ending the value at one would show the rest of it.
+_FULLWIDTH_PUNCT = "，。；：、（）「」『』【】《》〈〉“”‘’"
 # `key=value`, `key: value`, and the QUOTED forms a repr produces: `token='x'`,
 # `{"token": "x"}`, `{\"token\": \"x\"}`. The original pattern excluded quotes
 # from the value, which meant it matched the query-string form and nothing else —

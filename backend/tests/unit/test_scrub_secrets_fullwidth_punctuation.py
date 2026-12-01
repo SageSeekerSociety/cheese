@@ -26,8 +26,6 @@ _GH = "ghp_" + "A1b2C3d4E5f6G7h8I9j0"
         ("password=abc123：失败", "password=***：失败"),
         ("「token=abc123」", "「token=***」"),
         ("“password=abc123”", "“password=***”"),
-        ("token=abc123……", "token=***……"),
-        ("token=abc123！", "token=***！"),
     ],
 )
 def test_a_value_ends_at_fullwidth_punctuation(raw, scrubbed):
@@ -44,7 +42,10 @@ def test_a_value_ends_at_fullwidth_punctuation(raw, scrubbed):
         ),
         ("TOKEN=abc\\tnext", "TOKEN=***\\tnext"),
         ("TOKEN=abc\\rnext", "TOKEN=***\\rnext"),
-        # A value with no punctuation after it is still hidden whole.
+        # A value with no punctuation after it is still hidden whole, and so is
+        # one holding a full-width character a typed password can contain.
+        ("password=hunter＠2024secret next", "password=*** next"),
+        ("password=ab！cd～ef—gh next", "password=*** next"),
         ("password=abc123第二段", "password=***"),
     ],
 )
