@@ -295,7 +295,8 @@ class _Room:
         self.task: asyncio.Task[None]
         #: The member watching, once the subscription is authorised.
         self.handle: str | None = None
-        #: The room to keep warm while it is watched; None for a task's channel.
+        #: The conversation to keep warm while it is watched (the room, or a
+        #: 支线 in it); None for a task's channel.
         self.room_id: uuid.UUID | None = None
         #: The room this subscription is in: itself, or its task's.
         self.within: uuid.UUID | None = None
@@ -392,8 +393,10 @@ class _Room:
             # everything its turns publish goes out on the task id. Whoever may
             # watch it is whoever may enter its room, found through the task;
             # otherwise an outsider holding a task id finds no room and is let in.
+            # A 支线 is one too, published on its own id, in its room.
             card = await TaskService(auth_session).get(self.topic_id)
-            room_id = card.room_id if card is not None else self.topic_id
+            place = await PlaceResolver(auth_session).conversation(self.topic_id)
+            room_id = place.room_id if place is not None else self.topic_id
             project_id = await resolver.project_of_topic(room_id)
             if project_id is not None:
                 try:
@@ -403,14 +406,13 @@ class _Room:
                 except ForbiddenError as exc:
                     return ("forbidden", exc.args[0]), [], card, None, None
             self.handle = actor.handle
-            self.room_id = room_id if card is None else None
+            self.room_id = self.topic_id if card is None else None
             self.within = room_id
             # The turns still running here, as the database has them. The
             # broker's own list lives in this process only, and a deploy replaces
             # the process, so a turn started before it, or on the other
             # container while both ran, is missing from it though its agent is
             # still at work.
-            place = await PlaceResolver(auth_session).conversation(self.topic_id)
             newest = (
                 await newest_shown_seq(auth_session, place.conversation_id)
                 if place is not None

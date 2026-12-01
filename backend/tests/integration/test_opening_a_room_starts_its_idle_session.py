@@ -424,6 +424,49 @@ async def test_a_place_outside_the_watched_room_starts_nothing(client, fresh_roo
     assert hub.opened == []
 
 
+@pytest.mark.anyio
+async def test_typing_in_a_new_thread_starts_the_threads_own_session(
+    client, fresh_room
+):
+    """A 支线 just opened from the channel is a conversation of its own with a
+    session of its own: typing to the teammate in it, on the page that shows
+    the 支线 (which watches the 支线 itself), starts that one before its first
+    message."""
+    (_project, topic), hub, service, claude = fresh_room
+    opened = client.post(
+        f"/topics/{topic}/threads",
+        json={"title": "一条支线"},
+        headers=central_sessions.session_auth_headers("alice"),
+    )
+    assert opened.status_code == 200, opened.text
+    thread = uuid.UUID(opened.json()["data"]["id"])
+    seat = client.portal.call(service._turn_seat_handle, topic)
+    # The page names the teammate by the handle it acts under
+    # (`recipient_seat`), as the addressing answer gives it.
+    launch = client.portal.call(service.turn_preparation.launch_inputs, topic, seat)
+    acting = launch.acting
+    outcomes: list[tuple[str, str]] = []
+    start = service.prewarm._start
+
+    async def recorded(*args):
+        outcomes.append(await start(*args))
+        return outcomes[-1]
+
+    service.prewarm._start = recorded
+    with room_socket(client, thread, "alice") as ws:
+        ws.send_json(
+            {
+                "type": "typing",
+                "topic": str(thread),
+                "agent": acting,
+                "place": str(thread),
+            }
+        )
+        client.portal.call(_until, lambda: bool(outcomes))
+    assert outcomes[0][0] == "started"
+    assert len(hub.opened) == 1
+
+
 def _change_the_teammate(client, project, handle: str) -> None:
     """Somebody saves a change to the teammate on its page."""
     headers = central_sessions.session_auth_headers("alice")
