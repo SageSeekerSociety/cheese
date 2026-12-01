@@ -432,44 +432,58 @@ async def let_go(
 
 
 async def release_hosts(session_factory, hub, host_ids: Sequence[str]) -> None:
-    """Once what kept these connections is gone and that is committed — an
-    execution machine removed, an environment let go (`release_unplaced`):
-    each one (`release_host`) is revoked and hung up on if nothing uses it
-    any more. Run in the background, one session per connection, so whoever
-    let it go does not wait for its connector to answer; one that fails is
-    left to the machine's next dial and logged, the change being done
-    already."""
+    """Once an execution machine's removal is committed: each connection it
+    leaves (`release_host`) is revoked and hung up on if nothing uses it any
+    more. Run in the background, one session per connection, so the person
+    removing the machine does not wait for its connector to answer; one that
+    fails is left to the machine's next dial and logged, the removal being
+    done already."""
     for host_id in host_ids:
         try:
             async with session_factory() as session:
                 await release_host(session, hub, host_id)
         except Exception:
             logger.warning(
-                "connection %s left to its next dial",
+                "connection %s of a removed machine left to its next dial",
                 host_id,
                 exc_info=True,
             )
 
 
-async def release_unplaced(session_factory, hub) -> None:
+async def release_freed(session_factory, hub) -> None:
     """Once a commit let an environment go: each connection it may have been
-    keeping (`credential_host.unplaced`) is revoked and hung up on if nothing
-    else uses it, as `release_hosts` does, rather than when the machine next
-    dials."""
+    the last to keep (`credential_host.freed`) is settled with its machine
+    as if that had just connected (`refresh`) — asked for its logins first,
+    then revoked and hung up on if nothing uses it. One that is offline is
+    left to its next connection, which does the same; nothing is revoked
+    here on what the database last heard from a machine that was not asked."""
     async with session_factory() as session:
-        host_ids = await credential_host.unplaced(session)
+        host_ids = await credential_host.freed(session)
         await session.commit()
-    await release_hosts(session_factory, hub, host_ids)
+    for host_id in host_ids:
+        if not hub.is_online(host_id):
+            continue
+        try:
+            await refresh(session_factory, hub, host_id)
+        except DeviceOffline:
+            logger.info(
+                "connection %s not checked: it went offline before answering",
+                host_id,
+            )
+        except Exception:
+            logger.warning(
+                "connection %s left to its next dial", host_id, exc_info=True
+            )
 
 
 def let_go_when_environments_released(session_factory, hub) -> None:
     """Installed at startup (`environment.released`): after each commit that
-    lets an environment go, `release_unplaced` runs in the background, so the
+    lets an environment go, `release_freed` runs in the background, so the
     commit's own caller does not wait on a machine to answer."""
 
     def run() -> None:
         background.spawn(
-            release_unplaced(session_factory, hub),
+            release_freed(session_factory, hub),
             name="release a connection an environment kept",
         )
 

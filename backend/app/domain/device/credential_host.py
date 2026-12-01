@@ -34,10 +34,11 @@ machine, an environment placed on it, or a recent login kept the host, it is
 marked (``release_wanted_at``) and checked again each time the machine
 answers for its logins (`owner_login.refresh`) — after it has logged out what
 was removed — so the connection goes once nothing is left to wait for; an
-enrollment or a login in use again clears the mark. A marked host no
-environment is placed on any more is also checked again as soon as a commit
-lets an environment go (`unplaced`, `environment.released`): an online
-computer is not left connected until it next dials. Hosts nothing referenced
+enrollment or a login in use again clears the mark. As soon as a commit
+lets an environment go (`environment.released`), a marked host nothing in
+the database uses any more (`freed`) is asked for its logins then, if it is
+online, as if it had just connected: an online computer an environment kept
+is not left connected until it next dials. Hosts nothing referenced
 before this check existed were revoked once (migration ``b5e83c1f7a62``).
 
 Revoking clears the host's ``token_digest``, so its token opens nothing, and
@@ -49,7 +50,7 @@ merely unknown, and removes itself instead of dialling again forever.
 import enum
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import exists, or_, select, update
+from sqlalchemy import ColumnExpressionArgument, exists, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.device.models import (
@@ -85,7 +86,7 @@ def _on(host_id: str):
     return DeviceClaudeLoginRow.host_id == host_id
 
 
-def placed_on(machine_id: str):
+def placed_on(machine_id: ColumnExpressionArgument[str] | str):
     """The environments placed on the machine with this id that are not
     released, or that sessions are still attached to: a placement may bring
     a released one back there."""
@@ -180,16 +181,16 @@ async def release_wanted(session: AsyncSession, host_id: str) -> bool:
     )
 
 
-async def unplaced(session: AsyncSession) -> list[str]:
+async def freed(session: AsyncSession) -> list[str]:
     """The marked hosts (``release_wanted_at``), still holding a token, that
-    no environment is placed on any more: those an environment let go may
-    have been keeping (module doc)."""
-    return list(
-        await session.scalars(
-            select(ModelCredentialHost.id).where(
-                ModelCredentialHost.release_wanted_at.is_not(None),
-                ModelCredentialHost.token_digest.is_not(None),
-                ~exists(placed_on(ModelCredentialHost.id)),
-            )
+    nothing on the platform uses any more as the database has them: what an
+    environment let go may have been the last to keep (module doc). Only the
+    machine's own answer settles them (`owner_login.release_freed`)."""
+    marked = await session.scalars(
+        select(ModelCredentialHost).where(
+            ModelCredentialHost.release_wanted_at.is_not(None),
+            ModelCredentialHost.token_digest.is_not(None),
+            ~exists(placed_on(ModelCredentialHost.id)),
         )
     )
+    return [host.id for host in marked if await use_of(session, host) is Use.free]

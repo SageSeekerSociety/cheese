@@ -378,6 +378,29 @@ def test_a_computer_only_an_environment_kept_goes_as_that_is_deleted(
     assert not computer.online
 
 
+def test_releasing_its_environment_asks_the_computer_before_letting_it_go(
+    client, computer, let_go
+):
+    """The platform last heard a subscription on the computer as logged out,
+    long ago; the computer still holds it logged in. Releasing the
+    environment that kept the computer asks it first, and the subscription
+    keeps its connection."""
+    project, team, _, _ = setup_team(client)
+    working = _register(client, team, computer)
+    removed = _register(client, team, computer, transport_token=working["token"])
+    environment = _place(client, project, working["device_id"])
+    _lapse(client, working, removed)
+    _confirmed_long_ago(client, working)
+    _remove(client, team, removed)
+    assert working["login_id"] in computer.logged_in
+
+    _release_environment(client, environment, working["device_id"])
+
+    assert _asked_who(client, working["token"]) == 200
+    assert computer.online
+    assert _rows(client, team)[working["login_id"]]["logged_in"] is True
+
+
 def test_releasing_one_of_two_environments_keeps_the_computer(client, computer, let_go):
     project, team, _, _ = setup_team(client)
     login = _register(client, team, computer)

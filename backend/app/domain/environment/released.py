@@ -19,7 +19,7 @@ the way it hands the device hub in elsewhere (`device.disconnect`).
 
 from collections.abc import Callable
 
-from sqlalchemy import Delete, Update, event, inspect
+from sqlalchemy import Delete, event, inspect
 from sqlalchemy.orm import ORMExecuteState, Session
 
 from app.domain.environment.models import RELEASED, Environment, EnvironmentAttachment
@@ -60,15 +60,15 @@ def _note_flushed(session: Session, _context) -> None:
 
 @event.listens_for(Session, "do_orm_execute")
 def _note_statement(state: ORMExecuteState) -> None:
-    # A Core DELETE or UPDATE leaves the unit of work empty: ``after_flush``
-    # does not see it, and which rows it reached is not known here.
+    # A Core DELETE leaves the unit of work empty: ``after_flush`` does not
+    # see it, and which rows it reached is not known here. No Core UPDATE
+    # releases or moves an environment; those go through the ORM.
     statement = state.statement
     # An ORM statement names an annotated copy of the table: match its name.
     table = getattr(getattr(statement, "table", None), "name", None)
-    if (
-        isinstance(statement, Delete) and table == EnvironmentAttachment.__tablename__
-    ) or (
-        isinstance(statement, (Delete, Update)) and table == Environment.__tablename__
+    if isinstance(statement, Delete) and table in (
+        Environment.__tablename__,
+        EnvironmentAttachment.__tablename__,
     ):
         state.session.info[_LET_GO] = True
 
