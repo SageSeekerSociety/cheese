@@ -23,7 +23,7 @@ from app.domain.agent.harness import SessionRef
 from app.domain.agent.harness.channel import Placement, mint_session_token
 from app.domain.agent.place import seat_key
 from app.domain.agent.room import sessions as pkg
-from app.domain.agent.room.sessions.records import Live, _home
+from app.domain.agent.room.sessions.records import AGENT_CONFIG, Live, _home
 from app.domain.agent.room.stopwatch import Stopwatch
 from app.domain.agent.session_host.contract import (
     EFFORT_ENV,
@@ -207,6 +207,13 @@ async def ensure(
             status.conversation,
         )
     )
+    # What it was started with, for `agent.prewarm` to compare with what a
+    # turn would start it with now (`RoomSessions.started_with`).
+    configured = (env or {}).get(AGENT_CONFIG)
+    if configured is None:
+        svc.configured.pop(seat, None)
+    else:
+        svc.configured[seat] = configured
     mark("ensure_attach")
     # Compared with what it would be started with now: up to date, or a
     # relaunch the channel owes (``prewarm_due``). A runner another release

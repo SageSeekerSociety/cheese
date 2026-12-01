@@ -228,6 +228,10 @@ class RoomSessions:
         # what it would start today: a release changes what a session is
         # launched with, and no turn here has compared it yet.
         self.unchecked: set[Seat] = set()
+        # The teammate's configuration each live seat was last started with
+        # here (``CHEESE_AGENT_CONFIG`` as the turn hands it in); none for one
+        # this process found running, which ``unchecked`` covers instead.
+        self.configured: dict[Seat, str] = {}
 
     # --- the machine pool ----------------------------------------------------
 
@@ -271,14 +275,13 @@ class RoomSessions:
         process that owns the running work answers yes: the one handing it over
         must not start what the next one is about to read."""
         seat = self._seat_of(session)
-        provider = self._owns_sessions_provider
-        if provider is not None and not provider().owns_sessions:
+        if not self.starts_sessions():
             return None
         if seat in self.replace_due:
             # Its runner is another release's, settled and idle: replaced now.
             return self.replace_due[seat]
-        live = self.live.get(seat)
-        if live is None or seat in self.work:
+        live = self.quiet(session)
+        if live is None:
             return None
         ledger = getattr(self.channel, "screen_ledger", None)
         if (
@@ -288,6 +291,22 @@ class RoomSessions:
         ):
             return live
         return None
+
+    def quiet(self, session: SessionRef) -> Live | None:
+        """The seat's live session, when this process owns the running work
+        and nothing is running on it; else None. What `agent.prewarm`
+        compares with what a turn would start it with now
+        (``started_with``) when it is not otherwise due."""
+        seat = self._seat_of(session)
+        live = self.live.get(seat)
+        if not self.starts_sessions() or live is None or seat in self.work:
+            return None
+        return live
+
+    def started_with(self, session: SessionRef) -> str | None:
+        """The teammate's configuration this process last started the seat's
+        session with (``configured``); None when it did not start it."""
+        return self.configured.get(self._seat_of(session))
 
     def starts_sessions(self) -> bool:
         """Whether this process is the one that starts sessions now: the one

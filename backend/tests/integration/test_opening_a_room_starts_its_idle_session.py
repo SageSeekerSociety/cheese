@@ -422,3 +422,48 @@ async def test_a_place_outside_the_watched_room_starts_nothing(client, fresh_roo
         )
         client.portal.call(_until, lambda: bool(outcomes))
     assert hub.opened == []
+
+
+def _change_the_teammate(client, project, handle: str) -> None:
+    """Somebody saves a change to the teammate on its page."""
+    headers = central_sessions.session_auth_headers("alice")
+    listed = client.get(f"/projects/{project}/agents", headers=headers).json()
+    agents = listed["data"]["data"]
+    (agent,) = [a for a in agents if a["handle"] == handle]
+    saved = client.put(
+        f"/projects/{project}/agents/{agent['id']}",
+        json={"configuration": {**agent["configuration"], "effort": "low"}},
+        headers=headers,
+    )
+    assert saved.status_code == 200, saved.text
+
+
+@pytest.mark.anyio
+async def test_a_teammate_changed_while_its_session_sat_quiet_is_restarted_on_typing(
+    client, fresh_room
+):
+    """Its teammate's configuration changed while the session sat quiet:
+    typing to it restarts the session, rather than the message waiting for
+    that; looking again once it is up to date restarts nothing."""
+    (project, topic), hub, service, claude = fresh_room
+    seat = client.portal.call(service._turn_seat_handle, topic)
+
+    with room_socket(client, topic, "alice") as ws:
+        ws.send_json({"type": "typing", "topic": str(topic), "agent": seat})
+        client.portal.call(_until, lambda: claude.holds(topic, seat))
+    (old,) = hub.opened
+    session = claude.live[(topic, seat)].session
+    assert client.portal.call(service.prewarm.prewarm, session) == "not_due"
+
+    _change_the_teammate(client, project, seat)
+    # Past the once-a-minute window the first typing opened.
+    service.prewarm._addressed_seen.clear()
+    with room_socket(client, topic, "alice") as ws:
+        ws.send_json({"type": "typing", "topic": str(topic), "agent": seat})
+        client.portal.call(
+            _until, lambda: old.sid in hub.closed and len(hub.opened) == 1
+        )
+    assert hub.opened[0] is not old
+
+    assert client.portal.call(service.prewarm.prewarm, session) == "not_due"
+    assert hub.closed == [old.sid]
