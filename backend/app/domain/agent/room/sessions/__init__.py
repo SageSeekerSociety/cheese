@@ -228,6 +228,10 @@ class RoomSessions:
         # what it would start today: a release changes what a session is
         # launched with, and no turn here has compared it yet.
         self.unchecked: set[Seat] = set()
+        # The teammate's configuration each live seat was last started with
+        # here (``CHEESE_AGENT_CONFIG`` as the turn hands it in); none for one
+        # this process found running, which ``unchecked`` covers instead.
+        self.configured: dict[Seat, str] = {}
 
     # --- the machine pool ----------------------------------------------------
 
@@ -292,12 +296,17 @@ class RoomSessions:
         """The seat's live session, when this process owns the running work
         and nothing is running on it; else None. What `agent.prewarm`
         compares with what a turn would start it with now
-        (``Live.configuration``) when it is not otherwise due."""
+        (``started_with``) when it is not otherwise due."""
         seat = self._seat_of(session)
         live = self.live.get(seat)
         if not self.starts_sessions() or live is None or seat in self.work:
             return None
         return live
+
+    def started_with(self, session: SessionRef) -> str | None:
+        """The teammate's configuration this process last started the seat's
+        session with (``configured``); None when it did not start it."""
+        return self.configured.get(self._seat_of(session))
 
     def starts_sessions(self) -> bool:
         """Whether this process is the one that starts sessions now: the one

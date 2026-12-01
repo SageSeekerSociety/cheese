@@ -205,9 +205,15 @@ async def ensure(
             ref,
             prepared.agent_handle,
             status.conversation,
-            configuration=(env or {}).get(AGENT_CONFIG),
         )
     )
+    # What it was started with, for `agent.prewarm` to compare with what a
+    # turn would start it with now (`RoomSessions.started_with`).
+    configured = (env or {}).get(AGENT_CONFIG)
+    if configured is None:
+        svc.configured.pop(seat, None)
+    else:
+        svc.configured[seat] = configured
     mark("ensure_attach")
     # Compared with what it would be started with now: up to date, or a
     # relaunch the channel owes (``prewarm_due``). A runner another release

@@ -19,7 +19,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from dataclasses import replace
 
 from app.core.sentences import say
 from app.domain.agent import attachments
@@ -77,12 +76,6 @@ async def _attach(svc: pkg.RoomSessions, live: Live) -> Live:
             and seat in svc.tasks
             and not svc.tasks[seat].done()
         ):
-            # The same session, started again with what this start names
-            # (`Live.configuration`): one left with the old would read as
-            # owing a restart for ever.
-            if live.configuration is not None:
-                current = replace(current, configuration=live.configuration)
-                svc.live[seat] = current
             return current
     await svc._detach(seat)
     attached = Live(
@@ -91,7 +84,6 @@ async def _attach(svc: pkg.RoomSessions, live: Live) -> Live:
         live.acting,
         live.conversation,
         attachment=uuid.uuid4().hex,
-        configuration=live.configuration,
     )
     async with attachments.lock(seat):
         # The flag is checked HERE, under the lock — not once at some

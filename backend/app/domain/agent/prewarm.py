@@ -261,13 +261,14 @@ class SeatPrewarm:
                 # process started it — an edit on the teammate's page, a model
                 # or connection moved — which only a start compares.
                 quiet = runtime.quiet(session)
-                if quiet is None or quiet.configuration is None:
+                started_with = runtime.started_with(session)
+                if quiet is None or started_with is None:
                     return "not_due"
                 launch = await read(conversation_id, seat, acting=quiet.acting)
                 configuration = (
                     (launch.env or {}).get(AGENT_CONFIG) if launch is not None else None
                 )
-                if configuration in (None, quiet.configuration):
+                if configuration in (None, started_with):
                     return "not_due"
                 live = quiet
             if launch is None:
