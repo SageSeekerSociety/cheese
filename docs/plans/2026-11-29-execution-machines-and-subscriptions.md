@@ -169,6 +169,7 @@ PR 1、2、3 依赖第 0 步合并。PR 4→5→6→7 有先后，各隔一个�
 2. 回填 `logged_in_by_user_id` 猜错，会让错误的人的私人笔记进会话。猜不准的留空（谁的也不带），dev 计数写进 PR。
 3. PR 5 改变了注销账号的效果：由此人登录的团队订阅也会被撤销，团队要重新登录一份。发布说明里写清楚。
 4. PR 3 的一次性迁移吊销没有引用的连接记录：这些机器上的连接器下次拨号被拒（新版卸载自己）。dev 上 4 行，都没有在用的登录。
+5. 远程执行验收（`remote / acceptance`）用钉死版本的连接 owner 镜像去连迁移到 head 的数据库。镜像钉在 `.github/workflows/remote-execution.yml` 的 `ACCEPTANCE_OWNER_IMAGE` / `ACCEPTANCE_OWNER_REVISION` 和 `scripts/remote_execution/owner_fixture.py` 的默认值两处，验收的种子数据和它给端点签的凭证在 `backend/scripts/device_connection_lifecycle_acceptance.py`。这个系列里改变 owner 所读写内容的 PR（删它仍映射的列、改认卡读的表、改执行凭证的形状）会让钉着的镜像在验收里失败。这个验收只在合并后跑，PR 自己的 CI 看不到，红在 main 的 Required CI 上，dev 部署跟着被挡住：PR 7（#5487，已合并）删掉 `device.token_digest` 后，钉着的镜像仍查这一列，直到 #5503 换钉才恢复。所以改变 owner 所读写内容的 PR 在同一个 PR 里把两处钉换成已经不再读写旧形状的 owner 镜像（例如 #5503 钉的 `bf16410a1`，即当时 dev 上跑的 owner），并同步上面那个文件里的种子数据和凭证。
 
 ## 11. 补充裁定
 
