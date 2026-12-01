@@ -48,9 +48,13 @@ describe('概览里的一条记录', () => {
   })
 
   it('代码里的 *** 照原样，不多出反斜杠', async () => {
-    const container = await drawn('运行 `TOKEN=***` 之后：\n\n```\npassword=***\n```')
+    const container = await drawn(
+      '运行 `TOKEN=***` 和 ``KEY=***`` 之后：\n\n```\npassword=***\n```\n\n~~~\nsecret=***\n~~~'
+    )
     expect(container.textContent).toContain('TOKEN=***')
+    expect(container.textContent).toContain('KEY=***')
     expect(container.textContent).toContain('password=***')
+    expect(container.textContent).toContain('secret=***')
     expect(container.textContent).not.toContain('\\*')
   })
 

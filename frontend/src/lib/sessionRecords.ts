@@ -1,5 +1,7 @@
 import type { Block } from '../cx_types'
 
+import { mapProse } from './docSchema/markdown'
+
 export interface RecordPart {
   kind: 'text' | 'thinking' | 'tool' | 'output' | 'image' | 'status'
   text?: string
@@ -94,8 +96,5 @@ export function displayRecord(value: unknown): unknown {
  *  A record's own `***bold italic***` shows its asterisks too: nothing in the text
  *  tells it apart from the scrubber's mark. */
 export function keepScrubMarks(text: string): string {
-  return text
-    .split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/)
-    .map((piece, i) => (i % 2 ? piece : piece.replace(/(?<!\*)\*\*\*(?!\*)/g, '\\*\\*\\*')))
-    .join('')
+  return mapProse(text, (prose) => prose.replace(/(?<![*\\])\*\*\*(?!\*)/g, '\\*\\*\\*'))
 }
