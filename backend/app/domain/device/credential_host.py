@@ -34,7 +34,10 @@ machine, an environment placed on it, or a recent login kept the host, it is
 marked (``release_wanted_at``) and checked again each time the machine
 answers for its logins (`owner_login.refresh`) — after it has logged out what
 was removed — so the connection goes once nothing is left to wait for; an
-enrollment or a login in use again clears the mark. Hosts nothing referenced
+enrollment or a login in use again clears the mark. A marked host no
+environment is placed on any more is also checked again as soon as a commit
+lets an environment go (`unplaced`, `environment.released`): an online
+computer is not left connected until it next dials. Hosts nothing referenced
 before this check existed were revoked once (migration ``b5e83c1f7a62``).
 
 Revoking clears the host's ``token_digest``, so its token opens nothing, and
@@ -174,4 +177,19 @@ async def release_wanted(session: AsyncSession, host_id: str) -> bool:
             )
         )
         is not None
+    )
+
+
+async def unplaced(session: AsyncSession) -> list[str]:
+    """The marked hosts (``release_wanted_at``), still holding a token, that
+    no environment is placed on any more: those an environment let go may
+    have been keeping (module doc)."""
+    return list(
+        await session.scalars(
+            select(ModelCredentialHost.id).where(
+                ModelCredentialHost.release_wanted_at.is_not(None),
+                ModelCredentialHost.token_digest.is_not(None),
+                ~exists(placed_on(ModelCredentialHost.id)),
+            )
+        )
     )
