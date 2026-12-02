@@ -13,11 +13,16 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
+from datetime import UTC, datetime
 
-from sqlalchemy import select
+import pytest
+from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError
 
 from app.api.routes import assistant_agent
 from app.core.sandbox_auth import mint_delegated_credential
+from app.domain.assistant import gate
+from app.domain.assistant import memory as assistant_memory
 from app.domain.assistant.models import AssistantChange
 from app.domain.memory.files import MemoryFileScope
 from app.domain.memory.files_store import memory_index, private_index
@@ -462,3 +467,33 @@ def test_a_personal_memory_is_not_pruned_through_a_project(client):
     for row_id in _db(client, ids):
         assert client.delete(f"/memory/{row_id}", headers=me).status_code == 404
     assert [i["name"] for i in _memory(client, me)["items"]] == ["formal-to-teachers"]
+
+
+def test_a_clear_waits_for_a_write_of_cheeses_already_under_way(client):
+    """A write of 芝士's holds the person's rules until it commits, even for a
+    person who never set any: a clear started meanwhile waits for it, rather
+    than slipping in first and leaving the new memory standing after the
+    person cleared everything."""
+    _auth(client, "alice")
+    user_id = _ledger_user(client, "alice")[0]
+
+    async def race():
+        async with client.test_factory() as writing, client.test_factory() as clearing:
+            assert await gate.memory_on(writing, user_id, lock=True)
+            await assistant_memory.create(
+                writing,
+                "alice",
+                assistant_memory.made(
+                    "ta-os", "在带操作系统助教课", "user", "实验课。"
+                ),
+                by="alice",
+            )
+            await clearing.execute(text("SET LOCAL lock_timeout = '300ms'"))
+            with pytest.raises(DBAPIError):
+                await assistant_memory.clear(
+                    clearing, user_id, "alice", now=datetime.now(UTC)
+                )
+            await clearing.rollback()
+            await writing.commit()
+
+    asyncio.run(race())
