@@ -1,8 +1,8 @@
 """Asking after a session, and letting it go.
 
 ``status`` is what its runner says it is now, without starting anything;
-``stop`` takes the work away and leaves the session standing; ``memory`` and
-``control`` hand a request to the runner and bring its answer back;
+``stop`` takes the work away and leaves the session standing; ``control``
+hands a request to the runner and brings its answer back;
 ``control_state`` is what the session's controls show, as its runner last said.
 ``release`` is this process forgetting a session it holds: it exits once idle,
 and the reading under way ends after its pass.
@@ -21,7 +21,6 @@ from app.core.config import settings
 from app.domain.agent.device_hub import DeviceCallError, DeviceOffline
 from app.domain.agent.harness.driven.reporting import Reading
 from app.domain.agent.session_host.contract import SessionRef, SessionStatus
-from app.domain.agent.session_host.sessions import keeps_memory
 
 if TYPE_CHECKING:
     from app.domain.agent.session_host import SessionHost
@@ -87,20 +86,6 @@ async def status(svc: SessionHost, ref: SessionRef) -> SessionStatus | None:
         conversation=driver.conversation(status),
         work_id=status.get("work_id"),
     )
-
-
-async def memory(svc: SessionHost, ref: SessionRef, request: dict) -> dict | None:
-    """One reconciliation of the memory files the session keeps; None when
-    its harness keeps none, or it cannot be reached. The platform's copy is
-    still the truth then, and the session's edits stay on its disk until
-    it is next reached."""
-    running = svc._running.get(ref)
-    if running is None or not keeps_memory(ref.harness):
-        return None
-    try:
-        return await svc._call(running, ref, "memory", request)
-    except (DeviceCallError, DeviceOffline):
-        return None
 
 
 async def control(svc: SessionHost, ref: SessionRef, request: dict) -> dict:

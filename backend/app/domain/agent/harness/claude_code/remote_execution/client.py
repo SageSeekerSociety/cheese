@@ -307,6 +307,12 @@ def prepare(
     mark_launch("bootstrap_version_checked")
     directory = Path(directory).resolve()
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # The memory tree an earlier launch laid down beside the seat, and what
+    # it handed back from it: memory is read and written through the memory
+    # tool, and that tree may still hold an earlier turn's private notes,
+    # some of them another person's (`runner.remove_memory_tree`).
+    for stale in ("memory", "memory-handoff"):
+        shutil.rmtree(directory / stale, ignore_errors=True)
     # A private chat's scratch is started here, beside the session, unless it
     # is on the platform's session host and this session reaches it through
     # the platform (``relayed``): the platform started it there.
@@ -430,13 +436,6 @@ def prepare(
         central_workspace=str(workspace),
         central_config=str(config),
         central_tmp=str(temporary),
-        # The seat's memory tree, beside its execution config on this host:
-        # the runner lays the platform's copy down and collects the agent's
-        # edits there (`runner.memory_root`, from the same file), so its file
-        # tools reach it here and not on the executor (`proxy.js`
-        # `memoryPath`). Not in the room's home, which the room's seats share:
-        # two seats can be working for two people at once.
-        central_memory=str(directory / "memory"),
         seat_only=_seat_only(
             home,
             directory.parent,
@@ -707,10 +706,10 @@ def _seat_only(home, seat, beside, claude="claude"):
     Of the rooms, its own room's home, and that project when it is among them,
     but none of that room's own transcript directory, which holds the seats'
     transcripts from before each kept its own; of the room's seats, its own,
-    which holds its memory tree and its transcripts, each of them what its
-    session was given as sent, a person's private input among it; of the runners'
-    state, its own runner's, whose journal records what its tools read of that
-    tree; of the rooms' temporary directories, its own room's. A member's own
+    which holds its transcripts, each of them what its session was given as
+    sent, a person's private input among it; of the runners' state, its own
+    runner's, whose journal records what its tools read and were told; of the
+    rooms' temporary directories, its own room's. A member's own
     Claude Code also keeps, of the machine's logins, the one it signs in with,
     and nothing of the checkouts rooms kept there."""
     owner = os.environ.get("CHEESE_OWNER_HOME")
@@ -1299,28 +1298,6 @@ def probed(config, call):
     return bool(named) and (call.get("tool_input") or {}).get("file_path") == named
 
 
-def own_memory(config, call):
-    """A file tool on the session's memory tree, which lives on this host
-    (`prepare`'s `central_memory`). The plugin has already spelled the path
-    out; it is admitted only when it is the very file that path names inside
-    the tree. Nothing that resolves outside it, and nothing reached through a
-    link inside it: whose memory a call touches is read off the path it names
-    (`memory.files.private_owner`), so a `team/` path that leads into somebody's
-    `private/` would hand that person's memory to whoever reads the call."""
-    if call.get("tool_name") not in NATIVE_TOOLS or not config.get("central_memory"):
-        return False
-    tool_input = call.get("tool_input") or {}
-    path = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
-    root = os.path.normpath(config["central_memory"])
-    named = os.path.normpath(path)
-    if not named.startswith(root + os.sep):
-        return False
-    real_root = os.path.realpath(root)
-    return os.path.realpath(named) == os.path.join(
-        real_root, os.path.relpath(named, root)
-    )
-
-
 def gateway(config):
     """Serve this session's MCP servers to its Claude Code (`mcp_gateway`).
 
@@ -1431,7 +1408,7 @@ def main():
             print(json.dumps(decision))
     elif args.mode == "guard":
         call = json.load(sys.stdin)
-        if own_output(config, call) or own_memory(config, call) or probed(config, call):
+        if own_output(config, call) or probed(config, call):
             return
         print(
             json.dumps(

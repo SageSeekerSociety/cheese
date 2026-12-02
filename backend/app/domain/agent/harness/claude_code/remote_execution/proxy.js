@@ -105,20 +105,6 @@ function ownOutput(path) {
     || (path.startsWith(execution.central_config + "/projects/") && path.includes("/tool-results/"));
 }
 
-// The memory tree is the session's own, in its home on this host, where the
-// runner reconciles it with the platform (`client.py` `prepare`,
-// `central_memory`). A file tool on it runs here, however the agent spelled
-// the path: `~/.cheese/memory/...` as the prompt names it, or under the home
-// its shell reports, which is the executor's and holds no memory tree.
-const MEMORY_TAIL = /(?:^|\/)\.cheese\/memory\/(.+)$/;
-
-function memoryPath(path) {
-  if (!execution.central_memory || typeof path !== "string") return null;
-  const match = MEMORY_TAIL.exec(path);
-  if (!match || match[1].split("/").includes("..")) return null;
-  return execution.central_memory + "/" + match[1];
-}
-
 const SEND_USER_FILE_MAX_BYTES = 10 * 1024 * 1024;
 
 async function sendUserFile($, tool_use_id, args) {
@@ -312,16 +298,6 @@ export function register(on) {
       return next({ ...e, skill: skillEntry(args.skill) });
     }
     if (native.has(tool)) {
-      // A session that writes only its memory (the channel's main line,
-      // CHEESE_WRITES=memory) changes no project file: that is a task's work.
-      if (tool !== "Read" && (await $.env.get("CHEESE_WRITES")) === "memory"
-          && !["file_path", "notebook_path"].some((field) => memoryPath(args[field]))) {
-        return { deny: "频道主线只写记忆：Write 和 Edit 只能用于 ~/.cheese/memory/ 下的文件。要改项目文件，开成任务。" };
-      }
-      for (const field of ["file_path", "notebook_path"]) {
-        const local = memoryPath(args[field]);
-        if (local) return next({ ...e, [field]: local });
-      }
       const known = await skillPlaces($);
       if (tool === "Read" && known.scoped) {
         // The session's own Read, whose result is not used: before it opens

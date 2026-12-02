@@ -69,7 +69,7 @@ from app.domain.library import listing as library_listing
 from app.domain.library import records as library_records
 from app.domain.library import service as library_service
 from app.domain.library.shelf import Shelf
-from app.domain.memory.files import MemoryFileError, parse_memory_file
+from app.domain.memory.files import MemoryFileError, clean_name, parse_snapshot
 from app.domain.notification.preferences import local_time
 from app.domain.project import address
 from app.domain.project.services import ProjectService
@@ -958,7 +958,6 @@ async def agent_memory(
         raise BadRequestError(say("assistantMemoryOff"))
     if await _unattended(questions, claims.work):
         raise BadRequestError(say("assistantMemoryNotInRuns"))
-    path = assistant_memory.path_of(name)
     if body.action == "save":
         try:
             memory = assistant_memory.made(
@@ -967,21 +966,21 @@ async def agent_memory(
         except MemoryFileError as exc:
             raise BadRequestError(str(exc)) from exc
         before = await assistant_memory.save(db, me.handle, memory, by=me.handle)
-        after: str | None = memory.text()
+        after: str | None = memory.snapshot()
         label, said = memory.description, "已记住：" + memory.description
     else:
-        before = await assistant_memory.put(db, me.handle, path, None, by=me.handle)
+        before = await assistant_memory.forget(db, me.handle, name, by=me.handle)
         if before is None:
             raise NotFoundError.for_resource("memory", name)
         after = None
-        label = _described(before) or name
+        label = _described(before, name) or name
         said = "已忘记：" + label
     row = await changes.report(
         db,
         user_id=me.user_id,
         work=claims.work,
         kind="memory",
-        target=path,
+        target=clean_name(name),
         payload={
             "title": "记忆",
             "changed": {"memory": {"label": label, "before": before, "after": after}},
@@ -992,16 +991,18 @@ async def agent_memory(
     return ok({"text": said})
 
 
-def _described(content: str) -> str:
+def _described(snapshot: str, name: str) -> str:
     try:
-        return parse_memory_file(content).description
+        return parse_snapshot(snapshot, name=name).description
     except MemoryFileError:
         return ""
 
 
 async def _memory_back(db, resolver, same, parts: list[str], redo: bool) -> dict:
     """Put a memory back as it was before the answer, or as it left it, as
-    the person's own change."""
+    the person's own change. ``target`` is the memory's name (a card kept
+    before memories were rows says its file, ``<name>.md``, which reads as
+    the same name)."""
     actor = await resolver.resolve()
     first, last = same[0], same[-1]
     content = (last if redo else first).payload["changed"]["memory"][

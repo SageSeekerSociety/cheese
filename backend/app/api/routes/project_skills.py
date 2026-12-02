@@ -44,15 +44,7 @@ from app.domain.block.models import Block, BlockKind
 from app.domain.event_author import AuthorType
 from app.domain.identity.actor import Actor
 from app.domain.membership.services import MemberService
-from app.domain.memory.files import (
-    MEMORY_ROOT,
-    TEAM_PREFIX,
-    MemoryFileError,
-    MemoryFileScope,
-    check_scoped_path,
-    parse_index,
-    parse_memory_file,
-)
+from app.domain.memory.files import MemoryFileScope, clean_name
 from app.domain.memory.files_store import MemoryFileStore
 from app.domain.memory.writers import MemoryWriter
 from app.domain.notice_meta import (
@@ -99,27 +91,20 @@ _PROPOSAL_FIELDS = {"taught", "accepted", "related", "absorbs", "reason"}
 
 
 async def _absorbed(
-    db: AsyncSession, project_id: uuid.UUID, paths: list[str]
+    db: AsyncSession, project_id: uuid.UUID, names: list[str]
 ) -> list[dict[str, str]]:
-    """The team memories a proposal folds in, each with the title a person reads
-    on the card (its index line's title, else its description)."""
+    """The team memories a proposal folds in, by name, each with the title a
+    person reads on the card (the memory's one-line description). Only team
+    memories can be folded into a project skill: a person's private memory is
+    theirs, and the name is looked up in team alone."""
     store = MemoryFileStore(db)
-    index = await store.index_text(project_id, MemoryFileScope.team) or ""
-    titles = {entry.path: entry.title for entry in parse_index(index)}
     out: list[dict[str, str]] = []
-    for raw in paths:
-        path = raw.strip().removeprefix("~/").removeprefix(f"{MEMORY_ROOT}/")
-        try:
-            prefix, name = check_scoped_path(path)
-        except MemoryFileError as exc:
-            raise ValidationError(str(exc)) from exc
-        if prefix != TEAM_PREFIX:
-            raise ValidationError(say("skillAbsorbsTeamOnly", path=raw))
+    for raw in names:
+        name = clean_name(raw)
         row = await store.get(project_id, MemoryFileScope.team, None, name)
         if row is None:
             raise ValidationError(say("skillAbsorbsMissing", path=raw))
-        title = titles.get(name) or parse_memory_file(row.content).description or name
-        out.append({"path": path, "title": title})
+        out.append({"name": row.name, "title": row.description or row.name})
     return out
 
 
@@ -515,11 +500,8 @@ async def confirm_skill(
     _person(actor, say("skillConfirmSave"))
     service = ProjectSkillService(db)
     # The team memories the method folds in go once it is saved, so the same
-    # rules are not kept in two places. Only the name part is a memory path.
-    absorbed = [
-        check_scoped_path(item["path"])[1]
-        for item in (row.proposal or {}).get("absorbs") or []
-    ]
+    # rules are not kept in two places.
+    absorbed = [item["name"] for item in (row.proposal or {}).get("absorbs") or []]
     row = await service.confirm(row, by=actor.handle)
     await _settled(db, row, saved=True)
     if absorbed:
@@ -527,8 +509,8 @@ async def confirm_skill(
             project_id=row.project_id,
             scope=MemoryFileScope.team,
             owner_handle=None,
-            paths=absorbed,
-            updated_by=actor.handle,
+            names=absorbed,
+            by=actor.handle,
             writer=MemoryWriter.skill,
         )
     await db.commit()

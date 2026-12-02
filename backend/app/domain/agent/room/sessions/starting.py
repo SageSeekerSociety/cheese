@@ -34,6 +34,7 @@ from app.domain.agent.session_host.contract import (
     SessionSpec,
 )
 from app.domain.agent.session_host.contract import SessionRef as CoreRef
+from app.domain.agent.session_host.sessions import keeps_memory
 from app.domain.project_skill.service import session_skill_files
 from app.domain.prompts import NoticeType, notice_template
 
@@ -154,6 +155,9 @@ async def ensure(
                 # 开着看）。写进环境是唯一一处决定——`sandbox/cheese` 按它挑
                 # 清单、也按它放行，三个骨架都不各自判断。
                 **({"CHEESE_COMPACT_TOOL": "1"} if settings.agent_compact_tool else {}),
+                # 房间记忆工具 `cheese_memory` 只给记得住房间记忆的 harness：
+                # `sandbox/cheese` 按这一句挑清单、也按它放行。
+                **({"CHEESE_KEEPS_MEMORY": "1"} if keeps_memory(svc.harness) else {}),
             },
             acting=prepared.agent_handle,
             skills=session_skill_files(session.project_id),

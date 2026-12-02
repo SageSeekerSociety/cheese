@@ -166,10 +166,6 @@ async def send(
         # runner lets an idle one go) that turn would be failed as a crash.
         if seat not in svc.clocks:
             svc.work[seat] = work_id
-        # 记忆先落到会话目录里，输入后写进去：agent 这一轮一睁眼读到的应当是平台
-        # 现在这一份（别人刚改的也在里面），而不是它上一次看见的那一份。
-        await svc.reconcile_memory(session)
-        mark("memory")
         identity = InputIdentity(
             session.project_id,
             session.conversation_id,

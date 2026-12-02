@@ -1,9 +1,9 @@
 """不碰实例状态的问答：只拿一个 session，答案从行里来。
 
 ChatService 上的这一族方法问的都是同一类问题——**这一轮该由谁答、用的模型
-过不过闸门、这个项目的 key 该带多少额度、这条记忆改动该说进哪间房**——入参
-是 session 和已经读好的对象，出参是答案，既读也不写 `self` 上的任何东西（只
-调用同族的纯函数）。散在 ``chat.py`` 里时它们和轮次状态混在一起：一个
+过不过闸门、这个项目的 key 该带多少额度、这一次记忆调用凭的是哪一轮的授权、
+这条记忆改动该记进哪间房**——入参是 session 和已经读好的对象，出参是答案，既读
+也不写 `self` 上的任何东西（只调用同族的纯函数）。散在 ``chat.py`` 里时它们和轮次状态混在一起：一个
 `self._x()` 到底动不动这台进程的内存，读的人得翻回定义才知道。
 
 搬出来时按原样搬——入参出参就是它们与调用方之间全部的约定，行为一格没动。唯一
@@ -11,7 +11,7 @@ ChatService 上的这一族方法问的都是同一类问题——**这一轮该
 调用点（含 `api/routes/llm_proxy.py` 那一处）与测试都不用改。
 
 有一半的问题顺手把答案落成房间里一条事件（`_pass_policy_gate` 的提议、
-`_bail_notice` 的灰字、`_say_memory_change` 的 diff）：落的都是**调用方那条
+`_bail_notice` 的灰字、`say_memory_change` 的 diff）：落的都是**调用方那条
 session**，提交也归调用方——所以「答一个问题」和「把这句话说出去」在这里是同一
 件事的两半，不是两种职责。
 """
@@ -27,33 +27,32 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import NotFoundError, UnprocessableEntityError, ValidationError
 from app.core.request_facts import recall
 from app.core.sentences import say
-from app.domain.agent.announce import announce
 from app.domain.agent.model_catalog import Scene, catalog, gate_call, pick
-from app.domain.agent.platform_notices import (
-    memory_changed_notice,
-    memory_dropped_notice,
-    memory_handed_back_notice,
-)
+from app.domain.agent.models import AgentTurn, SessionState
+from app.domain.agent.platform_notices import memory_changed_notice
 from app.domain.agent.proposals import propose
 from app.domain.agent.repositories import AgentTurnRepository
+from app.domain.agent.session_host.sessions import keeps_memory
+from app.domain.agent.turn_speakers import talk_notes_for
 from app.domain.agent_instance.adapters import named_teammate
 from app.domain.agent_instance.models import AgentInstance
 from app.domain.agent_instance.services import AgentInstanceService, ResolvedAgent
-from app.domain.block.models import AGENT_NOTICE_META_KEY, BlockKind
+from app.domain.agent_session.models import AgentSession
+from app.domain.block.models import BlockKind
 from app.domain.block.repositories import BlockRepository
 from app.domain.block.schemas import BlockOut
 from app.domain.event_about import EventAbout, landing
 from app.domain.event_author import AuthorType
 from app.domain.identity.handles import agent_instance_handle
+from app.domain.memory import grants
 from app.domain.memory.files import MemoryFileScope
-from app.domain.memory.session import MemoryChange, prefix_of_scope
+from app.domain.memory.grants import PRIVATE_FULL, ActiveGrant, GrantRefused, launch_id
+from app.domain.memory.history import diff_of
+from app.domain.memory.models import MemoryFileChange, TurnMemoryGrant
 from app.domain.notice_meta import (
-    EVENT_MEMORY_CHANGED,
     EVENT_TURN_FAILED,
     SEVERITY_ERROR,
-    SEVERITY_INFO,
     WHO_HUMAN,
-    WHO_PLATFORM,
     notice,
 )
 from app.domain.policy import gate
@@ -62,7 +61,9 @@ from app.domain.project.repositories import ProjectRepository
 from app.domain.reads import get_by_ids
 from app.domain.room_task.models import Task
 from app.domain.room_task.place import Place, PlaceResolver
+from app.domain.room_task.progress import parse_run
 from app.domain.room_task.services import TaskService
+from app.domain.run_record.models import PRIVATE_RECORD_META_KEY, RunRecord
 from app.domain.run_record.service import record as keep_record
 from app.domain.thread.models import Thread
 from app.domain.topic.models import Topic
@@ -485,154 +486,197 @@ async def _bail_notice(
     return _block_payload(BlockOut.model_validate(block))
 
 
-# --- 记忆：这条改动说进哪间房 ---------------------------------------------
+# --- 记忆：一轮的授权，和一次改动记进哪间房 --------------------------------
+
+
+async def memory_launch(
+    session: AsyncSession,
+    *,
+    conversation_id: uuid.UUID,
+    acting: str,
+    instance_handle: str,
+    harness: str,
+) -> tuple[str, str]:
+    """这个座位此刻是哪一次启动、会话进程在哪台主机上：``(launch_id, host_id)``。
+
+    启动是平台发给这个座位的 runner 的那一次注册（`session_states.worker_epoch`，
+    按它实际署名的 ``acting`` 记），主机是会话行上记的那台
+    （`agent_sessions.runtime_location`，按 agent 在项目里的键记）。哪一样还没有
+    就是空串：凭空串的授权什么都调不动。"""
+    epoch = await session.scalar(
+        select(SessionState.worker_epoch).where(
+            SessionState.conversation_id == conversation_id,
+            SessionState.agent_handle == acting,
+            SessionState.harness == harness,
+        )
+    )
+    location = await session.scalar(
+        select(AgentSession.runtime_location).where(
+            AgentSession.conversation_id == conversation_id,
+            AgentSession.agent_handle == instance_handle,
+            AgentSession.harness == harness,
+        )
+    )
+    host = (location or {}).get("device_id") or ""
+    return (launch_id(harness, epoch) if epoch else ""), str(host)
+
+
+async def memory_grant_for_call(
+    session: AsyncSession,
+    *,
+    conversation_id: uuid.UUID,
+    agent_handle: str,
+    run: str | None,
+) -> ActiveGrant:
+    """``agent_handle`` 在这段对话里调 `cheese_memory` 凭的授权；凭不上就拒。
+
+    凭得上的是这个座位名下的那几行（`grants.candidates`）里：轮次还开着
+    （`agent_turns.stopped_at` 为空）、骨架记得住房间记忆、这次调用来自签发时的那
+    一次启动（``run`` 是它的 runner 给这次 run 起的名字，``harness/epoch/seq``，
+    前两段要和授权上的 ``launch_id`` 一样），并且会话此刻还在签发时的那台主机上。
+    一个座位上一次启动的进程拿着同一张凭证来调，对不上启动；会话搬了主机，对不
+    上主机。"""
+    rows = await grants.candidates(session, conversation_id, agent_handle)
+    open_turns: dict[uuid.UUID, str] = {}
+    if rows:
+        found = await session.execute(
+            select(AgentTurn.id, AgentTurn.agent_handle).where(
+                AgentTurn.id.in_([row.work_id for row in rows]),
+                AgentTurn.stopped_at.is_(None),
+            )
+        )
+        open_turns = {work: instance or "" for work, instance in found.all()}
+    rows = [row for row in rows if row.work_id in open_turns]
+    if not rows:
+        # i18n-exempt: returned to the agent's tool call as the reason
+        raise GrantRefused("这段对话里现在没有你正在进行的一轮，记忆工具用不了")
+    parsed = parse_run(run)
+    if parsed is None:
+        # i18n-exempt: returned to the agent's tool call as the reason
+        raise GrantRefused("这次调用没有说明它来自哪一次运行，记忆工具用不了")
+    harness, epoch, _seq = parsed
+    launch = launch_id(harness, epoch)
+    rows = [
+        row
+        for row in rows
+        if row.harness == harness and row.launch_id == launch and keeps_memory(harness)
+    ]
+    kept = []
+    for row in rows:
+        instance = open_turns[row.work_id]
+        _, host = await memory_launch(
+            session,
+            conversation_id=conversation_id,
+            acting=agent_handle,
+            instance_handle=instance,
+            harness=row.harness,
+        )
+        if row.host_id and host == row.host_id:
+            kept.append(row)
+    if not kept:
+        # i18n-exempt: returned to the agent's tool call as the reason
+        raise GrantRefused(
+            "这次调用不是来自这一轮签发时的那个会话（会话重启过或换了主机），"
+            "记忆工具用不了"
+        )
+    return grants.merge(kept, instance_handle=open_turns[kept[0].work_id] or None)
+
+
+async def widen_memory_grant(
+    session: AsyncSession,
+    *,
+    work_id: uuid.UUID,
+    instance_handle: str,
+    author: str,
+) -> tuple[str, ...]:
+    """插话的 ``author`` 送进这一轮之前，加进它的授权；返回新加的那几位（`narrow`
+    没送到时只拿回这几位）。和开轮时同一道电脑主人核验（`talk_notes_for`）：会话
+    跑在一个人的电脑上时，只有那个人的 communication 记录能进来。"""
+    grant = await session.get(TurnMemoryGrant, work_id)
+    if grant is None:
+        return ()
+    instance_id = await session.scalar(
+        select(AgentInstance.id).where(
+            AgentInstance.project_id == grant.project_id,
+            AgentInstance.handle == instance_handle,
+        )
+    )
+    if instance_id is None:
+        return ()
+    speakers = await talk_notes_for(session, instance_id, [author])
+    return await grants.widen(session, work_id, speakers)
 
 
 async def _private_room(
-    session: AsyncSession, project_id: uuid.UUID, owner: str | None
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    owner: str,
+    agent_handle: str | None,
 ) -> uuid.UUID | None:
-    """这个人和芝士的私聊：他 private 那棵树的改动记在这里
-    （`get_or_create_private` 先找后建，同一个人打开的是同一间）。"""
-    if not owner:
-        return None
+    """``owner`` 和 ``agent_handle``（agent 在项目里的键）的私聊
+    （`get_or_create_private` 先找后建，同一个人打开的是同一间）；这个人或这位
+    队友已经不在项目里时是 None。"""
     # deferred-import: tests replace this name on app.domain.topic.services
     from app.domain.topic.services import TopicService
 
-    topic = await TopicService(session).get_or_create_private(
-        project_id=project_id, user_handle=owner, named_teammate=named_teammate
-    )
+    try:
+        topic = await TopicService(session).get_or_create_private(
+            project_id=project_id,
+            user_handle=owner,
+            agent_handle=agent_handle,
+            named_teammate=named_teammate,
+        )
+    except NotFoundError:
+        return None
     return topic.id
 
 
-async def _say_memory_change(
-    session: AsyncSession,
-    project_id: uuid.UUID,
-    change: MemoryChange,
-    scopes: list[tuple[MemoryFileScope, str | None]],
-    *,
-    writer_room: uuid.UUID,
-) -> None:
-    """改动记成运行记录：team 的记在写它的那段对话（`writer_room`）的现场里，
-    private 的记在那个人的私聊里。
+async def say_memory_change(
+    session: AsyncSession, grant: ActiveGrant, change: MemoryFileChange
+) -> RunRecord | None:
+    """agent 用 `cheese_memory` 改下的这一条记成一条运行记录，和改动同一个事务
+    （提交、推送归调用方：`run_records.publish`）。
 
-    不进对话：一条记忆是 agent 写下的一份观察，没有人在等它，想知道这一轮改了
-    哪几条的人去现场看。两棵树分开记，因为读它们的人不是一批：把某个人 private
-    的 diff 记进一间多人的房间，等于把一个人的偏好广播给房间里的人。
+    落在哪间房：team 的记在写它的那段对话里；私人的在本人的私聊里写下就记在那
+    间私聊里，在多人的地方写下（communication）就记在本人和这位队友的私聊里——
+    绝不记进多人的房间，那等于把一个人的偏好说给房间里的每一个人。找不到那间
+    私聊（人已经不在项目里）就不记：改动记录（`memory_file_changes`）里照样有它。
 
-    被平台盖回去、或超了上限没收的那几条，还要说给**写它的那个 agent**：它在
-    `writer_room`（这次对账的那间房）里，而灰字落的是那棵树的房间——team 的是
-    总览，多数时候不是它所在的那一间。`agent_notice` 只进本房间下一轮的
-    prompt，跟着灰字进了总览，写它的 agent 一个字都读不到，以为写成功了；读到
-    的反倒是总览里那位，而它什么都没写过。所以那一句从灰字上拿下来，单独落进
-    `writer_room`，不露面（`in_room: False`）：房间里的人已经在那棵树的房间看
-    到了这件事。
+    私人的这一条带 ``private_owner``：管理后台和平台项目的运行记录入口按它整条
+    排除（`run_record.admin`、`run_record.turns`），只有本人在他的私聊现场里看得到。
     """
-    #: (灰字那一行, 说给写它的 agent 的那一句)。那一行只是这条块自己的正文：
-    #: 它不露面，读到它的只有 prompt 里的 `agent_notice`。
-    told: list[tuple[str, str]] = []
-    for scope, owner in scopes:
-        part = change.scoped(prefix_of_scope(scope, owner))
-        if part.is_empty() and not part.refused and not part.rejected:
-            continue
-        content, meta = memory_changed_notice(
-            where=(
-                say("memoryScopeTeam")
-                if scope is MemoryFileScope.team
-                else say("memoryScopePrivate")
-            ),
-            summary=part.summary(),
-            diff=part.diff,
-            refused=part.refused,
-            rejected=part.rejected,
-            unindexed=part.unindexed,
-        )
-        if for_writer := meta.pop(AGENT_NOTICE_META_KEY, None):
-            told.append((content, for_writer))
-        room = (
-            writer_room
-            if scope is MemoryFileScope.team
-            else await _private_room(session, project_id, owner)
-        )
-        if room is not None:
-            await keep_record(session, conversation_id=room, content=content, meta=meta)
-    if change.dropped:
-        # 平台没收、也没留副本的写入：只有路径和原因，说给写它的 agent。
-        told.append(
-            (
-                say("memoryDropped", count=len(change.dropped)),
-                memory_dropped_notice(change.dropped),
+    private = change.scope is MemoryFileScope.private
+    if change.before is None:
+        op = "created"
+    elif change.after is None:
+        op = "deleted"
+    else:
+        op = "updated"
+    content, meta = memory_changed_notice(
+        op=op, private=private, name=change.name, diff=diff_of(change)
+    )
+    room: uuid.UUID | None = grant.conversation_id
+    if private:
+        meta[PRIVATE_RECORD_META_KEY] = change.owner_handle
+        if grant.private_mode != PRIVATE_FULL:
+            room = await _private_room(
+                session, grant.project_id, change.owner_handle, grant.instance_handle
             )
+    if room is None:
+        logger.warning(
+            "memory change %s has no private chat to be recorded in (owner=%s)",
+            change.id,
+            change.owner_handle,
         )
-    # `writer_room` is the writer's conversation: a room's line, or a task or
-    # 支线 inside one, which `announce` reaches through its room.
-    writer = await PlaceResolver(session).conversation(writer_room)
-    if told and writer is not None:
-        await announce(
-            session,
-            place_id=writer.room_id,
-            task_id=writer.inner_id,
-            content="\n".join(line for line, _ in told),
-            meta={
-                **notice(
-                    EVENT_MEMORY_CHANGED, severity=SEVERITY_INFO, who=WHO_PLATFORM
-                ),
-                "in_room": False,
-                AGENT_NOTICE_META_KEY: "\n\n".join(said for _, said in told),
-            },
-        )
-
-
-async def _say_handed_back(
-    session: AsyncSession,
-    project_id: uuid.UUID,
-    change: MemoryChange,
-    scopes: list[tuple[MemoryFileScope, str | None]],
-    kept: dict[str, str],
-) -> None:
-    """一棵离开了座位的 private 树合回去之后（`memory.session.apply_withdrawn`），
-    说给它的主人，只说在他的私聊里：改了什么记成一条运行记录；他写下却没收进去
-    的那几版（``kept``），原文跟着那条记录，再说给他私聊里的 agent。
-
-    点了名的树上，这几版留在会话目录里，那句话叫写它的 agent 去读那个旁路文件
-    （`platform_notices.memory_conflict_notice`）。这一棵已经从那个座位上拿走了，
-    写它的那一轮也过去了，那个文件不在任何一棵树上：副本只能放在只有他看得到的
-    地方，那句话也只能说给他。"""
-    for scope, owner in scopes:
-        prefix = prefix_of_scope(scope, owner)
-        part = change.scoped(prefix)
-        mine = {p: b for p, b in kept.items() if p.startswith(f"{prefix}/")}
-        if part.is_empty() and not part.refused and not part.rejected and not mine:
-            continue
-        room = await _private_room(session, project_id, owner)
-        if room is None:
-            continue
-        copies = "".join(f"--- {path}\n{body}\n" for path, body in sorted(mine.items()))
-        content, meta = memory_changed_notice(
-            where=say("memoryScopePrivate"),
-            summary=part.summary(),
-            diff=part.diff + copies,
-            refused=part.refused,
-            rejected=part.rejected,
-            unindexed=part.unindexed,
-        )
-        # It names side files on a tree this person's memory has left.
-        meta.pop(AGENT_NOTICE_META_KEY, None)
-        await keep_record(session, conversation_id=room, content=content, meta=meta)
-        place = await PlaceResolver(session).conversation(room)
-        if mine and place is not None:
-            await announce(
-                session,
-                place_id=place.room_id,
-                task_id=place.inner_id,
-                content=content,
-                meta={
-                    **notice(
-                        EVENT_MEMORY_CHANGED, severity=SEVERITY_INFO, who=WHO_PLATFORM
-                    ),
-                    "in_room": False,
-                    AGENT_NOTICE_META_KEY: memory_handed_back_notice(mine),
-                },
-            )
+        return None
+    return await keep_record(
+        session,
+        conversation_id=room,
+        content=content,
+        meta=meta,
+        turn_id=grant.work_id if room == grant.conversation_id else None,
+        seat=grant.agent_handle,
+    )
 
 
 def _model_policy_call(

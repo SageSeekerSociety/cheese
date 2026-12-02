@@ -441,9 +441,6 @@ class SessionHost:
             found[uuid.UUID(str(work))] = frame
         return found
 
-    async def memory(self, ref: SessionRef, request: dict) -> dict | None:
-        return await control.memory(self, ref, request)
-
     async def control(self, ref: SessionRef, request: dict) -> dict:
         return await control.control(self, ref, request)
 

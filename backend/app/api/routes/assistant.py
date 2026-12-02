@@ -1027,9 +1027,7 @@ async def delete_memory_item(
     name: Annotated[str, Path()], db: DbSession, auth: AuthUser
 ) -> dict:
     handle = await _handle(db, auth.user_id)
-    before = await assistant_memory.put(
-        db, handle, assistant_memory.path_of(name), None, by=handle
-    )
+    before = await assistant_memory.forget(db, handle, name, by=handle)
     if before is None:
         raise NotFoundError.for_resource("memory", name)
     await db.commit()

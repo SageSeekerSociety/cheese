@@ -6,7 +6,7 @@
 
 ⟦piece:memory/worth⟧
 
-⟦piece:memory/not_worth⟧
+⟦piece:memory/what_not_to_save⟧
 
 ⟦piece:memory/how_private⟧
 

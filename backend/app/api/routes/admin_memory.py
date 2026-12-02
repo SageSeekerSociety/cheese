@@ -1,7 +1,7 @@
 """记忆那两件后台活：旧表迁移（报告 → 复核 → 落笔）和「记忆正文到底被读过几次」。
 
 两件事放在一个模块里，因为它们问的是同一张表上的两个问题，而且都是**给运营的人
-看的**，不是给房间里的 agent 用的：迁移是一次性的（旧表搬进文件树，搬完就完），
+看的**，不是给房间里的 agent 用的：迁移是一次性的（旧表搬进结构化记忆，搬完就完），
 读数是试点的（「一周里几乎没人读记忆正文」这件事要有个数，不能靠感觉）。`main.py`
 的自动发现是「一个模块一个 router」，所以两件都不大、都要一个门的东西合成一个模块
 ——门是共用的 `admin_deps.PlatformAdminDep`。
@@ -34,17 +34,13 @@ from app.api.write_access import ROUTE_DECIDES
 from app.core.config import settings
 from app.domain.agent.announce import announce
 from app.domain.agent_instance.adapters import project_team
+from app.domain.memory.files import MemoryFileScope
+from app.domain.memory.migration import where_of
 from app.domain.memory.migration_service import MemoryMigrationService
 from app.domain.memory.models import MemoryMigrationPlan
 from app.domain.memory.reads import body_reads
 
 router = APIRouter(prefix="/admin/memory", tags=["admin"], dependencies=[ROUTE_DECIDES])
-
-
-def _file_path(item: dict) -> str:
-    """计划里那个文件的完整路径（`team/x.md` / `private/alice/y.md`）。"""
-    owner = item["owner"]
-    return f"{item['scope']}/{owner + '/' if owner else ''}{item['path']}"
 
 
 def _plan_out(row: MemoryMigrationPlan, *, with_report: bool = False) -> dict:
@@ -55,24 +51,27 @@ def _plan_out(row: MemoryMigrationPlan, *, with_report: bool = False) -> dict:
         "created_by": row.created_by,
         "approved_by": row.approved_by,
         "sources": len(row.source_ids),
-        "files": len(row.files),
+        "memories": len(row.files),
         "suggestions": len(row.suggestions),
-        "indexes": len(row.indexes),
         "summary": row.summary,
         "created_at": row.created_at.isoformat(),
         "approved_at": row.approved_at.isoformat() if row.approved_at else None,
         "applied_at": row.applied_at.isoformat() if row.applied_at else None,
     }
     if with_report:
-        # 报告是这份东西的正身（人复核的就是它），另外两样是它的明细：改哪几个文件、
+        # 报告是这份东西的正身（人复核的就是它），另外两样是它的明细：写哪几条记忆、
         # 只是建议的那些。分开给，是因为复核的人先读报告，再按需看明细。
         payload["report"] = row.report
-        payload["files_preview"] = [
+        payload["memories_preview"] = [
             {
-                "path": _file_path(item),
+                "where": where_of(
+                    MemoryFileScope(item["scope"]), item["owner"], item["name"]
+                ),
+                "type": item["type"],
+                "description": item["description"],
+                "body": item["body"],
                 "is_new": item["is_new"],
                 "sources": item["sources"],
-                "content": item["content"],
             }
             for item in row.files
         ]
@@ -87,7 +86,7 @@ async def dry_run_migration(
     admin: PlatformAdminDep,
     db: DbSession,
 ):
-    """读旧表、问模型、出一份报告。**这一步一个字都不写进新树。**"""
+    """读旧表、问模型、出一份报告。**这一步一个字都不写进记忆。**"""
     service = MemoryMigrationService(db, announce=announce, team=project_team)
     row = await service.dry_run(project_id, by=admin)
     await db.commit()
@@ -132,7 +131,7 @@ async def apply_migration(
     admin: PlatformAdminDep,
     db: DbSession,
 ):
-    """按复核过的那份计划写进记忆树。一条冲突就整次不写。"""
+    """按复核过的那份计划写进记忆。一条冲突就整次不写。"""
     row = await MemoryMigrationService(db, announce=announce, team=project_team).apply(
         plan_id, by=admin
     )
@@ -147,10 +146,11 @@ async def memory_body_reads(
     days: Annotated[int, Query(ge=1, le=90)] = 7,
     project_id: uuid.UUID | None = None,
 ):
-    """每个项目每天有多少次**正文**读取（`Read` 打到记忆目录里的文件）。
+    """每个项目每天有多少次**正文**读取（成功的 `cheese_memory(action="read")`，
+    加上切换之前 `Read` 打到记忆目录里的文件）。
 
     索引每轮注入，正文要自己去读——这个数就是「正文到底有没有人读」。试点要回答的
-    是「一周下来是不是接近 0」，所以默认看七天，按天给。
+    是「一周下来是不是接近 0」，所以默认看七天，按天给；最多看 90 天。
     """
     until = datetime.now(UTC)
     since = until - timedelta(days=days)

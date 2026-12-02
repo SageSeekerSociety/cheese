@@ -44,7 +44,6 @@ import shutil
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 import traceback
 import uuid
@@ -64,23 +63,7 @@ from app.domain.agent.harness.driven import lifecycle, runner
 if sys.platform == "win32":
     # Shipped at the archive's root (`driven/bundle.py`).
     import portable
-from app.domain.memory.files import (
-    INDEX_NAME,
-    PRIVATE_PREFIX,
-    TEAM_PREFIX,
-    MemoryFileError,
-    check_scoped_path,
-    conflict_path,
-    private_owner,
-    rejected_path,
-)
-from app.domain.memory.tree import (
-    BULK_DELETE_MIN,
-    BULK_DELETE_RATIO,
-    sync_tree,
-    withdrawn_prefixes,
-)
-from app.domain.session_record.privacy import hidden_input
+from app.domain.session_record.privacy import NO_OWNER, hidden_input
 
 # One stdout line can carry a whole tool result (Claude Code caps those at about
 # 30,000 characters) or an image the session was handed. A line over the limit
@@ -824,278 +807,62 @@ def transcript_chunk(config_dir: Path, session_id: str, offset: int, size: int) 
     }
 
 
-#: 上一次对账写下去的那一版（路径 → 指纹），**和那棵树放在同一个目录里**。
-#:
-#: 它是三方合并的中间那一方：没有它，「两边都动了」就没有第三个答案可以问。它跟
-#: 着树走，因为「上次铺下去的是什么」只有和「铺下去的那些文件」在一起才是真的。
-#: 放在别处（journal 里）出过一次真的会丢记忆的事：会话的家被重建（`resource_cleanup`
-#: 会把它整个删掉），树没了而那张表活了下来，于是每一条平台上的记忆都看起来像是
-#: 会话刚刚删掉的，一次对账就把 team 和发言人的 private 整棵删光——删除没有历史
-#: 可以恢复。放在这里，家一没这张表跟着没，下一次对账就是一次全新的铺。
-MEMORY_BASELINE = ".baseline.json"
-
-#: 索引的底稿（路径 → 上一次对账后那一份索引的正文），和基线放在一起、同生同死。
-#: 基线只有指纹，而索引两边都动过时要按行合并（`tree.merge_lines`），合并要的是
-#: 上次那一版的正文。只存索引：别的记忆两边都动过时是平台赢，用不着底稿。
-MEMORY_BASES = ".bases.json"
+#: 平台的记忆工具（`sandbox/cheese` 的 `cheese_memory`）。会话里它的名字带 MCP
+#: 前缀（`mcp__native__cheese_memory`），认的是去掉前缀之后的那个。
+MEMORY_TOOL = "cheese_memory"
+_MCP_PREFIX = re.compile(r"^mcp__[a-z0-9_]+__")
+#: 参数 JSON 顶层的一个 ``"scope": "…"``：前面是 ``{`` 或 ``,``，所以不是某个字符串
+#: 值里的字（字符串里的引号都转义过）。
+_SCOPE_ARGUMENT = re.compile(r'[{,]\s*"scope"\s*:\s*"((?:[^"\\]|\\.)*)"')
 
 
-#: The tools a session reaches its memory files with: the file tools the
-#: executor's client hands back to this host for a memory path
-#: (`remote_execution/client.NATIVE_TOOLS`, which runs on the other machine
-#: and is not importable here).
-FILE_TOOLS = frozenset({"Read", "Edit", "Write", "NotebookEdit"})
-_PATH_ARGUMENT = re.compile(r'"(?:file_path|notebook_path)"\s*:\s*"((?:[^"\\]|\\.)*)"')
+def is_memory_tool(tool: str) -> bool:
+    """``tool`` 是不是平台的记忆工具，带不带 MCP 前缀都认。"""
+    return _MCP_PREFIX.sub("", tool) == MEMORY_TOOL
 
 
 def live_arguments(tool: str, written: str) -> str:
     """What the room is shown of a tool call's arguments, ``written`` so far.
 
-    The room watches a call being written before any record of it exists, so
-    the call is judged here the way its record will be (`files.private_owner`):
-    one on somebody's private memory shows `privacy.hidden_input` in place of
-    its arguments, to everyone, since the frame goes to the whole room. A file
-    tool shows nothing until its path is written out: the rest of its
-    arguments may come first, and are that person's if the path is."""
-    found = _PATH_ARGUMENT.search(written)
-    if found is None:
-        return "" if tool in FILE_TOOLS else written
-    try:
-        path = json.loads(f'"{found.group(1)}"')
-    except ValueError:
-        return ""
-    owner = private_owner(path)
-    if owner is None:
+    The room watches a call being written before any record of it exists, and
+    the frame goes to the whole room. A call to the memory tool shows its
+    arguments only once they say, explicitly and only, ``"scope": "team"``:
+    until then — and for a private scope, a missing one, or anything this
+    cannot read — it shows `privacy.hidden_input` in their place, since the
+    rest of its arguments may come first and are then one person's. Every
+    other tool shows what is written."""
+    if not is_memory_tool(tool):
         return written
-    return json.dumps(hidden_input(owner), ensure_ascii=False)
+    scopes = _SCOPE_ARGUMENT.findall(written)
+    if scopes and all(scope == "team" for scope in scopes):
+        return written
+    return json.dumps(hidden_input(NO_OWNER, tool=MEMORY_TOOL), ensure_ascii=False)
 
 
-def memory_root() -> Path:
-    """这个座位的会话那棵记忆树的根：座位自己的目录里，执行配置旁边
-    （`CHEESE_EXECUTION_CONFIG`，启动脚本按座位导出），`remote_execution/client`
-    的 `prepare` 也从同一个文件算出 `central_memory`，agent 写 `~/.cheese/memory/`
-    落到的就是这里。
-
-    不放在房间的家里：一间房的几个座位共用那个家，而两个座位可以同时在替两个人
-    干活，一棵共用的树上就会同时躺着两个人的 private，各自的会话都读得到对方的。
-    一个座位的树上只有它这一轮点了名的那几位的 private，换了答复的人，上一轮的
-    那几棵交回平台（`tree.withdrawn_prefixes`）。
-    """
-    config = os.environ.get("CHEESE_EXECUTION_CONFIG") or ""
-    if not config:
-        raise RuntimeError("The session has no seat directory to keep memory in")
-    return Path(config).parent / "memory"
+def memory_owner(arguments: dict) -> str | None:
+    """Whose a finished memory-tool call is: ``None`` when its arguments say
+    ``"scope": "team"``; otherwise the ``owner`` they name, and `NO_OWNER`
+    when they name none. No reader is `NO_OWNER`, so a private call whose
+    owner this side cannot know is read by nobody in its place: the platform
+    settles that owner, and nothing here can see what it settled."""
+    if arguments.get("scope") == "team":
+        return None
+    owner = arguments.get("owner")
+    return owner if isinstance(owner, str) and owner else NO_OWNER
 
 
-def memory_scopes(params: dict) -> dict[str, dict[str, str]]:
-    """请求里的那一份树，逐条验过再收下。
-
-    这是信任边界：请求说的路径会被拿去当文件路径写，所以「写哪儿」由这里说了
-    算，不由请求说了算。作用域前缀、文件名、正文各有各的规矩，一条不合就整次拒
-    掉——半个树铺下去比一次都没铺更糟，agent 会照着半个树做事。
-    """
-    scopes = params.get("scopes")
-    if not isinstance(scopes, dict):
-        raise ValueError("Memory sync needs a scopes object")
-    out: dict[str, dict[str, str]] = {}
-    for prefix, files in scopes.items():
-        if not isinstance(prefix, str) or not isinstance(files, dict):
-            raise ValueError("Memory scopes are prefix → files")
-        for name, content in files.items():
-            if not isinstance(name, str) or not isinstance(content, str):
-                raise ValueError("A memory file is a name and its text")
-            check_scoped_path(f"{prefix}/{name}")
-        out[prefix] = files
-    return out
-
-
-def memory_policy(
-    params: dict, scopes: dict[str, dict[str, str]]
-) -> tuple[frozenset[str], dict[str, str]]:
-    """请求里的收件规矩：哪几棵是多人地方铺下的那一份（``views``，只能是这一次
-    点了名的 private），和项目里的人（``people``，handle → 名字）。比这一版旧的
-    平台不发这两样，那就是什么都不限（平台那一侧照样会拦，`memory.session`）。"""
-    views = frozenset(
-        prefix
-        for prefix in params.get("views") or ()
-        if isinstance(prefix, str)
-        and prefix in scopes
-        and prefix.startswith(f"{PRIVATE_PREFIX}/")
-    )
-    given = params.get("people")
-    people = (
-        {
-            handle: name
-            for handle, name in given.items()
-            if isinstance(handle, str) and isinstance(name, str)
-        }
-        if isinstance(given, dict)
-        else {}
-    )
-    return views, people
-
-
-#: 记忆树根上平台自己的文件：对账的三张表。
-_ROOT_FILES = frozenset({".baseline.json", ".bases.json", ".laid.json"})
-
-
-def _sidecar(name: str) -> bool:
-    """平台在作用域目录里留下的旁路副本（`files.rejected_path` / `conflict_path`）。"""
-    return name.endswith((".rejected.md", ".conflict.md"))
-
-
-def _remove(target: Path) -> None:
-    if target.is_dir() and not target.is_symlink():
-        shutil.rmtree(target, ignore_errors=True)
-    else:
-        with contextlib.suppress(OSError):
-            target.unlink(missing_ok=True)
-
-
-# i18n-exempt: runner bundle: execution machine, stdlib only, no catalog
-_OUTSIDE_SCOPES = (
-    "记忆只收 team/ 和 private/<handle>/ 下的 .md，根目录和别的目录里写的不保存"
-)
-# i18n-exempt: runner bundle: execution machine, stdlib only, no catalog
-_NOT_LAID = (
-    "这一轮没有铺下这个人的 private 目录：只有这一轮答复的成员的目录收写入，"
-    "写在别人目录里的不保存"
-)
-
-
-def stray_memory(root: Path, managed: set[str]) -> dict[str, str]:
-    """树上平台不会收的东西（路径 → 原因），说完就从树上拿走。
-
-    对账只读受管作用域里名字合格的 `.md`（`read_memory`），别的写入以前悄悄留在
-    磁盘上或被删掉，写它的 agent 以为写成了。这里把它们一一说出来，回答里带回去
-    （``dropped``），平台下一轮告诉它（`platform_notices.memory_dropped_notice`）；
-    说过一次就拿走，不然每一次对账都再说一遍。只说路径和原因，不带正文。
-    """
-    found: dict[str, str] = {}
-    try:
-        top = sorted(root.iterdir())
-    except OSError:
-        return found
-    for entry in top:
-        if entry.name in _ROOT_FILES:
-            continue
-        if entry.name == TEAM_PREFIX and entry.is_dir() and TEAM_PREFIX in managed:
-            found.update(_strays_in(entry, TEAM_PREFIX))
-            continue
-        if entry.name == PRIVATE_PREFIX and entry.is_dir() and not entry.is_symlink():
-            for owner in sorted(entry.iterdir()):
-                prefix = f"{PRIVATE_PREFIX}/{owner.name}"
-                if prefix in managed and owner.is_dir() and not owner.is_symlink():
-                    found.update(_strays_in(owner, prefix))
-                    continue
-                why = _NOT_LAID if owner.is_dir() else _OUTSIDE_SCOPES
-                for path in _files_under(owner, prefix) or [prefix]:
-                    found[path] = why
-                _remove(owner)
-            continue
-        if entry.name == TEAM_PREFIX or entry.name == PRIVATE_PREFIX:
-            found[entry.name] = _OUTSIDE_SCOPES
-        else:
-            for path in _files_under(entry, entry.name) or [entry.name]:
-                found[path] = _OUTSIDE_SCOPES
-        _remove(entry)
-    return found
-
-
-def _files_under(entry: Path, path: str) -> list[str]:
-    if not entry.is_dir() or entry.is_symlink():
-        return [path] if entry.exists() or entry.is_symlink() else []
-    out: list[str] = []
-    with contextlib.suppress(OSError):
-        for child in sorted(entry.iterdir()):
-            out += _files_under(child, f"{path}/{child.name}")
-    return out
-
-
-def _strays_in(directory: Path, prefix: str) -> dict[str, str]:
-    """一个受管作用域目录里，名字不合格或不是一层文件的那几样。"""
-    found: dict[str, str] = {}
-    with contextlib.suppress(OSError):
-        for entry in sorted(directory.iterdir()):
-            path = f"{prefix}/{entry.name}"
-            if entry.is_file() and not entry.is_symlink():
-                if _sidecar(entry.name):
-                    continue
-                try:
-                    check_scoped_path(path)
-                    continue
-                except MemoryFileError as exc:
-                    found[path] = str(exc)
-            else:
-                for inner in _files_under(entry, path) or [path]:
-                    # i18n-exempt: runner bundle: execution machine, stdlib only, no catalog
-                    found[inner] = f"一条记忆就一个文件，不放在子目录里：{path!r}"
-            _remove(entry)
-    return found
-
-
-def _recall_baseline(root: Path, name: str = MEMORY_BASELINE) -> dict[str, str]:
-    """上一次对账留下的那张表（就在记忆树根上）：指纹表（`MEMORY_BASELINE`），
-    或者索引底稿（`MEMORY_BASES`）。
-
-    读不出来当没写过——一次对账从头铺一遍，比拿着一张读不懂的表去判「谁改过」安
-    全。读不到也正是「这棵树是新的」：家被重建过，于是每一条都按平台的版本铺。底
-    稿读不到，索引这一次就照普通文件对账（平台赢）。
-    """
-    try:
-        baseline = json.loads((root / name).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(baseline, dict):
-        return {}
-    return {
-        str(path): str(value)
-        for path, value in baseline.items()
-        if isinstance(path, str) and isinstance(value, str)
-    }
-
-
-#: 这个座位上一次铺下的 private 作用域（前缀 → ""），和基线放在一起。基线只记得
-#: 有文件的那几棵：铺下一棵空的、会话在里面写了第一条，下一轮换了人，只看基线
-#: 就认不出它要交回去。
-MEMORY_LAID = ".laid.json"
-#: 交接区里一份交接的名字：交出的时刻（纳秒，排序用）加一个随机串。
-_HANDOFF_TOKEN = re.compile(r"[0-9]{20}-[0-9a-f]{32}")
-
-
-def _handoff_root(root: Path) -> Path:
-    """交出去、平台还没回收到的那几棵（`Runner._hand_over`）：在记忆树旁边，不
-    在树里，所以 agent 的文件工具够不着它。"""
-    return root.parent / "memory-handoff"
-
-
-def _remove_tree(root: Path, prefix: str) -> None:
-    """从树上拿走一整个 private 作用域，旁路文件一起。"""
-    owner = prefix.split("/", 1)[1] if "/" in prefix else ""
-    if prefix.startswith(f"{PRIVATE_PREFIX}/") and owner not in ("", ".", ".."):
-        if "/" not in owner:
-            shutil.rmtree(root / prefix, ignore_errors=True)
-
-
-def _write_memory(root: Path, path: str, content: str) -> None:
-    """原子写入：先写同目录的临时文件，再改名。
-
-    claude 和这个 runner 是并发的，它可能正在读这个文件；读到一个写了一半的记忆
-    比读到一个旧版本糟得多——旧版本至少是一条真写过的记忆。
-    """
-    target = root / path
-    target.parent.mkdir(parents=True, exist_ok=True)
-    handle = tempfile.NamedTemporaryFile(
-        "w", encoding="utf-8", dir=target.parent, delete=False
-    )
-    try:
-        with handle:
-            handle.write(content)
-        os.replace(handle.name, target)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(handle.name)
-        raise
+def remove_memory_tree(execution: str | None) -> None:
+    """Remove what an earlier runner laid down of the project's memory beside
+    this seat's execution configuration: the tree the session's file tools
+    once read memory from (``memory/``) and what it handed back to the
+    platform (``memory-handoff/``). Memory is read and written through the
+    memory tool, and that tree may still hold an earlier turn's private
+    notes, some of them another person's."""
+    if not execution:
+        return
+    seat = Path(execution).parent
+    for name in ("memory", "memory-handoff"):
+        shutil.rmtree(seat / name, ignore_errors=True)
 
 
 def file_entry(entry: dict) -> dict | None:
@@ -1258,8 +1025,8 @@ class Runner(runner.Runner[Journal]):
         # What each tool call in flight was, by its id, for the records that
         # bring its result back (``_stamp_calls``).
         self.calls: dict[str, dict] = {}
-        # The calls on someone's private memory file still waiting for their
-        # result: call id → owner (``_private_calls``).
+        # The memory-tool calls on someone's private memory still waiting for
+        # their result: call id → owner (``_private_calls``).
         self.private_calls: dict[str, str] = {}
         # The input blocks only one person may read (a member's
         # `communication` notes, `PrivateText`): the block's text, by its
@@ -1269,11 +1036,6 @@ class Runner(runner.Runner[Journal]):
         self.private_texts: dict[str, str] = json.loads(
             self.journal.recall(PRIVATE_TEXTS) or "{}"
         )
-        # Since the platform last reconciled this tree (`sync_memory`): whether
-        # the session worked, and whose private index it read. The platform
-        # counts the turns that worked for someone without reading theirs.
-        self.worked_since_sync = False
-        self.indexes_read: set[str] = set()
         # Tool calls made on the main thread; an agent started by one of them
         # reports on stdout, any other only in its own file.
         self.main_calls: set[str] = set()
@@ -1351,6 +1113,7 @@ class Runner(runner.Runner[Journal]):
         self.claim()
         self.config_dir = Path(env["CLAUDE_CONFIG_DIR"])
         self.execution = env.get("CHEESE_EXECUTION_CONFIG")
+        remove_memory_tree(self.execution)
         self.grant = grant.Gate(self, env, wait_s=GRANT_WAIT_S, hook_s=HOOK_WAIT_S)
         if sys.platform == "win32":
             end_left_agent(self.state)
@@ -1975,33 +1738,29 @@ class Runner(runner.Runner[Journal]):
         return ran if isinstance(ran, int) and not isinstance(ran, bool) else None
 
     def _private_calls(self, message: dict) -> dict[str, str]:
-        """The calls in this record on one person's private memory file, and
-        the results in it that answer such a call: call id → owner, stamped
-        on the record as ``cheese.private``.
+        """The memory-tool calls in this record that are not on the team's
+        memory, and the results in it that answer such a call: call id →
+        owner (`memory_owner`), stamped on the record as ``cheese.private``.
 
-        The result says nothing of the file it came from, so the call is what
-        names the owner, and the result is matched to it here, where both
-        pass in order: a page read later can hold either one without the
-        other. Who may read what is stamped is `session_record.privacy`'s."""
+        The result says nothing of whose memory it came from, so the call is
+        what names the owner, and the result is matched to it here, where
+        both pass in order: a page read later can hold either one without the
+        other. A refused or failed call is stamped like any other: its
+        arguments are that person's all the same. Who may read what is
+        stamped is `session_record.privacy`'s."""
         content = (message.get("message") or {}).get("content")
         marked: dict[str, str] = {}
         for block in content if isinstance(content, list) else []:
             if not isinstance(block, dict):
                 continue
             if block.get("type") == "tool_use":
+                if not is_memory_tool(str(block.get("name") or "")):
+                    continue
                 given = block.get("input")
-                arguments = given if isinstance(given, dict) else {}
-                owner = private_owner(
-                    arguments.get("file_path") or arguments.get("notebook_path")
-                )
+                owner = memory_owner(given if isinstance(given, dict) else {})
                 if owner is not None:
                     self.private_calls[str(block.get("id"))] = owner
                     marked[str(block.get("id"))] = owner
-                    path = arguments.get("file_path") or ""
-                    if block.get("name") == "Read" and str(path).endswith(
-                        f"/{INDEX_NAME}"
-                    ):
-                        self.indexes_read.add(owner)
             elif block.get("type") == "tool_result":
                 call = str(block.get("tool_use_id"))
                 if (owner := self.private_calls.pop(call, None)) is not None:
@@ -2248,8 +2007,6 @@ class Runner(runner.Runner[Journal]):
         """The session starts working, on the input that woke it (None: no
         input of ours)."""
         how, work = sent or ("", None)
-        if how != "internal":
-            self.worked_since_sync = True
         if how == "send":
             self.working, self.work, self.unsolicited = True, work, False
         elif how == "internal":
@@ -2392,232 +2149,6 @@ class Runner(runner.Runner[Journal]):
                             from_file=True,
                         )
                 self.journal.remember(key, str(offset + len(complete)))
-
-    # --- memory: the tree the agent and the platform both write --------------
-
-    def read_memory(self, managed: set[str]) -> tuple[dict[str, str], set[str]]:
-        """受管作用域里现在有哪些文件、正文各是什么，和被写空了的那几条。
-
-        一条记忆（索引以外）被写成空内容就是删掉了它：agent 手里能碰到这棵树的
-        只有 Read / Write / Edit，shell 在另一台机器上，`rm` 碰不到这里。所以空
-        的那一条不算「在」，对账把它当成会话删了（照样过批量删除那道闸）。索引
-        写空是另一回事：那是一份空索引，照常收。
-
-        只读一层、只收 `.md`、名字还得过 `check_scoped_path`：这棵树的形状是定死
-        的（一个作用域一层，一条记忆一个文件），子目录里冒出来的东西、随手写下的
-        临时文件都不是这条规矩的一部分，给它们一个身份等于替 agent 认了一条它没
-        写过的记忆。
-        """
-        root = self.memory_root()
-        found: dict[str, str] = {}
-        emptied: set[str] = set()
-        for prefix in sorted(managed):
-            try:
-                entries = sorted((root / prefix).iterdir())
-            except OSError:
-                continue
-            for entry in entries:
-                path = f"{prefix}/{entry.name}"
-                try:
-                    check_scoped_path(path)
-                    if not entry.is_file():
-                        continue
-                    content = entry.read_text(encoding="utf-8")
-                except (OSError, ValueError, UnicodeDecodeError):
-                    continue
-                if not content.strip() and entry.name != INDEX_NAME:
-                    emptied.add(path)
-                else:
-                    found[path] = content
-        return found, emptied
-
-    def memory_root(self) -> Path:
-        """This seat's memory tree: where its launch says (`memory_root`)."""
-        return memory_root()
-
-    def sync_memory(self, params: dict) -> dict:
-        """对一次账：平台这一份铺下来，会话改过的带回去。
-
-        一条记忆的两种改法都在这里收口：平台写的（别的会话、界面、dream）由
-        `scopes` 进来，会话写的由磁盘进来，谁赢看 `tree.sync_tree` 那一条规矩。
-
-        基线从**记忆树自己的根**上读、也写回那里（`MEMORY_BASELINE`）：它和这棵树
-        同生同死，所以「树没了」不会被读成「会话删光了这棵树」。
-
-        这个座位上一次铺下、这一次没点名的 private（`MEMORY_LAID` 记着铺过哪几
-        棵，空的也算；`tree.withdrawn_prefixes`）不在这里合：整棵连同它那一段基线
-        和旁路文件挪进交接区（`_hand_over`），从树上拿走——这棵树这一轮是别人的。
-        交接区不在树里，agent 的文件工具够不着（`remote_execution/client.own_memory`）。
-        每一次的回答都带着交接区里还在的那几份（``withdrawn``），直到平台把它合进
-        数据库、提交、回一句收到（``acked``，`acknowledge`）才删：回答丢了，下一
-        次照样交，那个人写下的东西不会只活在一个丢掉的回答里。
-
-        没铺过、也没点名的 private 目录（会话替别人干活时写进了这个人的目录）既
-        不交也不留：它不是谁的记忆，交回去就是替别人往他的 private 里写了东西。
-        它和树上别的平台不收的写入一起，在回答里说出来（``dropped``，`stray_memory`）。
-        """
-        if "scopes" not in params:
-            return self.acknowledge(params)
-        scopes = memory_scopes(params)
-        root = self.memory_root()
-        baseline = _recall_baseline(root)
-        bases = _recall_baseline(root, MEMORY_BASES)
-        laid = set(_recall_baseline(root, MEMORY_LAID))
-        withdrawn = withdrawn_prefixes(scopes, baseline) | (laid - set(scopes))
-        disk, emptied = self.read_memory(set(scopes) | withdrawn)
-        for prefix in sorted(withdrawn):
-            self._hand_over(root, prefix, disk, baseline, bases)
-        stray = stray_memory(root, set(scopes))
-        views, people = memory_policy(params, scopes)
-        outcome = sync_tree(
-            scopes=scopes,
-            disk=disk,
-            baseline=baseline,
-            bases=bases,
-            views=views,
-            people=people,
-        )
-        if outcome.held:
-            # 拦下来的是「这一次没照做」：平台上一条都没少，会话里那几个文件下一轮
-            # 会被重新铺回去。说出来，因为下一次对账看到的还是同一棵树——同一条会
-            # 再响一次，而那正是「这件事一直没过去」。这个进程里没有 logger（它是
-            # 会话机上那个只有标准库的归档），说进 stderr 就是 runner.log。
-            print(
-                f"{ended(self.launch)}: memory sync held {len(outcome.held)} "
-                f"deletions (over {BULK_DELETE_MIN} and above "
-                f"{BULK_DELETE_RATIO:.0%} of their scope): " + ", ".join(outcome.held),
-                file=sys.stderr,
-                flush=True,
-            )
-        # 没收的那几版先留到旁边：新建的那一条马上会被下面的清理删掉。
-        for path in outcome.rejected:
-            # 被拒的是一次删除（多人地方里已有的记录只读）时没有正文可留。
-            if path in disk:
-                _write_memory(root, rejected_path(path), disk[path])
-        for path, content in outcome.files.items():
-            _write_memory(root, path, content)
-        # 两方都没有、只有 baseline 里还有的那一条（平台删了，会话也没写回去），
-        # 到这里才从磁盘上消失：先算完再删，删的不是「还没看过的东西」。
-        # 写空了的那一条也在这里清掉，下一轮的树里就没有一个空壳；批量删除被拦下
-        # 时它在 `outcome.files` 里，上面已经把平台那一版写回去了。交回去的那几
-        # 棵已经整棵挪走了。
-        for path in set(disk) | set(baseline) | emptied:
-            if path in outcome.files:
-                continue
-            with contextlib.suppress(OSError):
-                (root / path).unlink(missing_ok=True)
-        self._keep_refused(root, outcome.refused)
-        _write_memory(root, MEMORY_BASES, json.dumps(outcome.bases))
-        _write_memory(root, MEMORY_BASELINE, json.dumps(outcome.baseline))
-        _write_memory(
-            root,
-            MEMORY_LAID,
-            json.dumps({prefix: "" for prefix in scopes if prefix != "team"}),
-        )
-        # `held` 跟着回去：会话这一侧的兜底挡下的那些删除，平台那一侧看不见
-        # （`files` 里它们已经被放回去了）。整理那一轮要知道这件事——「这次删得
-        # 太多」是它必须说出来的一句话，而不是只在会话机的 stderr 里响一次。
-        return {
-            "files": outcome.files,
-            "refused": outcome.refused,
-            "rejected": outcome.rejected,
-            "dropped": stray,
-            "unindexed": list(outcome.unindexed),
-            "held": list(outcome.held),
-            "withdrawn": self._handed(root),
-            "worked": self._worked(),
-            "indexes_read": self._indexes_read(),
-        }
-
-    def _worked(self) -> bool:
-        """Whether the session worked since the platform last asked; asking
-        starts the count again. A runner built without a session has none."""
-        worked = getattr(self, "worked_since_sync", False)
-        self.worked_since_sync = False
-        return worked
-
-    def _indexes_read(self) -> list[str]:
-        """Whose private index the session Read since the platform last asked."""
-        read = sorted(getattr(self, "indexes_read", set()))
-        self.indexes_read = set()
-        return read
-
-    def _hand_over(
-        self,
-        root: Path,
-        prefix: str,
-        disk: dict[str, str],
-        baseline: dict[str, str],
-        bases: dict[str, str],
-    ) -> None:
-        """把 ``prefix`` 那一棵整棵挪进交接区：先写下一份完整的交接（原子写），
-        再从树上删。中间断了，树还在、交接也在，下一次再交一遍；平台按同一条三
-        方规矩合，同样的东西合两次结果一样。"""
-        within = f"{prefix}/"
-        sidecars: dict[str, str] = {}
-        with contextlib.suppress(OSError):
-            for entry in sorted((root / prefix).iterdir()):
-                path = f"{prefix}/{entry.name}"
-                if path in disk or not entry.is_file():
-                    continue
-                with contextlib.suppress(OSError, UnicodeDecodeError):
-                    sidecars[entry.name] = entry.read_text(encoding="utf-8")
-        handover = {
-            "prefix": prefix,
-            "files": {
-                path[len(within) :]: content
-                for path, content in disk.items()
-                if path.startswith(within)
-            },
-            "baseline": {p: m for p, m in baseline.items() if p.startswith(within)},
-            "bases": {p: t for p, t in bases.items() if p.startswith(within)},
-            "sidecars": sidecars,
-        }
-        token = f"{time.time_ns():020d}-{uuid.uuid4().hex}"
-        _write_memory(_handoff_root(root), f"{token}.json", json.dumps(handover))
-        _remove_tree(root, prefix)
-
-    @staticmethod
-    def _handed(root: Path) -> dict[str, dict]:
-        """交接区里平台还没回过收到的那几份，按交出的先后。"""
-        handed: dict[str, dict] = {}
-        with contextlib.suppress(OSError):
-            for entry in sorted(_handoff_root(root).glob("*.json")):
-                with contextlib.suppress(OSError, ValueError):
-                    handed[entry.stem] = json.loads(entry.read_text(encoding="utf-8"))
-        return handed
-
-    def acknowledge(self, params: dict) -> dict:
-        """平台已经把这几份交接合进数据库、提交了（``acked``）：删掉它们，并答
-        上这一次确认已经不在交接区里的那几份（``dropped``）。平台只凭这一句删
-        它那边的记录：没有这一句，就不知道这一侧还会不会再交回来。"""
-        handoff = _handoff_root(self.memory_root())
-        dropped = []
-        for token in params.get("acked") or []:
-            if isinstance(token, str) and _HANDOFF_TOKEN.fullmatch(token):
-                (handoff / f"{token}.json").unlink(missing_ok=True)
-                dropped.append(token)
-        return {"dropped": dropped}
-
-    @staticmethod
-    def _keep_refused(root: Path, refused: dict[str, str]) -> None:
-        """被平台盖回去的那几版，就地留一份旁路文件（`<名字>.conflict.md`）。
-
-        房间里那句话只说得出「有改动被盖回来了」，而那句话要落到 agent 手里它才能
-        重读再写——它读到的是什么，取决于它还能不能看到自己刚写的那一版。留在同一
-        个目录里，它下一步就是 Read 那个文件。删除（`REMOVED`，空串）不留：没有正
-        文可以留，那句通知自己说了「你那一版是删掉它，没有副本」。
-
-        这一类文件**不是记忆**：名字不是 kebab-case，所以 `read_memory` 不收它、
-        回写时也带不回数据库；索引里当然也不会有它——索引是 agent 写的，平台只
-        认 `.md` 里那些合法名字。
-        """
-        for path, content in refused.items():
-            if not content:
-                continue
-            # 名字取自 `files.conflict_path`：`memory_conflict_notice` 叫
-            # agent 去读的那份副本，就是这里落下的这一份。
-            _write_memory(root, conflict_path(path), content)
 
     async def _expire(self) -> None:
         while True:
@@ -3046,15 +2577,6 @@ class Runner(runner.Runner[Journal]):
             return await self.command(params["text"])
         if method == "compact":
             return self.request_compact()
-        if method == "memory":
-            # 不是 accept 那种一次性输入：对账是幂等的（同样的三方合出同样的结
-            # 果），重来一次不会多出一条记忆，所以不需要按 id 去重。
-            began = time.monotonic()
-            answer = self.sync_memory(params)
-            # How long this side took, so the platform's log can tell it apart
-            # from the round trip (`memory_sync_timing`).
-            answer["runner_ms"] = round((time.monotonic() - began) * 1000, 1)
-            return answer
         raise ValueError(f"Unknown Claude Code session operation: {method}")
 
     async def read(self, params: dict) -> dict:

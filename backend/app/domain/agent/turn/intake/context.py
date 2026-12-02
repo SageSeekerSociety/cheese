@@ -196,14 +196,23 @@ class TurnContext:
     # 注入用的项目目标（`project/overview.py`），和芝士读写它时要用的编号。
     overview_doc_text: str | None
     overview_doc_id: uuid.UUID | None
-    # 这一轮注入的 L1 记忆索引（team 一份 + 本轮发言人各一份）。正文不在里面：
-    # 每条记忆的正文在会话目录 `.cheese/memory/` 下，agent 自己去读（见
-    # `prompts/pieces/memory/`）。None = 「这一轮没走注入那条路」。
+    # 这一轮开场注入的项目共享（team）记忆索引，和要一并说的话（私聊、私密频道
+    # 里 team 只读）。正文不在里面：agent 用 `cheese_memory` 自己读。None =
+    # 「这一轮没走注入那条路」。
     memory: MemoryIndex | None
+    # 私聊里那个人：这一轮带他整份 private 记忆（`turn_speakers.private_memory_for`
+    # 判过会话所在的机器读得了它）。别处、或机器读不了时是 None。
+    private_for: str | None
+    # ``private_for`` 的 private 记忆索引（`files_store.private_index`），随这一轮的
+    # 输入单独一块给会话（`prompts.private_index_note`）；没有 ``private_for`` 或
+    # 他一条都没有时是空串。
+    private_index: str
+    # 这一轮答的、带了 private 记忆的那几位：私聊里是 ``private_for``，多人的地方
+    # 是有 communication 记录可给的那几位（`turn_speakers.talk_notes_for`）。
+    speakers: tuple[str, ...]
     # 多人的地方里，这一轮答的人中有 communication 记录的那几位（handle、名字、
-    # 文件名 → 正文）：这段对话还没拿到、或拿到之后改过的，随这一轮的输入给它
-    # （`prompts.talk_notes`）。私聊里是空的——那里的整棵 private 在 `memory`
-    # 里指着。
+    # 名字 → 一句话描述加正文）：这段对话还没拿到、或拿到之后改过的，随这一轮的
+    # 输入给它（`prompts.talk_notes`）。私聊里是空的——那里给的是 ``private_index``。
     talk_for: list[dict]
     # 这一轮说日期用的时区（`notification.preferences.local_time`）：叫起这一轮
     # 的那位成员报上来的；None 是没报过，按默认的北京时间说。
@@ -270,20 +279,6 @@ class _Machines(Protocol):
     def owned(self, harness: str, *, on_account: bool) -> RoomSessions | None: ...
 
     async def activate(self, session: SessionRef, runtime: RoomSessions) -> None: ...
-
-
-class _MemoryBooks(Protocol):
-    """What a turn tells the service's memory ledger (``agent.memory_ledger``)."""
-
-    def remember_turn(
-        self,
-        room_id: uuid.UUID,
-        seat: tuple[uuid.UUID, str],
-        *,
-        acting: str,
-        speakers: tuple[str, ...],
-        pointed: bool = False,
-    ) -> None: ...
 
 
 class ModelOptions(Protocol):
