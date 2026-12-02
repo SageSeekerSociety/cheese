@@ -17,6 +17,8 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Protocol
 
+from sqlalchemy.orm import Mapped
+
 from app.domain.memory.files import (
     INDEX_MAX_BYTES,
     INDEX_MAX_LINES,
@@ -28,11 +30,13 @@ from app.domain.memory.files import (
 _TYPE_ORDER = {kind: n for n, kind in enumerate(MemoryType)}
 
 
+# Members spelled `Mapped[...]` as the model declares them, so pyright matches
+# `MemoryFileRecord` against this protocol (the shape `routes/memory.py` uses).
 class IndexRow(Protocol):
-    name: str
-    memory_type: MemoryType
-    description: str
-    updated_at: datetime
+    name: Mapped[str]
+    memory_type: Mapped[MemoryType]
+    description: Mapped[str]
+    updated_at: Mapped[datetime]
 
 
 def line_of(row: IndexRow) -> str:

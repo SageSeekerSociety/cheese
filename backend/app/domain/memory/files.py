@@ -79,7 +79,11 @@ class MemoryFileScope(StrEnum):
 #: personal 不在任何项目里，没有「多人的地方」可去，communication 在那里没有意义。
 #: 和 `memory_files` 上的 `ck_memory_files_type_in_scope` 是同一条规矩。
 TYPES_IN_SCOPE: dict[MemoryFileScope, tuple[MemoryType, ...]] = {
-    MemoryFileScope.team: (MemoryType.feedback, MemoryType.project, MemoryType.reference),
+    MemoryFileScope.team: (
+        MemoryType.feedback,
+        MemoryType.project,
+        MemoryType.reference,
+    ),
     MemoryFileScope.private: tuple(MemoryType),
     MemoryFileScope.personal: (
         MemoryType.user,

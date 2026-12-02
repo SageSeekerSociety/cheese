@@ -299,6 +299,8 @@ async def converse(
             cold=cold,
             private=private,
             talk_told=talk_told,
+            private_for=prepared.private_for,
+            speakers=prepared.speakers,
         ),
         topic_id=topic_id,
         turn_id=turn_id,

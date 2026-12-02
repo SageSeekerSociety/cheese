@@ -13,6 +13,8 @@ The rules, as the design states them (docs/plans/2026-12-01-memory-tools-and-dre
   people in — only if it was already a complete, readable communication note
   in a private scope; a broken note, or one in a scope that does not hold that
   type, never does;
+- a skill proposal waiting to be saved still folds in the same team
+  memories, now named as the memories are;
 - a row the rules cannot convert changes nothing at all.
 """
 
@@ -143,7 +145,7 @@ def test_a_row_that_cannot_be_converted_changes_nothing():
             project,
             [
                 ("team", "", "fine.md", _file("fine", "project", "好的一条", "正文")),
-                ("elsewhere", "", "odd.md", _file("odd", "project", "作用域不认识", "正文")),
+                ("shared", "", "odd.md", _file("odd", "project", "作用域不认识", "正文")),
             ],
         )
         result = subprocess.run(
@@ -166,3 +168,33 @@ def test_a_row_that_cannot_be_converted_changes_nothing():
             _file("odd", "project", "作用域不认识", "正文"),
         ]
     )
+
+
+def test_a_waiting_skill_proposal_still_folds_in_the_same_memories():
+    with database_at(BEFORE) as db:
+        project, _ = seed_room(db)
+        _seed(
+            db,
+            project,
+            [("team", "", "deploy-steps.md", _file("deploy-steps", "project", "发版步骤", "先跑迁移"))],
+        )
+        skill = uuid.uuid4()
+        db.execute(
+            "INSERT INTO project_skills (id, project_id, name, title, description,"
+            " body, files, state, proposal, proposed_by, created_at, updated_at)"
+            " VALUES ($1, $2, 'deploy', '发版', 'd', '', '{}', 'draft', $3::jsonb, 'alice',"
+            " now(), now())",
+            skill,
+            project,
+            json.dumps(
+                {"absorbs": [{"path": "team/deploy-steps.md", "title": "发版步骤"}]}
+            ),
+        )
+        db.upgrade(AFTER)
+        proposal = json.loads(
+            db.fetchval(
+                "SELECT proposal::text FROM project_skills WHERE id = $1", skill
+            )
+        )
+
+    assert proposal["absorbs"] == [{"name": "deploy-steps", "title": "发版步骤"}]

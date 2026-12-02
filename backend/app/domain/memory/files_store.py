@@ -13,6 +13,9 @@
   没了。内容没变的一次「改动」不记，也不算改动（``changed=False``）。
 """
 
+# `MemoryFileStore.list` shadows the builtin inside the class body, so the
+# annotations there that need the builtin name it through `builtins`.
+import builtins
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -49,7 +52,7 @@ class MemoryFileConflict(ConflictError):
     def __init__(
         self, name: str, expected: int | None, current: MemoryFileRecord | None
     ):
-        self.name = name
+        self.memory_name = name
         self.expected = expected
         self.current = current
         if current is None:
@@ -82,7 +85,7 @@ class MemoryFileLimit(ValidationError):
     """这一条写不进去（`files.breach`、凭据、点名），一个字都没写。"""
 
     def __init__(self, name: str, reason: str):
-        self.name = name
+        self.memory_name = name
         self.reason = reason
         super().__init__(say("memoryFileNotWritten", path=name, reason=reason))
 
@@ -143,7 +146,11 @@ def reason_not_written(
     if (
         memory.type is MemoryType.communication
         and people is not None
-        and (named := names_another(f"{memory.description}\n{memory.body}", owner or "", people))
+        and (
+            named := names_another(
+                f"{memory.description}\n{memory.body}", owner or "", people
+            )
+        )
     ):
         # i18n-exempt: returned to the agent's tool call as the reason
         return (
@@ -203,7 +210,7 @@ class MemoryFileStore:
         memory_type: MemoryType | None = None,
         after: Cursor | None = None,
         limit: int = PAGE_MAX,
-    ) -> tuple[list[MemoryFileRecord], Cursor | None]:
+    ) -> tuple[builtins.list[MemoryFileRecord], Cursor | None]:
         """一页记忆，最近改过的在前；返回这一页和下一页的位置（读到头是 None）。"""
         limit = max(1, min(limit, PAGE_MAX))
         stmt = select(MemoryFileRecord).where(
@@ -276,7 +283,9 @@ class MemoryFileStore:
 
         personal 先不记（个人芝士的历史与撤销在它自己的那一路上）。
         """
-        before_memory = before.memory() if isinstance(before, MemoryFileRecord) else before
+        before_memory = (
+            before.memory() if isinstance(before, MemoryFileRecord) else before
+        )
         before_text = None if before_memory is None else before_memory.snapshot()
         after_text = None if after is None else after.snapshot()
         if before_text == after_text:
@@ -579,9 +588,7 @@ async def memory_index(
     （`PrivateText`，`private_index`）。
     """
     team = await MemoryFileStore(session).index(project_id, MemoryFileScope.team)
-    return MemoryIndex(
-        team=team, notes=[SHARED_READ_ONLY] if shared_read_only else []
-    )
+    return MemoryIndex(team=team, notes=[SHARED_READ_ONLY] if shared_read_only else [])
 
 
 async def private_index(

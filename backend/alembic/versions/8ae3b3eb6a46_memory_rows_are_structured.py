@@ -17,6 +17,7 @@ becomes rows the platform tool `cheese_memory` reads and writes directly
   personal changes (no project), records which row and versions it was, and
   accepts the `assistant_tidy` writer; its `MEMORY.md` rows are deleted.
 - `memory_handoffs_applied` is dropped: no seat hands a tree back any more.
+- a skill proposal names the team memories it folds in by name, not by path.
 - `turn_memory_grants` is created: what one turn may do to memory.
 
 This is a one-step cutover by the owner's ruling of 2026-12-01: the release
@@ -189,7 +190,9 @@ def _convert(row: dict, name: str, hooks: dict[str, str]) -> dict:
     if len(description) > DESCRIPTION_WIDTH:
         provenance["legacy_raw_description"] = description
         description = description[: DESCRIPTION_WIDTH - 1] + "…"
-    extra = {k: v for k, v in fields.items() if k not in ("name", "description", "type")}
+    extra = {
+        k: v for k, v in fields.items() if k not in ("name", "description", "type")
+    }
     if extra:
         provenance["legacy_extra_frontmatter"] = extra
     if not body:
@@ -238,7 +241,7 @@ def upgrade() -> None:
     # of `turn_memory_grants` point at.
     with_lock_retries(
         "memory_files, memory_file_changes, memory_handoffs_applied,"
-        " agent_turns, projects"
+        " project_skills, agent_turns, projects"
     )
     bind = op.get_bind()
 
@@ -284,6 +287,7 @@ def upgrade() -> None:
         )
         converted += [_convert(r, names[r["path"]], hooks) for r in files]
         if leftovers:
+            assert index is not None  # leftovers come from an index
             name, n = RESCUED_NAME, 2
             while name in names.values():
                 name, n = f"{RESCUED_NAME}-{n}", n + 1
@@ -320,7 +324,11 @@ def upgrade() -> None:
             ),
             converted,
         )
-    op.execute(sa.text("DELETE FROM memory_files WHERE path = :index").bindparams(index=INDEX_NAME))
+    op.execute(
+        sa.text("DELETE FROM memory_files WHERE path = :index").bindparams(
+            index=INDEX_NAME
+        )
+    )
     if rescued:
         bind.execute(
             sa.text(
@@ -343,7 +351,9 @@ def upgrade() -> None:
         )
     ).scalar_one()
     if bad:
-        raise RuntimeError(f"{bad} memory rows could not be converted; nothing was changed")
+        raise RuntimeError(
+            f"{bad} memory rows could not be converted; nothing was changed"
+        )
 
     for column in ("name", "memory_type", "description", "body"):
         op.alter_column("memory_files", column, nullable=False)
@@ -384,7 +394,11 @@ def upgrade() -> None:
     )
 
     # --- memory_file_changes ---
-    op.execute(sa.text("DELETE FROM memory_file_changes WHERE path = :index").bindparams(index=INDEX_NAME))
+    op.execute(
+        sa.text("DELETE FROM memory_file_changes WHERE path = :index").bindparams(
+            index=INDEX_NAME
+        )
+    )
     op.add_column("memory_file_changes", sa.Column("name", sa.String(NAME_WIDTH)))
     changes = [
         dict(r._mapping)
@@ -434,6 +448,36 @@ def upgrade() -> None:
         ["owner_handle", sa.text("created_at DESC")],
         postgresql_where=sa.text("scope = 'personal'"),
     )
+
+    # --- skill proposals: the team memories a proposal folds in, by name ---
+    proposals = [
+        dict(r._mapping)
+        for r in bind.execute(
+            sa.text(
+                "SELECT id, project_id, proposal::text AS proposal FROM project_skills"
+                " WHERE jsonb_typeof(proposal->'absorbs') = 'array'"
+                " AND jsonb_array_length(proposal->'absorbs') > 0"
+            )
+        )
+    ]
+    for proposal in proposals:
+        body = json.loads(proposal["proposal"])
+        names = names_by_scope.get((proposal["project_id"], "team", ""), {})
+        absorbs = []
+        for item in body["absorbs"]:
+            path = str(item.get("path") or item.get("name") or "")
+            path = path.removeprefix("team/")
+            stem = path[:-3] if path.endswith(".md") else path
+            name = names.get(path) or (stem if _NAME_RE.match(stem) else _slug(stem))
+            absorbs.append({"name": name, "title": item.get("title") or name})
+        body["absorbs"] = absorbs
+        bind.execute(
+            sa.text(
+                "UPDATE project_skills SET proposal = CAST(:proposal AS jsonb)"
+                " WHERE id = :id"
+            ),
+            {"id": proposal["id"], "proposal": json.dumps(body, ensure_ascii=False)},
+        )
 
     # migration-safety: allow drop-table — one-step cutover ruled by the owner on 2026-12-01; no seat hands a tree back any more
     op.drop_table("memory_handoffs_applied")
