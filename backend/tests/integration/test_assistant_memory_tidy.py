@@ -545,10 +545,21 @@ def test_an_undone_tidy_is_not_undone_again_over_what_came_after(client):
     """The person undoes a tidy, then deletes on purpose a memory the undo
     brought back; undoing the tidy again (from a page still showing it) does
     not bring it back a second time."""
-    _tidy_with_all_three(client)
+    user_id = _seed(client)
+
+    def drops_the_old_date(prompt):
+        ids = _ids(prompt)
+        return {
+            "delete": [
+                {"entry_id": ids["defense-date"], "merged_into": ids["defense-moved"]}
+            ]
+        }
+
+    assert _tidy(client, user_id, _Model(drops_the_old_date)) == "tidied"
     me = _auth(client, "alice")
     [event] = client.get("/assistant/memory/tidies", headers=me).json()["data"]["items"]
     client.post(f"/assistant/memory/tidies/{event['id']}/undo", headers=me)
+    assert "defense-date" in _rows(client)
     client.delete("/assistant/memory/defense-date", headers=me)
 
     r = client.post(f"/assistant/memory/tidies/{event['id']}/undo", headers=me)
