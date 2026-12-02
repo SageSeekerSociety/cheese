@@ -94,9 +94,7 @@ def test_a_credential_from_an_earlier_launch_of_the_seat_is_refused(client, tmp_
         current = turn.headers()
         claims = scoped_token_claims(current["Authorization"].removeprefix("Bearer "))
         assert claims is not None
-        earlier = credentials.mint(
-            Kind.AGENT, {**claims, "iat": claims["iat"] - 3600}
-        )
+        earlier = credentials.mint(Kind.AGENT, {**claims, "iat": claims["iat"] - 3600})
         refused = _read(turn, {**current, "Authorization": f"Bearer {earlier}"})
         taken = _read(turn, current)
     finally:
