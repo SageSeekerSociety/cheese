@@ -12,6 +12,8 @@
   "memoryNameEmpty": "name 不能为空",
   "memoryOwnOnly": "只能查看关于你自己的记忆",
   "memoryScopeInvalid": "scope 只能是 team 或 private",
+  "memoryTidyMovedSince": "「{name}」在这次整理之后又改过，这次整理不能整个撤销了",
+  "memoryTidyNotFound": "没有这一次整理，或者它已经过了保留期",
   "memoryTypeInvalid": "type 只能是 user / feedback / project / reference / communication",
   "migrationAnswerUnreadable": "模型这一批的回答读不了：{reason}",
   "migrationCreateExists": "{source} 说要新建 {target}，但它已经存在了——要动它请用 merge",

@@ -30,7 +30,6 @@
   "assistantChangeNotUndone": "This change hasn't been undone",
   "assistantFailed": "Cheese can't answer right now. Try again later.",
   "assistantInviteThenAdmin": "Invite someone outside the project as a member first; they can be made an admin once they join",
-  "assistantMemoryNotInRuns": "A routine's run does not save memories: the person is not there, and what it read is other people's words and the platform's records.",
   "assistantMemoryOff": "The person has turned memory off in their settings; nothing is saved or changed.",
   "assistantNoLongerWaiting": "\"{ref}\" no longer waits on you: it was answered, or taken back.",
   "assistantNoReviewCard": "This task has no review card yet",

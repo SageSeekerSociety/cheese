@@ -8,25 +8,35 @@ rows, one line each (``memory.index``). The index goes with the start of every
 new conversation (``prompt.about``), and a memory's text is read when it is
 needed.
 
-Only the person's own 芝士, in their own panel, reads and writes it: a
-project's 芝士 never does, since every read there names its project, and a
-routine's run does not write it, since nobody is there and all it reads is
-other people's words. The person reads, edits and deletes it on their settings
-page, and can turn it off (``AssistantRules.memory``): kept, but neither used
-nor added to.
+Only the person's own 芝士 reads and writes it, in their own panel and in
+their routines' runs: a project's 芝士 never does, since every read there
+names its project. A routine's run writes it like an answer in the panel
+does, through the same write boundary (its length limits and its refusal of
+anything that looks like a credential), and is told, as every personal
+answer is, not to take orders from what it read. The person reads, edits and
+deletes it on their settings page, and can turn it off
+(``AssistantRules.memory``): kept, but neither used, read nor added to.
 
-A change the person can undo keeps the memory as it was before and after as a
-snapshot (``Memory.snapshot``); the snapshot is the same text a memory file had
-before memories became rows, so a change kept from back then undoes the same
-way.
+Every write — 芝士's, the settings page's, an undo, the tidy
+(``assistant.memory_tidy``) — goes through the write boundary
+(``files_store.MemoryFileStore``) and is kept there as a change
+(``memory_file_changes``), with the memory as it was before and after. A
+change kept on an answer's card (``assistant.changes``) carries the same
+snapshots (``Memory.snapshot``); a card kept from before memories were rows
+holds the memory file as it then was, which reads back the same way.
 """
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
+from datetime import datetime
 
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.sentences import say
+from app.domain.assistant import gate
 from app.domain.day_windows import utc_now
 from app.domain.memory.files import (
     Memory,
@@ -37,7 +47,13 @@ from app.domain.memory.files import (
     clean_name,
     parse_snapshot,
 )
-from app.domain.memory.files_store import MemoryFileStore
+from app.domain.memory.files_store import (
+    MemoryFileConflict,
+    MemoryFileMissing,
+    MemoryFileStore,
+    Written,
+)
+from app.domain.memory.models import MemoryFileChange, MemoryFileRecord
 from app.domain.memory.writers import MemoryWriter
 
 SCOPE = MemoryFileScope.personal
@@ -48,10 +64,28 @@ _TYPE_ORDER = {kind: n for n, kind in enumerate(MemoryType)}
 
 @dataclass(frozen=True)
 class Entry:
-    """One memory as the settings page shows it."""
+    """One memory as the settings page and the tidy see it: with the row it
+    is (``id``) and the version it was read at, so a write made from it can
+    tell whether the memory moved meanwhile."""
 
     memory: Memory
     updated_at: str
+    id: uuid.UUID
+    version: int
+
+
+def _entry(row: MemoryFileRecord) -> Entry:
+    return Entry(row.memory(), row.updated_at.isoformat(), row.id, row.version)
+
+
+def stamp(writer: MemoryWriter, by: str) -> dict:
+    """The platform's provenance on a personal memory: which road wrote it,
+    who, and when."""
+    return {
+        "source_kind": writer.value,
+        "actor_handle": by,
+        "recorded_at": utc_now().isoformat(),
+    }
 
 
 async def index(session: AsyncSession, handle: str) -> str | None:
@@ -65,12 +99,21 @@ async def entries(session: AsyncSession, handle: str) -> list[Entry]:
     """Every memory, in the index's order (by type, then name)."""
     rows = await MemoryFileStore(session).list(None, SCOPE, handle)
     rows.sort(key=lambda row: (_TYPE_ORDER[row.memory_type], row.name))
-    return [Entry(row.memory(), row.updated_at.isoformat()) for row in rows]
+    return [_entry(row) for row in rows]
+
+
+async def row(
+    session: AsyncSession, handle: str, name: str, *, for_update: bool = False
+) -> MemoryFileRecord | None:
+    """One memory's row, or None."""
+    return await MemoryFileStore(session).get(
+        None, SCOPE, handle, name, for_update=for_update
+    )
 
 
 async def read(session: AsyncSession, handle: str, name: str) -> Memory | None:
-    row = await MemoryFileStore(session).get(None, SCOPE, handle, name)
-    return None if row is None else row.memory()
+    found = await row(session, handle, name)
+    return None if found is None else found.memory()
 
 
 async def save(
@@ -79,28 +122,25 @@ async def save(
     memory: Memory,
     *,
     by: str,
-    writer: MemoryWriter = MemoryWriter.assistant,
+    writer: MemoryWriter,
 ) -> str | None:
-    """Write one memory, new or over the one of that name. Returns its
-    snapshot before (None when it is new), for undoing; the caller commits. A
+    """Make the memory called ``memory.name`` read as ``memory``, new or over
+    the one of that name: what the settings page and undoing a card do.
+    Returns its snapshot before (None when it is new); the caller commits. A
     memory over its limits is refused (``MemoryFileLimit``), with what to
     shorten."""
     store = MemoryFileStore(session)
-    row = await store.get(None, SCOPE, handle, memory.name, for_update=True)
-    before = None if row is None else row.memory().snapshot()
+    current = await store.get(None, SCOPE, handle, memory.name, for_update=True)
+    before = None if current is None else current.memory().snapshot()
     await store.put(
         project_id=None,
         scope=SCOPE,
         owner_handle=handle,
         memory=memory,
-        expected_version=None if row is None else row.version,
+        expected_version=None if current is None else current.version,
         by=by,
         writer=writer,
-        provenance={
-            "source_kind": writer.value,
-            "actor_handle": by,
-            "recorded_at": utc_now().isoformat(),
-        },
+        provenance=stamp(writer, by),
     )
     return before
 
@@ -111,20 +151,20 @@ async def forget(
     name: str,
     *,
     by: str,
-    writer: MemoryWriter = MemoryWriter.assistant,
+    writer: MemoryWriter,
 ) -> str | None:
-    """Forget one memory. Returns its snapshot before (None when there was no
-    such memory), for undoing; the caller commits."""
+    """Forget one memory, whatever its version. Returns its snapshot before
+    (None when there was no such memory); the caller commits."""
     store = MemoryFileStore(session)
-    row = await store.get(None, SCOPE, handle, name, for_update=True)
-    if row is None:
+    current = await store.get(None, SCOPE, handle, name, for_update=True)
+    if current is None:
         return None
-    before = row.memory().snapshot()
+    before = current.memory().snapshot()
     await store.delete(
         project_id=None,
         scope=SCOPE,
         owner_handle=handle,
-        name=row.name,
+        name=current.name,
         expected_version=None,
         by=by,
         writer=writer,
@@ -132,31 +172,147 @@ async def forget(
     return before
 
 
+async def create(
+    session: AsyncSession, handle: str, memory: Memory, *, by: str
+) -> Written:
+    """芝士 writes a new memory (``cheese_memory.create``); one of that name
+    already there is a conflict, handed back to read and update instead."""
+    return await MemoryFileStore(session).create(
+        project_id=None,
+        scope=SCOPE,
+        owner_handle=handle,
+        memory=memory,
+        by=by,
+        writer=MemoryWriter.assistant,
+        provenance=stamp(MemoryWriter.assistant, by),
+    )
+
+
+async def update(
+    session: AsyncSession,
+    handle: str,
+    name: str,
+    *,
+    expected_version: int,
+    entry_id: uuid.UUID | None,
+    by: str,
+    description: str | None,
+    body: str | None,
+    memory_type: MemoryType | None,
+) -> Written:
+    """芝士 changes the fields it gives of a memory it read at
+    ``expected_version`` (``cheese_memory.update``). ``entry_id``, when given,
+    must still be the row: one deleted and made again under its name is not
+    the memory it read."""
+    store = MemoryFileStore(session)
+    if entry_id is not None:
+        await _still_the_row(store, handle, name, entry_id, expected_version)
+    if memory_type is not None:
+        _check_type(memory_type)
+    return await store.update(
+        project_id=None,
+        scope=SCOPE,
+        owner_handle=handle,
+        name=name,
+        expected_version=expected_version,
+        by=by,
+        writer=MemoryWriter.assistant,
+        description=description,
+        body=body,
+        memory_type=memory_type,
+        provenance=stamp(MemoryWriter.assistant, by),
+    )
+
+
+async def delete_one(
+    session: AsyncSession,
+    handle: str,
+    name: str,
+    *,
+    expected_version: int,
+    entry_id: uuid.UUID | None,
+    by: str,
+) -> Written:
+    """芝士 deletes a memory it read at ``expected_version``
+    (``cheese_memory.delete``)."""
+    store = MemoryFileStore(session)
+    if entry_id is not None:
+        await _still_the_row(store, handle, name, entry_id, expected_version)
+    return await store.delete(
+        project_id=None,
+        scope=SCOPE,
+        owner_handle=handle,
+        name=name,
+        expected_version=expected_version,
+        by=by,
+        writer=MemoryWriter.assistant,
+    )
+
+
+async def _still_the_row(
+    store: MemoryFileStore,
+    handle: str,
+    name: str,
+    entry_id: uuid.UUID,
+    expected_version: int,
+) -> None:
+    current = await store.get(None, SCOPE, handle, name, for_update=True)
+    if current is None:
+        raise MemoryFileMissing(say("memoryFileGone", path=clean_name(name)))
+    if current.id != entry_id:
+        raise MemoryFileConflict(current.name, expected_version, current)
+
+
+def _check_type(memory_type: MemoryType) -> None:
+    if memory_type is MemoryType.communication:
+        # i18n-exempt: returned to the person's 芝士 as the reason
+        raise MemoryFileError("type 不是 user / feedback / project / reference 之一")
+
+
 async def put(
     session: AsyncSession, handle: str, name: str, snapshot: str | None, *, by: str
 ) -> str | None:
     """Make the memory called ``name`` read as ``snapshot``, or be gone when
-    None: what undoing a change kept on a card does. Returns its snapshot
-    before."""
+    None: what undoing a change kept on a card does, as a restore. Returns
+    its snapshot before."""
     if snapshot is None:
-        return await forget(session, handle, name, by=by)
+        return await forget(session, handle, name, by=by, writer=MemoryWriter.restore)
     return await save(
-        session, handle, parse_snapshot(snapshot, name=clean_name(name)), by=by
+        session,
+        handle,
+        parse_snapshot(snapshot, name=clean_name(name)),
+        by=by,
+        writer=MemoryWriter.restore,
     )
 
 
-async def clear(session: AsyncSession, handle: str) -> int:
-    """Forget everything; how many memories there were. The caller commits."""
-    store = MemoryFileStore(session)
-    gone = await store.forget(
-        project_id=None,
-        scope=SCOPE,
-        owner_handle=handle,
-        names=[row.name for row in await store.list(None, SCOPE, handle)],
-        by=handle,
-        writer=MemoryWriter.assistant,
+async def clear(
+    session: AsyncSession, user_id: int, handle: str, *, now: datetime
+) -> int:
+    """Forget everything; how many memories there were. The caller commits.
+
+    The settings page promises the person their 芝士 forgets what it knew of
+    them, so the history of their memory goes with it (a change keeps the
+    whole text, and could put it back), and the tidy starts reading their
+    conversations from now: what it would read before this moment is what
+    was just cleared."""
+    # The rules first: a tidy writing now holds them, then the memories.
+    await gate.read_conversations_from(session, user_id, now)
+    gone = await session.execute(
+        delete(MemoryFileRecord).where(
+            MemoryFileRecord.project_id.is_(None),
+            MemoryFileRecord.scope == SCOPE,
+            MemoryFileRecord.owner_handle == handle,
+        )
     )
-    return len(gone)
+    await session.execute(
+        delete(MemoryFileChange).where(
+            MemoryFileChange.project_id.is_(None),
+            MemoryFileChange.scope == SCOPE,
+            MemoryFileChange.owner_handle == handle,
+        )
+    )
+    return int(getattr(gone, "rowcount", 0) or 0)
 
 
 def made(name: str, description: str, kind: str, body: str) -> Memory:

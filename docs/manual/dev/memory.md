@@ -91,7 +91,7 @@ steps:
 
 唯一约束是 `(project_id, scope, owner_handle, name)`，personal 另有 `(owner_handle, name)`。
 
-`personal` 只有个人芝士在本人的面板里读写（见[个人芝士的记忆](/dev/assistant#memory)），存在同一张表、经同一道写入边界、索引由同一个生成器拼。项目里的芝士读不到它：房间的 `cheese_memory` 只认 `team` 和 `private`，`/memory/files` 不认这个作用域（答 422）。同类产品在多人场合也都不用个人记忆（ChatGPT 群聊、Copilot Studio 在群聊和频道里）。
+`personal` 只有个人芝士在本人的面板和本人的例行事务里读写（见[个人芝士的记忆](/dev/assistant#memory)），存在同一张表、经同一道写入边界、索引由同一个生成器拼。项目里的芝士读不到它：房间的 `cheese_memory` 只认 `team` 和 `private`，`/memory/files` 不认这个作用域（答 422）。同类产品在多人场合也都不用个人记忆（ChatGPT 群聊、Copilot Studio 在群聊和频道里）。
 
 **开场注入 team 的索引**（`files_store.memory_index` → `prompts.memory_block`，在开场快照的 `memory` 一节）。私聊和私密频道里另附一句 team 只读，两处各一句（`files_store.team_read_only_note`）：私聊那一句说他的要求和偏好记进他的私人记忆；私密频道那一句说这里定下的约定要到公开频道说了才进项目共享记忆、私人记忆在这里只能新记答复成员的 communication。拒绝 team 写入时工具说的也是这一句。
 
@@ -150,7 +150,7 @@ steps:
 
 - **判据**：名字、类型与作用域、一句话描述、正文长度（`files.breach`，见[上限](#limits)），像凭据的文字（`core.obs.scrub_secrets` 认得出的那几种）一律不收，`communication` 不能点别的成员的名（`files.names_another`）。写不进就整条拒绝（`MemoryFileLimit`，接口上是 422），理由交回给写的人。
 - **冲突是拒绝，不是合并。** 每一行带 `version`，改和删必须带回读到的那一版；对不上就什么都不做，把现在那一版交回去（`MemoryFileConflict`，409）。两版散文自动合并的唯一结果是两句互相矛盾的话安静地并排躺着。两个同时起手的新建同一个名字撞在唯一约束上，同样答 409。
-- **改动记录**（`memory_file_changes`）和改动在同一个事务里：改动回滚，记录跟着没了。内容没变的一次「改动」不记，也不算改动。personal 的改动先不记在这里（个人芝士的撤销在它自己的那一路上，见[个人芝士的记忆](/dev/assistant#memory)）。
+- **改动记录**（`memory_file_changes`）和改动在同一个事务里：改动回滚，记录跟着没了。内容没变的一次「改动」不记，也不算改动。personal 的改动也记在这里（`project_id` 为空），只有本人在个人设置里读得到（见[个人芝士的记忆](/dev/assistant#memory)）。
 
 ## 上限与超限 {#limits}
 
@@ -253,7 +253,7 @@ agent 用 `cheese_memory` 每次真的改了东西，记成一条运行记录，
 2. **只读发布出来的消息**（`blocks` 里 `kind = message`、参与者写的、显示在房间里的），凭据先清洗掉。agent 会话自己的记录（草稿、压缩摘要、工具参数、注入给会话的块）一概不读。成员自己说的话带编号，能当来源；AI 队友的发言和个人芝士代发的只当上下文（截短，不能引用）；私聊里只认本人的话。
 3. **私人那份对 communication 只读**：不新建、不改、不删。
 
-**答案整份核过才写**（`dream.check_answer`）。答的是 `create` / `update` / `delete` 三张单子和一句 `summary`。改和删按 `entry_id` 指向喂进去的那一条，版本由平台按快照绑定；新建必须引用一条喂进去的成员消息里的原话（`quote` 是那条消息清洗后的原文，说话的人和时间从消息上取），记进 `provenance.sources`，`source_kind` 是 `dream`、带 `dream_run_id`；改写没给新来源的，来源记成它改的那一版（`kind: entry`），不把旧摘录挂到新正文上。一份最多新建 8 条；最近 30 天里有人删过的名字不重新建（整理自己删的不算）。来源核不上、超过 8 条、形状不对：这一份失败。删掉一个作用域一半以上且超过 3 条（`BULK_DELETE_RATIO` / `BULK_DELETE_MIN`，个人芝士的整理按同一份数拦）、动了 communication、往 team 写 `user`：这一份被拦下，一条不写、报给平台告警，游标照常推进（同一批消息再喂一遍多半还是同一份答案）。
+**答案整份核过才写**（`dream.check_answer`）。答的是 `create` / `update` / `delete` 三张单子和一句 `summary`。改和删按 `entry_id` 指向喂进去的那一条，版本由平台按快照绑定；新建必须引用一条喂进去的成员消息里的原话（`quote` 是那条消息清洗后的原文，说话的人和时间从消息上取），记进 `provenance.sources`，`source_kind` 是 `dream`、带 `dream_run_id`；改写没给新来源的，来源记成它改的那一版（`kind: entry`），不把旧摘录挂到新正文上。一份最多新建 8 条；最近 30 天里有人删过的名字不重新建（整理自己删的不算）。来源核不上、超过 8 条、形状不对：这一份失败。删掉一个作用域一半以上且超过 3 条（`BULK_DELETE_RATIO` / `BULK_DELETE_MIN`）、动了 communication、往 team 写 `user`：这一份被拦下，一条不写、报给平台告警，游标照常推进（同一批消息再喂一遍多半还是同一份答案）。个人芝士的后台整理用的是同一套核对（[个人芝士的记忆](/dev/assistant#memory)）。
 
 **一份一个事务。** 这一份的全部改动经写入边界（`MemoryFileStore`，`writer` 是 `dream_team` / `dream_private`，同一个 `event_id`）、改动记录和这一份的游标在一个事务里提交。提交前锁住 `memory_dream_states` 那一行、核对这一次占锁的令牌（`lease_token`），每条要改、要删的核对还是快照里那一行那一版（id 也核：删掉后同名重建的那条从版本 1 重新数）。任何一处对不上，整份回滚、游标不动、留成积压下次重试。整理不在任何房间里说话：改了什么在记忆面板的改动记录里看。
 

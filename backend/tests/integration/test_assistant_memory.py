@@ -1,9 +1,11 @@
 """What a person's own 芝士 remembers about them.
 
 It is kept on the platform's memory files in a scope of the person's own: 芝士
-saves to it in their panel, the next conversation starts with its index, the
-person reads, edits, deletes and turns it off on their settings page, and
-nothing of it reaches a project.
+lists, reads, creates, updates and deletes it in their panel and in their
+routines' runs, the next conversation starts with its index, the person
+reads, edits, deletes and turns it off on their settings page, every change
+is kept in the memory's history until they clear it, and nothing of it
+reaches a project.
 """
 
 from __future__ import annotations
@@ -19,17 +21,19 @@ from app.core.sandbox_auth import mint_delegated_credential
 from app.domain.assistant.models import AssistantChange
 from app.domain.memory.files import MemoryFileScope
 from app.domain.memory.files_store import memory_index, private_index
+from app.domain.memory.models import MemoryFileChange, MemoryFileRecord
+from app.domain.memory.writers import MemoryWriter
 from tests.conftest import seed_user
 from tests.integration.conftest import new_project
 from tests.integration.test_assistant import _auth, _events, _ledger_user
 from tests.integration.test_assistant import gateway as gateway  # the fixture
 
 FORMAL = {
-    "action": "save",
+    "action": "create",
     "name": "formal-to-teachers",
     "description": "给老师写东西用书面语",
     "type": "feedback",
-    "text": "给老师写的消息和邮件用书面语，不用「哈」「呀」。她纠正过一次。",
+    "body": "给老师写的消息和邮件用书面语，不用「哈」「呀」。她纠正过一次。",
 }
 
 
@@ -48,10 +52,12 @@ def _acting(client, handle: str, work: str | None = None) -> dict:
     }
 
 
+def _call(client, acting: dict, **fields):
+    return client.post("/assistant/agent/memory", json=fields, headers=acting)
+
+
 def _remember(client, acting: dict, **fields) -> dict:
-    r = client.post(
-        "/assistant/agent/memory", json={**FORMAL, **fields}, headers=acting
-    )
+    r = _call(client, acting, **{**FORMAL, **fields})
     assert r.status_code == 200, r.text
     return r.json()["data"]
 
@@ -62,42 +68,164 @@ def _memory(client, me: dict) -> dict:
     return r.json()["data"]
 
 
-def test_what_cheese_saves_is_on_the_settings_page_once_per_name(client):
+def _db(client, fn):
+    async def run():
+        async with client.test_factory() as db:
+            out = await fn(db)
+            await db.commit()
+            return out
+
+    return asyncio.run(run())
+
+
+def _history(client, handle: str) -> list[tuple[str, str]]:
+    """The person's memory history: (writer, name), oldest first."""
+
+    async def read(db):
+        rows = await db.scalars(
+            select(MemoryFileChange)
+            .where(
+                MemoryFileChange.scope == MemoryFileScope.personal,
+                MemoryFileChange.owner_handle == handle,
+            )
+            .order_by(MemoryFileChange.created_at, MemoryFileChange.id)
+        )
+        return [(r.writer.value, r.name) for r in rows]
+
+    return _db(client, read)
+
+
+def _version(client, acting: dict, name: str) -> int:
+    said = _call(client, acting, action="read", name=name).json()["data"]["text"]
+    return int(said.split("version ", 1)[1].split("，", 1)[0])
+
+
+def test_what_cheese_creates_reads_and_updates_is_on_the_settings_page(client):
     me, acting = _auth(client, "alice"), _acting(client, "alice")
 
-    assert _remember(client, acting)["text"] == "已记住：给老师写东西用书面语"
-    _remember(client, acting, text="给老师写东西用书面语，称呼用「老师」。")
+    assert _remember(client, acting)["text"].startswith("已记住：给老师写东西用书面语")
+    r = _call(
+        client,
+        acting,
+        action="update",
+        name="formal-to-teachers",
+        expected_version=_version(client, acting, "formal-to-teachers"),
+        body="给老师写东西用书面语，称呼用「老师」。",
+    )
+    assert r.status_code == 200, r.text
 
     [item] = _memory(client, me)["items"]
     assert item["description"] == "给老师写东西用书面语"
     assert item["text"] == "给老师写东西用书面语，称呼用「老师」。"
-    read = client.post(
-        "/assistant/agent/memory",
-        json={"action": "read", "name": "formal-to-teachers"},
-        headers=acting,
-    )
+    read = _call(client, acting, action="read", name="formal-to-teachers")
     assert "称呼用「老师」" in read.json()["data"]["text"]
+    listed = _call(client, acting, action="list").json()["data"]["text"]
+    assert "formal-to-teachers" in listed and "version 2" in listed
+
+
+def test_a_name_taken_or_a_version_moved_is_a_conflict_not_an_overwrite(client):
+    me, acting = _auth(client, "alice"), _acting(client, "alice")
+    _remember(client, acting)
+
+    again = _call(client, acting, **{**FORMAL, "body": "别的内容。"})
+    assert again.status_code == 409, again.text
+    stale = _call(
+        client,
+        acting,
+        action="update",
+        name="formal-to-teachers",
+        expected_version=7,
+        body="旧版本上改的。",
+    )
+    assert stale.status_code == 409, stale.text
+    gone = _call(
+        client, acting, action="delete", name="formal-to-teachers", expected_version=7
+    )
+    assert gone.status_code == 409, gone.text
+    [item] = _memory(client, me)["items"]
+    assert item["text"] == FORMAL["body"]
 
 
 def test_a_saved_memory_is_undone_from_the_panel(client):
     me, acting = _auth(client, "alice"), _acting(client, "alice")
     _remember(client, acting)
 
-    async def change_id():
-        async with client.test_factory() as db:
-            return await db.scalar(
-                select(AssistantChange.id).where(AssistantChange.kind == "memory")
-            )
+    async def change_id(db):
+        return await db.scalar(
+            select(AssistantChange.id).where(AssistantChange.kind == "memory")
+        )
 
     r = client.post(
-        f"/assistant/changes/{asyncio.run(change_id())}/undo", json={}, headers=me
+        f"/assistant/changes/{_db(client, change_id)}/undo", json={}, headers=me
     )
 
     assert r.status_code == 200, r.text
     assert _memory(client, me)["items"] == []
 
 
-def test_the_person_edits_deletes_and_clears_what_is_remembered(client):
+def test_a_card_kept_from_before_memories_were_rows_still_undoes(client):
+    """A card written while memories were files holds the file, ``name.md``
+    as its target and its markdown as the snapshot; undoing it puts that
+    memory back."""
+    me = _auth(client, "alice")
+    user_id = _ledger_user(client, "alice")[0]
+    old_file = (
+        "---\nname: ta-os-course\ndescription: 在带操作系统助教课\ntype: user\n"
+        "---\n\n第 3、4 次实验。\n"
+    )
+
+    async def kept(db):
+        card = AssistantChange(
+            user_id=user_id,
+            work=str(uuid.uuid4()),
+            kind="memory",
+            target="ta-os-course.md",
+            payload={
+                "title": "记忆",
+                "changed": {
+                    "memory": {"label": "在带操作系统助教课", "before": old_file, "after": None}
+                },
+            },
+            undone=[],
+        )
+        db.add(card)
+        await db.flush()
+        return card.id
+
+    r = client.post(
+        f"/assistant/changes/{_db(client, kept)}/undo", json={}, headers=me
+    )
+
+    assert r.status_code == 200, r.text
+    [item] = _memory(client, me)["items"]
+    assert item["name"] == "ta-os-course"
+    assert item["text"] == "第 3、4 次实验。"
+
+
+def test_every_road_that_changes_the_memory_is_in_its_history(client):
+    me, acting = _auth(client, "alice"), _acting(client, "alice")
+    _remember(client, acting)
+    client.put(
+        "/assistant/memory/formal-to-teachers",
+        json={"description": "给老师写东西要正式", "text": "用书面语。"},
+        headers=me,
+    )
+    _call(
+        client,
+        acting,
+        action="delete",
+        name="formal-to-teachers",
+        expected_version=_version(client, acting, "formal-to-teachers"),
+    )
+
+    assert _history(client, "alice") == [
+        (MemoryWriter.assistant.value, "formal-to-teachers"),
+        (MemoryWriter.panel.value, "formal-to-teachers"),
+        (MemoryWriter.assistant.value, "formal-to-teachers"),
+    ]
+
+
+def test_the_person_edits_deletes_and_clears_and_clearing_leaves_no_history(client):
     me, acting = _auth(client, "alice"), _acting(client, "alice")
     _remember(client, acting)
     _remember(client, acting, name="ta-os-course", description="在带操作系统助教课")
@@ -113,39 +241,81 @@ def test_the_person_edits_deletes_and_clears_what_is_remembered(client):
     ]
     left = client.delete("/assistant/memory/ta-os-course", headers=me).json()["data"]
     assert [i["name"] for i in left["items"]] == ["formal-to-teachers"]
+    assert _history(client, "alice")
     assert client.delete("/assistant/memory", headers=me).json()["data"]["items"] == []
+    assert _history(client, "alice") == []
 
 
 def test_cheese_cannot_reach_the_settings_page_of_its_memory(client):
     acting = _acting(client, "alice")
     assert client.get("/assistant/memory", headers=acting).status_code in (401, 403)
     assert client.delete("/assistant/memory", headers=acting).status_code in (401, 403)
+    assert client.get("/assistant/memory/tidies", headers=acting).status_code in (
+        401,
+        403,
+    )
 
 
-def test_turned_off_nothing_is_saved_and_what_is_kept_stays(client):
+def test_turned_off_nothing_is_read_or_written_and_what_is_kept_stays(client):
     me, acting = _auth(client, "alice"), _acting(client, "alice")
     _remember(client, acting)
 
     off = client.put("/assistant/memory", json={"enabled": False}, headers=me)
     assert off.json()["data"]["enabled"] is False
-    r = client.post(
-        "/assistant/agent/memory", json={**FORMAL, "name": "x"}, headers=acting
-    )
 
-    assert r.status_code == 400
+    assert _call(client, acting, **{**FORMAL, "name": "x"}).status_code == 400
+    read = _call(client, acting, action="read", name="formal-to-teachers")
+    assert read.status_code == 400
+    assert FORMAL["body"] not in read.text
+    listed = _call(client, acting, action="list")
+    assert listed.status_code == 400
+    assert "formal-to-teachers" not in listed.text
     assert [i["name"] for i in _memory(client, me)["items"]] == ["formal-to-teachers"]
 
 
-def test_a_routine_run_does_not_save(client, monkeypatch):
-    acting = _acting(client, "alice")
+def test_a_routine_run_writes_and_its_change_is_kept_and_undone(client, monkeypatch):
+    me, acting = _auth(client, "alice"), _acting(client, "alice")
 
     async def nobody_there(questions, work):
         return True
 
     monkeypatch.setattr(assistant_agent, "_unattended", nobody_there)
-    r = client.post("/assistant/agent/memory", json=FORMAL, headers=acting)
-    assert r.status_code == 400
-    assert _memory(client, _auth(client, "alice"))["items"] == []
+    _remember(client, acting, name="weekly-digest-source", type="reference")
+
+    assert [i["name"] for i in _memory(client, me)["items"]] == ["weekly-digest-source"]
+    assert _history(client, "alice") == [
+        (MemoryWriter.assistant.value, "weekly-digest-source")
+    ]
+
+    async def card(db):
+        return await db.scalar(
+            select(AssistantChange.id).where(AssistantChange.kind == "memory")
+        )
+
+    r = client.post(f"/assistant/changes/{_db(client, card)}/undo", json={}, headers=me)
+    assert r.status_code == 200, r.text
+    assert _memory(client, me)["items"] == []
+
+
+def test_a_routine_run_cannot_write_a_credential(client, monkeypatch):
+    me, acting = _auth(client, "alice"), _acting(client, "alice")
+
+    async def nobody_there(questions, work):
+        return True
+
+    monkeypatch.setattr(assistant_agent, "_unattended", nobody_there)
+    r = _call(
+        client,
+        acting,
+        **{
+            **FORMAL,
+            "name": "api-key",
+            "body": "部署用 Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123456789",
+        },
+    )
+
+    assert r.status_code in (400, 422), r.text
+    assert _memory(client, me)["items"] == []
 
 
 def test_a_new_conversation_starts_with_what_is_remembered(client, gateway):
@@ -183,16 +353,24 @@ def test_nothing_personal_reaches_a_project(client):
         headers=me,
     )
     assert listed.status_code in (400, 422)
+    for scope, owner in (("team", None), ("private", "alice")):
+        history = client.get(
+            "/memory/files/history",
+            params={
+                "project_id": project["id"],
+                "scope": scope,
+                **({"owner_handle": owner} if owner else {}),
+            },
+            headers=me,
+        )
+        assert history.status_code == 200, history.text
+        assert "formal-to-teachers" not in history.text
 
-    async def indexes():
-        async with client.test_factory() as db:
-            pid = uuid.UUID(project["id"])
-            return (
-                await memory_index(db, pid),
-                await private_index(db, pid, "alice"),
-            )
+    async def indexes(db):
+        pid = uuid.UUID(project["id"])
+        return (await memory_index(db, pid), await private_index(db, pid, "alice"))
 
-    shared, own = asyncio.run(indexes())
+    shared, own = _db(client, indexes)
     told = json.dumps([shared.team, shared.notes, own], ensure_ascii=False)
     assert "书面语" not in told
     assert "formal-to-teachers" not in told
@@ -204,19 +382,16 @@ def test_a_personal_memory_is_not_pruned_through_a_project(client):
     me, acting = _auth(client, "alice"), _acting(client, "alice")
     _remember(client, acting)
 
-    async def ids():
-        async with client.test_factory() as db:
-            from app.domain.memory.models import MemoryFileRecord
-
-            return [
-                str(i)
-                for i in await db.scalars(
-                    select(MemoryFileRecord.id).where(
-                        MemoryFileRecord.scope == MemoryFileScope.personal
-                    )
+    async def ids(db):
+        return [
+            str(i)
+            for i in await db.scalars(
+                select(MemoryFileRecord.id).where(
+                    MemoryFileRecord.scope == MemoryFileScope.personal
                 )
-            ]
+            )
+        ]
 
-    for row_id in asyncio.run(ids()):
+    for row_id in _db(client, ids):
         assert client.delete(f"/memory/{row_id}", headers=me).status_code == 404
     assert [i["name"] for i in _memory(client, me)["items"]] == ["formal-to-teachers"]

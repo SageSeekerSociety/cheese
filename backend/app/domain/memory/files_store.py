@@ -280,10 +280,7 @@ class MemoryFileStore:
         before_version: int | None,
         after: Memory | None,
     ) -> MemoryFileChange | None:
-        """把这一次改动记进 `memory_file_changes`，和改动同一个事务。
-
-        personal 先不记（个人芝士的历史与撤销在它自己的那一路上）。
-        """
+        """把这一次改动记进 `memory_file_changes`，和改动同一个事务。"""
         before_memory = (
             before.memory() if isinstance(before, MemoryFileRecord) else before
         )
@@ -306,8 +303,7 @@ class MemoryFileStore:
             after=after_text,
             created_at=utc_now(),
         )
-        if row.project_id is not None:
-            self._session.add(change)
+        self._session.add(change)
         return change
 
     def _check(

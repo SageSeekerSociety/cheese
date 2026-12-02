@@ -3,7 +3,7 @@
  * 「芝士」设置页的渲染面：只吃 props、只发事件。取数与保存在同目录的 `Assistant.vue`。
  *
  * 五块，自上而下：需要确认（几类勾选，和自己添加的条目），无需确认（自己添加的条目），
- * 记忆（芝士记得的关于你的事：开关、逐条改和删、全部清除），
+ * 记忆（芝士记得的关于你的事：开关、逐条改和删、全部清除，最近的自动整理和整个撤销），
  * 自动化（芝士到时间或在某件事发生时自己做的事，一个列表：什么时候、做什么、现在怎样；
  * 只做一次的做完就不列了，记录留在对话里），
  * 最近的操作（做了的、请人确认过的，请人确认的写原因）。
@@ -12,6 +12,7 @@ import type {
   AssistantActivityItem,
   AssistantMemory,
   AssistantMemoryItem,
+  AssistantMemoryTidy,
   AssistantRoutine,
   AssistantRoutineForm,
   AssistantRules,
@@ -30,6 +31,10 @@ import { relTime } from '@/lib/relTime'
 const props = defineProps<{
   rules: AssistantRules | null
   memory: AssistantMemory | null
+  /** 最近的自动整理，新的在前。 */
+  tidies: AssistantMemoryTidy[]
+  /** 上一次整个撤销没成的原因；成了是空串。 */
+  tidyError: string
   routines: AssistantRoutine[]
   recent: AssistantActivityItem[]
   loading: boolean
@@ -49,6 +54,7 @@ const emit = defineEmits<{
   memoryEdit: [name: string, description: string, text: string]
   memoryDelete: [name: string]
   memoryClear: []
+  tidyUndo: [id: string]
   openConversation: [id: string]
   /** 存下一条：`null` 是新建；回来的那句是失败原因，空串是成功。 */
   saveRoutine: [id: string | null, body: AssistantRoutineForm]
@@ -413,6 +419,35 @@ function last(r: AssistantRoutine): string {
             </template>
           </li>
         </ul>
+        <div v-if="tidies.length" class="ast__tidies">
+          <h3 class="ast__tidies-title">{{ t('account.assistant.memory.tidies.title') }}</h3>
+          <ul class="ast__recent">
+            <li v-for="tidy in tidies" :key="tidy.id" class="ast__routine">
+              <div class="ast__body">
+                <p class="ast__summary">
+                  {{
+                    t('account.assistant.memory.tidies.summary', {
+                      created: tidy.created.length,
+                      updated: tidy.updated.length,
+                      deleted: tidy.deleted.length,
+                    })
+                  }}
+                </p>
+                <p class="ast__meta">
+                  <time :datetime="tidy.at">{{ relTime(tidy.at) }}</time>
+                  <span>{{ [...tidy.created, ...tidy.updated, ...tidy.deleted].join(', ') }}</span>
+                </p>
+              </div>
+              <div class="ast__actions">
+                <span v-if="tidy.undone" class="ast__reason">{{ t('account.assistant.memory.tidies.undone') }}</span>
+                <BaseButton v-else kind="ghost" size="sm" :disabled="saving" @click="emit('tidyUndo', tidy.id)">
+                  {{ t('account.assistant.memory.tidies.undo') }}
+                </BaseButton>
+              </div>
+            </li>
+          </ul>
+          <p v-if="tidyError" class="ast__tidy-error" role="alert">{{ tidyError }}</p>
+        </div>
         <div v-if="memory.items.length" class="ast__memory-foot">
           <BaseButton kind="ghost" size="sm" :disabled="saving" @click="clearing = true">
             {{ t('account.assistant.memory.clear') }}
@@ -831,6 +866,27 @@ function last(r: AssistantRoutine): string {
 
 .ast__textarea {
   resize: vertical;
+}
+
+.ast__tidies {
+  border-top: 1px solid var(--line);
+}
+
+.ast__tidies-title {
+  padding: 12px 24px 0;
+  margin: 0;
+  font-size: 13px;
+  line-height: var(--lh-13);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.ast__tidy-error {
+  padding: 0 24px 12px;
+  margin: 0;
+  font-size: 13px;
+  line-height: var(--lh-13);
+  color: var(--danger-ink);
 }
 
 .ast__memory-foot {

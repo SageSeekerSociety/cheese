@@ -69,7 +69,12 @@ from app.domain.library import listing as library_listing
 from app.domain.library import records as library_records
 from app.domain.library import service as library_service
 from app.domain.library.shelf import Shelf
-from app.domain.memory.files import MemoryFileError, clean_name, parse_snapshot
+from app.domain.memory.files import (
+    MemoryFileError,
+    MemoryType,
+    clean_name,
+    parse_snapshot,
+)
 from app.domain.notification.preferences import local_time
 from app.domain.project import address
 from app.domain.project.services import ProjectService
@@ -928,11 +933,25 @@ changes.register("notify", parts=lambda payload: ["level"], apply=_notify_back)
 
 
 class MemoryIn(BaseModel):
-    action: Literal["save", "read", "forget"]
+    action: Literal["list", "read", "create", "update", "delete"]
     name: str = ""
-    description: str = ""
-    type: str = "user"
-    text: str = ""
+    type: str = ""
+    description: str | None = None
+    body: str | None = None
+    #: The version ``read`` or ``list`` gave: an update or delete of any other
+    #: is a conflict, answered with the memory as it now is.
+    expected_version: int | None = None
+    #: The row ``read`` or ``list`` gave: one deleted and made again under
+    #: the same name is not it.
+    entry_id: uuid.UUID | None = None
+
+
+def _listed(entry: assistant_memory.Entry) -> str:
+    m = entry.memory
+    return (
+        f"- `{m.name}` ({m.type.value}，version {entry.version}，id {entry.id}) — "
+        f"{m.description}"
+    )
 
 
 @router.post("/memory", include_in_schema=False)
@@ -940,55 +959,111 @@ async def agent_memory(
     body: MemoryIn, resolver: ActorResolverDep, db: DbSession, questions: Questions
 ) -> dict:
     """cheese_memory: what the person's 芝士 remembers about them
-    (``assistant.memory``), saved, read or forgotten in the person's panel.
-    Each save and forget is kept as a change the person can undo there. A
-    routine's run does not write it, and nothing is kept while the person has
-    turned memory off."""
+    (``assistant.memory``), listed, read, created, updated or deleted, in the
+    person's panel and in their routines' runs alike. Each write is kept as a
+    change the person can undo on its card, and in the memory's history.
+    While the person has memory turned off, nothing is read and nothing
+    written."""
     claims = resolver.delegation()
     if claims is None or claims.user_id is None or not claims.work:
         raise AuthenticationRequiredError(say("invalidToken"))
     me = await _person(resolver, db)
-    name = need(body.name, "name")
-    if body.action == "read":
-        found = await assistant_memory.read(db, me.handle, name)
-        if found is None:
-            raise NotFoundError.for_resource("memory", name)
-        return ok({"text": f"{found.description}\n\n{found.body}"})
     if not (await gate.rules_of(db, me.user_id)).memory:
         raise BadRequestError(say("assistantMemoryOff"))
-    if await _unattended(questions, claims.work):
-        raise BadRequestError(say("assistantMemoryNotInRuns"))
-    if body.action == "save":
-        try:
-            memory = assistant_memory.made(
-                name, body.description, body.type, need(body.text, "text")
-            )
-        except MemoryFileError as exc:
-            raise BadRequestError(str(exc)) from exc
-        before = await assistant_memory.save(db, me.handle, memory, by=me.handle)
-        after: str | None = memory.snapshot()
-        label, said = memory.description, "已记住：" + memory.description
-    else:
-        before = await assistant_memory.forget(db, me.handle, name, by=me.handle)
-        if before is None:
+    if body.action == "list":
+        entries = await assistant_memory.entries(db, me.handle)
+        if not entries:
+            return ok({"text": "还没有记下任何关于用户的记忆。"})
+        return ok({"text": "\n".join(_listed(e) for e in entries)})
+    name = clean_name(need(body.name, "name"))
+    if body.action == "read":
+        row = await assistant_memory.row(db, me.handle, name)
+        if row is None:
             raise NotFoundError.for_resource("memory", name)
-        after = None
-        label = _described(before, name) or name
+        return ok(
+            {
+                "text": f"`{row.name}`（{row.memory_type.value}，version {row.version}，"
+                f"id {row.id}）\n{row.description}\n\n{row.body}"
+            }
+        )
+    try:
+        if body.action == "create":
+            memory = assistant_memory.made(
+                name,
+                need(body.description or "", "description"),
+                need(body.type, "type"),
+                need(body.body or "", "body"),
+            )
+            written = await assistant_memory.create(db, me.handle, memory, by=me.handle)
+            before: str | None = None
+        else:
+            if body.expected_version is None:
+                raise BadRequestError(say("assistantActNeeds", what="expected_version"))
+            current = await assistant_memory.row(db, me.handle, name)
+            before = None if current is None else current.memory().snapshot()
+            if body.action == "update":
+                written = await assistant_memory.update(
+                    db,
+                    me.handle,
+                    name,
+                    expected_version=body.expected_version,
+                    entry_id=body.entry_id,
+                    by=me.handle,
+                    description=None
+                    if body.description is None
+                    else " ".join(body.description.split()),
+                    body=body.body,
+                    memory_type=_memory_type(body.type),
+                )
+            else:
+                written = await assistant_memory.delete_one(
+                    db,
+                    me.handle,
+                    name,
+                    expected_version=body.expected_version,
+                    entry_id=body.entry_id,
+                    by=me.handle,
+                )
+    except MemoryFileError as exc:
+        raise BadRequestError(str(exc)) from exc
+    row = written.row
+    after = None if row is None else row.memory().snapshot()
+    if body.action == "delete":
+        label = _described(before or "", name) or name
         said = "已忘记：" + label
-    row = await changes.report(
+    elif not written.changed:
+        assert row is not None
+        return ok({"text": f"`{name}` 内容没有变化，仍是 version {row.version}。"})
+    else:
+        assert row is not None
+        label = row.description
+        said = f"已记住：{label}（version {row.version}）"
+    change = await changes.report(
         db,
         user_id=me.user_id,
         work=claims.work,
         kind="memory",
-        target=clean_name(name),
+        target=name,
         payload={
             "title": "记忆",
             "changed": {"memory": {"label": label, "before": before, "after": after}},
         },
     )
     await db.commit()
-    await tell_change(questions, claims, changes.view(row))
+    await tell_change(questions, claims, changes.view(change))
     return ok({"text": said})
+
+
+def _memory_type(raw: str) -> MemoryType | None:
+    if not raw.strip():
+        return None
+    try:
+        return MemoryType(raw.strip())
+    except ValueError as exc:
+        # i18n-exempt: returned to the person's 芝士 as the reason
+        raise BadRequestError(
+            "type 不是 user / feedback / project / reference 之一"
+        ) from exc
 
 
 def _described(snapshot: str, name: str) -> str:

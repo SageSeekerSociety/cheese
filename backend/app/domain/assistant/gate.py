@@ -58,6 +58,7 @@ import re
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -413,18 +414,48 @@ async def save_rules(
     return row
 
 
-async def set_memory(session: AsyncSession, user_id: int, on: bool) -> AssistantRules:
-    """Whether the person's 芝士 uses and keeps a memory of them; the caller
-    commits."""
-    row = await session.get(AssistantRules, user_id)
+async def _own_rules(session: AsyncSession, user_id: int) -> AssistantRules:
+    """The person's stored rules, made with the defaults when there are none;
+    locked, so a tidy deciding whether it may still write waits for it."""
+    row = await session.get(
+        AssistantRules, user_id, with_for_update=True, populate_existing=True
+    )
     if row is None:
         row = AssistantRules(
             user_id=user_id, ask=list(DEFAULT_ASK), allow_text="", ask_text=""
         )
         session.add(row)
+    return row
+
+
+async def set_memory(
+    session: AsyncSession, user_id: int, on: bool, *, now: datetime
+) -> AssistantRules:
+    """Whether the person's 芝士 uses and keeps a memory of them; the caller
+    commits. Turned back on, the tidy reads their conversations from ``now``:
+    what they said while it was off is not taken into memory afterwards."""
+    row = await _own_rules(session, user_id)
+    if on and row.memory is False:
+        row.memory_tidy_cursor = tidy_cursor_from(now)
     row.memory = on
     await session.flush()
     return row
+
+
+def tidy_cursor_from(now: datetime) -> dict:
+    """Where the tidy reads a person's conversations from, when it is to read
+    nothing said before ``now`` (``memory_tidy.TidyCursor``)."""
+    return {"cursor": None, "pending_backlog": False, "cutoff_at": now.isoformat()}
+
+
+async def read_conversations_from(
+    session: AsyncSession, user_id: int, now: datetime
+) -> None:
+    """The tidy reads the person's conversations from ``now`` on; the caller
+    commits."""
+    row = await _own_rules(session, user_id)
+    row.memory_tidy_cursor = tidy_cursor_from(now)
+    await session.flush()
 
 
 async def recent(

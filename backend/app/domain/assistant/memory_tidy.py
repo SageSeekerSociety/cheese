@@ -1,40 +1,91 @@
 """Tidying what a person's own 芝士 remembers of them, now and then.
 
-A person's memory is small, so it is tidied with one model call: the memories
-go in, and what comes back is what to change — merge several into one, delete
-one that is outdated, rewrite one that is unclear — or nothing. The platform
-checks every change, applies them together through ``assistant.memory`` or none
-of them, and never adds a fact the memories did not hold.
+Like a project's dream (``memory.dream``), a tidy reads what was said: the
+person's own words in their own 芝士's conversations since it last read, and
+their memories as they stand. It is one model call; what comes back is what
+to change — new memories taken from what they said, memories merged,
+rewritten or deleted — or nothing. The platform checks the whole answer the
+way it checks a dream's (``dream.check_answer``: every new memory quotes one
+of the messages fed to it, at most ``MAX_DREAM_CREATES_PER_SCOPE`` new ones,
+no removing more than ``BULK_DELETE_*``, no making again a name the person
+deleted lately) and writes it in one transaction, or nothing of it.
 
-Only the memories are read, never the person's conversations: those hold
-channel messages and web pages, which are not the person's words. A person who
-turned memory off is not tidied, since tidying writes. A tidy is charged to
-the person, as a project's is to the project; one out of credits waits.
+**Only the person's own words are read**: their messages (``role ==
+"user"``) in their own conversations, never 芝士's answers, the platform's
+openings of a routine's run, or what a tool read (``parts``). What they paste
+— a page, a channel message, someone else's words — is theirs to have pasted,
+not their own fact, and the prompt says so. Reading starts where the last
+tidy stopped (``TidyCursor``), in the order the messages were written; it
+starts afresh from the moment memory was turned back on or cleared, so what
+was said while it was off, or before it was cleared, is never taken in.
 
-Like the project's dream, a tidy that would remove too much is refused whole
-(``memory.dream.BULK_DELETE_*``), and a tidy cannot be undone.
+**A tidy is written whole or not at all.** It reads the memories with their
+row and version; when it writes, under a lock on the person's rules, it
+checks memory is still on, that nobody turned it off and on or cleared it
+meanwhile (the read position is the one it read), and that every memory it
+changes is still the row and version it read. Any of those moved: nothing is
+written, and the next tidy starts from what is there.
+
+**A tidy can be undone whole.** Every change it writes is kept under one
+``event_id`` with ``writer=assistant_tidy`` (``memory_file_changes``); the
+settings page lists the person's recent tidies and puts one back
+(``undo``), if nothing has changed those memories since.
+
+A person who turned memory off is not tidied. A tidy is charged to the
+person, as a project's is to the project; one out of credits waits.
 """
 
 from __future__ import annotations
 
-import json
+import copy
 import logging
+import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, select, update
+from sqlalchemy import (
+    DateTime,
+    and_,
+    exists,
+    func,
+    literal,
+    or_,
+    select,
+    tuple_,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core import model_roles
+from app.core.errors import ConflictError, NotFoundError
+from app.core.obs import scrub_secrets
+from app.core.sentences import say
 from app.domain.assistant import gate
 from app.domain.assistant import memory as assistant_memory
-from app.domain.assistant.models import AssistantRules
+from app.domain.assistant.models import (
+    AssistantConversation,
+    AssistantMessage,
+    AssistantRules,
+)
 from app.domain.gateway_chat import GatewayCallError, GatewayChat
-from app.domain.memory.dream import BULK_DELETE_MIN, BULK_DELETE_RATIO
-from app.domain.memory.files import Memory, MemoryFileError
-from app.domain.memory.files_store import MemoryFileConflict, MemoryFileLimit
-from app.domain.memory.models import MemoryFileRecord
+from app.domain.memory import dream, provenance
+from app.domain.memory.dream_prompt import (
+    PERSONAL_TIDY_SYSTEM,
+    Conversation,
+    Line,
+    line_text,
+    personal_tidy_prompt,
+)
+from app.domain.memory.files import Memory, MemoryFileError, parse_snapshot
+from app.domain.memory.files_store import (
+    MemoryFileConflict,
+    MemoryFileLimit,
+    MemoryFileMissing,
+    MemoryFileStore,
+)
+from app.domain.memory.history import RETENTION
+from app.domain.memory.models import MemoryFileChange, MemoryFileRecord
 from app.domain.memory.writers import MemoryWriter
 from app.domain.usage.credits import CREDIT_USD
 from app.domain.usage.ledger import Ledger, payer_for_person
@@ -44,7 +95,8 @@ logger = logging.getLogger(__name__)
 
 #: The usage rows a tidy is written under.
 KIND = "assistant_memory_tidy"
-#: Fewer memories than this are read at a glance; nothing to tidy.
+#: Fewer memories than this, and nothing new said, are read at a glance:
+#: nothing to tidy.
 AT_LEAST = 8
 #: Between two tidies of one person's memory: it changes in conversations,
 #: not by the hour.
@@ -52,128 +104,153 @@ EVERY = timedelta(hours=24)
 #: People tidied in one sweep: the sweep runs hourly, and the rest wait.
 PER_SWEEP = 20
 #: How long the call may take, and how much it may say.
-TIDY_S = 60.0
-TIDY_TOKENS = 4000
-
-POLICY = """你整理芝士关于一位用户的记忆。只做三种改动：
-- merge：几条说的是同一件事，合成一条（保留 into 那条的名字，from 里的几条删掉）。只合并同一件事：对不同的人、不同场合的要求（如「给老师写东西用书面语」和「回同学可以随意」）是不同的事，不合并。
-- delete：一条已经被另一条更新的取代（例如日期改了），删掉旧的那条，by 写取代它的那一条的名字；那一条必须保留。
-- rewrite：一条含糊、啰嗦，改写得清楚简短，意思不变。
-
-不要新增输入里没有的事实；拿不准的不动；没有要整理的就返回空列表。描述一句话，不超过 60 字；正文写结论和它为什么成立，不超过 400 字。
-
-只输出 JSON：{"ops": [...]}，每个改动是下面之一：
-{"op": "merge", "into": "名字", "from": ["名字", ...], "description": "一句话", "text": "正文"}
-{"op": "delete", "name": "名字", "by": "取代它的那一条的名字"}
-{"op": "rewrite", "name": "名字", "description": "一句话", "text": "正文"}"""
+TIDY_S = 120.0
+TIDY_TOKENS = 6000
+#: A message younger than this is not read yet: its row may still be in a
+#: transaction that commits after a later one, and the read position, once
+#: past it, would never come back for it.
+SETTLE = timedelta(minutes=10)
+#: Messages fetched at a time while filling one tidy's budget.
+_ROWS = 400
 
 
 @dataclass
-class Plan:
-    """What a tidy will change, checked: memories to write, names to delete."""
+class TidyCursor:
+    """Where a tidy has read a person's words up to
+    (``AssistantRules.memory_tidy_cursor``): the last message read, as
+    ``(created_at, id)``; whether the last tidy stopped at its budget with
+    more left (``pending_backlog``); how many answers in a row were not taken
+    for the batch it is on (``unusable``); and the moment before which
+    nothing is read (``cutoff_at``: when memory was turned back on, or
+    cleared, or the tidy began reading conversations)."""
 
-    write: list[Memory] = field(default_factory=list)
-    delete: list[str] = field(default_factory=list)
+    after: tuple[datetime, uuid.UUID] | None = None
+    pending_backlog: bool = False
+    unusable: int = 0
+    cutoff_at: datetime | None = None
+
+    @classmethod
+    def of(cls, raw: dict | None) -> TidyCursor:
+        raw = raw or {}
+        after = raw.get("cursor")
+        cutoff = raw.get("cutoff_at")
+        return cls(
+            after=(datetime.fromisoformat(after[0]), uuid.UUID(after[1]))
+            if isinstance(after, list) and len(after) == 2
+            else None,
+            pending_backlog=bool(raw.get("pending_backlog")),
+            unusable=int(raw.get("unusable") or 0),
+            cutoff_at=datetime.fromisoformat(cutoff) if cutoff else None,
+        )
+
+    def to_json(self) -> dict:
+        return {
+            "cursor": [self.after[0].isoformat(), str(self.after[1])]
+            if self.after
+            else None,
+            "pending_backlog": self.pending_backlog,
+            "unusable": self.unusable,
+            "cutoff_at": self.cutoff_at.isoformat() if self.cutoff_at else None,
+        }
 
 
-class Refused(ValueError):
-    """The model's answer is not a tidy the platform will apply: why, as a
-    code, and what it names. Only logged; nobody reads it on a screen."""
+@dataclass
+class Batch:
+    """The person's words one tidy reads: as the prompt shows them, as the
+    answer may cite them, and where reading them leaves the cursor."""
+
+    conversations: list[Conversation] = field(default_factory=list)
+    fed: list[dream.FedMessage] = field(default_factory=list)
+    read_to: tuple[datetime, uuid.UUID] | None = None
+    backlog: bool = False
 
 
-def _memories_text(entries: list[assistant_memory.Entry], today: str) -> str:
-    lines = [f"（今天是 {today}）", ""]
-    for e in entries:
-        m = e.memory
-        lines += [
-            f"名字：{m.name}（{m.type.value}，{e.updated_at[:10]} 改过）",
-            f"描述：{m.description}",
-            f"正文：{m.body}",
-            "",
-        ]
-    return "\n".join(lines)
+#: A message is the person's own words: what they typed, not 芝士's answer,
+#: nor the platform's opening of a routine's run (``AssistantMessage.role``).
+_OWN_WORDS = AssistantMessage.role == "user"
+_IN_CONVERSATION = AssistantConversation.id == AssistantMessage.conversation_id
 
 
-def plan(entries: list[assistant_memory.Entry], answer: str) -> Plan:
-    """The model's answer as a checked plan; ``Refused`` when any part of it
-    is malformed, names a memory that is not there, both keeps and removes
-    one, or would remove too much. A memory written twice keeps the last
-    writing (a merge, then a rewrite of what it merged into)."""
-    text = answer.strip()
-    if text.startswith("```"):
-        # Asked for JSON, a weak model still fences it now and then.
-        text = text.split("\n", 1)[-1].rsplit("```", 1)[0]
-    try:
-        ops = json.loads(text).get("ops")
-    except (ValueError, AttributeError) as exc:
-        raise Refused("not_json") from exc
-    if not isinstance(ops, list):
-        raise Refused("no_ops")
-    have = {e.memory.name: e.memory for e in entries}
-    written: dict[str, Memory] = {}
-    deleted: dict[str, None] = {}
-    #: What each deleted memory was replaced by, which must stay.
-    replaced_by: dict[str, str] = {}
-
-    def claim(name: object) -> str:
-        if not isinstance(name, str) or name not in have:
-            raise Refused("unknown_memory", name)
-        return name
-
-    def rewritten(name: str, op: dict) -> Memory:
-        try:
-            return assistant_memory.made(
-                name,
-                str(op.get("description") or ""),
-                have[name].type.value,
-                str(op.get("text") or ""),
+async def read_words(
+    session: AsyncSession,
+    user_id: int,
+    handle: str,
+    cursor: TidyCursor,
+    *,
+    now: datetime,
+) -> Batch:
+    """What the person said since ``cursor``, up to the dream's budget for one
+    scope (``PROMPT_TRANSCRIPT_MAX``); ``backlog`` when more is left."""
+    batch = Batch()
+    titles: dict[uuid.UUID, str] = {}
+    lines: dict[uuid.UUID, list[Line]] = {}
+    used = 0
+    after = cursor.after
+    while True:
+        query = (
+            select(AssistantMessage, AssistantConversation.title)
+            .join(AssistantConversation, _IN_CONVERSATION)
+            .where(
+                AssistantConversation.user_id == user_id,
+                _OWN_WORDS,
+                AssistantMessage.created_at < now - SETTLE,
             )
-        except MemoryFileError as exc:
-            raise Refused("invalid_memory", name) from exc
-
-    for op in ops:
-        if not isinstance(op, dict):
-            raise Refused("op_not_object")
-        kind = op.get("op")
-        if kind == "delete":
-            name = claim(op.get("name"))
-            by = claim(op.get("by"))
-            if by == name:
-                raise Refused("replaced_by_itself", name)
-            deleted[name] = None
-            replaced_by[name] = by
-        elif kind == "rewrite":
-            name = claim(op.get("name"))
-            written[name] = rewritten(name, op)
-        elif kind == "merge":
-            into = claim(op.get("into"))
-            merged = op.get("from")
-            if not isinstance(merged, list) or not merged:
-                raise Refused("empty_merge", into)
-            for name in merged:
-                deleted[claim(name)] = None
-            written[into] = rewritten(into, op)
-        else:
-            raise Refused("unknown_op", kind)
-    both = set(written) & set(deleted)
-    if both:
-        raise Refused("kept_and_removed", sorted(both))
-    # What replaces a deleted memory has to be there after the tidy: else a
-    # fact is gone with nothing standing for it.
-    lost = sorted(n for n, by in replaced_by.items() if by in deleted)
-    if lost:
-        raise Refused("replacement_removed", lost)
-    out = Plan(write=list(written.values()), delete=list(deleted))
-    gone = len(out.delete)
-    if gone > len(entries) * BULK_DELETE_RATIO and gone > BULK_DELETE_MIN:
-        raise Refused("removes_too_much", gone, len(entries))
-    return out
+            .order_by(AssistantMessage.created_at, AssistantMessage.id)
+            .limit(_ROWS)
+        )
+        if cursor.cutoff_at is not None:
+            query = query.where(AssistantMessage.created_at >= cursor.cutoff_at)
+        if after is not None:
+            query = query.where(
+                tuple_(AssistantMessage.created_at, AssistantMessage.id)
+                > tuple_(literal(after[0]), literal(after[1]))
+            )
+        rows = (await session.execute(query)).all()
+        for message, title in rows:
+            text = scrub_secrets(message.text or "").strip()[: dream.MSG_MAX_CHARS]
+            key = (message.created_at, message.id)
+            if text:
+                line = Line(
+                    str(message.id),
+                    handle,
+                    message.created_at,
+                    text,
+                    kind=dream.ASSISTANT_MESSAGE,
+                )
+                size = len(line_text(line)) + 1
+                if batch.fed and used + size > dream.PROMPT_TRANSCRIPT_MAX:
+                    batch.backlog = True
+                    break
+                used += size
+                titles.setdefault(message.conversation_id, title or "")
+                lines.setdefault(message.conversation_id, []).append(line)
+                batch.fed.append(
+                    dream.FedMessage(
+                        message.id,
+                        handle,
+                        message.created_at,
+                        text,
+                        citable=True,
+                        kind=dream.ASSISTANT_MESSAGE,
+                    )
+                )
+            batch.read_to = key
+        if batch.backlog or len(rows) < _ROWS:
+            break
+        after = batch.read_to
+    for conversation_id, said in lines.items():
+        title = titles[conversation_id].strip()
+        batch.conversations.append(
+            Conversation(f"对话「{title}」" if title else "一段对话", said)
+        )
+    return batch
 
 
 async def due(session: AsyncSession, now: datetime) -> list[tuple[int, str]]:
-    """The people whose memory is worth tidying now, as (user id, handle):
-    enough of it, changed since their last tidy, which was long enough ago,
-    and memory on."""
+    """The people whose memory is worth tidying now, as (user id, handle),
+    memory on, and their last tidy long enough ago (or, with a backlog left,
+    a little while ago): those who said something new since it, and those
+    with enough memories changed since it."""
     rows = (
         select(
             MemoryFileRecord.owner_handle.label("handle"),
@@ -187,17 +264,36 @@ async def due(session: AsyncSession, now: datetime) -> list[tuple[int, str]]:
         .group_by(MemoryFileRecord.owner_handle)
         .subquery()
     )
+    last = AssistantRules.memory_tidied_at
+    cutoff = AssistantRules.memory_tidy_cursor["cutoff_at"].astext.cast(
+        DateTime(timezone=True)
+    )
+    said_since = exists(
+        select(AssistantMessage.id)
+        .join(AssistantConversation, _IN_CONVERSATION)
+        .where(
+            AssistantConversation.user_id == User.id,
+            _OWN_WORDS,
+            AssistantMessage.created_at < now - SETTLE,
+            # The last tidy left what was younger than SETTLE for the next.
+            or_(last.is_(None), AssistantMessage.created_at > last - SETTLE),
+            or_(cutoff.is_(None), AssistantMessage.created_at >= cutoff),
+        )
+    )
     found = await session.execute(
         select(User.id, User.username)
-        .join(rows, rows.c.handle == User.username)
+        .outerjoin(rows, rows.c.handle == User.username)
         .outerjoin(AssistantRules, AssistantRules.user_id == User.id)
         .where(
-            rows.c.n >= AT_LEAST,
             func.coalesce(AssistantRules.memory, True).is_(True),
-            (AssistantRules.memory_tidied_at.is_(None))
-            | (
-                (AssistantRules.memory_tidied_at < now - EVERY)
-                & (rows.c.changed > AssistantRules.memory_tidied_at)
+            _time_has_come(now),
+            or_(
+                _backlog(),
+                said_since,
+                and_(
+                    rows.c.n >= AT_LEAST,
+                    or_(last.is_(None), rows.c.changed > last),
+                ),
             ),
         )
         .limit(PER_SWEEP)
@@ -205,10 +301,23 @@ async def due(session: AsyncSession, now: datetime) -> list[tuple[int, str]]:
     return [(user_id, handle) for user_id, handle in found.all()]
 
 
+def _backlog():
+    return AssistantRules.memory_tidy_cursor["pending_backlog"].as_boolean().is_(True)
+
+
+def _time_has_come(now: datetime):
+    last = AssistantRules.memory_tidied_at
+    return or_(
+        last.is_(None),
+        last < now - EVERY,
+        and_(_backlog(), last < now - dream.BACKLOG_GAP),
+    )
+
+
 async def claim(session: AsyncSession, user_id: int, now: datetime) -> bool:
     """Take this person's tidy for now; False when another has it or it is
     not yet time. Moved forward whether the tidy then works or not, so a
-    tidy that is refused is not tried again every sweep."""
+    tidy that fails is not tried again every sweep."""
     await session.execute(
         insert(AssistantRules)
         .values(
@@ -221,14 +330,155 @@ async def claim(session: AsyncSession, user_id: int, now: datetime) -> bool:
     )
     taken = await session.execute(
         update(AssistantRules)
-        .where(
-            AssistantRules.user_id == user_id,
-            (AssistantRules.memory_tidied_at.is_(None))
-            | (AssistantRules.memory_tidied_at < now - EVERY),
-        )
+        .where(AssistantRules.user_id == user_id, _time_has_come(now))
         .values(memory_tidied_at=now)
     )
     return bool(taken.rowcount)  # type: ignore[attr-defined]
+
+
+def _snapshot(entries: list[assistant_memory.Entry]) -> list[dream.SnapshotEntry]:
+    newest_first = sorted(entries, key=lambda e: (e.updated_at, e.memory.name))[::-1]
+    return dream.fit_snapshot(
+        [
+            dream.SnapshotEntry(
+                id=e.id,
+                name=e.memory.name,
+                type=e.memory.type,
+                version=e.version,
+                description=e.memory.description,
+                body=e.memory.body,
+            )
+            for e in newest_first
+        ]
+    )
+
+
+def _stamp(handle: str, sources: list[dict]) -> dict:
+    return provenance.stamp(
+        source_kind=MemoryWriter.assistant_tidy.value,
+        actor_handle=handle,
+        conversation_id=None,
+        turn_id=None,
+        sources=sources,
+    )
+
+
+class _Moved(Exception):
+    """What the tidy read is no longer what is there."""
+
+
+async def _held_rules(
+    session: AsyncSession, user_id: int, read: dict | None
+) -> AssistantRules | str:
+    """The person's rules, locked; or why the tidy may not write: memory was
+    turned off (``disabled``), or the read position moved — turned off and on,
+    or cleared — since it read (``conflict``)."""
+    rules = await session.get(
+        AssistantRules, user_id, with_for_update=True, populate_existing=True
+    )
+    if rules is None or not rules.memory:
+        return "disabled"
+    if (rules.memory_tidy_cursor or None) != (read or None):
+        return "conflict"
+    return rules
+
+
+async def _still(
+    store: MemoryFileStore, handle: str, entry: dream.SnapshotEntry
+) -> None:
+    row = await store.get(
+        None, assistant_memory.SCOPE, handle, entry.name, for_update=True
+    )
+    if row is None or row.id != entry.id or row.version != entry.version:
+        raise MemoryFileConflict(entry.name, entry.version, row)
+
+
+async def _write(
+    session: AsyncSession,
+    user_id: int,
+    handle: str,
+    read: dict | None,
+    plan: dream.DreamPlan | None,
+    moved_to: TidyCursor,
+) -> str:
+    """Write the plan (None: nothing) and move the read position, in one
+    transaction; or nothing of either. What happened, in a word."""
+    held = await _held_rules(session, user_id, read)
+    if isinstance(held, str):
+        await session.rollback()
+        return held
+    store = MemoryFileStore(session)
+    writer = MemoryWriter.assistant_tidy
+    scope = assistant_memory.SCOPE
+    try:
+        for change in [] if plan is None else plan.updates:
+            await _still(store, handle, change.entry)
+            await store.update(
+                project_id=None,
+                scope=scope,
+                owner_handle=handle,
+                name=change.entry.name,
+                expected_version=change.entry.version,
+                by=handle,
+                writer=writer,
+                description=change.description,
+                body=change.body,
+                provenance=_stamp(handle, change.sources),
+            )
+        for entry in [] if plan is None else plan.deletes:
+            await _still(store, handle, entry)
+            await store.delete(
+                project_id=None,
+                scope=scope,
+                owner_handle=handle,
+                name=entry.name,
+                expected_version=entry.version,
+                by=handle,
+                writer=writer,
+            )
+        for create in [] if plan is None else plan.creates:
+            await store.create(
+                project_id=None,
+                scope=scope,
+                owner_handle=handle,
+                memory=Memory(
+                    name=create.name,
+                    type=create.type,
+                    description=create.description,
+                    body=create.body,
+                ),
+                by=handle,
+                writer=writer,
+                provenance=_stamp(handle, create.sources),
+            )
+    except (MemoryFileConflict, MemoryFileMissing) as exc:
+        # 芝士 or the person wrote meanwhile: nothing of this tidy is kept;
+        # the next one starts from what is there.
+        await session.rollback()
+        logger.info("memory tidy dropped user=%s: %s", user_id, exc)
+        return "conflict"
+    except MemoryFileLimit as exc:
+        await session.rollback()
+        logger.info("memory tidy not written user=%s: %s", user_id, exc)
+        return "unusable"
+    held.memory_tidy_cursor = moved_to.to_json()
+    await session.commit()
+    if plan is None or plan.is_empty():
+        return "nothing"
+    return "tidied"
+
+
+async def _keep_cursor(
+    session: AsyncSession, user_id: int, read: dict | None, cursor: TidyCursor
+) -> None:
+    """Move only the read position (an answer not taken), if nothing moved it
+    meanwhile."""
+    held = await _held_rules(session, user_id, read)
+    if isinstance(held, str):
+        await session.rollback()
+        return
+    held.memory_tidy_cursor = cursor.to_json()
+    await session.commit()
 
 
 async def tidy(
@@ -248,17 +498,35 @@ async def tidy(
     if await Ledger(session).admit(payer) is not None:
         await session.commit()
         return "no_credits"
+    rules = await gate.rules_of(session, user_id)
+    if not rules.memory:
+        return "disabled"
+    read = copy.deepcopy(rules.memory_tidy_cursor)
+    cursor = TidyCursor.of(read)
     entries = await assistant_memory.entries(session, handle)
-    if len(entries) < AT_LEAST:
-        return "small"
+    batch = await read_words(session, user_id, handle, cursor, now=now)
+    after = TidyCursor(
+        after=batch.read_to or cursor.after,
+        pending_backlog=batch.backlog,
+        unusable=0,
+        cutoff_at=cursor.cutoff_at,
+    )
+    if not batch.fed and len(entries) < AT_LEAST:
+        result = await _write(session, user_id, handle, read, None, after)
+        return "small" if result == "nothing" else result
     if chat is None:
         chat = await gate.gatekeeper(session)
         if chat is None:
             return "no_model"
+    snapshot = _snapshot(entries)
+    deleted = await dream.recently_deleted(
+        session, None, assistant_memory.SCOPE, handle, now=now
+    )
+    await session.commit()
     try:
         said = await chat.complete(
-            system=POLICY,
-            prompt=_memories_text(entries, now.date().isoformat()),
+            system=PERSONAL_TIDY_SYSTEM,
+            prompt=personal_tidy_prompt(snapshot, batch.conversations, today=now),
             timeout=TIDY_S,
             max_tokens=TIDY_TOKENS,
             json_response=True,
@@ -280,33 +548,62 @@ async def tidy(
     )
     await session.commit()
     try:
-        changes = plan(entries, said.content)
-    except Refused as exc:
-        logger.info("memory tidy refused user=%s: %s", user_id, exc)
+        plan = dream.check_answer(
+            said.content,
+            scope=assistant_memory.SCOPE,
+            snapshot=snapshot,
+            fed=batch.fed,
+            recently_deleted=deleted,
+        )
+    except dream.DreamAnswerError as exc:
+        logger.info("memory tidy answer not taken user=%s: %s", user_id, exc)
+        await _unusable(session, user_id, read, cursor, after)
         return "refused"
-    try:
-        for memory in changes.write:
-            await assistant_memory.save(
-                session, handle, memory, by=handle, writer=MemoryWriter.assistant_tidy
-            )
-        for name in changes.delete:
-            await assistant_memory.forget(
-                session, handle, name, by=handle, writer=MemoryWriter.assistant_tidy
-            )
-    except (MemoryFileConflict, MemoryFileLimit) as exc:
-        # The person's 芝士 wrote meanwhile, or a rewrite is over a limit:
-        # nothing of this tidy is kept; the next one starts from what is there.
-        await session.rollback()
-        logger.info("memory tidy dropped user=%s: %s", user_id, exc)
-        return "conflict"
-    await session.commit()
+    except dream.DreamRefused as exc:
+        # The same words fed again would most likely get the same answer.
+        logger.info("memory tidy refused user=%s: %s", user_id, exc)
+        await _keep_cursor(session, user_id, read, after)
+        return "refused"
+    result = await _write(session, user_id, handle, read, plan, after)
+    if result == "unusable":
+        await _unusable(session, user_id, read, cursor, after)
+        return "refused"
     logger.info(
-        "memory tidy user=%s wrote=%s deleted=%s",
+        "memory tidy user=%s %s created=%s updated=%s deleted=%s",
         user_id,
-        len(changes.write),
-        len(changes.delete),
+        result,
+        len(plan.creates),
+        len(plan.updates),
+        len(plan.deletes),
     )
-    return "tidied" if changes.write or changes.delete else "nothing"
+    return result
+
+
+async def _unusable(
+    session: AsyncSession,
+    user_id: int,
+    read: dict | None,
+    cursor: TidyCursor,
+    after: TidyCursor,
+) -> None:
+    """An answer not taken: the batch is tried again at the next tidy, and
+    after ``SKIP_AFTER_UNUSABLE`` in a row it is passed over, so one batch the
+    model cannot answer does not stop the tidy reading what came after."""
+    streak = cursor.unusable + 1
+    if streak >= dream.SKIP_AFTER_UNUSABLE:
+        await _keep_cursor(session, user_id, read, after)
+        return
+    await _keep_cursor(
+        session,
+        user_id,
+        read,
+        TidyCursor(
+            after=cursor.after,
+            pending_backlog=cursor.pending_backlog,
+            unusable=streak,
+            cutoff_at=cursor.cutoff_at,
+        ),
+    )
 
 
 async def sweep(sessions: async_sessionmaker[AsyncSession]) -> dict:
@@ -320,3 +617,146 @@ async def sweep(sessions: async_sessionmaker[AsyncSession]) -> dict:
             result = await tidy(session, user_id, handle, now=now)
         counts[result] = counts.get(result, 0) + 1
     return counts
+
+
+# --- the person's recent tidies, and undoing one ------------------------------
+
+#: The ``event_id`` an undo of a tidy writes under: one per tidy, so a tidy
+#: shows as undone, and its undo cannot be applied twice.
+_UNDO = uuid.UUID("0f6c7f3e-8b1d-4a52-9d0e-6a4a1d2c9b71")
+
+
+def undo_event_of(event_id: uuid.UUID) -> uuid.UUID:
+    return uuid.uuid5(_UNDO, str(event_id))
+
+
+@dataclass(frozen=True)
+class TidyEvent:
+    """One tidy of the person's memory, as the settings page lists it."""
+
+    event_id: uuid.UUID
+    at: datetime
+    created: list[str]
+    updated: list[str]
+    deleted: list[str]
+    undone: bool
+
+
+def _mine(handle: str):
+    return (
+        MemoryFileChange.project_id.is_(None),
+        MemoryFileChange.scope == assistant_memory.SCOPE,
+        MemoryFileChange.owner_handle == handle,
+    )
+
+
+async def events(
+    session: AsyncSession, handle: str, *, now: datetime
+) -> list[TidyEvent]:
+    """The person's tidies kept (``history.RETENTION``), newest first."""
+    rows = (
+        await session.scalars(
+            select(MemoryFileChange)
+            .where(
+                *_mine(handle),
+                MemoryFileChange.writer == MemoryWriter.assistant_tidy,
+                MemoryFileChange.created_at > now - RETENTION,
+            )
+            .order_by(MemoryFileChange.created_at.desc(), MemoryFileChange.id)
+        )
+    ).all()
+    grouped: dict[uuid.UUID, list[MemoryFileChange]] = {}
+    for row in rows:
+        grouped.setdefault(row.event_id, []).append(row)
+    undone = set(
+        (
+            await session.scalars(
+                select(MemoryFileChange.event_id).where(
+                    *_mine(handle),
+                    MemoryFileChange.event_id.in_([undo_event_of(e) for e in grouped]),
+                )
+            )
+        ).all()
+    )
+    return [
+        TidyEvent(
+            event_id=event_id,
+            at=changes[0].created_at,
+            created=[c.name for c in changes if c.before is None],
+            updated=[c.name for c in changes if c.before and c.after],
+            deleted=[c.name for c in changes if c.after is None],
+            undone=undo_event_of(event_id) in undone,
+        )
+        for event_id, changes in grouped.items()
+    ]
+
+
+async def undo(session: AsyncSession, handle: str, event_id: uuid.UUID) -> int:
+    """Put back everything one tidy of the person's changed, as it was before
+    it; how many memories. The caller commits.
+
+    Checked whole before anything is written: every memory the tidy wrote
+    must still be the row and version it left (none edited since, none
+    deleted and made again under its name), and every one it deleted must
+    still be gone. Anything else is a conflict, and nothing is put back. A
+    tidy that is not the person's is not found."""
+    changes = (
+        await session.scalars(
+            select(MemoryFileChange)
+            .where(
+                *_mine(handle),
+                MemoryFileChange.writer == MemoryWriter.assistant_tidy,
+                MemoryFileChange.event_id == event_id,
+            )
+            .order_by(MemoryFileChange.created_at, MemoryFileChange.id)
+        )
+    ).all()
+    if not changes:
+        raise NotFoundError(say("memoryTidyNotFound"))
+    store = MemoryFileStore(session)
+    store.event_id = undo_event_of(event_id)
+    scope = assistant_memory.SCOPE
+    current = {}
+    for change in changes:
+        row = await store.get(None, scope, handle, change.name, for_update=True)
+        if change.after is None:
+            if row is not None:
+                raise ConflictError(say("memoryTidyMovedSince", name=change.name))
+        elif (
+            row is None
+            or row.id != change.entry_id
+            or row.version != change.after_version
+        ):
+            raise ConflictError(say("memoryTidyMovedSince", name=change.name))
+        current[change.id] = row
+    for change in reversed(changes):
+        row = current[change.id]
+        if change.before is None:
+            await store.delete(
+                project_id=None,
+                scope=scope,
+                owner_handle=handle,
+                name=change.name,
+                expected_version=row.version,
+                by=handle,
+                writer=MemoryWriter.restore,
+            )
+            continue
+        try:
+            memory = parse_snapshot(change.before, name=change.name)
+        except MemoryFileError as exc:
+            raise MemoryFileLimit(change.name, str(exc)) from exc
+        await store.put(
+            project_id=None,
+            scope=scope,
+            owner_handle=handle,
+            memory=memory,
+            expected_version=None if row is None else row.version,
+            by=handle,
+            writer=MemoryWriter.restore,
+            provenance={
+                **assistant_memory.stamp(MemoryWriter.restore, handle),
+                "restored_change": str(change.id),
+            },
+        )
+    return len(changes)

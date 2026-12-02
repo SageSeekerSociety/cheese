@@ -33,8 +33,11 @@ N 小时（默认 4）。整理自己的花费按 `kind` 剔掉（`DREAM_KIND`�
 重核（`lease_held`）。锁过期了才回来的慢调用写不进去。
 
 **删得太多就不写。** 一次整理要删掉一个作用域一半以上、且超过 3 条，这一份整份
-不写、报给平台的告警（`removal_refused`）。个人芝士的整理按同一份数拦
-（`assistant.memory_tidy`）。
+不写、报给平台的告警（`removal_refused`）。
+
+**个人芝士的后台整理用同一套核对**（`assistant.memory_tidy`）：作用域是那个人的
+personal，喂进去的是他自己在个人芝士里说的话（来源是 ``assistant_message``），
+核答案、新建上限、删得太多、最近删过的不重建，都走这里同一份。
 
 **失败了按作用域往后退。** 每个作用域自己记接连失败的次数：第一次失败等
 `FAILURE_BACKOFF_FIRST`，之后翻倍，最多 `FAILURE_BACKOFF_MAX`；team 成功不重置
@@ -149,7 +152,20 @@ DREAM_TYPES: dict[MemoryFileScope, tuple[MemoryType, ...]] = {
         MemoryType.project,
         MemoryType.reference,
     ),
+    MemoryFileScope.personal: (
+        MemoryType.user,
+        MemoryType.feedback,
+        MemoryType.project,
+        MemoryType.reference,
+    ),
 }
+
+#: 整理自己删掉的那几条（它并掉的）不算「有人删过」：重新建一条是它自己的事。
+_TIDY_WRITERS = (
+    MemoryWriter.dream_team,
+    MemoryWriter.dream_private,
+    MemoryWriter.assistant_tidy,
+)
 
 
 # --- 触发 ------------------------------------------------------------------
@@ -522,24 +538,25 @@ async def close_run(
 
 async def recently_deleted(
     session: AsyncSession,
-    project_id: uuid.UUID,
+    project_id: uuid.UUID | None,
     scope: MemoryFileScope,
     owner: str | None,
     *,
     now: datetime,
 ) -> set[str]:
     """这个作用域最近 `RESURRECT_WINDOW` 里被人（或 agent 在对话里）删掉的名字。
+    ``project_id`` 是 None：一个人的 personal。
 
     整理自己删的不算：那是它并掉的，重新建一条是它自己的事。"""
     rows = await session.scalars(
         select(MemoryFileChange.name).where(
-            MemoryFileChange.project_id == project_id,
+            MemoryFileChange.project_id.is_(None)
+            if project_id is None
+            else MemoryFileChange.project_id == project_id,
             MemoryFileChange.scope == scope,
             MemoryFileChange.owner_handle == ("" if owner is None else owner),
             MemoryFileChange.after.is_(None),
-            MemoryFileChange.writer.notin_(
-                (MemoryWriter.dream_team, MemoryWriter.dream_private)
-            ),
+            MemoryFileChange.writer.notin_(_TIDY_WRITERS),
             MemoryFileChange.created_at > now - RESURRECT_WINDOW,
         )
     )
@@ -612,15 +629,23 @@ class DreamRefused(ValueError):
     往这个作用域写不收的类型）：整份不写，报给平台。"""
 
 
+#: 喂进去的消息是哪一种：项目对话里的一条（`blocks`），或一个人在个人芝士里
+#: 说的一句（`assistant_messages`）。来源里写的 ``kind`` 必须和它对得上。
+BLOCK = "block"
+ASSISTANT_MESSAGE = "assistant_message"
+
+
 @dataclass(frozen=True)
 class FedMessage:
-    """喂给这一份整理的一条消息。``citable`` 是成员自己说的：只有它能当来源。"""
+    """喂给这一份整理的一条消息。``citable`` 是成员自己说的：只有它能当来源。
+    ``block_id`` 是它的 id，``kind`` 说是哪一种的 id。"""
 
     block_id: uuid.UUID
     author: str
     at: datetime
     text: str
     citable: bool
+    kind: str = BLOCK
 
 
 @dataclass(frozen=True)
@@ -745,11 +770,13 @@ def _sources(
                 raise DreamAnswerError("source_entry_not_fed")
             out.append({"kind": "entry", "id": str(entry.id), "version": entry.version})
             continue
-        if kind != "block":
-            raise DreamAnswerError("bad_source_kind")
         message = fed.get(ident)
-        if message is None or not message.citable:
-            raise DreamAnswerError("source_block_not_fed")
+        if message is None or not message.citable or kind != message.kind:
+            raise DreamAnswerError(
+                "bad_source_kind"
+                if kind not in (BLOCK, ASSISTANT_MESSAGE)
+                else "source_block_not_fed"
+            )
         quote = item.get("quote")
         quote = quote.strip() if isinstance(quote, str) else ""
         if provenance.quote_refused(quote) or not provenance.quoted_from(
@@ -758,7 +785,7 @@ def _sources(
             raise DreamAnswerError("quote_not_in_source")
         out.append(
             {
-                "kind": "block",
+                "kind": message.kind,
                 "id": str(message.block_id),
                 "quote": quote,
                 "author": message.author,
@@ -861,7 +888,7 @@ def check_answer(
         if name in names or any(c.name == name for c in creates):
             raise DreamAnswerError("create_name_taken")
         sources = _sources(item.get("sources"), fed=by_block, snapshot=by_id)
-        if not any(source["kind"] == "block" for source in sources):
+        if not any(source["kind"] != "entry" for source in sources):
             raise DreamAnswerError("create_without_message")
         if name in recently_deleted:
             skipped.append(name)
@@ -892,6 +919,8 @@ def check_answer(
 
 __all__ = [
     "AI_MSG_MAX_CHARS",
+    "ASSISTANT_MESSAGE",
+    "BLOCK",
     "BACKLOG_GAP",
     "BULK_DELETE_MIN",
     "BULK_DELETE_RATIO",

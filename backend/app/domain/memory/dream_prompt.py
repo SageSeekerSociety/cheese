@@ -37,6 +37,10 @@ TEAM_DREAM_SYSTEM = piece("dream/team", **_LIMITS)
 #: 一个人的 private 那一次调用的系统提示词（`pieces/dream/private.md`）。
 PRIVATE_DREAM_SYSTEM = piece("dream/private", **_LIMITS)
 
+#: 个人芝士后台整理那一次调用的系统提示词（`pieces/dream/personal.md`，
+#: `assistant.memory_tidy`）。
+PERSONAL_TIDY_SYSTEM = piece("dream/personal", **_LIMITS)
+
 _OPEN, _CLOSE = "<transcript_data>", "</transcript_data>"
 #: 写在消息、频道名、署名里的边界标签（大小写、空白、斜杠都不论）：换个写法，
 #: 它就不能把后面的字伪装成边界外的指令。
@@ -49,12 +53,14 @@ def _inert(text: str) -> str:
 
 @dataclass(frozen=True)
 class Line:
-    """喂给模型的一条消息，已经清洗、截断过。``block_id`` 为 None 是 AI 的发言。"""
+    """喂给模型的一条消息，已经清洗、截断过。``block_id`` 为 None 是 AI 的发言；
+    ``kind`` 是它的编号前面写的那一种（来源里的 ``kind`` 照它写）。"""
 
     block_id: str | None
     author: str
     at: datetime
     text: str
+    kind: str = "block"
 
 
 @dataclass(frozen=True)
@@ -67,7 +73,7 @@ class Conversation:
 
 def line_text(line: Line) -> str:
     """一条消息在提示词里的样子；预算按它的长度算。"""
-    mark = f"[block:{line.block_id}]" if line.block_id else "[ai]"
+    mark = f"[{line.kind}:{line.block_id}]" if line.block_id else "[ai]"
     return (
         f"{mark} {line.at:%Y-%m-%d %H:%M} UTC {_inert(line.author)}: "
         f"{_inert(line.text)}"
@@ -137,4 +143,19 @@ def private_dream_prompt(
         f"## {owner} 现有的私人记忆\n\n{_memories(entries, talk_read_only=True)}\n\n"
         f"## team 的索引（只读，用来判哪些私人记忆只是重复了 team）\n\n{index}\n\n"
         f"## {owner} 和芝士私聊里的新消息\n\n{_transcript(conversations)}"
+    )
+
+
+def personal_tidy_prompt(
+    entries: Sequence[SnapshotEntry],
+    conversations: Sequence[Conversation],
+    *,
+    today: datetime,
+) -> str:
+    """个人芝士后台整理那一次调用的输入：这个人现有的记忆，和他自己在个人芝士里
+    新说的话。"""
+    return (
+        f"今天是 {today:%Y-%m-%d}（UTC）。\n\n"
+        f"## 现有的记忆\n\n{_memories(entries, talk_read_only=False)}\n\n"
+        f"## 他在个人芝士里新说的话\n\n{_transcript(conversations)}"
     )

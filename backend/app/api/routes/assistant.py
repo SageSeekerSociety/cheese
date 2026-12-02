@@ -59,10 +59,12 @@ from app.domain.agent.session_host.contract import (
     SessionSpec,
 )
 from app.domain.agent.session_host.host import SessionHost
-from app.domain.assistant import changes, gate, proposals, refs
+from app.domain.assistant import changes, gate, memory_tidy, proposals, refs
 from app.domain.assistant import memory as assistant_memory
 from app.domain.assistant.permissions import Permission as RoutinePermission
+from app.domain.day_windows import utc_now
 from app.domain.memory.files import MemoryFileError
+from app.domain.memory.writers import MemoryWriter
 from app.domain.project import address
 from app.domain.project.services import ProjectService
 from app.domain.routine import personal as routine_personal
@@ -995,7 +997,7 @@ async def put_memory_enabled(
 ) -> dict:
     """Memory on or off. Off keeps what is remembered, neither used nor added
     to."""
-    await gate.set_memory(db, auth.user_id, body.enabled)
+    await gate.set_memory(db, auth.user_id, body.enabled, now=utc_now())
     await db.commit()
     return ok(await _memory_out(db, auth.user_id))
 
@@ -1015,7 +1017,9 @@ async def put_memory_item(
         )
     except MemoryFileError as exc:
         raise BadRequestError(str(exc)) from exc
-    await assistant_memory.save(db, handle, memory, by=handle)
+    await assistant_memory.save(
+        db, handle, memory, by=handle, writer=MemoryWriter.panel
+    )
     await db.commit()
     return ok(await _memory_out(db, auth.user_id))
 
@@ -1027,7 +1031,9 @@ async def delete_memory_item(
     name: Annotated[str, Path()], db: DbSession, auth: AuthUser
 ) -> dict:
     handle = await _handle(db, auth.user_id)
-    before = await assistant_memory.forget(db, handle, name, by=handle)
+    before = await assistant_memory.forget(
+        db, handle, name, by=handle, writer=MemoryWriter.panel
+    )
     if before is None:
         raise NotFoundError.for_resource("memory", name)
     await db.commit()
@@ -1036,10 +1042,67 @@ async def delete_memory_item(
 
 @router.delete("/memory", dependencies=[ROUTE_DECIDES], **typed_response(MemoryOut))
 async def clear_memory(db: DbSession, auth: AuthUser) -> dict:
-    """Forget everything the person's 芝士 remembers of them."""
-    await assistant_memory.clear(db, await _handle(db, auth.user_id))
+    """Forget everything the person's 芝士 remembers of them, and the history
+    that could put it back."""
+    await assistant_memory.clear(
+        db, auth.user_id, await _handle(db, auth.user_id), now=utc_now()
+    )
     await db.commit()
     return ok(await _memory_out(db, auth.user_id))
+
+
+class MemoryTidyOut(BaseModel):
+    """One tidy of the person's memory: when, what it made, rewrote and
+    deleted, and whether it was undone."""
+
+    id: str
+    at: str
+    created: list[str]
+    updated: list[str]
+    deleted: list[str]
+    undone: bool
+
+
+class MemoryTidiesOut(BaseModel):
+    items: list[MemoryTidyOut]
+
+
+async def _tidies_out(db, handle: str) -> dict:
+    return {
+        "items": [
+            {
+                "id": str(e.event_id),
+                "at": e.at.isoformat(),
+                "created": e.created,
+                "updated": e.updated,
+                "deleted": e.deleted,
+                "undone": e.undone,
+            }
+            for e in await memory_tidy.events(db, handle, now=utc_now())
+        ]
+    }
+
+
+@router.get("/memory/tidies", **typed_response(MemoryTidiesOut))
+async def get_memory_tidies(db: DbSession, auth: AuthUser) -> dict:
+    """The tidies of the person's memory kept, newest first: theirs alone."""
+    return ok(await _tidies_out(db, await _handle(db, auth.user_id)))
+
+
+@router.post(
+    "/memory/tidies/{event_id}/undo",
+    dependencies=[ROUTE_DECIDES],
+    **typed_response(MemoryTidiesOut),
+)
+async def undo_memory_tidy(
+    event_id: Annotated[uuid.UUID, Path()], db: DbSession, auth: AuthUser
+) -> dict:
+    """Put back everything one tidy changed, or nothing when any of it has
+    changed since (409). A tidy not the person's is not found."""
+    handle = await _handle(db, auth.user_id)
+    await memory_tidy.undo(db, handle, event_id)
+    await db.commit()
+    return ok(await _tidies_out(db, handle))
 
 
 @router.get("/activity", **typed_response(ActivityOut))

@@ -1,19 +1,24 @@
-"""A person's memory is tidied now and then: duplicates merged, what was
-replaced removed, and nothing applied when the model's answer is not a tidy
-the platform can trust."""
+"""A person's memory is tidied now and then, from what they said: new
+memories taken from their own words, duplicates merged, what was replaced
+removed; nothing applied when the answer is not one the platform can trust
+or the memory moved while the model was thinking; and a tidy can be undone
+whole from the settings page."""
 
 from __future__ import annotations
 
 import asyncio
 import json
+import uuid
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select, update
 
 from app.domain.assistant import memory as assistant_memory
 from app.domain.assistant import memory_tidy
-from app.domain.assistant.models import AssistantRules
+from app.domain.assistant.models import AssistantMessage, AssistantRules
 from app.domain.gateway_chat import Completion, Usage
+from app.domain.memory.models import MemoryFileRecord
+from app.domain.memory.writers import MemoryWriter
 from app.domain.usage.models import ResourceUsage
 from tests.integration.test_assistant import _ledger_user
 from tests.integration.test_assistant_memory import _auth, _memory
@@ -29,59 +34,34 @@ MEMORIES = [
     ("thesis", "毕设做视觉问答", "user", "细粒度理解。"),
 ]
 
-TIDY = {
-    "ops": [
-        {
-            "op": "merge",
-            "into": "formal-to-teachers",
-            "from": ["formal-writing-teachers"],
-            "description": "给老师写东西用书面语、称呼「X 老师」",
-            "text": "不用「哈」「呀」，开头称呼「X 老师」。",
-        },
-        {"op": "delete", "name": "defense-date", "by": "defense-moved"},
-    ]
-}
+#: A tidy runs this far ahead of the messages written in a test: they are
+#: past ``memory_tidy.SETTLE``.
+LATER = timedelta(hours=1)
+
+
+def _now() -> datetime:
+    return datetime.now(UTC) + LATER
 
 
 class _Model:
-    def __init__(self, answer: dict | str) -> None:
-        self.answer = answer if isinstance(answer, str) else json.dumps(answer)
+    """The tidy's model: answers ``answer`` (a dict, a string, or a function of
+    the snapshot ids by name and the fed message ids), and runs ``meanwhile``
+    while it thinks."""
+
+    def __init__(self, answer, meanwhile=None) -> None:
+        self.answer = answer
+        self.meanwhile = meanwhile
+        self.prompts: list[str] = []
 
     async def complete(self, **kwargs) -> Completion:
-        return Completion(self.answer, Usage(900, 120, 0, 0), 0.0002)
-
-
-def _seed(client, handle: str = "alice") -> int:
-    _auth(client, handle)
-    user_id = _ledger_user(client, handle)[0]
-
-    async def put():
-        async with client.test_factory() as db:
-            for name, description, kind, body in MEMORIES:
-                await assistant_memory.save(
-                    db,
-                    handle,
-                    assistant_memory.made(name, description, kind, body),
-                    by=handle,
-                )
-            await db.commit()
-
-    asyncio.run(put())
-    return user_id
-
-
-def _tidy(client, user_id: int, answer, *, now: datetime | None = None) -> str:
-    async def run():
-        async with client.test_factory() as db:
-            return await memory_tidy.tidy(
-                db, user_id, "alice", now=now or datetime.now(UTC), chat=_Model(answer)
-            )
-
-    return asyncio.run(run())
-
-
-def _names(client) -> list[str]:
-    return [i["name"] for i in _memory(client, _auth(client, "alice"))["items"]]
+        self.prompts.append(kwargs["prompt"])
+        if self.meanwhile is not None:
+            await self.meanwhile()
+        answer = self.answer
+        if callable(answer):
+            answer = answer(kwargs["prompt"])
+        text = answer if isinstance(answer, str) else json.dumps(answer)
+        return Completion(text, Usage(900, 120, 0, 0), 0.0002)
 
 
 def _db(client, fn):
@@ -94,19 +74,111 @@ def _db(client, fn):
     return asyncio.run(run())
 
 
+def _seed(client, handle: str = "alice", memories=MEMORIES) -> int:
+    _auth(client, handle)
+    user_id = _ledger_user(client, handle)[0]
+
+    async def put(db):
+        for name, description, kind, body in memories:
+            await assistant_memory.save(
+                db,
+                handle,
+                assistant_memory.made(name, description, kind, body),
+                by=handle,
+                writer=MemoryWriter.assistant,
+            )
+
+    _db(client, put)
+    return user_id
+
+
+def _rows(client, handle: str = "alice") -> dict[str, MemoryFileRecord]:
+    async def read(db):
+        rows = await assistant_memory.MemoryFileStore(db).list(
+            None, assistant_memory.SCOPE, handle
+        )
+        return {r.name: r for r in rows}
+
+    return _db(client, read)
+
+
+def _said(client, handle: str, *messages: tuple[str, str], parts=None) -> list[str]:
+    """A conversation of the person's with these (role, text) messages; their
+    ids, in order."""
+    me = _auth(client, handle)
+    conversation = client.post("/assistant/conversations", headers=me).json()["data"][
+        "id"
+    ]
+
+    async def write(db):
+        ids = []
+        for seq, (role, text) in enumerate(messages, start=1):
+            row = AssistantMessage(
+                conversation_id=uuid.UUID(conversation),
+                seq=seq,
+                role=role,
+                text=text,
+                parts=parts if role == "assistant" else None,
+            )
+            db.add(row)
+            await db.flush()
+            ids.append(str(row.id))
+        return ids
+
+    return _db(client, write)
+
+
+def _tidy(client, user_id: int, model: _Model, *, handle="alice", now=None) -> str:
+    async def run(db):
+        return await memory_tidy.tidy(
+            db, user_id, handle, now=now or _now(), chat=model
+        )
+
+    return _db(client, run)
+
+
+def _ids(prompt: str) -> dict[str, str]:
+    """The ids of the memories a prompt shows, by name."""
+    out, name = {}, None
+    for line in prompt.splitlines():
+        if line.startswith("### "):
+            name = line[4:].split("（", 1)[0].strip()
+        elif line.startswith("id: ") and name:
+            out[name] = line[4:].strip()
+    return out
+
+
+def _merge(prompt: str) -> dict:
+    ids = _ids(prompt)
+    return {
+        "update": [
+            {
+                "entry_id": ids["formal-to-teachers"],
+                "description": "给老师写东西用书面语、称呼「X 老师」",
+                "body": "不用「哈」「呀」，开头称呼「X 老师」。",
+                "sources": [{"kind": "entry", "id": ids["formal-writing-teachers"]}],
+            }
+        ],
+        "delete": [
+            {
+                "entry_id": ids["formal-writing-teachers"],
+                "merged_into": ids["formal-to-teachers"],
+            },
+            {"entry_id": ids["defense-date"], "merged_into": ids["defense-moved"]},
+        ],
+        "summary": "合并了两条写给老师的要求，删掉了旧的答辩日期。",
+    }
+
+
 def test_duplicates_merge_and_what_was_replaced_goes_and_the_person_pays(client):
     user_id = _seed(client)
 
-    assert _tidy(client, user_id, TIDY) == "tidied"
+    assert _tidy(client, user_id, _Model(_merge)) == "tidied"
 
-    names = _names(client)
-    assert "formal-writing-teachers" not in names and "defense-date" not in names
-    assert "defense-moved" in names and len(names) == len(MEMORIES) - 2
-    items = {i["name"]: i for i in _memory(client, _auth(client, "alice"))["items"]}
-    assert (
-        items["formal-to-teachers"]["description"]
-        == "给老师写东西用书面语、称呼「X 老师」"
-    )
+    rows = _rows(client)
+    assert "formal-writing-teachers" not in rows and "defense-date" not in rows
+    assert "defense-moved" in rows and len(rows) == len(MEMORIES) - 2
+    assert rows["formal-to-teachers"].description == "给老师写东西用书面语、称呼「X 老师」"
 
     async def charged(db):
         return await db.scalar(
@@ -116,53 +188,201 @@ def test_duplicates_merge_and_what_was_replaced_goes_and_the_person_pays(client)
     assert _db(client, charged) == memory_tidy.KIND
 
 
-def test_an_answer_naming_a_memory_that_is_not_there_changes_nothing(client):
+def test_a_new_memory_is_taken_from_the_persons_own_words(client):
+    user_id = _seed(client, memories=[])
+    [said] = _said(client, "alice", ("user", "以后给我写周报都按完成、问题、计划三段写"))
+
+    def answer(prompt):
+        return {
+            "create": [
+                {
+                    "name": "weekly-report-format",
+                    "type": "feedback",
+                    "description": "周报按完成、问题、计划三段写",
+                    "body": "他要求周报分三段：完成、问题、计划。",
+                    "sources": [
+                        {
+                            "kind": "assistant_message",
+                            "id": said,
+                            "quote": "周报都按完成、问题、计划三段写",
+                        }
+                    ],
+                }
+            ]
+        }
+
+    assert _tidy(client, user_id, _Model(answer)) == "tidied"
+    row = _rows(client)["weekly-report-format"]
+    assert row.provenance["sources"][0]["id"] == said
+
+
+def test_only_the_persons_own_messages_are_read(client):
+    """芝士's answers, the platform's opening of a routine's run, what a tool
+    read and another person's conversations never reach the tidy."""
+    user_id = _seed(client, memories=[])
+    _said(
+        client,
+        "alice",
+        ("user", "我在准备中期答辩"),
+        ("assistant", "芝士的回答里的私话-甲"),
+        ("platform", "<平台> 例行事务开场-乙"),
+        parts={"steps": [{"text": "网页里的内容-丙"}]},
+    )
+    _said(client, "bob", ("user", "bob 自己说的话-丁"))
+    model = _Model({"create": [], "update": [], "delete": []})
+
+    assert _tidy(client, user_id, model) == "nothing"
+
+    [prompt] = model.prompts
+    assert "我在准备中期答辩" in prompt
+    for never in ("私话-甲", "开场-乙", "网页里的内容-丙", "bob 自己说的话-丁"):
+        assert never not in prompt
+
+
+def test_a_source_the_person_did_not_say_is_refused_whole(client):
+    user_id = _seed(client, memories=[])
+    [mine] = _said(client, "alice", ("user", "我下周三去北京开会"))
+    [theirs] = _said(client, "bob", ("user", "我下周三去北京开会"))
+    [answer_id] = _said(client, "alice", ("assistant", "你下周三去北京开会"))
+
+    def citing(source_id: str, quote: str):
+        return {
+            "create": [
+                {
+                    "name": "beijing-trip",
+                    "type": "project",
+                    "description": "下周三去北京开会",
+                    "body": "他下周三去北京开会。",
+                    "sources": [
+                        {"kind": "assistant_message", "id": source_id, "quote": quote}
+                    ],
+                }
+            ]
+        }
+
+    for source, quote in (
+        (theirs, "下周三去北京开会"),
+        (answer_id, "下周三去北京开会"),
+        (str(uuid.uuid4()), "下周三去北京开会"),
+        (mine, "下周四去上海"),
+    ):
+        _fresh_tidy(client, user_id)
+        assert _tidy(client, user_id, _Model(citing(source, quote))) == "refused"
+        assert _rows(client) == {}
+
+
+def test_a_memory_changed_while_the_model_thinks_keeps_the_whole_tidy_out(client):
     user_id = _seed(client)
-    bad = {"ops": [*TIDY["ops"], {"op": "delete", "name": "no-such", "by": "ta-os"}]}
 
-    assert _tidy(client, user_id, bad) == "refused"
-    assert len(_names(client)) == len(MEMORIES)
+    async def edited_meanwhile():
+        async with client.test_factory() as db:
+            await assistant_memory.save(
+                db,
+                "alice",
+                assistant_memory.made(
+                    "defense-date", "中期答辩定在 11 月 6 日", "project", "11 月 6 日。"
+                ),
+                by="alice",
+                writer=MemoryWriter.panel,
+            )
+            await db.commit()
+
+    assert _tidy(client, user_id, _Model(_merge, edited_meanwhile)) == "conflict"
+
+    rows = _rows(client)
+    assert len(rows) == len(MEMORIES)
+    assert rows["formal-to-teachers"].description == "给老师写东西用书面语"
 
 
-def test_a_deletion_must_name_what_replaces_it_and_that_one_stays(client):
+def test_memory_turned_off_while_the_model_thinks_writes_nothing(client):
     user_id = _seed(client)
-    both_dates = {
-        "ops": [
-            {"op": "delete", "name": "defense-date", "by": "defense-moved"},
-            {"op": "delete", "name": "defense-moved", "by": "defense-date"},
+    me = _auth(client, "alice")
+
+    async def turned_off():
+        r = client.put("/assistant/memory", json={"enabled": False}, headers=me)
+        assert r.status_code == 200, r.text
+
+    assert _tidy(client, user_id, _Model(_merge, turned_off)) == "disabled"
+    assert len(_rows(client)) == len(MEMORIES)
+
+
+def test_what_was_said_while_memory_was_off_is_never_taken_in(client):
+    user_id = _seed(client, memories=[])
+    me = _auth(client, "alice")
+    client.put("/assistant/memory", json={"enabled": False}, headers=me)
+    _said(client, "alice", ("user", "关着记忆时说的话-戊"))
+    client.put("/assistant/memory", json={"enabled": True}, headers=me)
+    _said(client, "alice", ("user", "打开之后说的话"))
+    model = _Model({"create": []})
+
+    _tidy(client, user_id, model)
+
+    assert model.prompts and "关着记忆时说的话-戊" not in model.prompts[0]
+
+
+def test_after_clearing_the_tidy_does_not_take_back_what_was_cleared(client):
+    user_id = _seed(client, memories=[])
+    me = _auth(client, "alice")
+    _said(client, "alice", ("user", "清空之前说过的偏好-己"))
+    client.delete("/assistant/memory", headers=me)
+    model = _Model({"create": []})
+
+    result = _tidy(client, user_id, model)
+
+    assert result == "small"
+    assert all("清空之前说过的偏好-己" not in p for p in model.prompts)
+
+
+def test_cleared_while_the_model_thinks_writes_nothing(client):
+    user_id = _seed(client)
+    me = _auth(client, "alice")
+    [said] = _said(client, "alice", ("user", "我喜欢简短的回答"))
+
+    async def cleared():
+        client.delete("/assistant/memory", headers=me)
+
+    answer = {
+        "create": [
+            {
+                "name": "short-replies",
+                "type": "feedback",
+                "description": "回答要简短",
+                "body": "他喜欢简短的回答。",
+                "sources": [
+                    {"kind": "assistant_message", "id": said, "quote": "我喜欢简短的回答"}
+                ],
+            }
         ]
     }
 
-    assert _tidy(client, user_id, both_dates) == "refused"
-    assert {"defense-date", "defense-moved"} <= set(_names(client))
+    assert _tidy(client, user_id, _Model(answer, cleared)) == "conflict"
+    assert _rows(client) == {}
 
 
-def test_a_tidy_that_would_remove_too_much_is_refused(client):
-    user_id = _seed(client)
-    sweeping = {
-        "ops": [
-            {"op": "delete", "name": name, "by": "thesis"}
-            for name, *_ in MEMORIES
-            if name != "thesis"
-        ]
-    }
+def test_someone_with_no_memory_yet_but_new_words_is_due(client):
+    user_id = _seed(client, memories=[])
+    _said(client, "alice", ("user", "我是研一学生"))
 
-    assert _tidy(client, user_id, sweeping) == "refused"
-    assert len(_names(client)) == len(MEMORIES)
+    async def due(db):
+        return [u for u, _ in await memory_tidy.due(db, _now())]
+
+    assert user_id in _db(client, due)
 
 
 def test_who_is_due_enough_changed_not_too_soon_and_memory_on(client):
     user_id = _seed(client)
-    now = datetime.now(UTC)
+    now = _now()
 
     async def due(db):
         return [u for u, _ in await memory_tidy.due(db, now)]
 
     assert user_id in _db(client, due)
-    assert _tidy(client, user_id, {"ops": []}, now=now) == "nothing"
+    assert _tidy(client, user_id, _Model({"create": []}), now=now) == "nothing"
     # Just tidied and nothing changed since: not again.
     assert user_id not in _db(client, due)
-    assert _tidy(client, user_id, TIDY, now=now + timedelta(hours=1)) == "taken"
+    assert _tidy(client, user_id, _Model(_merge), now=now + timedelta(hours=1)) == (
+        "taken"
+    )
 
     async def off(db):
         await db.execute(
@@ -173,3 +393,106 @@ def test_who_is_due_enough_changed_not_too_soon_and_memory_on(client):
 
     _db(client, off)
     assert user_id not in _db(client, due)
+
+
+def test_a_tidy_that_would_remove_too_much_is_refused(client):
+    user_id = _seed(client)
+
+    def sweeping(prompt):
+        ids = _ids(prompt)
+        return {"delete": [{"entry_id": i} for n, i in ids.items() if n != "thesis"]}
+
+    assert _tidy(client, user_id, _Model(sweeping)) == "refused"
+    assert len(_rows(client)) == len(MEMORIES)
+
+
+def _fresh_tidy(client, user_id: int) -> None:
+    """As if the person had never been tidied."""
+    async def clear(db):
+        await db.execute(
+            update(AssistantRules)
+            .where(AssistantRules.user_id == user_id)
+            .values(memory_tidied_at=None, memory_tidy_cursor=None)
+        )
+
+    _db(client, clear)
+
+
+def _tidy_with_all_three(client) -> tuple[int, str]:
+    """A tidy that creates, rewrites and deletes; the person's user id."""
+    user_id = _seed(client)
+    [said] = _said(client, "alice", ("user", "我改用 Zotero 管理文献了"))
+
+    def answer(prompt):
+        plan = _merge(prompt)
+        plan["create"] = [
+            {
+                "name": "zotero",
+                "type": "reference",
+                "description": "文献在 Zotero 里",
+                "body": "他用 Zotero 管理文献。",
+                "sources": [
+                    {
+                        "kind": "assistant_message",
+                        "id": said,
+                        "quote": "我改用 Zotero 管理文献了",
+                    }
+                ],
+            }
+        ]
+        return plan
+
+    assert _tidy(client, user_id, _Model(answer)) == "tidied"
+    return user_id, said
+
+
+def test_a_tidy_is_undone_whole_from_the_settings_page(client):
+    _tidy_with_all_three(client)
+    me = _auth(client, "alice")
+
+    [event] = client.get("/assistant/memory/tidies", headers=me).json()["data"]["items"]
+    assert event["created"] == ["zotero"]
+    assert event["updated"] == ["formal-to-teachers"]
+    assert sorted(event["deleted"]) == ["defense-date", "formal-writing-teachers"]
+    assert event["undone"] is False
+
+    r = client.post(f"/assistant/memory/tidies/{event['id']}/undo", headers=me)
+
+    assert r.status_code == 200, r.text
+    assert r.json()["data"]["items"][0]["undone"] is True
+    rows = _rows(client)
+    assert set(rows) == {name for name, *_ in MEMORIES}
+    assert rows["formal-to-teachers"].description == "给老师写东西用书面语"
+    again = client.post(f"/assistant/memory/tidies/{event['id']}/undo", headers=me)
+    assert again.status_code == 409
+
+
+def test_a_tidy_edited_since_is_not_undone_at_all(client):
+    _tidy_with_all_three(client)
+    me = _auth(client, "alice")
+    client.put(
+        "/assistant/memory/zotero",
+        json={"description": "文献在 Zotero 里，分组按课题", "text": "按课题分组。"},
+        headers=me,
+    )
+    [event] = client.get("/assistant/memory/tidies", headers=me).json()["data"]["items"]
+
+    r = client.post(f"/assistant/memory/tidies/{event['id']}/undo", headers=me)
+
+    assert r.status_code == 409, r.text
+    rows = _rows(client)
+    assert "zotero" in rows and "defense-date" not in rows
+    assert rows["zotero"].description == "文献在 Zotero 里，分组按课题"
+
+
+def test_a_tidy_is_the_persons_alone(client):
+    _tidy_with_all_three(client)
+    me, bob = _auth(client, "alice"), _auth(client, "bob")
+    [event] = client.get("/assistant/memory/tidies", headers=me).json()["data"]["items"]
+
+    assert client.get("/assistant/memory/tidies", headers=bob).json()["data"] == {
+        "items": []
+    }
+    r = client.post(f"/assistant/memory/tidies/{event['id']}/undo", headers=bob)
+    assert r.status_code == 404
+    assert "zotero" in _rows(client)
