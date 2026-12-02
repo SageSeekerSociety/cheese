@@ -394,7 +394,6 @@ export function createAssistant(opts: AssistantOptions = {}) {
     if (data.answering) followAnswer(id, data.answering)
   }
 
-  /** 接上这段对话里正在答的那个回答，看它接着写。 */
   function followAnswer(conversation: string, answering: string) {
     void follow(
       conversation,
@@ -914,14 +913,15 @@ export function createAssistant(opts: AssistantOptions = {}) {
   }
   /** 服务端说这几次写入现在怎样（撤销了哪几格、卡上怎么说）：面板照着改，上面摆着的之前的话题里的卡也一样。 */
   function settleChanges(said: AgentChange[]) {
-    const now = new Map(said.map(({ id, undone, changed }) => [id, { undone, changed } as Partial<AssistantEdit>]))
-    const strike = (es: AssistantEdit[]) => es.map((e) => ({ ...e, ...now.get(e.id) }))
+    const now = new Map(said.map((c) => [c.id, c]))
+    const settle = (e: AssistantEdit, c = now.get(e.id)) =>
+      c ? { ...e, undone: c.undone, changed: (c.changed ?? e.changed) as AssistantEdit['changed'] } : e
+    const strike = (es: AssistantEdit[]) => es.map((e) => settle(e))
     const inAll = (ms: AssistantMessage[]) => ms.map((m) => (m.edits ? { ...m, edits: strike(m.edits) } : m))
     edits.value = strike(edits.value)
     messages.value = inAll(messages.value)
     earlier.value = earlier.value.map((t) => ({ ...t, messages: inAll(t.messages) }))
   }
-
   /** 撤销一次写入里的一格（芝士的字段名）：服务端写回这一轮之前的样子；撤销不了时照服务端说的改卡（记忆之后又被改过）。 */
   async function undo(changeId: number, part?: string) {
     const done = await AgentChangesApi.undo(changeId, part).catch((error: unknown) => {
