@@ -352,7 +352,9 @@ class ScopeCursor:
         """这一份没写成：游标不动，退避加一档，留成积压等退避过了再读。
         ``unusable``：是答案不收，不是网关失败。"""
         self.failure_streak += 1
-        self.unusable = self.unusable + 1 if unusable else 0
+        if unusable:
+            # 网关失败不动这个数：它说明不了这一批读不读得通。
+            self.unusable += 1
         self.last_failed_at = now
         self.last_run_at = now
         self.pending_backlog = True

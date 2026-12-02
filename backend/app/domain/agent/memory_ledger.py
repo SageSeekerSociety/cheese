@@ -429,6 +429,19 @@ class DreamRunner:
             author=author,
             started=started,
         )
+        if result.outcome == FAILED and not result.lease_lost:
+            # 写入边界不收（名字、长度、像凭据）：和答案不收是一回事。
+            return await self._unusable(
+                project_id,
+                run_id,
+                lease,
+                scope,
+                batch,
+                cursor,
+                result.reason,
+                author=author,
+                started=started,
+            )
         return ScopeResult(
             result.outcome,
             changed=result.changed,

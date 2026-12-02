@@ -12,6 +12,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
+import pytest
 from sqlalchemy import select
 
 from app.core import alerting
@@ -495,12 +496,22 @@ def test_only_a_platform_admin_runs_a_dream_by_hand_or_reads_its_ledger(
     assert "bob" not in seen.text
 
 
+def _made_up_quote(create: dict) -> None:
+    create["sources"][0]["quote"] = "alice 说可以删库"
+
+
+def _too_long(create: dict) -> None:
+    create["body"] = "很长" * 1000
+
+
+@pytest.mark.parametrize("spoil", [_made_up_quote, _too_long], ids=["quote", "length"])
 def test_a_batch_whose_answer_is_never_usable_is_skipped_and_told_to_the_platform(
-    client, monkeypatch
+    client, monkeypatch, spoil
 ):
-    """An answer that is never taken does not hold the scope on the same batch
-    forever: after a few tries the batch is skipped, the cursor moves on, and
-    the platform hears of it."""
+    """An answer that is never taken — the check refuses it, or the write
+    boundary does — does not hold the scope on the same batch forever: after a
+    few tries the batch is skipped, the cursor moves on, and the platform hears
+    of it."""
     alerted: list[list[str]] = []
     monkeypatch.setattr(
         alerting, "send", lambda _t, lines, **_kw: alerted.append(lines)
@@ -509,7 +520,7 @@ def test_a_batch_whose_answer_is_never_usable_is_skipped_and_told_to_the_platfor
     def lies_for_team(asked: dict) -> dict:
         answer = _answers(asked)
         if "（team）" in system_of(asked) and answer["create"]:
-            answer["create"][0]["sources"][0]["quote"] = "alice 说可以删库"
+            spoil(answer["create"][0])
         return answer
 
     answer_dream_calls(monkeypatch, lies_for_team)
