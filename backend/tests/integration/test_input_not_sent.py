@@ -88,7 +88,7 @@ def test_an_input_never_sent_is_withdrawn_and_one_maybe_sent_is_kept(
             ref, CoreRef(CLAUDE_CODE, "not-sent"), ref.agent_handle, "conversation"
         )
         runtime.work[seat] = work
-        runtime.report_to(room_reader(), unread=lambda _topic: None, memory=AsyncMock())
+        runtime.report_to(room_reader(), unread=lambda _topic: None)
         delivery_id, attempt = uuid.uuid4(), uuid.uuid4()
         async with factory() as session:
             session.add(
