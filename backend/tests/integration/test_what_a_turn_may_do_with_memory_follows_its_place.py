@@ -365,6 +365,56 @@ def test_a_shared_place_touches_nothing_else_of_anyones_private_memory(
     assert "先给结论" not in refused.text
 
 
+@pytest.mark.parametrize("place", ["private channel", "task of a private channel"])
+def test_what_is_said_in_a_private_channel_is_not_kept_for_other_channels(
+    client, tmp_path, place
+):
+    """A member's communication notes are handed to every channel that answers
+    him, public ones included. A note kept in a private channel would carry
+    what its members said there to people outside it, so a private channel
+    keeps no new one; the notes he already has are still read there."""
+    project = _project(client)
+    remember(
+        client,
+        project,
+        name="alice-talk",
+        body="先给结论",
+        owner="alice",
+        type=MemoryType.communication,
+    )
+    turn = open_turn(client, tmp_path, _place(client, project, place), author="alice")
+    try:
+        written = turn.memory(
+            **_talk(
+                name="release-freeze",
+                description="发版前冻结一天",
+                body="和她商量好：发版前冻结一天",
+            )
+        )
+        read = turn.memory(
+            action="read", scope="private", owner="alice", name="alice-talk"
+        )
+    finally:
+        turn.finish()
+
+    assert written.status_code == 403, written.text
+    assert "私密频道" in written.json()["message"]
+    assert read.status_code == 200, read.text
+    public = open_turn(
+        client,
+        tmp_path / "public",
+        _channel(client, project, members_only=False),
+        author="alice",
+    )
+    try:
+        listed = public.memory(action="list", scope="private", owner="alice")
+    finally:
+        public.finish()
+    assert listed.status_code == 200, listed.text
+    assert [e["name"] for e in listed.json()["data"]["entries"]] == ["alice-talk"]
+    assert "冻结" not in listed.text
+
+
 def test_a_shared_place_does_not_show_a_persons_other_kinds_of_private_memory(
     client, tmp_path
 ):

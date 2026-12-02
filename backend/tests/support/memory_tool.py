@@ -91,7 +91,7 @@ async def call(
     grant: ActiveGrant,
     *,
     people: dict[str, str] | None = None,
-    read_only_note: str | None = None,
+    room=None,
     **arguments,
 ) -> Answer:
     """One `cheese_memory` call under ``grant``, committed as the endpoint
@@ -102,8 +102,8 @@ async def call(
         return members
 
     async with factory() as session:
-        answer = await MemoryAgentTool(
-            session, grant, people=roster, read_only_note=read_only_note
-        ).call(MemoryCall(**arguments))
+        answer = await MemoryAgentTool(session, grant, people=roster, room=room).call(
+            MemoryCall(**arguments)
+        )
         await session.commit()
         return answer
