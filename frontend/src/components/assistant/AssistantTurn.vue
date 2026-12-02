@@ -154,6 +154,9 @@
           t('tasks.assistant.changes.undoAll')
         }}</BaseButton>
       </footer>
+      <footer v-else-if="change.noUndo" class="at__card-f">
+        <span>{{ change.noUndo }}</span>
+      </footer>
     </section>
 
     <section

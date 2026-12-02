@@ -41,7 +41,8 @@
       "changed": "Updated",
       "forgotten": "Forgotten",
       "undone": "Undone",
-      "cleared": "Content cleared"
+      "cleared": "Content cleared",
+      "moved": "Changed afterwards, so it can no longer be undone"
     },
     "title": "Form changes",
     "created": "New draft",

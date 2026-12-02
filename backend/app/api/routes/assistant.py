@@ -313,6 +313,17 @@ async def _messages_out(db, user_id: int, messages) -> list[dict]:
         if isinstance(e.get("id"), int)
     ]
     undone = await changes.undone_of(db, user_id, edits)
+    memories = [
+        e["id"]
+        for m in messages
+        for e in (m.parts or {}).get("edits") or []
+        if isinstance(e.get("id"), int) and e.get("kind") == assistant_memory.CARD
+    ]
+    moved = (
+        await assistant_memory.moved(db, user_id, await _handle(db, user_id), memories)
+        if memories
+        else set()
+    )
     drafted = await proposals.now_of(
         db,
         user_id,
@@ -330,7 +341,7 @@ async def _messages_out(db, user_id: int, messages) -> list[dict]:
             "text": m.text,
             "stopped": m.stopped,
             "at": m.created_at.isoformat(),
-            **({"parts": _now(m.parts, undone, drafted)} if m.parts else {}),
+            **({"parts": _now(m.parts, undone, moved, drafted)} if m.parts else {}),
         }
         for m in messages
     ]
@@ -339,15 +350,21 @@ async def _messages_out(db, user_id: int, messages) -> list[dict]:
 def _now(
     parts: dict,
     undone: dict[int, list],
+    moved: set[int],
     drafted: dict[int, tuple[str, dict | None]],
 ) -> dict:
     """A kept answer's parts as they stand now: what is undone of its changes,
-    and whether what it drafted was sent."""
+    which memory cards were overtaken by a later change to their memory, and
+    whether what it drafted was sent."""
     out = dict(parts)
     if parts.get("edits"):
         out["edits"] = [
             {**e, "undone": undone[e["id"]]} if e.get("id") in undone else e
             for e in parts["edits"]
+        ]
+        out["edits"] = [
+            assistant_memory.moved_card(e) if e.get("id") in moved else e
+            for e in out["edits"]
         ]
     if parts.get("proposals"):
         out["proposals"] = [

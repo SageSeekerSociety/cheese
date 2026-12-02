@@ -750,3 +750,96 @@ def test_an_answer_that_only_read_a_memory_as_it_was_cleared_keeps_no_name(
     read = client.get(f"/assistant/conversations/{conversation}", headers=me)
     assert FORMAL["name"] not in read.text
     assert FORMAL["name"] not in _kept(client, conversation)
+
+
+def _update(client, acting: dict, body: str) -> None:
+    r = _call(
+        client,
+        acting,
+        action="update",
+        name=FORMAL["name"],
+        expected_version=_version(client, acting, FORMAL["name"]),
+        body=body,
+    )
+    assert r.status_code == 200, r.text
+
+
+def _undo(client, me: dict, card: int):
+    return client.post(f"/assistant/changes/{card}/undo", json={}, headers=me)
+
+
+def test_an_older_card_is_not_undone_over_a_later_change_to_its_memory(client):
+    """One answer remembers something and a later one changes it: undoing the
+    first answer's card would throw the later change away, so it is refused
+    and the memory stays as the later answer left it. Undone in order, the
+    latest first, both go back."""
+    me = _auth(client, "alice")
+    _remember(client, _acting(client, "alice"))
+    first = _last_card(client)
+    _update(client, _acting(client, "alice"), "给老师写东西用书面语，称呼用「老师」。")
+    later = _last_card(client)
+
+    refused = _undo(client, me, first)
+
+    assert refused.status_code == 409, refused.text
+    [item] = _memory(client, me)["items"]
+    assert item["text"] == "给老师写东西用书面语，称呼用「老师」。"
+    assert _undo(client, me, later).status_code == 200
+    assert _memory(client, me)["items"][0]["text"] == FORMAL["body"]
+    assert _undo(client, me, first).status_code == 200
+    assert _memory(client, me)["items"] == []
+
+
+def test_a_card_is_not_undone_over_what_the_person_changed_in_settings(client):
+    me = _auth(client, "alice")
+    _remember(client, _acting(client, "alice"))
+    card = _last_card(client)
+    client.put(
+        f"/assistant/memory/{FORMAL['name']}",
+        json={"description": "给老师写东西要正式", "text": "用书面语。"},
+        headers=me,
+    )
+
+    refused = _undo(client, me, card)
+
+    assert refused.status_code == 409, refused.text
+    [item] = _memory(client, me)["items"]
+    assert item["text"] == "用书面语。"
+
+
+def test_a_card_whose_memory_changed_since_reads_back_as_no_longer_undoable(client):
+    """Read back, an answer's memory card says whether its memory was changed
+    after it, which is when its undo is refused; once the later change is
+    undone, it can be undone again."""
+    me = _auth(client, "alice")
+    _remember(client, _acting(client, "alice"))
+    first = _last_card(client)
+    conversation = client.post("/assistant/conversations", headers=me).json()["data"][
+        "id"
+    ]
+
+    async def answer(db):
+        told = changes.view(await db.get(AssistantChange, first))
+        db.add(
+            AssistantMessage(
+                conversation_id=uuid.UUID(conversation),
+                seq=1,
+                role="assistant",
+                text="记住了。",
+                parts={"edits": [told]},
+            )
+        )
+
+    _db(client, answer)
+
+    def shown() -> dict:
+        read = client.get(f"/assistant/conversations/{conversation}", headers=me)
+        assert read.status_code == 200, read.text
+        [edit] = read.json()["data"]["messages"][-1]["parts"]["edits"]
+        return edit["changed"]["memory"]
+
+    assert not shown().get("moved")
+    _update(client, _acting(client, "alice"), "改过的。")
+    assert shown()["moved"] is True
+    assert _undo(client, me, _last_card(client)).status_code == 200
+    assert not shown().get("moved")

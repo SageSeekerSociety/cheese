@@ -41,7 +41,8 @@
       "changed": "已更新",
       "forgotten": "已忘记",
       "undone": "已撤销",
-      "cleared": "内容已清除"
+      "cleared": "内容已清除",
+      "moved": "之后又被修改过，无法撤销"
     },
     "title": "表单改动",
     "created": "新建草稿",
