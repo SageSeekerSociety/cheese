@@ -765,7 +765,9 @@ class UndoIn(BaseModel):
 
 class UndoneOut(BaseModel):
     """What undoing (or redoing) did: every change of the answer it touched,
-    as it is now, and what the kind of change says about it — a draft's
+    as it is now, with any other answer's change whose card it altered (a
+    memory card of an earlier answer), and what the kind of change says
+    about it — a draft's
     fields put back and its version, or the document written back."""
 
     changes: list[dict]

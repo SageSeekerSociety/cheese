@@ -843,3 +843,24 @@ def test_a_card_whose_memory_changed_since_reads_back_as_no_longer_undoable(clie
     assert shown()["moved"] is True
     assert _undo(client, me, _last_card(client)).status_code == 200
     assert not shown().get("moved")
+
+
+def test_undoing_the_later_card_tells_the_panel_the_earlier_one_undoes_again(
+    client,
+):
+    """The panel shows an earlier answer's card as no longer undoable while a
+    later answer's change stands; undoing that later change says, in the same
+    response, that the earlier card can be undone again, so the panel need
+    not read the conversation again to offer it."""
+    me = _auth(client, "alice")
+    _remember(client, _acting(client, "alice"))
+    first = _last_card(client)
+    _update(client, _acting(client, "alice"), "改过的。")
+
+    undone = _undo(client, me, _last_card(client))
+
+    assert undone.status_code == 200, undone.text
+    told = {c["id"]: c for c in undone.json()["data"]["changes"]}
+    assert first in told
+    assert not told[first]["changed"]["memory"].get("moved")
+    assert told[first]["undone"] == []

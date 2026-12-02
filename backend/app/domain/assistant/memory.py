@@ -345,7 +345,36 @@ async def undo_card(
         )
     content = _side(last, "after") if redo else _side(first, "before")
     await put(session, handle, first.target, content, by=handle)
-    return {"memory": first.target, "kept": content is not None}
+    return {
+        "memory": first.target,
+        "kept": content is not None,
+        "changes": await _others_now(session, handle, first, name),
+    }
+
+
+async def _others_now(
+    session: AsyncSession, handle: str, card: AssistantChange, name: str
+) -> list[dict]:
+    """The cards other answers made on this memory, as they show now that an
+    undo or redo wrote it: one it had kept from undoing can be undone again,
+    and one it now would be written over cannot (``moved_card``)."""
+    rows = list(
+        await session.scalars(
+            select(AssistantChange)
+            .where(
+                AssistantChange.user_id == card.user_id,
+                AssistantChange.kind == CARD,
+                AssistantChange.work != card.work,
+                AssistantChange.target.in_([name, f"{name}.md"]),
+            )
+            .order_by(AssistantChange.id)
+        )
+    )
+    rows = [r for r in rows if not r.payload.get(CLEARED)]
+    shut = await moved(session, card.user_id, handle, [r.id for r in rows])
+    return [
+        moved_card(changes.view(r)) if r.id in shut else changes.view(r) for r in rows
+    ]
 
 
 def _side(card: AssistantChange, side: str) -> str | None:
