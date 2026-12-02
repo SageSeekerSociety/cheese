@@ -14,6 +14,7 @@ import json
 import pytest
 
 from app.domain.agent.harness.claude_code.runner import Runner
+
 # The runner's own test machine: an isolated home and the pinned build.
 from tests.unit.test_claude_runner import AGENT, contract, machine  # noqa: F401
 

@@ -82,11 +82,43 @@ def test_files_become_rows_and_nothing_written_is_lost():
             db,
             project,
             [
-                ("team", "", "ci-hits-real-db.md", _file("ci-hits-real-db", "feedback", "集成测试连真库", "不要 mock 数据库。")),
-                ("team", "", "long-hook.md", _file("long-hook", "project", LONG_DESCRIPTION, "正文")),
-                ("team", "", f"{LONG_NAME}.md", _file(LONG_NAME, "reference", "长名字", "入口在这里")),
-                ("team", "", "who-is-alice.md", _file("who-is-alice", "user", "alice 是后端", "她管后端")),
-                ("team", "", "legacy-memory-index-notes.md", _file("legacy-memory-index-notes", "project", "已有的同名", "早就在")),
+                (
+                    "team",
+                    "",
+                    "ci-hits-real-db.md",
+                    _file(
+                        "ci-hits-real-db",
+                        "feedback",
+                        "集成测试连真库",
+                        "不要 mock 数据库。",
+                    ),
+                ),
+                (
+                    "team",
+                    "",
+                    "long-hook.md",
+                    _file("long-hook", "project", LONG_DESCRIPTION, "正文"),
+                ),
+                (
+                    "team",
+                    "",
+                    f"{LONG_NAME}.md",
+                    _file(LONG_NAME, "reference", "长名字", "入口在这里"),
+                ),
+                (
+                    "team",
+                    "",
+                    "who-is-alice.md",
+                    _file("who-is-alice", "user", "alice 是后端", "她管后端"),
+                ),
+                (
+                    "team",
+                    "",
+                    "legacy-memory-index-notes.md",
+                    _file(
+                        "legacy-memory-index-notes", "project", "已有的同名", "早就在"
+                    ),
+                ),
                 (
                     "team",
                     "",
@@ -96,17 +128,30 @@ def test_files_become_rows_and_nothing_written_is_lost():
                     "发版前先问一下 bob\n"
                     "- [gone](deleted-note.md) — 一条已经不在的记忆\n",
                 ),
-                ("private", "alice", "reply-short.md", _file("reply-short", "communication", "回复简短", "先说结论。")),
-                ("private", "alice", "half-written.md", "---\nname: half-written\ntype: communication\n---\n\n要我少说话\n"),
+                (
+                    "private",
+                    "alice",
+                    "reply-short.md",
+                    _file("reply-short", "communication", "回复简短", "先说结论。"),
+                ),
+                (
+                    "private",
+                    "alice",
+                    "half-written.md",
+                    "---\nname: half-written\ntype: communication\n---\n\n要我少说话\n",
+                ),
                 ("private", "alice", "MEMORY.md", "- [r](reply-short.md) — 回复简短\n"),
-                ("personal", "carol", "talk-to-me.md", _file("talk-to-me", "communication", "怎么跟我说话", "直接说")),
+                (
+                    "personal",
+                    "carol",
+                    "talk-to-me.md",
+                    _file("talk-to-me", "communication", "怎么跟我说话", "直接说"),
+                ),
             ],
         )
         db.upgrade(AFTER)
         rows = _rows(db)
-        indexes = db.fetchval(
-            "SELECT count(*) FROM memory_files WHERE name = 'MEMORY'"
-        )
+        indexes = db.fetchval("SELECT count(*) FROM memory_files WHERE name = 'MEMORY'")
 
     assert rows[("team", "", "ci-hits-real-db")]["type"] == "feedback"
     assert rows[("team", "", "ci-hits-real-db")]["body"] == "不要 mock 数据库。"
@@ -145,7 +190,12 @@ def test_a_row_that_cannot_be_converted_changes_nothing():
             project,
             [
                 ("team", "", "fine.md", _file("fine", "project", "好的一条", "正文")),
-                ("shared", "", "odd.md", _file("odd", "project", "作用域不认识", "正文")),
+                (
+                    "shared",
+                    "",
+                    "odd.md",
+                    _file("odd", "project", "作用域不认识", "正文"),
+                ),
             ],
         )
         result = subprocess.run(
@@ -176,7 +226,14 @@ def test_a_waiting_skill_proposal_still_folds_in_the_same_memories():
         _seed(
             db,
             project,
-            [("team", "", "deploy-steps.md", _file("deploy-steps", "project", "发版步骤", "先跑迁移"))],
+            [
+                (
+                    "team",
+                    "",
+                    "deploy-steps.md",
+                    _file("deploy-steps", "project", "发版步骤", "先跑迁移"),
+                )
+            ],
         )
         skill = uuid.uuid4()
         db.execute(

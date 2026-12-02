@@ -51,7 +51,9 @@ def test_in_someone_elses_private_chat_their_private_memory_is_refused(
     agent = client.portal.call(handle)
 
     alices = open_turn(
-        client, tmp_path / "alice", _private_chat(client, project, "alice", agent),
+        client,
+        tmp_path / "alice",
+        _private_chat(client, project, "alice", agent),
         author="alice",
     )
     try:
@@ -78,7 +80,9 @@ def test_in_someone_elses_private_chat_their_private_memory_is_refused(
     assert SECRET not in heard
 
     bobs = open_turn(
-        client, tmp_path / "bob", _private_chat(client, project, "bob", agent),
+        client,
+        tmp_path / "bob",
+        _private_chat(client, project, "bob", agent),
         author="bob",
     )
     try:

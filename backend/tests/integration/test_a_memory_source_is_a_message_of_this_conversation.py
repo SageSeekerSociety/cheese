@@ -61,7 +61,9 @@ def _note(**source):
 def _setup(client, tmp_path):
     project = post_project(client, {"name": "M"}, owner="alice").json()["data"]["id"]
     elsewhere = _room(client, project, "别处")
-    earlier = open_turn(client, tmp_path / "elsewhere", elsewhere, author="alice", content=SAID)
+    earlier = open_turn(
+        client, tmp_path / "elsewhere", elsewhere, author="alice", content=SAID
+    )
     earlier.finish()
     room = _room(client, project)
     turn = open_turn(client, tmp_path, room, author="alice", content=SAID)

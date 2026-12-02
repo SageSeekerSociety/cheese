@@ -118,16 +118,15 @@ def test_the_team_memory_is_written_only_where_the_whole_project_could_hear(
         assert written.json()["data"]["changed"] is True
     else:
         assert written.status_code == 403, written.text
-        names = [
-            e["name"]
-            for e in _listed_team(client, tmp_path, project)
-        ]
+        names = [e["name"] for e in _listed_team(client, tmp_path, project)]
         assert "deploy-on-friday" not in names
 
 
 def _listed_team(client, tmp_path, project) -> list[dict]:
     turn = open_turn(
-        client, tmp_path / "check", _channel(client, project, members_only=False),
+        client,
+        tmp_path / "check",
+        _channel(client, project, members_only=False),
         author="alice",
     )
     try:
@@ -146,7 +145,9 @@ def test_a_private_chat_reaches_all_of_its_persons_private_memory(client, tmp_pa
     remember(
         client, project, name="alice-likes-tables", body="对比用表格", owner="alice"
     )
-    turn = open_turn(client, tmp_path, _private_chat(client, project, "alice"), author="alice")
+    turn = open_turn(
+        client, tmp_path, _private_chat(client, project, "alice"), author="alice"
+    )
     try:
         listed = turn.memory(action="list", scope="private")
         created = turn.memory(
@@ -215,7 +216,9 @@ def test_a_private_chat_reaches_all_of_its_persons_private_memory(client, tmp_pa
 )
 def test_a_private_chat_reaches_nobody_elses_private_memory(client, tmp_path, call):
     project = _project(client)
-    turn = open_turn(client, tmp_path, _private_chat(client, project, "alice"), author="alice")
+    turn = open_turn(
+        client, tmp_path, _private_chat(client, project, "alice"), author="alice"
+    )
     try:
         refused = turn.memory(**call)
     finally:
@@ -340,7 +343,9 @@ def test_a_shared_place_does_not_show_a_persons_other_kinds_of_private_memory(
     client, tmp_path
 ):
     project = _project(client)
-    remember(client, project, name="alice-salary", body="她的薪资是保密的", owner="alice")
+    remember(
+        client, project, name="alice-salary", body="她的薪资是保密的", owner="alice"
+    )
     turn = open_turn(
         client, tmp_path, _channel(client, project, members_only=False), author="alice"
     )

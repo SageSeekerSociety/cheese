@@ -10,7 +10,6 @@ to being retried. An error after the write began stays uncertain as before.
 import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import select

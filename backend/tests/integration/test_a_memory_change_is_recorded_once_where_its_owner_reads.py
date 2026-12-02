@@ -249,7 +249,9 @@ def test_a_call_sent_again_changes_and_is_recorded_once(client, tmp_path, projec
 def test_an_update_that_changes_nothing_is_neither_kept_nor_recorded(
     client, tmp_path, project
 ):
-    remember(client, project, name="answer-first", body="先给结论", description="结论先行")
+    remember(
+        client, project, name="answer-first", body="先给结论", description="结论先行"
+    )
     room = _channel(client, project)
     turn = open_turn(client, tmp_path, room, author="alice")
     try:
@@ -274,7 +276,9 @@ def test_an_update_that_changes_nothing_is_neither_kept_nor_recorded(
 def test_a_version_conflict_tells_the_caller_what_the_memory_says_now(
     client, tmp_path, project
 ):
-    remember(client, project, name="answer-first", body="先给结论", description="结论先行")
+    remember(
+        client, project, name="answer-first", body="先给结论", description="结论先行"
+    )
     room = _channel(client, project)
     turn = open_turn(client, tmp_path, room, author="alice")
     try:

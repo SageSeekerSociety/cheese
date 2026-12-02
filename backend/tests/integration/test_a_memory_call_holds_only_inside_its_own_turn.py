@@ -150,7 +150,8 @@ def test_a_persons_own_credential_is_refused(client, tmp_path):
     turn = open_turn(client, tmp_path, room, author="alice")
     try:
         person = _read(
-            turn, {**session_auth_headers("alice"), RUN_HEADER: turn.headers()[RUN_HEADER]}
+            turn,
+            {**session_auth_headers("alice"), RUN_HEADER: turn.headers()[RUN_HEADER]},
         )
     finally:
         turn.finish()

@@ -27,7 +27,14 @@ CLEARED = "当前私人记忆已清空"
 def _project(client) -> str:
     project = post_project(client, {"name": "M"}, owner="alice").json()["data"]["id"]
     join_project_team(client, project, "bob")
-    remember(client, project, name=ENTRY, body="对比用表格", description=DESCRIBED, owner="alice")
+    remember(
+        client,
+        project,
+        name=ENTRY,
+        body="对比用表格",
+        description=DESCRIBED,
+        owner="alice",
+    )
     return project
 
 

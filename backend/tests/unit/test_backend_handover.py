@@ -20,7 +20,6 @@ import dataclasses
 import time
 import uuid
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import text

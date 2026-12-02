@@ -7,8 +7,8 @@ through to the platform.
 The tool is new with this change, so this could not be red against main.
 """
 
-from importlib.machinery import SourceFileLoader
 import importlib.util
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
 import pytest

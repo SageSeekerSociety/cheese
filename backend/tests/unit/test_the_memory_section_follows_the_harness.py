@@ -57,9 +57,7 @@ def test_the_rules_do_not_need_an_index_to_be_there():
 
 
 def test_an_empty_index_is_not_a_section():
-    system, sections = _told(
-        MemoryIndex(team="", notes=[]), harness="claude-code"
-    )
+    system, sections = _told(MemoryIndex(team="", notes=[]), harness="claude-code")
 
     assert piece("memory/multi_person") in system
     assert "memory" not in sections

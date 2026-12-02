@@ -8,7 +8,6 @@ import uuid
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import event, select, text

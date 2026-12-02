@@ -57,9 +57,7 @@ def test_the_index_is_not_a_body_file():
 def test_a_name_that_merely_ends_like_the_index_still_counts():
     """排除的是那个**文件**，不是「名字里有 MEMORY.md 的文件」。"""
     assert is_body_read("Read", _read(f"{_HOME}/.cheese/memory/team/MEMORY.md.bak"))
-    assert is_body_read(
-        "Read", _read(f"{_HOME}/.cheese/memory/team/MEMORY.mdnotes.md")
-    )
+    assert is_body_read("Read", _read(f"{_HOME}/.cheese/memory/team/MEMORY.mdnotes.md"))
 
 
 def test_a_directory_that_merely_starts_like_the_memory_dir_does_not_count():

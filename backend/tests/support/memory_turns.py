@@ -124,7 +124,9 @@ def open_turn(
         base_system_prompt="You are Cheese.",
         workspace_root=str(tmp_path / "ws"),
     )
-    return speak(client, service, screen, conversation_id, author=author, content=content)
+    return speak(
+        client, service, screen, conversation_id, author=author, content=content
+    )
 
 
 def speak(
