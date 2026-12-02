@@ -30,6 +30,7 @@ from app.domain.agent.run_records import publish, to_publish
 from app.domain.agent_instance.adapters import project_team
 from app.domain.membership.roster import roster_rows
 from app.domain.memory.agent_tool import MemoryAgentTool, MemoryCall
+from app.domain.memory.files_store import read_only_note_in
 from app.domain.project_permissions import Permission
 from app.domain.room_task.progress import RUN_HEADER
 
@@ -106,9 +107,12 @@ async def memory_agent(
             if not row.get("agent")
         }
 
-    answer = await MemoryAgentTool(db, grant, people=people).call(
-        MemoryCall(**body.model_dump())
-    )
+    answer = await MemoryAgentTool(
+        db,
+        grant,
+        people=people,
+        read_only_note=await read_only_note_in(db, at.place.room_id),
+    ).call(MemoryCall(**body.model_dump()))
     told = None
     if answer.change is not None:
         kept = await say_memory_change(db, grant, answer.change)

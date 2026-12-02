@@ -8,7 +8,8 @@ private 或 team 和 private 混在一起交回去，读的那一侧（会话记
 **能做什么全按这一轮的授权判**（`grants.ActiveGrant`），调用里的身份、房间、
 作用域声称一概不当真；判在查库之前，所以 403 里什么私人记忆都没有：
 
-- team：读总可以；写要这里不是私聊、私密频道（``allow_team_write``）。
+- team：读总可以；写要这里不是私聊、也不是私密频道（``allow_team_write``），
+  拒绝时按地点说对应的那一句。
 - private，私聊（``full``）：那一位的全部私人记忆，五类都能建、改、删；``owner``
   可省，写了就必须是他。
 - private，多人的地方（``communication``）：只有这一轮答的那几位
@@ -40,6 +41,7 @@ from app.domain.memory import provenance
 from app.domain.memory.files import Memory, MemoryFileScope, MemoryType, clean_name
 from app.domain.memory.files_store import (
     PAGE_MAX,
+    TEAM_READ_ONLY,
     Cursor,
     MemoryFileConflict,
     MemoryFileMissing,
@@ -153,7 +155,8 @@ class MemoryAgentTool:
     """一位 agent 这一轮的 `cheese_memory`：一个请求一个实例。
 
     ``people`` 是项目里的人（handle → 名字），给 communication 的点名判据用；只在
-    写私人记忆时问，所以给的是一个拿它的办法。"""
+    写私人记忆时问，所以给的是一个拿它的办法。``read_only_note`` 是这个地方
+    项目共享记忆只读时说的那一句（`files_store.team_read_only_note`）。"""
 
     def __init__(
         self,
@@ -161,10 +164,12 @@ class MemoryAgentTool:
         grant: ActiveGrant,
         *,
         people: Callable[[], Awaitable[dict[str, str]]],
+        read_only_note: str | None,
     ):
         self._session = session
         self._grant = grant
         self._people = people
+        self._read_only_note = read_only_note
         self._store = MemoryFileStore(session)
 
     # --- 授权 ---------------------------------------------------------------
@@ -178,10 +183,9 @@ class MemoryAgentTool:
         if call.scope == MemoryFileScope.team.value:
             if call.action in WRITES and not grant.allow_team_write:
                 # i18n-exempt: returned to the agent's tool call as the reason
-                raise _refuse(
-                    "这里是私聊或私密频道，项目共享记忆（team）只读：在这里听到的话"
-                    "只有在场的人能读，不写进全项目共看的记忆"
-                )
+                # The room turned public after this turn began: its grant
+                # still holds team read-only, and no place sentence fits.
+                raise _refuse(self._read_only_note or TEAM_READ_ONLY)
             return MemoryFileScope.team, None
         if call.scope != MemoryFileScope.private.value:
             # i18n-exempt: returned to the agent's tool call as the reason

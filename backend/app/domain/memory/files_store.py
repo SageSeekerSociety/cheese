@@ -40,6 +40,7 @@ from app.domain.memory.files import (
 from app.domain.memory.index import render_index
 from app.domain.memory.models import MemoryFileChange, MemoryFileRecord
 from app.domain.memory.writers import MemoryWriter
+from app.domain.topic.models import Topic, is_private_chat
 
 
 class MemoryFileConflict(ConflictError):
@@ -558,11 +559,39 @@ async def private_owners(session: AsyncSession, project_id: uuid.UUID) -> list[s
     return [handle for handle in rows.all() if handle]
 
 
-#: 私聊或私密频道里说给 agent 的那句：项目共享记忆在这里只读（#3830）。
-SHARED_READ_ONLY = (
-    "这里是私聊或私密频道，项目共享记忆（team）只读：在这里听到的话只有在场的人"
-    "能读，不写进全项目共看的记忆。"
+#: 私聊里说给 agent 的那句：项目共享记忆在这里只读（#3830）。私聊和私密频道
+#: 各有一句：两处能记什么不一样，一句话同时说两处，模型会在私密频道里说「这是
+#: 私聊」。
+TEAM_READ_ONLY_IN_PRIVATE_CHAT = (
+    "这里是一位成员和你的私聊：项目共享记忆（team）在这里只读，私聊里听到的不写进"
+    "全项目共看的记忆。他对你的要求、他的偏好记进他的私人记忆。"
 )
+#: 私密频道（和它里面的任务、支线）里说给 agent 的那句。
+TEAM_READ_ONLY_IN_PRIVATE_CHANNEL = (
+    "这里是私密频道，只有频道里的成员看得到：项目共享记忆（team）在这里只读，这里"
+    "定下的约定不写进全项目共看的记忆；要成为项目约定，请成员到公开频道里说。私人"
+    "记忆在这里只能为这一轮答复的成员新记他要你怎么跟他说话（communication）。"
+)
+
+
+#: 项目共享记忆只读、却说不出是哪一种地方时的那一句。
+TEAM_READ_ONLY = "项目共享记忆（team）在这里只读。"
+
+
+def team_read_only_note(topic: Topic | None) -> str | None:
+    """这个地方要说给 agent 的「项目共享记忆只读」那一句；能写的地方是 None。"""
+    if topic is None:
+        return None
+    if is_private_chat(topic):
+        return TEAM_READ_ONLY_IN_PRIVATE_CHAT
+    if topic.members_only:
+        return TEAM_READ_ONLY_IN_PRIVATE_CHANNEL
+    return None
+
+
+async def read_only_note_in(session: AsyncSession, room_id: uuid.UUID) -> str | None:
+    """`team_read_only_note` for the room ``room_id``."""
+    return team_read_only_note(await session.get(Topic, room_id))
 
 
 @dataclass(frozen=True)
@@ -580,7 +609,7 @@ async def memory_index(
     session: AsyncSession,
     project_id: uuid.UUID,
     *,
-    shared_read_only: bool = False,
+    read_only_note: str | None = None,
 ) -> MemoryIndex:
     """这一轮开场注入的项目共享（team）索引。
 
@@ -588,7 +617,7 @@ async def memory_index(
     （`PrivateText`，`private_index`）。
     """
     team = await MemoryFileStore(session).index(project_id, MemoryFileScope.team)
-    return MemoryIndex(team=team, notes=[SHARED_READ_ONLY] if shared_read_only else [])
+    return MemoryIndex(team=team, notes=[read_only_note] if read_only_note else [])
 
 
 async def private_index(
