@@ -403,6 +403,17 @@ describe('writesView', () => {
     expect(card.rows[0].value).toBe(t('tasks.assistant.changes.memory.cleared'))
     expect(card.canUndo).toBe(false)
   })
+
+  it('记忆之后又被改过，卡不能再撤销，并说为什么', () => {
+    const moved = forgotten({
+      changed: { memory: { label: '给老师写东西用书面语', before: 'a', after: null, moved: true } as never },
+    })
+    const [card] = writesView([moved], terms, null).changes
+
+    expect(card.canUndo).toBe(false)
+    expect(card.noUndo).toBe(t('tasks.assistant.changes.memory.moved'))
+    expect(card.rows[0].value).toBe('给老师写东西用书面语')
+  })
 })
 
 describe('interleave', () => {

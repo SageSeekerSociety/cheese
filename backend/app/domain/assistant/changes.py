@@ -16,7 +16,9 @@ the writes — the draft routes, the document routes — with
   as the answer left them), as the person, through the same checks a write of
   theirs goes through. It gets every change of the answer to the same target,
   in order, since 芝士 may have written one field several times: undoing it
-  goes back to before the first.
+  goes back to before the first. What it returns may carry ``changes``: other
+  answers' changes whose card the write altered, as they show now (a memory
+  card of an earlier answer that can be undone again, or no longer can).
 """
 
 from __future__ import annotations
@@ -159,4 +161,5 @@ async def undo(
         r.undone = [p for p in kind.parts(r.payload) if p in now]
         touched.append(r)
     await db.commit()
-    return {**said, "changes": [view(r) for r in touched]}
+    others = said.pop("changes", [])
+    return {**said, "changes": [*(view(r) for r in touched), *others]}

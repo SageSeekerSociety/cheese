@@ -38,7 +38,7 @@ from datetime import datetime
 from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import BadRequestError
+from app.core.errors import BadRequestError, ConflictError
 from app.core.sentences import say
 from app.domain.assistant import changes, gate
 from app.domain.assistant.models import (
@@ -72,6 +72,9 @@ SCOPE = MemoryFileScope.personal
 CARD = "memory"
 #: On a card (``AssistantChange.payload``) whose memory text was cleared.
 CLEARED = "cleared"
+#: On a memory card as it is shown (``changed.memory``) whose memory was
+#: changed after its answer, by anything: undoing it would write over that.
+MOVED = "moved"
 #: The tool the person's 芝士 reads and writes their memory with. An answer
 #: keeps each of its calls with the arguments it was written with
 #: (``AssistantMessage.parts``: ``steps``, and each subagent's ``steps``),
@@ -318,6 +321,11 @@ async def undo_card(
     card does. ``target`` is the memory's name (a card kept before memories
     were rows says its file, ``<name>.md``, which reads as the same name).
 
+    It goes only from where it left the memory: an undo from as the answer
+    left it, a redo from as the undo left it. A memory changed since — by a
+    later answer, the tidy, the settings page — is not written over; the
+    refusal carries the cards as they now show (``moved_card``).
+
     Like every write to the person's memory it holds their rules until it
     commits (``gate.memory_on``): refused while memory is off, and a clear
     that took the rules first has taken the text off the cards, which are
@@ -328,11 +336,110 @@ async def undo_card(
     await changes.read_again(session, same)
     if any(row.payload.get(CLEARED) for row in same):
         raise BadRequestError(say("assistantMemoryCleared"))
-    content = (last if redo else first).payload["changed"]["memory"][
-        "after" if redo else "before"
-    ]
+    name = clean_name(first.target)
+    left = _side(first, "before") if redo else _side(last, "after")
+    if not _reads_as(await row(session, handle, name, for_update=True), left, name):
+        raise ConflictError(
+            say("assistantMemoryChangedSince"),
+            data={"changes": [moved_card(changes.view(r)) for r in same]},
+        )
+    content = _side(last, "after") if redo else _side(first, "before")
     await put(session, handle, first.target, content, by=handle)
-    return {"memory": first.target, "kept": content is not None}
+    return {
+        "memory": first.target,
+        "kept": content is not None,
+        "changes": await _others_now(session, handle, first, name),
+    }
+
+
+async def _others_now(
+    session: AsyncSession, handle: str, card: AssistantChange, name: str
+) -> list[dict]:
+    """The cards other answers made on this memory, as they show now that an
+    undo or redo wrote it: one it had kept from undoing can be undone again,
+    and one it now would be written over cannot (``moved_card``)."""
+    rows = list(
+        await session.scalars(
+            select(AssistantChange)
+            .where(
+                AssistantChange.user_id == card.user_id,
+                AssistantChange.kind == CARD,
+                AssistantChange.work != card.work,
+                AssistantChange.target.in_([name, f"{name}.md"]),
+            )
+            .order_by(AssistantChange.id)
+        )
+    )
+    rows = [r for r in rows if not r.payload.get(CLEARED)]
+    shut = await moved(session, card.user_id, handle, [r.id for r in rows])
+    return [
+        moved_card(changes.view(r)) if r.id in shut else changes.view(r) for r in rows
+    ]
+
+
+def _side(card: AssistantChange, side: str) -> str | None:
+    return card.payload["changed"]["memory"][side]
+
+
+def _reads_as(
+    current: MemoryFileRecord | None, snapshot: str | None, name: str
+) -> bool:
+    """Whether the memory reads as ``snapshot`` (is gone, when None)."""
+    if current is None or snapshot is None:
+        return current is None and snapshot is None
+    try:
+        return current.memory() == parse_snapshot(snapshot, name=name)
+    except MemoryFileError:
+        return False
+
+
+async def moved(
+    session: AsyncSession, user_id: int, handle: str, ids: list[int]
+) -> set[int]:
+    """Of these changes of the person's, the memory cards whose undo would be
+    refused now (``undo_card``): the memory no longer reads as their answer
+    left it. A card undone, or cleared, is not among them."""
+    if not ids:
+        return set()
+    works = await session.scalars(
+        select(AssistantChange.work).where(
+            AssistantChange.id.in_(ids),
+            AssistantChange.user_id == user_id,
+            AssistantChange.kind == CARD,
+        )
+    )
+    cards = await session.scalars(
+        select(AssistantChange)
+        .where(
+            AssistantChange.work.in_(set(works.all())),
+            AssistantChange.user_id == user_id,
+            AssistantChange.kind == CARD,
+        )
+        .order_by(AssistantChange.id)
+    )
+    # An undo takes every card of the answer on that memory (``changes.undo``).
+    answers: dict[tuple[str, str], list[AssistantChange]] = {}
+    for card in cards:
+        answers.setdefault((card.work, clean_name(card.target)), []).append(card)
+    if not answers:
+        return set()
+    now = {r.name: r for r in await MemoryFileStore(session).list(None, SCOPE, handle)}
+    out: set[int] = set()
+    for (_, name), same in answers.items():
+        if any(c.undone or c.payload.get(CLEARED) for c in same):
+            continue
+        if not _reads_as(now.get(name), _side(same[-1], "after"), name):
+            out.update(c.id for c in same)
+    return out & set(ids)
+
+
+def moved_card(card: dict) -> dict:
+    """A memory card as shown (``changes.view``) when its undo would be
+    refused: marked ``MOVED`` on the change it shows, which the panel reads
+    to say the card can no longer be undone (``draftChangeView``)."""
+    out = copy.deepcopy(card)
+    out.setdefault("changed", {}).setdefault("memory", {})[MOVED] = True
+    return out
 
 
 async def clear(
