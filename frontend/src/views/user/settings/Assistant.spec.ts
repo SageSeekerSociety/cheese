@@ -1,5 +1,5 @@
 // 「芝士」：勾选一类、添加或删除一条都立即保存；例行事务列出何时运行、最近一次的结果，
-// 暂停立即生效，删除先确认。
+// 暂停立即生效，删除先确认；一次自动整理可以整个撤销，撤不了时说原因。
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
@@ -19,6 +19,9 @@ const {
   memoryMock,
   editMemoryMock,
   deleteMemoryMock,
+  tidiesMock,
+  undoTidyMock,
+  clearMemoryMock,
 } = vi.hoisted(() => ({
   rulesMock: vi.fn(),
   saveMock: vi.fn(),
@@ -28,6 +31,9 @@ const {
   memoryMock: vi.fn(),
   editMemoryMock: vi.fn(),
   deleteMemoryMock: vi.fn(),
+  tidiesMock: vi.fn(),
+  undoTidyMock: vi.fn(),
+  clearMemoryMock: vi.fn(),
 }))
 
 vi.mock('@/api', () => ({
@@ -40,8 +46,19 @@ vi.mock('@/api', () => ({
   saveAssistantMemoryItem: editMemoryMock,
   deleteAssistantMemoryItem: deleteMemoryMock,
   setAssistantMemoryEnabled: vi.fn(),
-  clearAssistantMemory: vi.fn(),
+  clearAssistantMemory: clearMemoryMock,
+  getAssistantMemoryTidies: tidiesMock,
+  undoAssistantMemoryTidy: undoTidyMock,
 }))
+
+const TIDY = {
+  id: 't1',
+  at: new Date().toISOString(),
+  created: ['zotero'],
+  updated: ['formal-to-teachers'],
+  deleted: ['defense-date'],
+  undone: false,
+}
 
 const MEMORY = {
   name: 'formal-to-teachers',
@@ -102,6 +119,7 @@ beforeEach(() => {
     items: [{ ...MEMORY, name, description, text }],
   }))
   deleteMemoryMock.mockResolvedValue({ enabled: true, items: [] })
+  tidiesMock.mockResolvedValue({ items: [TIDY] })
   setRoutineMock.mockImplementation(async (_id: string, action: string) => ({
     routines: action === 'delete' ? [] : [{ ...ROUTINE, state: 'paused', paused: 'person' }],
     limit: 20,
@@ -197,6 +215,48 @@ describe('芝士 settings', () => {
     await fireEvent.click(removeMemory)
     await waitFor(() => expect(view.getByText('暂无记忆')).toBeTruthy())
     expect(deleteMemoryMock).toHaveBeenCalledWith('formal-to-teachers')
+  })
+
+  it('a tidy is undone whole, and what it changed is read again', async () => {
+    undoTidyMock.mockResolvedValue({ items: [{ ...TIDY, undone: true }] })
+    const view = mount()
+    await waitFor(() => expect(view.getByText('新记 1 条，改写 1 条，删除 1 条')).toBeTruthy())
+    memoryMock.mockResolvedValue({
+      enabled: true,
+      items: [MEMORY, { ...MEMORY, name: 'defense-date', description: '答辩日期' }],
+    })
+
+    await fireEvent.click(view.getByRole('button', { name: '撤销这次整理' }))
+
+    await waitFor(() => expect(view.getByText('已撤销')).toBeTruthy())
+    expect(undoTidyMock).toHaveBeenCalledWith('t1')
+    expect(view.getByText('答辩日期')).toBeTruthy()
+    expect(view.queryByRole('button', { name: '撤销这次整理' })).toBeNull()
+  })
+
+  it('clearing everything takes the tidies with it', async () => {
+    clearMemoryMock.mockResolvedValue({ enabled: true, items: [] })
+    const view = mount()
+    await waitFor(() => expect(view.getByRole('button', { name: '撤销这次整理' })).toBeTruthy())
+    tidiesMock.mockResolvedValue({ items: [] })
+
+    await fireEvent.click(view.getByRole('button', { name: '全部清除' }))
+    const [confirm] = view.getAllByRole('button', { name: '全部清除' }).slice(-1)
+    await fireEvent.click(confirm)
+
+    await waitFor(() => expect(view.queryByRole('button', { name: '撤销这次整理' })).toBeNull())
+    expect(clearMemoryMock).toHaveBeenCalled()
+  })
+
+  it('a tidy that cannot be undone says why and stays undoable', async () => {
+    undoTidyMock.mockRejectedValue(new Error('「zotero」在这次整理之后又改过，这次整理不能整个撤销了'))
+    const view = mount()
+    await waitFor(() => expect(view.getByRole('button', { name: '撤销这次整理' })).toBeTruthy())
+
+    await fireEvent.click(view.getByRole('button', { name: '撤销这次整理' }))
+
+    await waitFor(() => expect(view.getByRole('alert').textContent).toContain('又改过'))
+    expect(view.getByRole('button', { name: '撤销这次整理' })).toBeTruthy()
   })
 
   it('a one-off waits with a way to call it off, and once it has run it leaves the list', async () => {

@@ -79,13 +79,45 @@ def test_a_persons_cheese_reads_a_page_only_through_the_gate():
     assert "没有做" in said
 
 
+def test_the_same_memory_verb_reaches_the_rooms_memory_or_the_persons():
+    room = Host(
+        environ={"CHEESE_KEEPS_MEMORY": "1"},
+        answers={
+            f"/topics/{_ROOM}/memory/agent": {
+                "resolved_owner": None,
+                "name": "deploy-with-ci",
+                "type": "feedback",
+                "version": 1,
+                "id": "x",
+                "description": "用 CI 部署",
+                "body": "正文",
+            }
+        },
+    )
+    person = Host(environ={"CHEESE_TOPIC": ""})
+    args = {"action": "read", "name": "deploy-with-ci"}
+
+    cheese.run_platform_tool("cheese_memory", {**args, "scope": "team"}, room)
+    cheese.run_platform_tool("cheese_memory", args, person, delegated=True)
+
+    assert [p["path"] for p in room.requests] == [f"/topics/{_ROOM}/memory/agent"]
+    assert [p["path"] for p in person.requests] == ["/assistant/agent/memory"]
+    assert person.requests[0]["body"] == args
+
+
 def _verbs(names, tool):
     [row] = [s for s in catalog.schemas_of(list(names)) if s["name"] == tool]
     return sorted(row["inputSchema"]["properties"]["action"]["enum"])
 
 
 def test_each_session_is_handed_only_its_own_memory_and_library_verbs():
-    assert _verbs(personal.TOOLS, "cheese_memory") == ["forget", "read", "save"]
+    assert _verbs(personal.TOOLS, "cheese_memory") == [
+        "create",
+        "delete",
+        "list",
+        "read",
+        "update",
+    ]
     assert _verbs(personal.TOOLS, "cheese_library") == ["give", "take"]
     assert _verbs(document.TOOLS, "cheese_memory") == ["project"]
     assert _verbs(document.TOOLS, "cheese_library") == ["read"]

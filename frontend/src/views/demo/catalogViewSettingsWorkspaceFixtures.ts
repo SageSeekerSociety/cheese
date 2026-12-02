@@ -11,7 +11,14 @@
  * 那几个 props —— 它们各自承载在页面组件上，从 `$props` 里取（demo 源文件引用旧的
  * 网络层会把 `legacy-network` 的账记上新的一笔）。
  */
-import type { AssistantActivityItem, AssistantMemory, AssistantRoutine, AssistantRules, ProjectArtifact } from '@/api'
+import type {
+  AssistantActivityItem,
+  AssistantMemory,
+  AssistantMemoryTidy,
+  AssistantRoutine,
+  AssistantRules,
+  ProjectArtifact,
+} from '@/api'
 import type { BoardPhrase, ListPayload, MyTeam, ProjectSite, ProjectSiteInfo, RoomTask } from '@/cx_types'
 import type { NotificationPreferences } from '@/lib/notificationPreferences'
 import type { UserRefTarget } from '@/lib/userRef'
@@ -887,6 +894,18 @@ export const ASSISTANT_MEMORY: AssistantMemory = {
     },
   ],
 }
+
+/** 一次自动整理：把两条写给老师的要求并成一条，删掉旧的答辩日期，从对话里新记了一条。 */
+export const ASSISTANT_TIDIES: AssistantMemoryTidy[] = [
+  {
+    id: 'tidy-1',
+    at: '2026-10-23T03:00:00Z',
+    created: ['zotero-library'],
+    updated: ['formal-to-teachers'],
+    deleted: ['formal-writing-teachers', 'midterm-defense-old'],
+    undone: false,
+  },
+]
 
 export const ASSISTANT_RECENT: AssistantActivityItem[] = [
   {

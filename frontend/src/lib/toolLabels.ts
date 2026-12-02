@@ -83,12 +83,10 @@ export const TOOL_LABELS: Record<string, string> = {
   cheese_library: 'toolLabels.cheeseLibrary',
   cheese_problem: 'toolLabels.cheeseProblem',
   cheese_inbox: 'toolLabels.cheeseInbox',
-  // 个人芝士的 save / forget / project；read 和房间的 `cheese_memory` 同一个动词。
-  'cheese_memory.save': 'toolLabels.cheeseMemory',
-  'cheese_memory.forget': 'toolLabels.cheeseMemory',
+  // 文档芝士读项目共享记忆的那一个动词。
   'cheese_memory.project': 'toolLabels.cheeseMemoryProject',
-  // 房间的 `cheese_memory`：一步就叫「记忆」，做了什么、动的是哪一条写在后面
-  // （`toolPreview`）。
+  // 房间和个人芝士的 `cheese_memory` 是同样五个动词：一步就叫「记忆」，做了什么、
+  // 动的是哪一条写在后面（`toolPreview`）。
   'cheese_memory.list': 'toolLabels.cheeseMemoryStep',
   'cheese_memory.read': 'toolLabels.cheeseMemoryStep',
   'cheese_memory.create': 'toolLabels.cheeseMemoryStep',

@@ -118,10 +118,12 @@ TOOLS = (
     "cheese_automation",
     "cheese_notify",
     "cheese_todo",
-    # 记忆是用户的：记下、读、删掉。项目共享记忆是文档芝士读的。
-    "cheese_memory.save",
+    # 记忆是用户的：列出、读、记下、改、删掉。项目共享记忆是文档芝士读的。
+    "cheese_memory.list",
     "cheese_memory.read",
-    "cheese_memory.forget",
+    "cheese_memory.create",
+    "cheese_memory.update",
+    "cheese_memory.delete",
     # 资料：在电脑和用户的资料库之间交文件；读附件是文档芝士的。
     "cheese_library.give",
     "cheese_library.take",

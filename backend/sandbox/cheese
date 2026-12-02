@@ -785,6 +785,18 @@ _MEMORY_VERSION = {
     "description": "读到的那一版（list、read 返回的 version）",
 }
 _MEMORY_ENTRY = _text("读到的那一条的 id：删掉后同名重建的另一条不会被误改")
+#: 个人芝士的 `cheese_memory`（用户自己的记忆）用的参数。
+_PERSONAL_MEMORY_NAME = _text(
+    "英文短名（小写字母、数字、连字符），如 formal-writing-to-teachers"
+)
+_PERSONAL_MEMORY_TYPE = {
+    "type": "string",
+    "enum": ["user", "feedback", "project", "reference"],
+    "description": (
+        "user：用户是谁、在做什么；feedback：做事的要求，纠正过你的和认可过的做法；"
+        "project：进行中的安排；reference：外部资料在哪"
+    ),
+}
 _MEMORY_SOURCE = _text("这条记忆出自这段对话里的哪条消息：消息行开头 [id=…] 里的值")
 _MEMORY_QUOTE = _text("从 source_ref 那条消息里原样摘的一句，不超过 280 字")
 
@@ -2664,35 +2676,55 @@ DELEGATED_TOOLS = ToolTable(
             "cheese_memory",
             "记忆",
             {
-                "save": _verb(
-                    "记下或改写一条你关于用户的记忆（只有用户自己的面板里用；同名就改写原来那条）。"
-                    "name 是英文短名（小写字母、数字、连字符，如 formal-writing-to-teachers），"
-                    "description 是一句话说这条"
-                    "是什么、什么时候用得上（会列在每段对话开头），type 是 user（用户是谁、在做"
-                    "什么）、feedback（做事的要求，纠正过你的和认可过的做法）、project（进行中的"
-                    "安排）或 reference（外部资料在哪），text 是正文：结论和它为什么成立，不写经过。"
-                    "每次记下或删掉，用户都能在面板里撤销。用户说以后不用问、直接做，是授权，不是"
-                    "做事的要求，不记（见规则 9）。",
-                    {
-                        "name": _text("英文短名，如 formal-writing-to-teachers"),
-                        "description": _text("一句话：这条是什么、什么时候用得上"),
-                        "type": {
-                            "type": "string",
-                            "enum": ["user", "feedback", "project", "reference"],
-                        },
-                        "text": _text("正文"),
-                    },
-                    ["name"],
+                "list": _verb(
+                    "列出你关于用户的记忆：全部条目，每条的名字、类型、version、id 和一句描述。",
+                    {},
                 ),
                 "read": _verb(
-                    "读一条你关于用户的记忆（只有用户自己的面板里用）的正文。",
-                    {"name": _text("英文短名，如 formal-writing-to-teachers")},
+                    "读一条你关于用户的记忆的正文，和它现在的 version、id（改、删时带上）。",
+                    {"name": _PERSONAL_MEMORY_NAME},
                     ["name"],
                 ),
-                "forget": _verb(
-                    "删掉一条你关于用户的记忆（只有用户自己的面板里用）。",
-                    {"name": _text("英文短名，如 formal-writing-to-teachers")},
-                    ["name"],
+                "create": _verb(
+                    "记下一条新的关于用户的记忆。同名的已经有了会被拒绝：先 read，再 update"
+                    "那一条，同一件事不另记一条。description 是一句话说这条是什么、什么时候用"
+                    "得上（会列在每段对话开头）；body 是结论和它为什么成立，不写经过。每次"
+                    "记下、改、删，用户都能撤销。用户说以后不用问、直接做，是授权，不是做事"
+                    "的要求，不记（见规则 9）。",
+                    {
+                        "name": _PERSONAL_MEMORY_NAME,
+                        "type": _PERSONAL_MEMORY_TYPE,
+                        "description": _text(
+                            "一句话（不超过 120 字、不换行）：这条是什么、什么时候用得上"
+                        ),
+                        "body": _text("正文：结论和它为什么成立，不超过 1000 字"),
+                    },
+                    ["name", "type", "description", "body"],
+                ),
+                "update": _verb(
+                    "改一条你关于用户的记忆：只改给了的字段。expected_version 写 read 或 "
+                    "list 读到的那一版；这条在那之后被改过会被拒绝，并给出现在那一版，合并"
+                    "之后再改。",
+                    {
+                        "name": _PERSONAL_MEMORY_NAME,
+                        "expected_version": _MEMORY_VERSION,
+                        "entry_id": _MEMORY_ENTRY,
+                        "type": _PERSONAL_MEMORY_TYPE,
+                        "description": _text(
+                            "改后的一句话（不超过 120 字、不换行），不改就不写"
+                        ),
+                        "body": _text("改后的正文（不超过 1000 字），不改就不写"),
+                    },
+                    ["name", "expected_version"],
+                ),
+                "delete": _verb(
+                    "删掉一条你关于用户的记忆。expected_version 写 read 或 list 读到的那一版。",
+                    {
+                        "name": _PERSONAL_MEMORY_NAME,
+                        "expected_version": _MEMORY_VERSION,
+                        "entry_id": _MEMORY_ENTRY,
+                    },
+                    ["name", "expected_version"],
                 ),
                 "project": _verb(
                     "读项目共享记忆里的一条正文：给出索引里那一条的名字（如 deploy-with-ci）。",
@@ -2802,9 +2834,11 @@ DELEGATED_TOOLS = ToolTable(
         "cheese_automation": CHANGES,
         "cheese_notify": CHANGES,
         "cheese_todo": CHANGES,
-        "cheese_memory.save": CHANGES,
+        "cheese_memory.list": READS,
         "cheese_memory.read": READS,
-        "cheese_memory.forget": CHANGES,
+        "cheese_memory.create": CHANGES,
+        "cheese_memory.update": CHANGES,
+        "cheese_memory.delete": CHANGES,
         "cheese_memory.project": READS,
         # A page's address reaches the host it names, and can carry out what
         # 芝士 read; a search goes only to the model's own provider.
@@ -2823,6 +2857,12 @@ DELEGATED_TOOLS = ToolTable(
 
 #: 要本话题 / 本项目才答得出的那些。缺了就在发出去之前说清楚，不让后端去猜。
 #: 文档检索不在其中：个人芝士没有话题，只读谁都能读的那些页。
+#: 个人芝士的 `cheese_memory` 动词：打 `/assistant/agent/memory`。文档芝士的
+#: `cheese_memory.project` 读项目的 team，房间的同名工具走 `_ROOM_STEPS`。
+_PERSONAL_MEMORY_VERBS = frozenset(
+    f"cheese_memory.{verb}" for verb in ("list", "read", "create", "update", "delete")
+)
+
 _TOPIC_FREE = {
     "cheese_web",
     # 房间里的搜的是它这条对话所在的项目，后端从凭据里读出是哪条对话；个人芝士的同名
@@ -3394,8 +3434,17 @@ def request_plan(tool: str, args: dict, environ: dict | None = None) -> dict:
             "path": "/assistant/agent/todo",
             "body": _given(args, "todos"),
         }
-    if tool in ("cheese_memory.save", "cheese_memory.read", "cheese_memory.forget"):
-        body = _given(args, "action", "name", "description", "type", "text")
+    if tool in _PERSONAL_MEMORY_VERBS:
+        body = _given(
+            args,
+            "action",
+            "name",
+            "type",
+            "description",
+            "body",
+            "expected_version",
+            "entry_id",
+        )
         return {"method": "POST", "path": "/assistant/agent/memory", "body": body}
     if tool == "cheese_find":
         where = (args.get("where") or "").strip().strip("/")
@@ -3826,7 +3875,9 @@ def _subject(key: str, args: dict, data) -> str:
         return f"帮助文档：{(args.get('query') or '').strip()}"
     if key == "cheese_web.fetch":
         return _page_named(args.get("url") or "")
-    if key in ("cheese_memory.read", "cheese_memory.save", "cheese_memory.forget"):
+    if key == "cheese_memory.list":
+        return "记忆"
+    if key in _PERSONAL_MEMORY_VERBS:
         return f"记忆「{(args.get('name') or '').strip()}」"
     if key == "cheese_memory.project":
         return f"项目记忆「{(args.get('name') or '').strip()}」"
@@ -6459,7 +6510,7 @@ _SAY = {
     "cheese_automation": lambda a, d, e: (d or {}).get("text") or "",
     **{
         f"cheese_memory.{verb}": lambda a, d, e: (d or {}).get("text") or ""
-        for verb in ("save", "read", "forget")
+        for verb in ("list", "read", "create", "update", "delete")
     },
     "cheese_todo": lambda a, d, e: (d or {}).get("text") or "",
     "cheese_find": lambda a, d, e: (
