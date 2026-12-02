@@ -27,6 +27,8 @@ from app.domain.memory.files import QUOTE_MAX
 
 #: 一轮对话里 agent 调用 `cheese_memory` 写下的。
 SOURCE_TURN = "turn"
+#: 整理（dream）从会话记录里提取、或合并已有记忆时写下的（`memory.dream`）。
+SOURCE_DREAM = "dream"
 
 
 class SourceRefused(ValidationError):
@@ -40,8 +42,10 @@ def stamp(
     conversation_id: uuid.UUID | None,
     turn_id: uuid.UUID | None,
     sources: list[dict] | None = None,
+    dream_run_id: uuid.UUID | None = None,
 ) -> dict:
-    """平台盖的那一份章。``sources`` 是核对过的引用（`block_source`）。"""
+    """平台盖的那一份章。``sources`` 是核对过的引用（`block_source`，整理时
+    `dream.check_answer`）；``dream_run_id`` 是写下它的那一次整理。"""
     stamped: dict = {
         "source_kind": source_kind,
         "actor_handle": actor_handle,
@@ -49,6 +53,8 @@ def stamp(
         "conversation_id": str(conversation_id) if conversation_id else None,
         "turn_id": str(turn_id) if turn_id else None,
     }
+    if dream_run_id is not None:
+        stamped["dream_run_id"] = str(dream_run_id)
     if sources:
         stamped["sources"] = sources
     return stamped
@@ -57,6 +63,25 @@ def stamp(
 def _normal(text: str) -> str:
     """比较摘录用的样子：全角半角归一、空白折成一个空格。"""
     return " ".join(unicodedata.normalize("NFKC", text).split())
+
+
+def quote_refused(quote: str) -> str | None:
+    """一段摘录本身为什么不收（空、太长、像凭据）；收得下是 None。"""
+    if not quote:
+        # i18n-exempt: returned to the agent's tool call as the reason
+        return "quote 不能空：从 source_ref 那条消息里摘一句原话"
+    if len(quote) > QUOTE_MAX:
+        # i18n-exempt: returned to the agent's tool call as the reason
+        return f"quote {len(quote)} 字，上限 {QUOTE_MAX} 字"
+    if scrub_secrets(quote) != quote:
+        # i18n-exempt: returned to the agent's tool call as the reason
+        return "quote 里有像凭据（密钥、token、密码）的内容，记忆不收凭据"
+    return None
+
+
+def quoted_from(quote: str, content: str) -> bool:
+    """``quote`` 是不是 ``content`` 清洗过凭据之后的原文（空白和全角半角不计）。"""
+    return _normal(quote) in _normal(scrub_secrets(content))
 
 
 async def block_source(
@@ -72,15 +97,8 @@ async def block_source(
     并且是那条消息清洗过凭据之后的原文（空白和全角半角不计）。说话的人和时间取
     自那条消息本身。"""
     quote = quote.strip()
-    if not quote:
-        # i18n-exempt: returned to the agent's tool call as the reason
-        raise SourceRefused("quote 不能空：从 source_ref 那条消息里摘一句原话")
-    if len(quote) > QUOTE_MAX:
-        # i18n-exempt: returned to the agent's tool call as the reason
-        raise SourceRefused(f"quote {len(quote)} 字，上限 {QUOTE_MAX} 字")
-    if scrub_secrets(quote) != quote:
-        # i18n-exempt: returned to the agent's tool call as the reason
-        raise SourceRefused("quote 里有像凭据（密钥、token、密码）的内容，记忆不收凭据")
+    if refused := quote_refused(quote):
+        raise SourceRefused(refused)
     block = await session.get(Block, block_id)
     if (
         block is None
@@ -89,7 +107,7 @@ async def block_source(
     ):
         # i18n-exempt: returned to the agent's tool call as the reason
         raise SourceRefused("source_ref 不是这段对话里的一条消息")
-    if _normal(quote) not in _normal(scrub_secrets(block.content or "")):
+    if not quoted_from(quote, block.content or ""):
         # i18n-exempt: returned to the agent's tool call as the reason
         raise SourceRefused("quote 不是 source_ref 那条消息里的原话")
     return {

@@ -13,6 +13,10 @@ covers:
   - backend/app/domain/memory/history.py
   - backend/app/domain/memory/models.py
   - backend/app/domain/memory/dream.py
+  - backend/app/domain/memory/dream_prompt.py
+  - backend/app/domain/agent/memory_ledger.py
+  - backend/app/domain/agent/dream_transcript.py
+  - backend/app/domain/prompts/pieces/dream/
   - backend/app/domain/prompts/pieces/memory/
   - backend/app/domain/prompts/memory.py
   - backend/app/domain/memory/migration.py
@@ -237,9 +241,25 @@ agent 用 `cheese_memory` 每次真的改了东西，记成一条运行记录，
 
 ## 整理（dream） {#dream}
 
-巡检入口在（`agent/periodic.py` 的 `memory dream`，每 `settings.memory_dream_sweep_interval_s` 一次，委托到 `memory_ledger.sweep_dreams`），这一圈不整理任何项目、什么都不写：读会话记录的整理还没有接上。`memory_dream_states`、`memory_dream_runs` 两张表和已有的整理记录留着。
+整理读项目里说过的话，从中提取值得长期记住的、再合并已有的，写回说那些话的那一个作用域。巡检入口是 `agent/periodic.py` 的 `memory dream`（每 `settings.memory_dream_sweep_interval_s` 一次，`ChatService.sweep_memory_dreams` → `memory_ledger.DreamRunner`），规矩和账在 `memory.dream`，读哪些消息在 `agent/dream_transcript.py`。
 
-一次整理删掉多少条就不像整理了：一个作用域同时少掉一半以上、且超过 3 条，整轮不写（`dream.BULK_DELETE_RATIO` / `BULK_DELETE_MIN`）。个人芝士的整理按同一份数拦（`assistant.memory_tidy`）。
+**什么时候跑。** 项目自上次整理以来累计的输出 token 到了阈值、且距上次至少 N 小时，就整份跑一次（`project.settings["memory_dream"]`，默认 1000 万 / 4 小时；整理自己的花费按 `kind = memory_dream` 剔掉）。上一次读不完、冲突或失败、留下积压的作用域不等下一个 1000 万：过了它自己的退避、离上次续读满 10 分钟就接着读。运营要当场核对时，平台管理员可以 `POST /admin/memory/dream/projects/{id}/run` 不看阈值跑一次，`GET /admin/memory/dream/projects/{id}` 看账本和最近十场。
+
+**每个作用域一份，每份一次模型调用。** team 一份，每个有私人记忆、或有和芝士的私聊的人各一份。调用发在项目的整理 key 上，没有会话、工具和座位，输入是那个作用域现有的记忆（带 id 和版本；正文超过 3 万字的只给名字和描述），加上自上次读到的地方之后的消息，包在 `<transcript_data>` 里当数据读；private 那份另带 team 的索引，用来认出只是重复了 team 的那几条。
+
+**读哪些消息**（三条不变量都由平台守）：
+
+1. **读哪个作用域的，就只写回哪个作用域。** team 只读公开频道（不是私聊、不是私密频道、没删）的主线和它下面的任务、支线；某个人那份只读他和一位 AI 队友的私聊。私密频道和它下面的任务、支线不喂给任何一份，人与人的私聊也不读。房间的公开与否按整理那一刻的样子判。
+2. **只读发布出来的消息**（`blocks` 里 `kind = message`、参与者写的、显示在房间里的），凭据先清洗掉。agent 会话自己的记录（草稿、压缩摘要、工具参数、注入给会话的块）一概不读。成员自己说的话带编号，能当来源；AI 队友的发言和个人芝士代发的只当上下文（截短，不能引用）；私聊里只认本人的话。
+3. **私人那份对 communication 只读**：不新建、不改、不删。
+
+**答案整份核过才写**（`dream.check_answer`）。答的是 `create` / `update` / `delete` 三张单子和一句 `summary`。改和删按 `entry_id` 指向喂进去的那一条，版本由平台按快照绑定；新建必须引用一条喂进去的成员消息里的原话（`quote` 是那条消息清洗后的原文，说话的人和时间从消息上取），记进 `provenance.sources`，`source_kind` 是 `dream`、带 `dream_run_id`。一份最多新建 8 条；最近 30 天里有人删过的名字不重新建（整理自己删的不算）。来源核不上、超过 8 条、形状不对：这一份失败。删掉一个作用域一半以上且超过 3 条（`BULK_DELETE_RATIO` / `BULK_DELETE_MIN`，个人芝士的整理按同一份数拦）、动了 communication、往 team 写 `user`：这一份被拦下，一条不写、报给平台告警，游标照常推进（同一批消息再喂一遍多半还是同一份答案）。
+
+**一份一个事务。** 这一份的全部改动经写入边界（`MemoryFileStore`，`writer` 是 `dream_team` / `dream_private`，同一个 `event_id`）、改动记录和这一份的游标在一个事务里提交。提交前锁住 `memory_dream_states` 那一行、核对这一次占锁的令牌（`lease_token`），每条要改、要删的核对还是快照里那一行那一版（id 也核：删掉后同名重建的那条从版本 1 重新数）。任何一处对不上，整份回滚、游标不动、留成积压下次重试。整理不在任何房间里说话：改了什么在记忆面板的改动记录里看。
+
+**读到哪。** `memory_dream_states.scope_cursors` 按作用域（`team`、`private:<handle>`）各记一份：每段对话读到的消息号（`blocks.seq`，数据库在一把按对话的锁下按提交顺序给，所以同一时刻、迟到提交的都不会丢）、`pending_backlog`、`failure_streak` / `last_failed_at`、`cutoff_at`（从 2026-12-02 记忆切换那次部署起读，`dream.CUTOVER_AT`）。一次一份最多读 30 段对话、6 万字，一段最多 1.2 万字，按完整消息切，读不完的标积压。一份读完、没有积压时，「从哪一刻起找新消息」推到这一次开始前一小时，读到的号只为那之后还有消息的对话留着。
+
+**失败按作用域退避。** 一份失败（调用失败、答案不收、写入边界不收）游标不动，那份的退避从 30 分钟起翻倍到一天；team 成功不重置某个人那份的退避。整场的结局记在 `memory_dream_runs`（`completed` / `partial` / `refused` / `failed`，进程中途没了的下次占锁时补记 `interrupted`），`summary` 里 team 写它的交代和结局，private 只写人数和条数——谁的、改了什么都是那个人的内容。
 
 ## 旧表迁移（`memory_entries` → `memory_files`） {#migration}
 

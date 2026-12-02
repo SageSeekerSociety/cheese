@@ -19,28 +19,42 @@
 复核与落笔能在一个页面上点，而不是为了让人拿它当高频调用。
 
 读数那半边：`GET /admin/memory/reads`。见 `domain/memory/reads.py` 上面那一段。
+
+记忆整理（dream）给运营的两个口子：
+
+    GET  /admin/memory/dream/projects/{project_id}       整理账本（每个作用域读到哪、
+                                                         积压、退避）和最近几场记录
+    POST /admin/memory/dream/projects/{project_id}/run   现在就整理一次这个项目，不看
+                                                         阈值；锁和每个作用域的退避照算
+
+后者是给上线后人手核对整理用的：阈值（默认 1000 万输出 token）不为它改。一次整理
+可能跑几分钟，所以它在后台跑，结果在前者里看。
 """
 
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 
 from app.api.admin_deps import PlatformAdminDep
+from app.api.deps import get_chat_service
 from app.api.request_deps import DbSession
 from app.api.response import ok
-from app.api.write_access import ROUTE_DECIDES
+from app.api.write_access import PLATFORM_ADMIN
+from app.core.background import spawn
 from app.core.config import settings
 from app.domain.agent.announce import announce
+from app.domain.agent.chat import ChatService
 from app.domain.agent_instance.adapters import project_team
+from app.domain.memory import dream
 from app.domain.memory.files import MemoryFileScope
 from app.domain.memory.migration import where_of
 from app.domain.memory.migration_service import MemoryMigrationService
 from app.domain.memory.models import MemoryMigrationPlan
 from app.domain.memory.reads import body_reads
 
-router = APIRouter(prefix="/admin/memory", tags=["admin"], dependencies=[ROUTE_DECIDES])
+router = APIRouter(prefix="/admin/memory", tags=["admin"], dependencies=[PLATFORM_ADMIN])
 
 
 def _plan_out(row: MemoryMigrationPlan, *, with_report: bool = False) -> dict:
@@ -163,3 +177,23 @@ async def memory_body_reads(
             "projects": [row.as_dict() for row in rows],
         }
     )
+
+
+@router.get("/dream/projects/{project_id}")
+async def dream_overview(project_id: uuid.UUID, admin: PlatformAdminDep, db: DbSession):
+    """这个项目的整理账本和最近十场整理的记录。"""
+    return ok(await dream.overview(db, project_id))
+
+
+@router.post("/dream/projects/{project_id}/run")
+async def run_dream_now(
+    project_id: uuid.UUID,
+    admin: PlatformAdminDep,
+    chat: Annotated[ChatService, Depends(get_chat_service)],
+):
+    """现在就整理一次这个项目（不看阈值和间隔），在后台跑。"""
+    started = spawn(
+        chat.run_memory_dream(project_id=project_id, now_anyway=True),
+        name=f"memory dream {project_id}",
+    )
+    return ok({"started": started})

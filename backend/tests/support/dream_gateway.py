@@ -1,7 +1,7 @@
 """The gateway a memory consolidation's calls go to, stood in for.
 
 Each pass of a dream is one chat completion on the project's dream key
-(`memory_ledger._dream_scope`). `answer_dream_calls` puts a stand-in behind
+(`memory_ledger.DreamRunner._dream_scope`). `answer_dream_calls` puts a stand-in behind
 `httpx` that answers every completion with what ``answer`` makes of the
 request, and hands back the requests it was asked.
 """
@@ -18,7 +18,7 @@ Answer = Callable[[dict], dict]
 
 
 def nothing_to_change(_asked: dict) -> dict:
-    return {"write": {}, "delete": [], "summary": "本来就够紧"}
+    return {"create": [], "update": [], "delete": [], "summary": "本来就够紧"}
 
 
 def answer_dream_calls(monkeypatch, answer: Answer = nothing_to_change) -> list[dict]:

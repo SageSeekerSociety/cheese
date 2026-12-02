@@ -49,7 +49,7 @@ from app.domain.agent.gateway_usage import (
 )
 from app.domain.agent.harness import SessionRef
 from app.domain.agent.input_registration import confirm_receipt
-from app.domain.agent.memory_ledger import sweep_dreams
+from app.domain.agent.memory_ledger import DreamRunner
 
 # 兼容门面：点名解析、通知与 refs 搬去了 `mentions.py`（那里有直接的单测）。
 # 这里重新导出，`app.domain.agent.chat` 仍是既有调用点与测试的导入路径；下面带
@@ -173,6 +173,9 @@ class ChatService(
         # LiteLLM gateway ADMIN client (L1/L2 — defined in
         # `app.domain.agent.gateway`). None = off.
         self._gateway = gateway
+        #: 项目记忆的整理（`memory_ledger.py`）。它的每一份调用发在项目的整理 key
+        #: 上，key 由这里发放（`project_gateway_key`）。
+        self._dreams = DreamRunner(sessions=session_factory, gateway=gateway, host=self)
         #: Brings a seat that went quiet up to date (`agent.prewarm`).
         self.prewarm = SeatPrewarm(self)
         self._compute.report_to(
@@ -377,7 +380,15 @@ class ChatService(
 
     async def sweep_memory_dreams(self) -> dict:
         """巡检一圈记忆整理（`periodic_jobs` 里的一个；`memory_ledger.py`）。"""
-        return await sweep_dreams()
+        return await self._dreams.sweep()
+
+    async def run_memory_dream(
+        self, *, project_id: uuid.UUID, now_anyway: bool = False
+    ) -> dict:
+        """跑一次这个项目的记忆整理；不该跑就什么都不做（`memory_ledger.py`）。"""
+        return await self._dreams.run_dream(
+            project_id=project_id, now_anyway=now_anyway
+        )
 
     async def _agent_handle(self, session: AsyncSession, topic_id: uuid.UUID) -> str:
         return await _agent_handle(session, topic_id)
