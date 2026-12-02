@@ -19,12 +19,12 @@ import pytest
 from sqlalchemy import select
 
 from app.core.config import settings
+from app.core.sandbox_auth import scoped_token_claims
 from app.domain.agent import execution
 from app.domain.agent.central_provider import CentralChannel
 from app.domain.agent.device_provider import DeviceChannel
 from app.domain.agent.harness import SessionRef, harness_for
 from app.domain.agent.harness.claude_code import ClaudeLaunch
-from app.core.sandbox_auth import scoped_token_claims
 from app.domain.agent_session.models import LAUNCH_ISSUED_AT, AgentSession
 from app.domain.agent_session.services import AgentSessionService
 from app.domain.device.supply import Supply
