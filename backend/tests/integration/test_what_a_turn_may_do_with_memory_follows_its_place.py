@@ -122,6 +122,32 @@ def test_the_team_memory_is_written_only_where_the_whole_project_could_hear(
         assert "deploy-on-friday" not in names
 
 
+@pytest.mark.parametrize(
+    ("place", "says", "never"),
+    [
+        ("private channel", "私密频道", "私聊"),
+        ("task of a private channel", "私密频道", "私聊"),
+        ("private chat", "私聊", "私密频道"),
+    ],
+)
+def test_a_refused_team_write_names_the_place_it_was_refused_in(
+    client, tmp_path, place, says, never
+):
+    """A private chat and a private channel keep the shared memory read-only for
+    different reasons, and the agent is told which one it is in: a channel's
+    members are not one person's private chat."""
+    project = _project(client)
+    turn = open_turn(client, tmp_path, _place(client, project, place), author="alice")
+    try:
+        written = _team_note(turn)
+    finally:
+        turn.finish()
+
+    assert written.status_code == 403, written.text
+    reason = written.json()["message"]
+    assert says in reason and never not in reason, reason
+
+
 def _listed_team(client, tmp_path, project) -> list[dict]:
     turn = open_turn(
         client,

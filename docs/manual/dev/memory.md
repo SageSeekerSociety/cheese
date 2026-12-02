@@ -89,7 +89,7 @@ steps:
 
 `personal` 只有个人芝士在本人的面板里读写（见[个人芝士的记忆](/dev/assistant#memory)），存在同一张表、经同一道写入边界、索引由同一个生成器拼。项目里的芝士读不到它：房间的 `cheese_memory` 只认 `team` 和 `private`，`/memory/files` 不认这个作用域（答 422）。同类产品在多人场合也都不用个人记忆（ChatGPT 群聊、Copilot Studio 在群聊和频道里）。
 
-**开场注入 team 的索引**（`files_store.memory_index` → `prompts.memory_block`，在开场快照的 `memory` 一节）。私聊和私密频道里另附一句 team 只读（`SHARED_READ_ONLY`）。
+**开场注入 team 的索引**（`files_store.memory_index` → `prompts.memory_block`，在开场快照的 `memory` 一节）。私聊和私密频道里另附一句 team 只读，两处各一句（`files_store.team_read_only_note`）：私聊那一句说他的要求和偏好记进他的私人记忆；私密频道那一句说这里定下的约定要到公开频道说了才进项目共享记忆、私人记忆在这里只能新记答复成员的 communication。拒绝 team 写入时工具说的也是这一句。
 
 **私聊里，那个人的 private 索引单独一块给会话**（`streaming._private_index`，`turn_speakers.private_memory_for` 认出这间私聊是谁的）。它不放进开场也不放进这一轮的输入：那两样原样记进会话记录，房间里的人都读得到；单独一块交给 runner（`session_host.contract.PrivateText`），runner 给记着它的记录盖上主人，别人读到的是占位（见[会话记录里的私人记忆](#privacy)）。一段对话第一次拿到它时给一次，索引改过之后再给一次（`prompts.private_index_note`，「这一份替换之前给过的那一份」），其余各轮不给；给过哪一版记在这段对话被告诉过的东西里（`AgentSession.told` 的 `private_index/<handle>` 键，存那一份的摘要），压缩、换对话时清掉，下一轮重新给。之前给过一份、现在一条都不剩了，给的是一句「当前私人记忆已清空」（`pieces/memory/private_index_cleared.md`），免得会话照着旧的那一份去读已经删掉的条目。
 

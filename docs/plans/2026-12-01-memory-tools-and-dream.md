@@ -247,10 +247,10 @@ PR 1 中以下所有真实写入方切换至统一结构化 `MemoryFileStore` �
 | 地点 | `team` 读 | `team` 写 | `private` 读 | `private` 写 | `personal` | 上下文注入 | 3A 折叠 diff 落点 |
 |---|---|---|---|---|---|---|---|
 | **公开频道主线**（`not seats_only`） | 允许 | 允许（`feedback`/`project`/`reference`） | 仅活跃轮次 `allowed_owners` 的 `communication`（投影去私聊 provenance） | 仅 `create` 活跃轮次 `allowed_owners` 的 `communication`（≤300 字、过 `names_another`）；禁 `update`/`delete` | 403 | `opening`: `team` 索引；`PrivateText`: 答复成员 `communication` 正文 | `team` → 当前频道；`private` → 当事人对应代理的私聊（隔离于全局运行记录） |
-| **私密频道（2A）**（`members_only=True, is_private=False`） | 允许 | **403**（`seats_only` #3830） | 同公开频道 | 同公开频道 | 403 | `opening`: `team` 索引 + `SHARED_READ_ONLY`；`PrivateText`: 答复成员 `communication` 正文 | `private` → 当事人对应代理的私聊 |
+| **私密频道（2A）**（`members_only=True, is_private=False`） | 允许 | **403**（`seats_only` #3830） | 同公开频道 | 同公开频道 | 403 | `opening`: `team` 索引 + 私密频道那一句 team 只读（`TEAM_READ_ONLY_IN_PRIVATE_CHANNEL`）；`PrivateText`: 答复成员 `communication` 正文 | `private` → 当事人对应代理的私聊 |
 | **任务 / 支线（公开频道下）** | 允许 | 允许（按所属房间权限；项目例行事务同样按此写，Owner 已定） | 同公开频道 | 同公开频道 | 403 | 同公开频道 | `team` → 当前任务/支线；`private` → 当事人对应代理的私聊 |
 | **任务 / 支线（私密频道下）** | 允许 | **403**（继承 `seats_only(room)`） | 同私密频道 | 同私密频道 | 403 | 同私密频道 | `private` → 当事人对应代理的私聊 |
-| **私聊**（`is_private=True`，人类成员 `H`） | 允许 | **403**（`seats_only` #3830） | `H` 的全部 5 类（完整 provenance）；他人 403 | `H` 的全部 5 类完整 `create`/`update`/`delete` | 403 | `opening`: `team` 索引 + `SHARED_READ_ONLY`；**1A：`PrivateText` 直注 `H` 的 `private` L1 索引** | `private` → **当前私聊**（隔离于全局运行记录） |
+| **私聊**（`is_private=True`，人类成员 `H`） | 允许 | **403**（`seats_only` #3830） | `H` 的全部 5 类（完整 provenance）；他人 403 | `H` 的全部 5 类完整 `create`/`update`/`delete` | 403 | `opening`: `team` 索引 + 私聊那一句 team 只读（`TEAM_READ_ONLY_IN_PRIVATE_CHAT`）；**1A：`PrivateText` 直注 `H` 的 `private` L1 索引** | `private` → **当前私聊**（隔离于全局运行记录） |
 | **文档芝士**（`pi`，专用读者权限路径） | 仅当本次问题所有答案读者均可读项目（`document/question.py:496-556` + `DelegatedClaims.shown_to_readers` 后端复核） | **403**（窄只读 schema + 后端复核） | **403** | **403** | 403 | 满足 `project_wide` 时注入 `team` 索引 | 无写入 |
 | **个人芝士 · 互动面板（4B）**（`DelegatedClaims`） | **403** | **403** | **403** | **403** | 仅本人 `personal/<me>` 4 类完整 R/W；**`AssistantRules.memory=False` 拒绝读写** | 开关开时对话开头注入 `personal` L1 索引 | 个人面板 `AssistantChange` 卡片 + `memory_file_changes` |
 | **个人芝士 · 例行事务（4B）** | 403 | 403 | 403 | 403 | 同互动面板（Owner 已定解除禁写）；`AssistantRules.memory=False` 拒绝读写 | 同上 | `memory_file_changes`（例行事务执行记录内可见） |
@@ -296,7 +296,7 @@ PR 1 中以下所有真实写入方切换至统一结构化 `MemoryFileStore` �
 2. **清空与切主机边界**：
    - 当用户的私有记忆被全部删除（索引变空）且此前曾注入过非空索引时，下发一条明确的 `PrivateText` 替换通知（如「当前私有记忆已清空」并更新摘要），避免模型继续引用旧上下文里的已删索引；
    - 会话切换承载主机或设备所有者变化时，重新执行 `private_memory_for` 与主机核验，不沿用旧主机已注入假设。
-3. **`team` 索引与多人 `communication`**：`team` 索引留在 `opening.sections["memory"]`（`prompts/opening.py:296`），`seats_only(topic)` 附 `SHARED_READ_ONLY`；多人场合继续以 `PrivateText` 注入答复成员的结构化 `communication` 正文（仅含安全可注入内容，不含私聊来源摘录）。
+3. **`team` 索引与多人 `communication`**：`team` 索引留在 `opening.sections["memory"]`（`prompts/opening.py:296`），私聊和私密频道各附自己那一句 team 只读（`files_store.team_read_only_note`：私聊、私密频道各一句，不合成一句说两处）；多人场合继续以 `PrivateText` 注入答复成员的结构化 `communication` 正文（仅含安全可注入内容，不含私聊来源摘录）。
 
 ### 3.3 3A：幂等、同事务、读者隔离的折叠 Diff 记录
 

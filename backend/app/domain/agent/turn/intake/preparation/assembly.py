@@ -19,7 +19,6 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from app.auth.audience import seats_only
 from app.core.config import settings
 from app.core.errors import NotFoundError
 from app.core.sentences import say
@@ -70,7 +69,11 @@ from app.domain.deliverables import artifacts as project_artifacts
 from app.domain.delivery.models import Delivery
 from app.domain.identity.handles import names_a_person
 from app.domain.living_doc.overview import overview_document
-from app.domain.memory.files_store import memory_index, private_index
+from app.domain.memory.files_store import (
+    memory_index,
+    private_index,
+    team_read_only_note,
+)
 from app.domain.memory.talk import talk_notes
 from app.domain.project.overview import project_brief, render_overview
 from app.domain.project.reads import load_project
@@ -235,7 +238,7 @@ async def prepare(
             session, agent.instance_id, private_owner=private_owner
         )
         memory = await memory_index(
-            session, topic.project_id, shared_read_only=seats_only(topic)
+            session, topic.project_id, read_only_note=team_read_only_note(topic)
         )
         owner_index = (
             await private_index(session, topic.project_id, private_for)

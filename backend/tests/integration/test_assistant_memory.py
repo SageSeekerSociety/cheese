@@ -188,7 +188,7 @@ def test_nothing_personal_reaches_a_project(client):
         async with client.test_factory() as db:
             pid = uuid.UUID(project["id"])
             return (
-                await memory_index(db, pid, shared_read_only=False),
+                await memory_index(db, pid),
                 await private_index(db, pid, "alice"),
             )
 
