@@ -373,38 +373,42 @@ class MemoryFileChange(UuidPk, Base):
 
 
 class MemoryDreamRunStatus(enum.StrEnum):
-    """一次整理跑到哪了。
+    """一次整理跑到哪了。每个作用域各自的结局（ok / truncated / noop / conflict /
+    refused / failed）写在 ``summary`` 里；这一列是整场的。
 
-    ``refused`` 是**没有开跑**：防删护栏（`dream.removal_refused`）在写回之前
-    就判了「这一次删得不像人删的」，于是整轮作废、平台上一条都没少。它和
-    ``failed`` 分开，因为读的人要做的下一步不一样——失败要去查会话，被拦下来
-    要去看看是不是真的想删那么多。
+    ``completed``：跑到的每个作用域都落了库或无事可做（还有积压的照样算，积压
+    记在那个作用域的游标上）。``partial``：有的作用域落了库，有的失败、冲突或被
+    拦下。``refused``：没有作用域失败，但至少一个被防删护栏拦下
+    （`dream.removal_refused`）或改到了不许改的那一类，那一份整份没写。
+    ``failed``：没有一个作用域写成。
 
     ``interrupted`` 是**没有收尾**：跑它的进程中途没了（发布换掉了它、它被杀了），
     下一次占锁时补记（`dream.claim`）。进程里出的错不是这个，`run_dream` 当场记成
-    ``failed``。它和 ``failed`` 分开，因为它说明不了模型那边好坏，接连失败的计数
-    跳过它（`dream.failure_streak`）。
+    ``failed``。
     """
 
     running = "running"
     completed = "completed"
+    partial = "partial"
     failed = "failed"
     refused = "refused"
     interrupted = "interrupted"
 
 
 class MemoryDreamState(UuidPk, Timestamps, Base):
-    """一个项目的整理账本：上次整理是什么时候，以及现在有没有人在整理。
+    """一个项目的整理账本：上次整理是什么时候、现在有没有人在整理、每个作用域
+    读会话记录读到了哪。
 
     **一个项目一行**，唯一约束就是「一把锁」在数据库那一侧的样子。锁用
-    ``claimed_at`` 做占位的比较并交换（`dream.claim`）：一行 UPDATE，谁先把它从
-    「没有 / 过期」改成「现在」谁就跑，另一个人拿不到就是拿不到——不用把一次可能
-    几分钟的整理包在一个长事务里，也就不会因为整理没跑完而挡住这个项目别的事。
+    ``claimed_at`` 做占位的比较并交换（`dream.claim`），每次占到锁换一个新的
+    ``lease_token``：一个作用域落库之前在同一个事务里 `FOR UPDATE` 重读这一行、
+    核对令牌还是自己的（`dream.lease_held`），锁过期后才回来的慢请求因此写不进去。
 
-    ``last_dream_at`` 是**触发阈值的时间原点**：累计 token 只算它之后的
-    （`dream.pending_output_tokens`）。写在这里而不是从 `resource_usage` 反推，
-    是因为「上次整理到哪」不是一份能重新算出来的东西——整理自己花掉的那部分要
-    按 kind 剔掉，两次整理之间平台还可能重启。
+    ``last_dream_at`` 是**触发阈值的时间原点**：累计 token 只算它之后的。
+
+    ``scope_cursors`` 按作用域（``team``、``private:<handle>``）各记一份
+    （`dream.ScopeCursor`）：每段对话读到了第几条消息、还有没有积压、接连失败了
+    几次。它和那个作用域的改动在同一个事务里推进。
     """
 
     __tablename__ = "memory_dream_states"
@@ -412,7 +416,7 @@ class MemoryDreamState(UuidPk, Timestamps, Base):
     project_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("projects.id", ondelete="CASCADE"), unique=True, index=True
     )
-    #: 上次整理**成功**结束的时刻；从没整理过就是 NULL（阈值的原点取更早的那个）。
+    #: 上次整理结束的时刻；从没整理过就是 NULL。
     last_dream_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
@@ -421,10 +425,16 @@ class MemoryDreamState(UuidPk, Timestamps, Base):
     claimed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    #: 这一次占锁的令牌；锁放掉时清空。
+    lease_token: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    #: 作用域键 → `dream.ScopeCursor.to_json()`。
+    scope_cursors: Mapped[dict] = mapped_column(
+        JSONB, default=dict, server_default=text("'{}'::jsonb")
+    )
 
 
 class MemoryDreamRun(UuidPk, Timestamps, Base):
-    """一次整理的记录。整理是一轮真正的会话，跑完了才知道它动了什么。"""
+    """一次整理的记录：每个作用域一次模型调用，跑完了才知道它动了什么。"""
 
     __tablename__ = "memory_dream_runs"
 
@@ -437,14 +447,13 @@ class MemoryDreamRun(UuidPk, Timestamps, Base):
     #: 这一轮起点时累计了多少 token（触发它的那个数）。记录它，是为了回答
     #: 「这次为什么跑起来了」，以及事后核对阈值。
     tokens_at_start: Mapped[int] = mapped_column(BigInteger, default=0)
-    #: 整理自己在这一步之前已经花掉的输出 token，收尾时写回，用来核对「不计自身」。
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    #: 芝士自己写的交代（那一轮的最后一段），或失败/被拦下来的原因。
+    #: team 那一份自己写的交代，加 private 那几份的数，以及每个作用域的结局。
     summary: Mapped[str] = mapped_column(Text, default="")
-    #: 这一轮动过的文件（`team/x.md`、`private/alice/y.md`），给人一眼扫。
+    #: 这一轮动过的 team 记忆的名字（private 的只计数，名字也是那个人的内容）。
     files_changed: Mapped[list] = mapped_column(JSON, default=list)
 
 

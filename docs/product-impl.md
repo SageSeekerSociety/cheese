@@ -102,7 +102,7 @@ CheeseX 是"AI 全过程学生项目平台"：每个**项目**是一个 git 仓�
 - **在沙箱里跑（spec §9.1）**：`claude` 不在宿主机跑，而是在**每频道一个 tmux 会话**里跑，会话在**每房间一个 Docker 容器**内；agent 连同它的**原生工具**（Bash/Read/Write/Edit/Grep/Glob）被容器牢笼隔离。容器常驻、跨回合复用，挂载该频道的 git worktree + 持久 session 目录（`CLAUDE_CONFIG_DIR`）。同一套流程也跑在用户自己入册的机器和租来的云机器上，只差一层 transport。
 - **平台动作走 `cheese` CLI（不走 MCP）**：改平台状态（设实况文档、记记忆、创建任务、发通知/决策请求、递验收卡、关闭任务）一律调容器里的 `cheese` CLI（`backend/sandbox/cheese`），它经 REST 打回后端（`host.docker.internal`）。cheese 是一个 **Claude Code Skill**（`backend/sandbox/skills/cheese/SKILL.md`，挂进 `~/.claude/skills`，`setting_sources=["user"]` + `skills=["cheese"]` 自动发现），不是 system-prompt 大块塞工具。代码/产物则直接用原生工具写、跑。
 - **cheese 写接口有 token 鉴权**：`Authorization: Bearer`（每容器注入 `CHEESE_TOKEN`），只有芝士调的写路由声明一项只有 AI 队友才有的权限（`Can`，`backend/app/api/write_access.py`；`project_permissions.AGENT_ONLY`），前端只读这些路径、不受影响。
-- **记忆**：数据库里一行行结构化的记录（`memory_files`：名字、类型、一句话描述、正文），会话目录里没有它。agent 用平台工具 `cheese_memory`（`list` / `read` / `create` / `update` / `delete`）读写，每一次调用按这一轮开轮时落下的授权判（`turn_memory_grants`）。说明书进 system prompt、平台按行现拼的 team 索引进开场快照，私聊里那个人的 private 索引单独一块给会话，正文让 agent 自己读；只对记得住房间记忆的 harness 给（注册表的 `Harness.keeps_memory`）。详见 `docs/manual/dev/memory.md`；🟡 整理（dream）现在不跑。
+- **记忆**：数据库里一行行结构化的记录（`memory_files`：名字、类型、一句话描述、正文），会话目录里没有它。agent 用平台工具 `cheese_memory`（`list` / `read` / `create` / `update` / `delete`）读写，每一次调用按这一轮开轮时落下的授权判（`turn_memory_grants`）。说明书进 system prompt、平台按行现拼的 team 索引进开场快照，私聊里那个人的 private 索引单独一块给会话，正文让 agent 自己读；只对记得住房间记忆的 harness 给（注册表的 `Harness.keeps_memory`）。整理（dream）读公开频道和各人私聊里成员说过的话，按作用域提取、合并，写回说话的那个作用域。详见 `docs/manual/dev/memory.md`。
 
 ### 3.3 任务  ✅
 
