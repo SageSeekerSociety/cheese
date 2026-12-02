@@ -28,15 +28,17 @@ holds the memory file as it then was, which reads back the same way.
 
 from __future__ import annotations
 
+import copy
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.sentences import say
 from app.domain.assistant import gate
+from app.domain.assistant.models import AssistantChange
 from app.domain.day_windows import utc_now
 from app.domain.memory.files import (
     Memory,
@@ -57,6 +59,9 @@ from app.domain.memory.models import MemoryFileChange, MemoryFileRecord
 from app.domain.memory.writers import MemoryWriter
 
 SCOPE = MemoryFileScope.personal
+
+#: On a card (``AssistantChange.payload``) whose memory text was cleared.
+CLEARED = "cleared"
 
 #: The order the settings page lists memories in: the index's.
 _TYPE_ORDER = {kind: n for n, kind in enumerate(MemoryType)}
@@ -293,9 +298,10 @@ async def clear(
 
     The settings page promises the person their 芝士 forgets what it knew of
     them, so the history of their memory goes with it (a change keeps the
-    whole text, and could put it back), and the tidy starts reading their
-    conversations from now: what it would read before this moment is what
-    was just cleared."""
+    whole text, and could put it back): the change records, and the text the
+    cards of their answers keep for undoing (``CLEARED`` on a card, which
+    then undoes nothing). The tidy starts reading their conversations from
+    now: what it would read before this moment is what was just cleared."""
     # The rules first: a tidy writing now holds them, then the memories.
     await gate.read_conversations_from(session, user_id, now)
     gone = await session.execute(
@@ -312,6 +318,21 @@ async def clear(
             MemoryFileChange.owner_handle == handle,
         )
     )
+    cards = await session.scalars(
+        select(AssistantChange).where(
+            AssistantChange.user_id == user_id, AssistantChange.kind == "memory"
+        )
+    )
+    for card in cards:
+        payload = copy.deepcopy(card.payload)
+        kept = payload.get("changed", {}).get("memory", {})
+        for side in ("before", "after"):
+            # Whether there was a memory before and after stays, for what the
+            # card says it did; its text goes.
+            if kept.get(side) is not None:
+                kept[side] = ""
+        payload[CLEARED] = True
+        card.payload = payload
     return int(getattr(gone, "rowcount", 0) or 0)
 
 

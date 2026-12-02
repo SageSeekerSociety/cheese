@@ -16,12 +16,12 @@ from sqlalchemy import select, update
 from app.domain.assistant import memory as assistant_memory
 from app.domain.assistant import memory_tidy
 from app.domain.assistant.models import AssistantMessage, AssistantRules
-from app.domain.gateway_chat import Completion, Usage
+from app.domain.gateway_chat import Completion, GatewayCallError, Usage
 from app.domain.memory.models import MemoryFileRecord
 from app.domain.memory.writers import MemoryWriter
 from app.domain.usage.models import ResourceUsage
 from tests.integration.test_assistant import _ledger_user
-from tests.integration.test_assistant_memory import _auth, _memory
+from tests.integration.test_assistant_memory import _auth
 
 MEMORIES = [
     ("formal-to-teachers", "给老师写东西用书面语", "feedback", "不用「哈」「呀」。"),
@@ -377,6 +377,71 @@ def test_someone_with_no_memory_yet_but_new_words_is_due(client):
     assert user_id in _db(client, due)
 
 
+class _Down:
+    """A gateway that does not answer."""
+
+    prompts: list[str] = []
+
+    async def complete(self, **kwargs) -> Completion:
+        raise GatewayCallError("down")
+
+
+def test_words_a_failed_tidy_did_not_take_in_are_read_by_the_next(client):
+    """A tidy that failed leaves the read position where it was; the person
+    is due again once the wait is over, without having to say anything new."""
+    user_id = _seed(client, memories=[])
+    _said(client, "alice", ("user", "记住我在带操作系统助教课"))
+    now = _now()
+
+    assert _tidy(client, user_id, _Down(), now=now) == "failed"
+
+    async def due(db):
+        return [u for u, _ in await memory_tidy.due(db, now + timedelta(hours=25))]
+
+    assert user_id in _db(client, due)
+
+
+def test_a_memory_merged_from_and_kept_that_changed_meanwhile_keeps_the_tidy_out(
+    client,
+):
+    user_id = _seed(client)
+
+    def merged_but_kept(prompt):
+        ids = _ids(prompt)
+        return {
+            "update": [
+                {
+                    "entry_id": ids["formal-to-teachers"],
+                    "body": "不用「哈」「呀」，开头称呼「X 老师」。",
+                    "sources": [
+                        {"kind": "entry", "id": ids["formal-writing-teachers"]}
+                    ],
+                }
+            ]
+        }
+
+    async def edited_meanwhile():
+        async with client.test_factory() as db:
+            await assistant_memory.save(
+                db,
+                "alice",
+                assistant_memory.made(
+                    "formal-writing-teachers",
+                    "写给老师的消息要正式",
+                    "feedback",
+                    "称呼「X 教授」。",
+                ),
+                by="alice",
+                writer=MemoryWriter.panel,
+            )
+            await db.commit()
+
+    assert (
+        _tidy(client, user_id, _Model(merged_but_kept, edited_meanwhile)) == "conflict"
+    )
+    assert _rows(client)["formal-to-teachers"].body == "不用「哈」「呀」。"
+
+
 def test_who_is_due_enough_changed_not_too_soon_and_memory_on(client):
     user_id = _seed(client)
     now = _now()
@@ -474,6 +539,22 @@ def test_a_tidy_is_undone_whole_from_the_settings_page(client):
     assert rows["formal-to-teachers"].description == "给老师写东西用书面语"
     again = client.post(f"/assistant/memory/tidies/{event['id']}/undo", headers=me)
     assert again.status_code == 409
+
+
+def test_an_undone_tidy_is_not_undone_again_over_what_came_after(client):
+    """The person undoes a tidy, then deletes on purpose a memory the undo
+    brought back; undoing the tidy again (from a page still showing it) does
+    not bring it back a second time."""
+    _tidy_with_all_three(client)
+    me = _auth(client, "alice")
+    [event] = client.get("/assistant/memory/tidies", headers=me).json()["data"]["items"]
+    client.post(f"/assistant/memory/tidies/{event['id']}/undo", headers=me)
+    client.delete("/assistant/memory/defense-date", headers=me)
+
+    r = client.post(f"/assistant/memory/tidies/{event['id']}/undo", headers=me)
+
+    assert r.status_code == 409, r.text
+    assert "defense-date" not in _rows(client)
 
 
 def test_a_tidy_edited_since_is_not_undone_at_all(client):

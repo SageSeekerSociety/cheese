@@ -14,6 +14,7 @@
   "memoryScopeInvalid": "scope must be team or private",
   "memoryTidyMovedSince": "“{name}” has changed since this tidy, so the tidy can no longer be undone as a whole",
   "memoryTidyNotFound": "There is no such tidy, or it is past the time it is kept",
+  "memoryTidyUndoneAlready": "This tidy has already been undone",
   "memoryTypeInvalid": "type must be user / feedback / project / reference / communication",
   "migrationAnswerUnreadable": "The model's answer for this batch can't be read: {reason}",
   "migrationCreateExists": "{source} is to create {target}, but it already exists. Use merge to change it",

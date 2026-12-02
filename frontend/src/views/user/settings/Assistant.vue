@@ -132,11 +132,19 @@ async function undoTidy(id: string) {
   await run(async () => {
     try {
       tidies.value = (await undoAssistantMemoryTidy(id)).items
-      memory.value = await getAssistantMemory()
     } catch (e) {
       tidyError.value = e instanceof Error ? e.message : String(e)
       throw e
     }
+    memory.value = await getAssistantMemory()
+  })
+}
+
+/** 全部清除连整理记录一起删掉：列表跟着清空。 */
+async function clearMemory() {
+  await run(async () => {
+    memory.value = await clearAssistantMemory()
+    tidies.value = (await getAssistantMemoryTidies()).items
   })
 }
 
@@ -186,7 +194,7 @@ async function saveRoutine(id: string | null, body: AssistantRoutineForm): Promi
     @memory-enabled="(on: boolean) => remembered(() => setAssistantMemoryEnabled(on))"
     @memory-edit="(name: string, d: string, text: string) => remembered(() => saveAssistantMemoryItem(name, d, text))"
     @memory-delete="(name: string) => remembered(() => deleteAssistantMemoryItem(name))"
-    @memory-clear="remembered(clearAssistantMemory)"
+    @memory-clear="clearMemory"
     @tidy-undo="undoTidy"
     @open-conversation="openAgentConversation"
   />

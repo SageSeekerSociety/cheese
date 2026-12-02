@@ -1091,7 +1091,9 @@ async def get_memory_tidies(db: DbSession, auth: AuthUser) -> dict:
 
 @router.post(
     "/memory/tidies/{event_id}/undo",
-    dependencies=[ROUTE_DECIDES],
+    # What it writes back is the caller's own memory; whose tidy it is the
+    # handler reads from the caller, so another person's is not found.
+    dependencies=[AS_ONESELF],
     **typed_response(MemoryTidiesOut),
 )
 async def undo_memory_tidy(

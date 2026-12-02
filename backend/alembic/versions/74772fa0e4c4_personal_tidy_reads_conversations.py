@@ -6,11 +6,11 @@ Create Date: 2026-12-02
 
 The tidy of a person's own memory (``assistant.memory_tidy``) now reads what
 they said in their own 芝士's conversations. Where it has read up to is kept
-on their rules row. It reads nothing said before this release: every person
-who has a conversation gets a rules row whose read position starts now (a
-person with no rules row yet gets one with the default rules, as the tidy and
-the memory switch already make it); a person with no conversation yet has
-nothing before now to skip, and keeps NULL, which reads all of theirs.
+on their rules row. It reads nothing said before this release: every rules
+row there is, and a new one with the default rules for every person who has
+a conversation and no rules row yet (as the tidy and the memory switch
+already make it), reads from now. Only a person with neither stays NULL, and
+has nothing said before now to skip: NULL reads all of theirs.
 
 The previous release does not map the column.
 """

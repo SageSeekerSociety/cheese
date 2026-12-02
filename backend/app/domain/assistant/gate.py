@@ -428,6 +428,16 @@ async def _own_rules(session: AsyncSession, user_id: int) -> AssistantRules:
     return row
 
 
+async def memory_on(session: AsyncSession, user_id: int, *, lock: bool) -> bool:
+    """Whether the person's 芝士 may use their memory now. ``lock`` holds
+    their rules row until the caller commits: a write made under it cannot
+    land after memory was turned off or cleared (both take the row first)."""
+    row = await session.get(
+        AssistantRules, user_id, with_for_update=lock, populate_existing=lock
+    )
+    return True if row is None else bool(row.memory)
+
+
 async def set_memory(
     session: AsyncSession, user_id: int, on: bool, *, now: datetime
 ) -> AssistantRules:

@@ -18,6 +18,7 @@ import {
   ASSISTANT_RECENT,
   ASSISTANT_ROUTINES,
   ASSISTANT_RULES,
+  ASSISTANT_TIDIES,
 } from './catalogViewSettingsWorkspaceFixtures'
 
 import AssistantPanel from '@/components/assistant/AssistantPanel.vue'
@@ -659,6 +660,8 @@ export const VIEW_ASSISTANT_ENTRIES: CatalogEntry[] = [
     args: {
       rules: ASSISTANT_RULES,
       memory: ASSISTANT_MEMORY,
+      tidies: ASSISTANT_TIDIES,
+      tidyError: '',
       routines: ASSISTANT_ROUTINES,
       recent: ASSISTANT_RECENT,
       loading: false,
@@ -688,6 +691,7 @@ export const VIEW_ASSISTANT_ENTRIES: CatalogEntry[] = [
         props: {
           routines: [],
           memory: { enabled: false, items: [] },
+          tidies: [],
           rules: { ...ASSISTANT_RULES, askItems: [], allowItems: [] },
         },
         expect: '还没有例行事务',

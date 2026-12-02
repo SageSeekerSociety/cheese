@@ -212,19 +212,84 @@ def test_every_road_that_changes_the_memory_is_in_its_history(client):
         json={"description": "给老师写东西要正式", "text": "用书面语。"},
         headers=me,
     )
+    # A later answer of 芝士's deletes it, and the person undoes that answer.
+    later = _acting(client, "alice")
     _call(
         client,
-        acting,
+        later,
         action="delete",
         name="formal-to-teachers",
-        expected_version=_version(client, acting, "formal-to-teachers"),
+        expected_version=_version(client, later, "formal-to-teachers"),
     )
+    r = client.post(
+        f"/assistant/changes/{_last_card(client)}/undo", json={}, headers=me
+    )
+    assert r.status_code == 200, r.text
 
     assert _history(client, "alice") == [
         (MemoryWriter.assistant.value, "formal-to-teachers"),
         (MemoryWriter.panel.value, "formal-to-teachers"),
         (MemoryWriter.assistant.value, "formal-to-teachers"),
+        (MemoryWriter.restore.value, "formal-to-teachers"),
     ]
+
+
+def _last_card(client) -> int:
+    async def newest(db):
+        return await db.scalar(
+            select(AssistantChange.id)
+            .where(AssistantChange.kind == "memory")
+            .order_by(AssistantChange.id.desc())
+            .limit(1)
+        )
+
+    return _db(client, newest)
+
+
+def test_after_clearing_no_card_puts_a_memory_back(client):
+    """Clearing promises nothing can be restored: the cards of earlier answers
+    keep the text they would undo to, and lose it with the rest."""
+    me, acting = _auth(client, "alice"), _acting(client, "alice")
+    _remember(client, acting)
+    later = _acting(client, "alice")
+    _call(
+        client,
+        later,
+        action="delete",
+        name="formal-to-teachers",
+        expected_version=_version(client, later, "formal-to-teachers"),
+    )
+    card = _last_card(client)
+
+    client.delete("/assistant/memory", headers=me)
+    r = client.post(f"/assistant/changes/{card}/undo", json={}, headers=me)
+
+    assert r.status_code == 400, r.text
+    assert _memory(client, me)["items"] == []
+
+    async def kept(db):
+        return [c.payload for c in await db.scalars(select(AssistantChange))]
+
+    assert FORMAL["body"] not in json.dumps(_db(client, kept), ensure_ascii=False)
+
+
+def test_only_the_persons_own_cheese_reaches_their_memory(client):
+    """A credential a project's teammate answers under, or one bound to a
+    room, is not the person's own 芝士, even though it acts as the person."""
+    me = _auth(client, "alice")
+    user_id = _ledger_user(client, "alice")[0]
+    for bound in ({"agent": "cheese-0a1b2c3d4e5f"}, {"topic_id": str(uuid.uuid4())}):
+        token = mint_delegated_credential(
+            user_id=user_id,
+            handle="alice",
+            work=str(uuid.uuid4()),
+            ttl_s=300,
+            read_only=False,
+            **bound,
+        )
+        r = _call(client, {"Authorization": f"Bearer {token}"}, **FORMAL)
+        assert r.status_code in (401, 403), (bound, r.text)
+    assert _memory(client, me)["items"] == []
 
 
 def test_the_person_edits_deletes_and_clears_and_clearing_leaves_no_history(client):

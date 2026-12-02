@@ -932,6 +932,10 @@ async def _notify_back(db, resolver, same, parts: list[str], redo: bool) -> dict
 changes.register("notify", parts=lambda payload: ["level"], apply=_notify_back)
 
 
+#: The verbs of `cheese_memory` that change the person's memory.
+WRITES = frozenset({"create", "update", "delete"})
+
+
 class MemoryIn(BaseModel):
     action: Literal["list", "read", "create", "update", "delete"]
     name: str = ""
@@ -965,10 +969,20 @@ async def agent_memory(
     While the person has memory turned off, nothing is read and nothing
     written."""
     claims = resolver.delegation()
-    if claims is None or claims.user_id is None or not claims.work:
+    if (
+        claims is None
+        or claims.user_id is None
+        or not claims.work
+        # The person's own 芝士 only: not a project's teammate, nor a
+        # credential bound to a room.
+        or claims.agent is not None
+        or claims.topic_id is not None
+    ):
         raise AuthenticationRequiredError(say("invalidToken"))
     me = await _person(resolver, db)
-    if not (await gate.rules_of(db, me.user_id)).memory:
+    # A write holds the person's rules until it commits, so it cannot land
+    # after memory was turned off or cleared in between.
+    if not await gate.memory_on(db, me.user_id, lock=body.action in WRITES):
         raise BadRequestError(say("assistantMemoryOff"))
     if body.action == "list":
         entries = await assistant_memory.entries(db, me.handle)
@@ -1080,6 +1094,8 @@ async def _memory_back(db, resolver, same, parts: list[str], redo: bool) -> dict
     the same name)."""
     actor = await resolver.resolve()
     first, last = same[0], same[-1]
+    if any(row.payload.get(assistant_memory.CLEARED) for row in same):
+        raise BadRequestError(say("assistantMemoryCleared"))
     content = (last if redo else first).payload["changed"]["memory"][
         "after" if redo else "before"
     ]

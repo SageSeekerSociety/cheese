@@ -249,8 +249,9 @@ async def read_words(
 async def due(session: AsyncSession, now: datetime) -> list[tuple[int, str]]:
     """The people whose memory is worth tidying now, as (user id, handle),
     memory on, and their last tidy long enough ago (or, with a backlog left,
-    a little while ago): those who said something new since it, and those
-    with enough memories changed since it."""
+    a little while ago): those who said something the tidy has not read yet
+    (past where it read up to, which a tidy that failed or was refused left
+    where it was), and those with enough memories changed since it."""
     rows = (
         select(
             MemoryFileRecord.owner_handle.label("handle"),
@@ -268,6 +269,9 @@ async def due(session: AsyncSession, now: datetime) -> list[tuple[int, str]]:
     cutoff = AssistantRules.memory_tidy_cursor["cutoff_at"].astext.cast(
         DateTime(timezone=True)
     )
+    read_up_to = AssistantRules.memory_tidy_cursor["cursor"][0].astext.cast(
+        DateTime(timezone=True)
+    )
     said_since = exists(
         select(AssistantMessage.id)
         .join(AssistantConversation, _IN_CONVERSATION)
@@ -275,8 +279,7 @@ async def due(session: AsyncSession, now: datetime) -> list[tuple[int, str]]:
             AssistantConversation.user_id == User.id,
             _OWN_WORDS,
             AssistantMessage.created_at < now - SETTLE,
-            # The last tidy left what was younger than SETTLE for the next.
-            or_(last.is_(None), AssistantMessage.created_at > last - SETTLE),
+            or_(read_up_to.is_(None), AssistantMessage.created_at > read_up_to),
             or_(cutoff.is_(None), AssistantMessage.created_at >= cutoff),
         )
     )
@@ -393,6 +396,26 @@ async def _still(
         raise MemoryFileConflict(entry.name, entry.version, row)
 
 
+def _merged_from(
+    plan: dream.DreamPlan | None, snapshot: list[dream.SnapshotEntry]
+) -> list[dream.SnapshotEntry]:
+    """The memories the plan cites as a source (``kind: entry``) and neither
+    rewrites nor deletes."""
+    if plan is None:
+        return []
+    by_id = {str(entry.id): entry for entry in snapshot}
+    touched = {str(c.entry.id) for c in plan.updates} | {
+        str(e.id) for e in plan.deletes
+    }
+    cited = {
+        source["id"]
+        for change in [*plan.updates, *plan.creates]
+        for source in change.sources
+        if source.get("kind") == "entry"
+    }
+    return [by_id[i] for i in sorted(cited - touched) if i in by_id]
+
+
 async def _write(
     session: AsyncSession,
     user_id: int,
@@ -400,6 +423,7 @@ async def _write(
     read: dict | None,
     plan: dream.DreamPlan | None,
     moved_to: TidyCursor,
+    snapshot: list[dream.SnapshotEntry],
 ) -> str:
     """Write the plan (None: nothing) and move the read position, in one
     transaction; or nothing of either. What happened, in a word."""
@@ -411,6 +435,10 @@ async def _write(
     writer = MemoryWriter.assistant_tidy
     scope = assistant_memory.SCOPE
     try:
+        # A memory merged into another, and kept, was read at a version too:
+        # edited meanwhile, the merged text no longer says what it says.
+        for entry in _merged_from(plan, snapshot):
+            await _still(store, handle, entry)
         for change in [] if plan is None else plan.updates:
             await _still(store, handle, change.entry)
             await store.update(
@@ -512,7 +540,7 @@ async def tidy(
         cutoff_at=cursor.cutoff_at,
     )
     if not batch.fed and len(entries) < AT_LEAST:
-        result = await _write(session, user_id, handle, read, None, after)
+        result = await _write(session, user_id, handle, read, None, after, [])
         return "small" if result == "nothing" else result
     if chat is None:
         chat = await gate.gatekeeper(session)
@@ -564,7 +592,7 @@ async def tidy(
         logger.info("memory tidy refused user=%s: %s", user_id, exc)
         await _keep_cursor(session, user_id, read, after)
         return "refused"
-    result = await _write(session, user_id, handle, read, plan, after)
+    result = await _write(session, user_id, handle, read, plan, after, snapshot)
     if result == "unusable":
         await _unusable(session, user_id, read, cursor, after)
         return "refused"
@@ -713,6 +741,16 @@ async def undo(session: AsyncSession, handle: str, event_id: uuid.UUID) -> int:
     ).all()
     if not changes:
         raise NotFoundError(say("memoryTidyNotFound"))
+    undone = await session.scalar(
+        select(MemoryFileChange.id)
+        .where(*_mine(handle), MemoryFileChange.event_id == undo_event_of(event_id))
+        .limit(1)
+    )
+    if undone is not None:
+        # Undone already: what it wrote back may have been changed since by
+        # the person on purpose (a memory deleted again), and a second undo
+        # would write it back over that.
+        raise ConflictError(say("memoryTidyUndoneAlready"))
     store = MemoryFileStore(session)
     store.event_id = undo_event_of(event_id)
     scope = assistant_memory.SCOPE

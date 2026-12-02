@@ -21,6 +21,7 @@ const {
   deleteMemoryMock,
   tidiesMock,
   undoTidyMock,
+  clearMemoryMock,
 } = vi.hoisted(() => ({
   rulesMock: vi.fn(),
   saveMock: vi.fn(),
@@ -32,6 +33,7 @@ const {
   deleteMemoryMock: vi.fn(),
   tidiesMock: vi.fn(),
   undoTidyMock: vi.fn(),
+  clearMemoryMock: vi.fn(),
 }))
 
 vi.mock('@/api', () => ({
@@ -44,7 +46,7 @@ vi.mock('@/api', () => ({
   saveAssistantMemoryItem: editMemoryMock,
   deleteAssistantMemoryItem: deleteMemoryMock,
   setAssistantMemoryEnabled: vi.fn(),
-  clearAssistantMemory: vi.fn(),
+  clearAssistantMemory: clearMemoryMock,
   getAssistantMemoryTidies: tidiesMock,
   undoAssistantMemoryTidy: undoTidyMock,
 }))
@@ -230,6 +232,20 @@ describe('芝士 settings', () => {
     expect(undoTidyMock).toHaveBeenCalledWith('t1')
     expect(view.getByText('答辩日期')).toBeTruthy()
     expect(view.queryByRole('button', { name: '撤销这次整理' })).toBeNull()
+  })
+
+  it('clearing everything takes the tidies with it', async () => {
+    clearMemoryMock.mockResolvedValue({ enabled: true, items: [] })
+    const view = mount()
+    await waitFor(() => expect(view.getByRole('button', { name: '撤销这次整理' })).toBeTruthy())
+    tidiesMock.mockResolvedValue({ items: [] })
+
+    await fireEvent.click(view.getByRole('button', { name: '全部清除' }))
+    const [confirm] = view.getAllByRole('button', { name: '全部清除' }).slice(-1)
+    await fireEvent.click(confirm)
+
+    await waitFor(() => expect(view.queryByRole('button', { name: '撤销这次整理' })).toBeNull())
+    expect(clearMemoryMock).toHaveBeenCalled()
   })
 
   it('a tidy that cannot be undone says why and stays undoable', async () => {
