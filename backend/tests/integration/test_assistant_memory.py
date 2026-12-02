@@ -20,10 +20,11 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 
 from app.api.routes import assistant_agent
+from app.core.errors import BadRequestError
 from app.core.sandbox_auth import mint_delegated_credential
-from app.domain.assistant import gate
+from app.domain.assistant import changes, gate
 from app.domain.assistant import memory as assistant_memory
-from app.domain.assistant.models import AssistantChange
+from app.domain.assistant.models import AssistantChange, AssistantMessage
 from app.domain.memory.files import MemoryFileScope
 from app.domain.memory.files_store import memory_index, private_index
 from app.domain.memory.models import MemoryFileChange, MemoryFileRecord
@@ -497,3 +498,103 @@ def test_a_clear_waits_for_a_write_of_cheeses_already_under_way(client):
             await writing.commit()
 
     asyncio.run(race())
+
+
+def _forgotten_on_a_card(client, me: dict) -> int:
+    """芝士 remembers FORMAL, then forgets it in a later answer; that card."""
+    acting = _acting(client, "alice")
+    _remember(client, acting)
+    later = _acting(client, "alice")
+    r = _call(
+        client,
+        later,
+        action="delete",
+        name="formal-to-teachers",
+        expected_version=_version(client, later, "formal-to-teachers"),
+    )
+    assert r.status_code == 200, r.text
+    return _last_card(client)
+
+
+def test_a_card_is_not_undone_while_memory_is_off(client):
+    """Turned off, nothing is added to memory: undoing a card that forgot a
+    memory would add it back, so it is refused, and stays possible once
+    memory is on again."""
+    me = _auth(client, "alice")
+    card = _forgotten_on_a_card(client, me)
+    client.put("/assistant/memory", json={"enabled": False}, headers=me)
+
+    r = client.post(f"/assistant/changes/{card}/undo", json={}, headers=me)
+
+    assert r.status_code == 400, r.text
+    on = client.put("/assistant/memory", json={"enabled": True}, headers=me)
+    assert on.json()["data"]["items"] == []
+    again = client.post(f"/assistant/changes/{card}/undo", json={}, headers=me)
+    assert again.status_code == 200, again.text
+    assert [i["name"] for i in _memory(client, me)["items"]] == ["formal-to-teachers"]
+
+
+def test_a_card_undone_as_memory_is_cleared_puts_nothing_back(client):
+    """An undo that read its card before a clear committed, and writes after,
+    finds the card cleared: the memory the person just cleared does not come
+    back."""
+    me = _auth(client, "alice")
+    card = _forgotten_on_a_card(client, me)
+    user_id = _ledger_user(client, "alice")[0]
+
+    async def race():
+        async with client.test_factory() as undoing, client.test_factory() as clearing:
+            row = await undoing.get(AssistantChange, card)
+            same = [
+                r
+                for r in await changes.of_work(undoing, row.work)
+                if r.kind == row.kind
+            ]
+            await assistant_memory.clear(
+                clearing, user_id, "alice", now=datetime.now(UTC)
+            )
+            await clearing.commit()
+            with pytest.raises(BadRequestError):
+                await assistant_memory.undo_card(undoing, "alice", same, redo=False)
+            await undoing.commit()
+
+    asyncio.run(race())
+
+    assert _memory(client, me)["items"] == []
+
+
+def test_an_answer_read_after_clearing_shows_no_memory_text_and_no_undo(client):
+    """An answer keeps a copy of its memory cards; read back after the person
+    cleared their memory, the cards carry none of the cleared text and say
+    they were cleared."""
+    me = _auth(client, "alice")
+    card = _forgotten_on_a_card(client, me)
+    conversation = client.post("/assistant/conversations", headers=me).json()["data"][
+        "id"
+    ]
+
+    async def answer(db):
+        told = changes.view(await db.get(AssistantChange, card))
+        for seq, (role, said) in enumerate(
+            [("user", "忘掉写给老师的要求"), ("assistant", "已忘记。")], start=1
+        ):
+            db.add(
+                AssistantMessage(
+                    conversation_id=uuid.UUID(conversation),
+                    seq=seq,
+                    role=role,
+                    text=said,
+                    parts={"edits": [told]} if role == "assistant" else None,
+                )
+            )
+
+    _db(client, answer)
+    client.delete("/assistant/memory", headers=me)
+
+    read = client.get(f"/assistant/conversations/{conversation}", headers=me)
+
+    assert read.status_code == 200, read.text
+    [edit] = read.json()["data"]["messages"][-1]["parts"]["edits"]
+    assert edit["changed"]["memory"]["cleared"] is True
+    assert FORMAL["body"] not in read.text
+    assert FORMAL["description"] not in read.text

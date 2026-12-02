@@ -1056,7 +1056,7 @@ async def agent_memory(
         db,
         user_id=me.user_id,
         work=claims.work,
-        kind="memory",
+        kind=assistant_memory.CARD,
         target=name,
         payload={
             "title": "记忆",
@@ -1089,21 +1089,12 @@ def _described(snapshot: str, name: str) -> str:
 
 async def _memory_back(db, resolver, same, parts: list[str], redo: bool) -> dict:
     """Put a memory back as it was before the answer, or as it left it, as
-    the person's own change. ``target`` is the memory's name (a card kept
-    before memories were rows says its file, ``<name>.md``, which reads as
-    the same name)."""
+    the person's own change (``assistant_memory.undo_card``)."""
     actor = await resolver.resolve()
-    first, last = same[0], same[-1]
-    if any(row.payload.get(assistant_memory.CLEARED) for row in same):
-        raise BadRequestError(say("assistantMemoryCleared"))
-    content = (last if redo else first).payload["changed"]["memory"][
-        "after" if redo else "before"
-    ]
-    await assistant_memory.put(db, actor.handle, first.target, content, by=actor.handle)
-    return {"memory": first.target, "kept": content is not None}
+    return await assistant_memory.undo_card(db, actor.handle, same, redo=redo)
 
 
-changes.register("memory", parts=lambda payload: ["memory"], apply=_memory_back)
+changes.register(assistant_memory.CARD, parts=lambda _: ["memory"], apply=_memory_back)
 
 
 # --- what 芝士 does on its own ----------------------------------------------

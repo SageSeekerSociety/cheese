@@ -30,14 +30,16 @@ from __future__ import annotations
 
 import copy
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.errors import BadRequestError
 from app.core.sentences import say
-from app.domain.assistant import gate
+from app.domain.assistant import changes, gate
 from app.domain.assistant.models import AssistantChange
 from app.domain.day_windows import utc_now
 from app.domain.memory.files import (
@@ -60,6 +62,9 @@ from app.domain.memory.writers import MemoryWriter
 
 SCOPE = MemoryFileScope.personal
 
+#: The kind of an answer's card (``AssistantChange.kind``) that changed the
+#: person's memory.
+CARD = "memory"
 #: On a card (``AssistantChange.payload``) whose memory text was cleared.
 CLEARED = "cleared"
 
@@ -291,6 +296,35 @@ async def put(
     )
 
 
+async def undo_card(
+    session: AsyncSession,
+    handle: str,
+    same: Sequence[AssistantChange],
+    *,
+    redo: bool,
+) -> dict:
+    """Put a memory back as it was before an answer (``same``: its cards on
+    that memory, in order), or as it left it: what undoing, or redoing, a
+    card does. ``target`` is the memory's name (a card kept before memories
+    were rows says its file, ``<name>.md``, which reads as the same name).
+
+    Like every write to the person's memory it holds their rules until it
+    commits (``gate.memory_on``): refused while memory is off, and a clear
+    that took the rules first has taken the text off the cards, which are
+    read again under the lock."""
+    first, last = same[0], same[-1]
+    if not await gate.memory_on(session, first.user_id, lock=True):
+        raise BadRequestError(say("assistantMemoryOffNoUndo"))
+    await changes.read_again(session, same)
+    if any(row.payload.get(CLEARED) for row in same):
+        raise BadRequestError(say("assistantMemoryCleared"))
+    content = (last if redo else first).payload["changed"]["memory"][
+        "after" if redo else "before"
+    ]
+    await put(session, handle, first.target, content, by=handle)
+    return {"memory": first.target, "kept": content is not None}
+
+
 async def clear(
     session: AsyncSession, user_id: int, handle: str, *, now: datetime
 ) -> int:
@@ -320,20 +354,46 @@ async def clear(
     )
     cards = await session.scalars(
         select(AssistantChange).where(
-            AssistantChange.user_id == user_id, AssistantChange.kind == "memory"
+            AssistantChange.user_id == user_id, AssistantChange.kind == CARD
         )
     )
     for card in cards:
-        payload = copy.deepcopy(card.payload)
-        kept = payload.get("changed", {}).get("memory", {})
-        for side in ("before", "after"):
-            # Whether there was a memory before and after stays, for what the
-            # card says it did; its text goes.
-            if kept.get(side) is not None:
-                kept[side] = ""
-        payload[CLEARED] = True
-        card.payload = payload
+        card.payload = cleared_card(card.payload)
     return int(getattr(gone, "rowcount", 0) or 0)
+
+
+def cleared_card(card: dict) -> dict:
+    """A memory card (a change's payload, or the copy an answer keeps of it)
+    with the memory's words taken off: whether there was a memory before and
+    after stays, for what the card says it did. Marked ``CLEARED`` twice: on
+    the card, which then undoes nothing, and on the change it shows, which
+    the panel reads to show the card cleared (``draftChangeView``)."""
+    out = copy.deepcopy(card)
+    kept = out.setdefault("changed", {}).setdefault("memory", {})
+    for side in ("before", "after"):
+        if kept.get(side) is not None:
+            kept[side] = ""
+    kept["label"] = ""
+    kept[CLEARED] = True
+    out[CLEARED] = True
+    return out
+
+
+async def cleared_of(session: AsyncSession, user_id: int, ids: list[int]) -> set[int]:
+    """Which of these cards of the person's lost their memory's words to a
+    clear: an answer keeps a copy of its cards as they were told, words
+    included, and shows them as they stand now."""
+    if not ids:
+        return set()
+    found = await session.scalars(
+        select(AssistantChange.id).where(
+            AssistantChange.id.in_(ids),
+            AssistantChange.user_id == user_id,
+            AssistantChange.kind == CARD,
+            AssistantChange.payload[CLEARED].as_boolean().is_(True),
+        )
+    )
+    return set(found.all())
 
 
 def made(name: str, description: str, kind: str, body: str) -> Memory:

@@ -375,6 +375,34 @@ describe('writesView', () => {
       ],
     ])
   })
+
+  const forgotten = (more: Partial<AssistantEdit>) =>
+    ({
+      ...edit(4, 0, {}),
+      kind: 'memory',
+      title: '记忆',
+      undoable: true,
+      changed: { memory: { label: '给老师写东西用书面语', before: 'a', after: null } },
+      ...more,
+    }) as unknown as AssistantEdit
+
+  it('撤销之后，记忆卡不再说「已忘记」，说已撤销', () => {
+    const [card] = writesView([forgotten({ undone: ['memory'] })], terms, null).changes
+
+    expect(card.rows[0].label).toBe(t('tasks.assistant.changes.memory.undone'))
+    expect(card.rows[0].label).not.toBe(t('tasks.assistant.changes.memory.forgotten'))
+    expect(card.rows[0].undone).toBe(true)
+  })
+
+  it('记忆全部清除之后，卡上没有那条记忆的描述，也不能撤销', () => {
+    const cleared = forgotten({
+      changed: { memory: { label: '', before: '', after: null, cleared: true } as never },
+    })
+    const [card] = writesView([cleared], terms, null).changes
+
+    expect(card.rows[0].value).toBe(t('tasks.assistant.changes.memory.cleared'))
+    expect(card.canUndo).toBe(false)
+  })
 })
 
 describe('interleave', () => {

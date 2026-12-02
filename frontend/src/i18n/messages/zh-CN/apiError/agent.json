@@ -32,6 +32,7 @@
   "assistantInviteThenAdmin": "不在项目里的人要先以成员身份邀请，加入后才能设为管理员",
   "assistantMemoryCleared": "记忆已全部清除，这条改动不能再撤销或重做",
   "assistantMemoryOff": "用户在设置里关闭了记忆，现在不读、不记也不改。",
+  "assistantMemoryOffNoUndo": "记忆已在设置里关闭，打开后才能撤销",
   "assistantNoLongerWaiting": "「{ref}」已经不在待办里了：处理过了，或者已被撤回。",
   "assistantNoReviewCard": "这个任务还没有审阅卡",
   "assistantNotOpen": "芝士暂未开放，稍后再试。",

@@ -306,16 +306,14 @@ async def read_earlier(
 async def _messages_out(db, user_id: int, messages) -> list[dict]:
     """Messages as the panel shows them, each kept answer's parts as they
     stand now."""
-    undone = await changes.undone_of(
-        db,
-        user_id,
-        [
-            e["id"]
-            for m in messages
-            for e in (m.parts or {}).get("edits") or []
-            if isinstance(e.get("id"), int)
-        ],
-    )
+    edits = [
+        e["id"]
+        for m in messages
+        for e in (m.parts or {}).get("edits") or []
+        if isinstance(e.get("id"), int)
+    ]
+    undone = await changes.undone_of(db, user_id, edits)
+    cleared = await assistant_memory.cleared_of(db, user_id, edits)
     drafted = await proposals.now_of(
         db,
         user_id,
@@ -333,7 +331,7 @@ async def _messages_out(db, user_id: int, messages) -> list[dict]:
             "text": m.text,
             "stopped": m.stopped,
             "at": m.created_at.isoformat(),
-            **({"parts": _now(m.parts, undone, drafted)} if m.parts else {}),
+            **({"parts": _now(m.parts, undone, cleared, drafted)} if m.parts else {}),
         }
         for m in messages
     ]
@@ -342,15 +340,21 @@ async def _messages_out(db, user_id: int, messages) -> list[dict]:
 def _now(
     parts: dict,
     undone: dict[int, list],
+    cleared: set[int],
     drafted: dict[int, tuple[str, dict | None]],
 ) -> dict:
     """A kept answer's parts as they stand now: what is undone of its changes,
-    and whether what it drafted was sent."""
+    which of its memory cards lost their words to a clear, and whether what
+    it drafted was sent."""
     out = dict(parts)
     if parts.get("edits"):
+        edits = [
+            assistant_memory.cleared_card(e) if e.get("id") in cleared else e
+            for e in parts["edits"]
+        ]
         out["edits"] = [
             {**e, "undone": undone[e["id"]]} if e.get("id") in undone else e
-            for e in parts["edits"]
+            for e in edits
         ]
     if parts.get("proposals"):
         out["proposals"] = [
@@ -1102,7 +1106,7 @@ async def undo_memory_tidy(
     """Put back everything one tidy changed, or nothing when any of it has
     changed since (409). A tidy not the person's is not found."""
     handle = await _handle(db, auth.user_id)
-    await memory_tidy.undo(db, handle, event_id)
+    await memory_tidy.undo(db, auth.user_id, handle, event_id)
     await db.commit()
     return ok(await _tidies_out(db, handle))
 
