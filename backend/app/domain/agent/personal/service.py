@@ -720,6 +720,9 @@ class Answers:
             async with self._sessions() as session:
                 store = AssistantConversations(session)
                 conversation = await store.owned(user_id, conversation_id)
+                parts = await assistant_memory.kept(
+                    session, user_id, consumption.work_id, parts
+                )
                 await store.append(
                     conversation,
                     "assistant",

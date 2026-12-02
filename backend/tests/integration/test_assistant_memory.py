@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import uuid
 from datetime import UTC, datetime
 
@@ -598,3 +599,116 @@ def test_an_answer_read_after_clearing_shows_no_memory_text_and_no_undo(client):
     assert edit["changed"]["memory"]["cleared"] is True
     assert FORMAL["body"] not in read.text
     assert FORMAL["description"] not in read.text
+
+
+def _kept(client, conversation: str) -> str:
+    """Every message's parts in a conversation as stored, as one text."""
+
+    async def read(db):
+        rows = await db.scalars(
+            select(AssistantMessage.parts).where(
+                AssistantMessage.conversation_id == uuid.UUID(conversation)
+            )
+        )
+        return json.dumps(list(rows), ensure_ascii=False)
+
+    return _db(client, read)
+
+
+def test_clearing_takes_the_memory_off_the_calls_an_answer_kept(client):
+    """An answer keeps each call 芝士 made with the arguments it wrote, a
+    memory's name, description and text among them, its subagents' calls
+    too. Cleared, none of it is kept or read back: each memory call still
+    says which verb it was, and the answer's other calls are as they were."""
+    me = _auth(client, "alice")
+    conversation = client.post("/assistant/conversations", headers=me).json()["data"][
+        "id"
+    ]
+    remembered = json.dumps(FORMAL, ensure_ascii=False)
+    other = json.dumps({"query": "实验三"}, ensure_ascii=False)
+
+    async def answer(db):
+        db.add(
+            AssistantMessage(
+                conversation_id=uuid.UUID(conversation),
+                seq=1,
+                role="assistant",
+                text="记住了。",
+                parts={
+                    "steps": [
+                        {"call": "c1", "name": "cheese_memory", "args": remembered},
+                        {"call": "c2", "name": "cheese_find", "args": other},
+                    ],
+                    "edits": [],
+                    "published": [],
+                    "subagents": [
+                        {
+                            "id": "b1",
+                            "call": "c3",
+                            "description": "整理",
+                            "status": "done",
+                            "steps": [{"name": "cheese_memory", "args": remembered}],
+                        }
+                    ],
+                },
+            )
+        )
+
+    _db(client, answer)
+    client.delete("/assistant/memory", headers=me)
+
+    read = client.get(f"/assistant/conversations/{conversation}", headers=me)
+
+    assert read.status_code == 200, read.text
+    kept = _kept(client, conversation)
+    for words in (FORMAL["body"], FORMAL["description"], FORMAL["name"]):
+        assert words not in read.text
+        assert words not in kept
+    parts = read.json()["data"]["messages"][-1]["parts"]
+    assert [json.loads(s["args"]) for s in parts["steps"]] == [
+        {"action": "create"},
+        {"query": "实验三"},
+    ]
+
+
+def test_an_answer_kept_after_a_clear_it_spanned_keeps_no_memory(client, gateway):
+    """芝士 remembers something, and before the answer is done the person
+    clears their memory: the answer, kept after the clear, keeps neither the
+    call's arguments nor the card's words."""
+    me = _auth(client, "alice")
+    conversation = client.post("/assistant/conversations", headers=me).json()["data"][
+        "id"
+    ]
+    gateway.script = [
+        ("tool", "cheese_memory", FORMAL),
+        ("held", "记住了，", "以后照做。"),
+    ]
+    answered: list = []
+    asking = threading.Thread(
+        target=lambda: answered.append(
+            client.post(
+                f"/assistant/conversations/{conversation}/ask",
+                json={"question": "给老师写东西要用书面语"},
+                headers=me,
+            )
+        )
+    )
+    asking.start()
+    assert gateway.holding.wait(60)
+
+    cleared = client.delete("/assistant/memory", headers=me)
+    gateway.release.set()
+    asking.join(60)
+
+    assert cleared.status_code == 200, cleared.text
+    assert answered[0].status_code == 200, answered[0].text
+    read = client.get(f"/assistant/conversations/{conversation}", headers=me)
+    [step] = [
+        s
+        for s in read.json()["data"]["messages"][-1]["parts"]["steps"]
+        if s["name"] == "cheese_memory"
+    ]
+    assert json.loads(step["args"]) == {"action": "create"}
+    for words in (FORMAL["body"], FORMAL["description"]):
+        assert words not in read.text
+        assert words not in _kept(client, conversation)

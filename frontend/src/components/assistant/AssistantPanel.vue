@@ -57,6 +57,8 @@
               :proposals="m.proposals ?? []"
               :files="m.handed ?? []"
               :rules="m.rules ?? []"
+              @undo="(id, key) => emit('undo', id, key)"
+              @undo-all="(rows) => emit('undoAll', rows)"
               @download-file="(file) => emit('downloadFile', file)"
             >
               <template #text="{ text }">
