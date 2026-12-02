@@ -190,7 +190,11 @@ class MemoryAgentTool:
             # i18n-exempt: returned to the agent's tool call as the reason
             raise _invalid("action 只能是 list、read、create、update、delete 之一")
         if call.scope == MemoryFileScope.team.value:
-            if call.action in WRITES and not grant.allow_team_write:
+            # 授权是开轮时落的；这一轮里房间改成了私密频道，按调用这一刻的房间
+            # 也只读。
+            if call.action in WRITES and (
+                not grant.allow_team_write or self._private_channel
+            ):
                 # i18n-exempt: returned to the agent's tool call as the reason
                 # The room turned public after this turn began: its grant
                 # still holds team read-only, and no place sentence fits.

@@ -415,6 +415,32 @@ def test_what_is_said_in_a_private_channel_is_not_kept_for_other_channels(
     assert "冻结" not in listed.text
 
 
+def test_a_channel_made_private_during_a_turn_keeps_nothing_new_from_then_on(
+    client, tmp_path
+):
+    """What is said after a channel turns private is said to its members only,
+    even to a turn that began while it was public."""
+    project = _project(client)
+    room = _channel(client, project, members_only=False)
+    turn = open_turn(client, tmp_path, room, author="alice")
+    try:
+        made = client.put(
+            f"/topics/{room}/members-only",
+            json={"members_only": True},
+            headers=session_auth_headers("alice"),
+        )
+        assert made.status_code == 200, made.text
+        team = _team_note(turn)
+        talk = turn.memory(**_talk())
+    finally:
+        turn.finish()
+
+    assert team.status_code == 403, team.text
+    assert talk.status_code == 403, talk.text
+    names = [e["name"] for e in _listed_team(client, tmp_path, project)]
+    assert "deploy-on-friday" not in names
+
+
 def test_a_shared_place_does_not_show_a_persons_other_kinds_of_private_memory(
     client, tmp_path
 ):
