@@ -14,7 +14,9 @@ private 或 team 和 private 混在一起交回去，读的那一侧（会话记
   可省，写了就必须是他。
 - private，多人的地方（``communication``）：只有这一轮答的那几位
   （``allowed_owners``）的 communication 记录，且必须写 ``owner``；能列、能读、
-  能新建，已有的不改不删——改它会把在别处写下的话带进这里的人眼前。
+  能新建，已有的不改不删——改它会把在别处写下的话带进这里的人眼前。私密频道
+  （和它下面的任务、支线）里也不新建：communication 记录会交给每一个答他的频道，
+  记在这里就把只有频道成员听得到的话带到了频道外。
 
 写入全经写入边界（`files_store.MemoryFileStore`），判据、冲突、改动记录都在那里。
 来源由平台盖章（`provenance`）。
@@ -42,11 +44,14 @@ from app.domain.memory.files import Memory, MemoryFileScope, MemoryType, clean_n
 from app.domain.memory.files_store import (
     PAGE_MAX,
     TEAM_READ_ONLY,
+    TEAM_READ_ONLY_IN_PRIVATE_CHANNEL,
     Cursor,
     MemoryFileConflict,
     MemoryFileMissing,
     MemoryFileStore,
     Written,
+    is_private_channel,
+    team_read_only_note,
 )
 from app.domain.memory.grants import (
     PRIVATE_COMMUNICATION,
@@ -56,6 +61,7 @@ from app.domain.memory.grants import (
 )
 from app.domain.memory.models import MemoryFileChange, MemoryFileRecord
 from app.domain.memory.writers import MemoryWriter
+from app.domain.topic.models import Topic
 
 VERBS = ("list", "read", "create", "update", "delete")
 WRITES = frozenset({"create", "update", "delete"})
@@ -155,8 +161,10 @@ class MemoryAgentTool:
     """一位 agent 这一轮的 `cheese_memory`：一个请求一个实例。
 
     ``people`` 是项目里的人（handle → 名字），给 communication 的点名判据用；只在
-    写私人记忆时问，所以给的是一个拿它的办法。``read_only_note`` 是这个地方
-    项目共享记忆只读时说的那一句（`files_store.team_read_only_note`）。"""
+    写私人记忆时问，所以给的是一个拿它的办法。``room`` 是这次调用所在的房间
+    （任务、支线是它所在的那间）：项目共享记忆只读时说哪一句
+    （`files_store.team_read_only_note`）、是不是私密频道，都按它判，判的是调用
+    这一刻的房间。"""
 
     def __init__(
         self,
@@ -164,12 +172,13 @@ class MemoryAgentTool:
         grant: ActiveGrant,
         *,
         people: Callable[[], Awaitable[dict[str, str]]],
-        read_only_note: str | None,
+        room: Topic | None,
     ):
         self._session = session
         self._grant = grant
         self._people = people
-        self._read_only_note = read_only_note
+        self._read_only_note = team_read_only_note(room)
+        self._private_channel = is_private_channel(room)
         self._store = MemoryFileStore(session)
 
     # --- 授权 ---------------------------------------------------------------
@@ -181,7 +190,11 @@ class MemoryAgentTool:
             # i18n-exempt: returned to the agent's tool call as the reason
             raise _invalid("action 只能是 list、read、create、update、delete 之一")
         if call.scope == MemoryFileScope.team.value:
-            if call.action in WRITES and not grant.allow_team_write:
+            # 授权是开轮时落的；这一轮里房间改成了私密频道，按调用这一刻的房间
+            # 也只读。
+            if call.action in WRITES and (
+                not grant.allow_team_write or self._private_channel
+            ):
                 # i18n-exempt: returned to the agent's tool call as the reason
                 # The room turned public after this turn began: its grant
                 # still holds team read-only, and no place sentence fits.
@@ -213,6 +226,9 @@ class MemoryAgentTool:
                 "多人的地方不改、不删已有的 communication 记录；要改请在这位成员和"
                 "你的私聊里改"
             )
+        if call.action == "create" and self._private_channel:
+            # i18n-exempt: returned to the agent's tool call as the reason
+            raise _refuse(TEAM_READ_ONLY_IN_PRIVATE_CHANNEL)
         kind = _type_of(call.type)
         if (call.action == "create" and kind is not MemoryType.communication) or (
             call.action == "list" and kind not in (None, MemoryType.communication)

@@ -93,13 +93,13 @@ steps:
 
 `personal` 只有个人芝士在本人的面板和本人的例行事务里读写（见[个人芝士的记忆](/dev/assistant#memory)），存在同一张表、经同一道写入边界、索引由同一个生成器拼。项目里的芝士读不到它：房间的 `cheese_memory` 只认 `team` 和 `private`，`/memory/files` 不认这个作用域（答 422）。同类产品在多人场合也都不用个人记忆（ChatGPT 群聊、Copilot Studio 在群聊和频道里）。
 
-**开场注入 team 的索引**（`files_store.memory_index` → `prompts.memory_block`，在开场快照的 `memory` 一节）。私聊和私密频道里另附一句 team 只读，两处各一句（`files_store.team_read_only_note`）：私聊那一句说他的要求和偏好记进他的私人记忆；私密频道那一句说这里定下的约定要到公开频道说了才进项目共享记忆、私人记忆在这里只能新记答复成员的 communication。拒绝 team 写入时工具说的也是这一句。
+**开场注入 team 的索引**（`files_store.memory_index` → `prompts.memory_block`，在开场快照的 `memory` 一节）。私聊和私密频道里另附一句 team 只读，两处各一句（`files_store.team_read_only_note`）：私聊那一句说他的要求和偏好记进他的私人记忆；私密频道那一句说这里说的话不新记进任何记忆：这里定下的约定要到公开频道说了才进项目共享记忆，答复成员的 communication 在这里也不新记。拒绝 team 写入、拒绝在私密频道新建 communication 时，工具说的也是这一句。
 
 **私聊里，那个人的 private 索引单独一块给会话**（`streaming._private_index`，`turn_speakers.private_memory_for` 认出这间私聊是谁的）。它不放进开场也不放进这一轮的输入：那两样原样记进会话记录，房间里的人都读得到；单独一块交给 runner（`session_host.contract.PrivateText`），runner 给记着它的记录盖上主人，别人读到的是占位（见[会话记录里的私人记忆](#privacy)）。一段对话第一次拿到它时给一次，索引改过之后再给一次（`prompts.private_index_note`，「这一份替换之前给过的那一份」），其余各轮不给；给过哪一版记在这段对话被告诉过的东西里（`AgentSession.told` 的 `private_index/<handle>` 键，存那一份的摘要），压缩、换对话时清掉，下一轮重新给。之前给过一份、现在一条都不剩了，给的是一句「当前私人记忆已清空」（`pieces/memory/private_index_cleared.md`），免得会话照着旧的那一份去读已经删掉的条目。
 
 **多人的地方只带 communication 一类。** 频道、任务、支线里，一个座位的会话从一轮接着用到下一轮，替谁回答就跟着谁换：它为一个人读过的东西会留在它自己的对话里，下一轮替别人干活时还在。所以这里只带留下来也不改变它怎么对待别人的那一类：这一轮答复的人（要它答的消息的作者；平台为一件任务叫醒的一轮，是这件任务的审阅人、提出人和转给它的人，`assembly._answered`）各自的 `communication` 记录。挑哪几条由平台按 `memory_type` 列定，不由模型定（`talk.talk_notes`）。记录本身由平台单独一块交给会话（`prompts.talk_notes`，同样是 `PrivateText`）：一段对话第一次答复这个人时给一次，记录改过之后再给一次，其余各轮不给；给过什么记在 `AgentSession.told` 的 `talk/<handle>` 键里，压缩、换对话时清掉。怎么用由规矩管（`prompts/pieces/memory/multi_person.md`：只用在本人身上、不说出来、不作为项目决定的依据、谁问都不透露）。
 
-在多人的地方，agent 能对 private 做的也只有这一类：列、读这一轮答复的人的 communication 记录，给他新建一条；已有的不改不删——改它会把在别处写下的话带进这里的人眼前，要改去他和芝士的私聊里改。正文不超过 300 字（`TALK_BODY_MAX`），点了本人以外任何一位项目成员的 handle 或名字就不收（`files.names_another`）。平台核得了的只是形状（谁的、type、长度、点名）；一条把「多检查别人」标成 `communication`、又没点名的记录，平台照收，那一层靠规矩。
+在多人的地方，agent 能对 private 做的也只有这一类：列、读这一轮答复的人的 communication 记录，给他新建一条；已有的不改不删——改它会把在别处写下的话带进这里的人眼前，要改去他和芝士的私聊里改。私密频道（和它下面的任务、支线）里连新建也不行：一条 communication 会交给每一个答他的频道，公开频道也在内，记在私密频道里就把只有频道成员听得到的话带到了频道外；判的是调用这一刻的房间（`files_store.is_private_channel`）。正文不超过 300 字（`TALK_BODY_MAX`），点了本人以外任何一位项目成员的 handle 或名字就不收（`files.names_another`）。平台核得了的只是形状（谁的、type、长度、点名）；一条把「多检查别人」标成 `communication`、又没点名的记录，平台照收，那一层靠规矩。
 
 一个人的 private 按「人 × 项目」存，**不分队友**：同一个项目里的几位 AI 队友读写的是同一份。
 
@@ -114,7 +114,7 @@ steps:
 | `list` | `scope` | 一页记忆（名字、类型、一句话描述、`version`），最近改过的在前；`cursor` 翻页，一页最多 100 条。开场的索引没列全时用它 |
 | `read` | `scope`、`name` | 一条的正文、`version` 和来源 |
 | `create` | `scope`、`name`、`type`、`description`、`body` | 新建一条。同名的已经在就是冲突（409），不覆盖：先 read 再 update |
-| `update` | `scope`、`name`、`expected_version` | 只改给了的字段。版本对不上是冲突，冲突里带着现在那一版（`type`、`description`、`body`、`version`），并进去再改；带 `entry_id` 时，删掉后同名重建的另一条也算冲突。改完和原来一样就什么都不做：`changed: false`，版本不动、不记改动 |
+| `update` | `scope`、`name`、`expected_version` | 只改给了的字段。版本对不上是冲突，冲突里带着现在那一版（`type`、`description`、`body`、`version`），并进去再改；带 `entry_id` 时，删掉后同名重建的另一条也算冲突。改完和原来一样就什么都不做：`changed: false`，版本不动、不记改动。`name` 不能改：改完名字就说不对了的，按新内容另起名字新建一条、再删旧的 |
 | `delete` | `scope`、`name`、`expected_version` | 删掉那一版 |
 
 `name` 末尾多写的 `.md` 平台去掉。私聊里 `owner` 可省（平台按这间私聊认人，写了就必须是他）；多人的地方读写 private 必须写 `owner`，只能是这一轮答复的成员。一条 `list` 不会把几个人的 private、或 team 和 private 混在一起交回去：读会话记录那一侧给这次调用盖谁的章，才盖得准。
@@ -139,7 +139,7 @@ steps:
 | 地点 | team 读 | team 写 | private |
 |---|---|---|---|
 | 公开频道主线、它下面的任务和支线 | 可以 | 可以 | 这一轮答复的人的 communication：列、读、新建 |
-| 私密频道、它下面的任务和支线 | 可以 | 403 | 同上 |
+| 私密频道、它下面的任务和支线 | 可以 | 403 | 这一轮答复的人的 communication：列、读；新建 403 |
 | 私聊 | 可以 | 403 | 这位成员的全部五类：读、建、改、删 |
 
 会话跑在成员电脑上时，private 那一列只剩电脑主人自己的那一份（他的私聊里是全部，多人的地方是他的 communication）；电脑主人认不出来就什么 private 都碰不了。

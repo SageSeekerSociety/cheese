@@ -827,6 +827,8 @@ def check_answer(
             raise DreamRefused("communication 只读")
 
     deletes: list[SnapshotEntry] = []
+    # 删了、却没说并进了哪一条的那几条：可能是在给一条新建的腾地方。
+    unmerged: set[uuid.UUID] = set()
     for item in raw_deletes:
         entry = by_id.get(_uuid(item.get("entry_id"), "entry_id"))
         if entry is None:
@@ -838,6 +840,8 @@ def check_answer(
         merged = item.get("merged_into")
         if merged is not None and _uuid(merged, "merged_into") not in by_id:
             raise DreamAnswerError("merged_into_not_fed")
+        if merged is None:
+            unmerged.add(entry.id)
         if entry not in deletes:
             deletes.append(entry)
     deleted_ids = {entry.id for entry in deletes}
@@ -904,6 +908,11 @@ def check_answer(
             )
         )
 
+    if skipped:
+        # 一条新建因为名字刚被删过没写：同一份答案里没写 merged_into 的删除，可能
+        # 正是它要替换的旧条目（改写后另起名字、删掉旧的）。这一次把它们留着，
+        # 不让新旧两头都落空；拿不准就留着。
+        deletes = [entry for entry in deletes if entry.id not in unmerged]
     if removal_refused(len(deletes), len(snapshot)):
         # i18n-exempt: read by the platform's alert and log, not by a member
         raise DreamRefused(f"要删 {len(deletes)} 条（共 {len(snapshot)} 条）")
