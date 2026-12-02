@@ -566,16 +566,24 @@ TEAM_READ_ONLY_IN_PRIVATE_CHAT = (
     "这里是一位成员和你的私聊：项目共享记忆（team）在这里只读，私聊里听到的不写进"
     "全项目共看的记忆。他对你的要求、他的偏好记进他的私人记忆。"
 )
-#: 私密频道（和它里面的任务、支线）里说给 agent 的那句。
+#: 私密频道（和它里面的任务、支线）里说给 agent 的那句。这里说的话哪一种记忆都
+#: 不新记：team 全项目共看；一位成员的 communication 记录会交给每一个答他的频道，
+#: 公开的也在内，记在这里就把频道里说的话带给了频道外的人。
 TEAM_READ_ONLY_IN_PRIVATE_CHANNEL = (
-    "这里是私密频道，只有频道里的成员看得到：项目共享记忆（team）在这里只读，这里"
-    "定下的约定不写进全项目共看的记忆；要成为项目约定，请成员到公开频道里说。私人"
-    "记忆在这里只能为这一轮答复的成员新记他要你怎么跟他说话（communication）。"
+    "这里是私密频道，只有频道里的成员看得到：这里说的话不新记进任何记忆。项目共享"
+    "记忆（team）在这里只读，这里定下的约定要成为项目约定，请成员到公开频道里说；"
+    "成员的 communication 记录会在别的频道里交给你，所以这里也不给任何人新记，他要你"
+    "怎么跟他说话，请他单独跟你说。已有的记忆照常读。"
 )
 
 
 #: 项目共享记忆只读、却说不出是哪一种地方时的那一句。
 TEAM_READ_ONLY = "项目共享记忆（team）在这里只读。"
+
+
+def is_private_channel(topic: Topic | None) -> bool:
+    """只有频道里的成员看得到的那种频道（不是私聊）；它里面的任务、支线随它。"""
+    return topic is not None and topic.members_only and not is_private_chat(topic)
 
 
 def team_read_only_note(topic: Topic | None) -> str | None:
@@ -584,14 +592,9 @@ def team_read_only_note(topic: Topic | None) -> str | None:
         return None
     if is_private_chat(topic):
         return TEAM_READ_ONLY_IN_PRIVATE_CHAT
-    if topic.members_only:
+    if is_private_channel(topic):
         return TEAM_READ_ONLY_IN_PRIVATE_CHANNEL
     return None
-
-
-async def read_only_note_in(session: AsyncSession, room_id: uuid.UUID) -> str | None:
-    """`team_read_only_note` for the room ``room_id``."""
-    return team_read_only_note(await session.get(Topic, room_id))
 
 
 @dataclass(frozen=True)

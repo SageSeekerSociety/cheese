@@ -27,7 +27,7 @@
 - **平台单写 L1 索引 + 轮次/主机绑定鉴权**：L1 索引由平台根据结构化行实时渲染并执行注入预算上限，不再存在可编辑的 `MEMORY.md`；权限全部由后端从当前活跃轮次授权记录、实际会话主机与数据库真相判定，不信任工具入参中的身份、房间或作用域声称。
 - **Harness 范围**：保留 `Harness.keeps_memory` 开关（`harness/__init__.py:328,371`、`session_host/sessions.py:76-82`），Claude Code 为 `True`，Codex 与 pi 的房间记忆保持 `False`（延后支持，不注入房间记忆提示词/索引、不暴露房间 `cheese_memory` 工具）。文档芝士（跑在 `pi` 上）的既有只读 `team` 记忆能力独立走其专用读者权限路径，不受房间 `keeps_memory(pi)=False` 牵连。
 - **1A（私聊直注私有索引）**：私聊中平台直接把该成员的 `private` L1 索引通过 `PrivateText` 块 + `AgentSession.told` 摘要注入上下文，并在索引被清空或主机切换时发出明确替换与权限复核；移除「每轮先 Read `private/.../MEMORY.md`」的提示词与 `memory_private_index_unread` 埋点。
-- **2A（私密频道视同频道）**：私密频道（`Topic.members_only == True` 且 `is_private == False`）在 `private` 记忆上按频道处理（仅本次答复成员的 `communication` 记录），且沿用 `seats_only(topic)`（`backend/app/auth/audience.py:32-35`）使 `team` 只读。
+- **2A（私密频道视同频道）**：私密频道（`Topic.members_only == True` 且 `is_private == False`）在 `private` 记忆上按频道处理（仅本次答复成员的 `communication` 记录，只读不新建：它会注入公开频道），且沿用 `seats_only(topic)`（`backend/app/auth/audience.py:32-35`）使 `team` 只读。
 - **3A（每次写记忆一条折叠 diff 记录）**：每次 `cheese_memory` 的实际变更成功时，在同一事务内生成一条幂等折叠运行记录（`EVENT_MEMORY_CHANGED`，`detail` 为单条 unified diff），并在事务提交后推送至正确的目标会话；私有 3A 记录与全局/管理员运行记录入口严格隔离。
 - **4B（个人芝士独立 PR 统一动词 + 修复 tidy 可撤销）**：个人芝士在独立 PR 中迁移至统一 5 动词（`list`/`read`/`create`/`update`/`delete`），保留 `personal` 独立作用域、仅个人面板可用、`AssistantRules.memory` 开关（补齐禁读），统一接通设置页、工具、清空、既有撤销卡与后台 tidy，修复 `assistant/memory_tidy.py` 并发安全与整轮撤销；按 Owner 决定解除个人例行事务的写入禁令，并让后台整理像新 Dream 一样读本人对话、从中提取新记忆（§6.3）。
 - **例行事务写记忆**：项目例行事务沿用现有权限写 `team` / `private`；个人例行事务允许写 `personal`。原禁令防的是例行事务读到的网页或他人消息被写进记忆；放开后由写入边界的凭据扫描与 `WHAT_NOT_TO_SAVE` 规则继续约束。
@@ -230,6 +230,7 @@ PR 1 中以下所有真实写入方切换至统一结构化 `MemoryFileStore` �
 > - **单次调用单作用域 / 单 owner**：杜绝一条 `list` 同时返回多人 `private` 或混杂 `team`/`private` 导致单 owner 打标失效；界面或提示词若需同时查看两个作用域，分两次调用。
 > - **同内容更新语义**：`update` 若规范化后内容与字段均未变化，返回 `200` 且 `changed: false`、保持原 `version`，既不写 `memory_file_changes` 也不发 3A 折叠记录，确保「每次实际变更恰有一条折叠记录」。
 > - **`create` 不做 upsert**：同名直接返 `409`，强制先 `read` 再 `update`。
+> - **`name` 不随 `update` 改**：改写后名字已不再说得对（约定反过来、换了做法），不改这一条，而是按新内容另起名字 `create` 一条、建成后再 `delete` 旧条（先建后删，新条写不进时旧条仍在）；提示词、工具描述与 Dream 规则同此。
 > - **交互创建/改类 `communication`**：多人场合禁止对已有 `communication` 执行 `update`/`delete`；私聊中新建或改类为 `communication` 必须同时满足 `TALK_BODY_MAX <= 300`、`names_another` 校验与允许公开使用的来源要求。
 > - **鉴权先于冲突与存在性返回**：任何 `403` 必须在查库返回 `409` 冲突正文或私有名称之前拦截。
 
@@ -247,7 +248,7 @@ PR 1 中以下所有真实写入方切换至统一结构化 `MemoryFileStore` �
 | 地点 | `team` 读 | `team` 写 | `private` 读 | `private` 写 | `personal` | 上下文注入 | 3A 折叠 diff 落点 |
 |---|---|---|---|---|---|---|---|
 | **公开频道主线**（`not seats_only`） | 允许 | 允许（`feedback`/`project`/`reference`） | 仅活跃轮次 `allowed_owners` 的 `communication`（投影去私聊 provenance） | 仅 `create` 活跃轮次 `allowed_owners` 的 `communication`（≤300 字、过 `names_another`）；禁 `update`/`delete` | 403 | `opening`: `team` 索引；`PrivateText`: 答复成员 `communication` 正文 | `team` → 当前频道；`private` → 当事人对应代理的私聊（隔离于全局运行记录） |
-| **私密频道（2A）**（`members_only=True, is_private=False`） | 允许 | **403**（`seats_only` #3830） | 同公开频道 | 同公开频道 | 403 | `opening`: `team` 索引 + 私密频道那一句 team 只读（`TEAM_READ_ONLY_IN_PRIVATE_CHANNEL`）；`PrivateText`: 答复成员 `communication` 正文 | `private` → 当事人对应代理的私聊 |
+| **私密频道（2A）**（`members_only=True, is_private=False`） | 允许 | **403**（`seats_only` #3830） | 同公开频道 | **403**：communication 会注入每一个答复该成员的频道（含公开频道），在这里新建就把频道内的话带到频道外 | 403 | `opening`: `team` 索引 + 私密频道那一句 team 只读（`TEAM_READ_ONLY_IN_PRIVATE_CHANNEL`）；`PrivateText`: 答复成员 `communication` 正文 | `private` → 当事人对应代理的私聊 |
 | **任务 / 支线（公开频道下）** | 允许 | 允许（按所属房间权限；项目例行事务同样按此写，Owner 已定） | 同公开频道 | 同公开频道 | 403 | 同公开频道 | `team` → 当前任务/支线；`private` → 当事人对应代理的私聊 |
 | **任务 / 支线（私密频道下）** | 允许 | **403**（继承 `seats_only(room)`） | 同私密频道 | 同私密频道 | 403 | 同私密频道 | `private` → 当事人对应代理的私聊 |
 | **私聊**（`is_private=True`，人类成员 `H`） | 允许 | **403**（`seats_only` #3830） | `H` 的全部 5 类（完整 provenance）；他人 403 | `H` 的全部 5 类完整 `create`/`update`/`delete` | 403 | `opening`: `team` 索引 + 私聊那一句 team 只读（`TEAM_READ_ONLY_IN_PRIVATE_CHAT`）；**1A：`PrivateText` 直注 `H` 的 `private` L1 索引** | `private` → **当前私聊**（隔离于全局运行记录） |

@@ -123,6 +123,21 @@ def test_a_name_deleted_lately_is_skipped_not_written():
     assert plan.creates == [] and plan.skipped == ["api-snake-case"]
 
 
+def test_a_memory_replaced_under_a_name_deleted_lately_is_kept():
+    """A rule that flipped is written under a new name and the old one deleted.
+    When the new name was deleted lately and is not written back, the old
+    memory stays: the pass does not end with neither."""
+    camel = SnapshotEntry(
+        uuid.uuid4(), "api-camel-case", MemoryType.feedback, 4, "用 camelCase", "b"
+    )
+    plan = _check(
+        {"create": [_create()], "delete": [{"entry_id": str(camel.id)}]},
+        snapshot=(RULE, camel),
+        deleted={"api-snake-case"},
+    )
+    assert plan.creates == [] and plan.deletes == []
+
+
 def test_an_update_is_bound_to_the_version_the_pass_was_shown():
     plan = _check(
         {
