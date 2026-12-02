@@ -122,4 +122,21 @@ def for_reader(record: dict, reader: str | None) -> dict:
     if answered:
         # Claude Code repeats a tool's result beside the message, whole.
         message.pop("tool_use_result", None)
-    return {**record, "entry": message} if nested else message
+    shown_record = {**record, "entry": message} if nested else message
+    calls = stamps.get("calls")
+    if isinstance(calls, dict) and any(str(call) in others for call in calls):
+        # The runner notes each returned call's `description` argument beside
+        # the result (`cheese.calls`); for a call on someone's private memory
+        # that argument is the memory's one-line description.
+        shown_record["cheese"] = {
+            **stamps,
+            "calls": {
+                call: (
+                    {k: v for k, v in told.items() if k != "description"}
+                    if str(call) in others and isinstance(told, dict)
+                    else told
+                )
+                for call, told in calls.items()
+            },
+        }
+    return shown_record

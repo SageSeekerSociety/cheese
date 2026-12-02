@@ -255,3 +255,32 @@ def test_a_waiting_skill_proposal_still_folds_in_the_same_memories():
         )
 
     assert proposal["absorbs"] == [{"name": "deploy-steps", "title": "发版步骤"}]
+
+
+def test_a_waiting_plan_to_move_the_old_table_is_closed_to_be_drafted_again():
+    """A plan drafted before the cutover describes files and an index that no
+    longer exist, so applying it could only fail; it is closed instead, and a
+    plan already applied keeps how it ended."""
+    with database_at(BEFORE) as db:
+        project, _ = seed_room(db)
+        ids = {}
+        for status in ("draft", "approved", "applied"):
+            ids[status] = db.fetchval(
+                "INSERT INTO memory_migration_plans (id, project_id, status,"
+                " sources_digest, report, sources, source_ids, decisions, files,"
+                " indexes, suggestions, created_by, approved_by, summary,"
+                " created_at, updated_at) VALUES (gen_random_uuid(), $1, $2, '',"
+                " '', '[]', '[]', '[]', '[]', '[]', '[]', 'alice', '', '', now(),"
+                " now()) RETURNING id",
+                project,
+                status,
+            )
+        db.upgrade(AFTER)
+        status = {
+            name: db.fetchval(
+                "SELECT status FROM memory_migration_plans WHERE id = $1", plan
+            )
+            for name, plan in ids.items()
+        }
+
+    assert status == {"draft": "failed", "approved": "failed", "applied": "applied"}

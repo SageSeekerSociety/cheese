@@ -17,7 +17,9 @@ becomes rows the platform tool `cheese_memory` reads and writes directly
   personal changes (no project), records which row and versions it was, and
   accepts the `assistant_tidy` writer; its `MEMORY.md` rows are deleted.
 - `memory_handoffs_applied` is dropped: no seat hands a tree back any more.
-- a skill proposal names the team memories it folds in by name, not by path.
+- a skill proposal names the team memories it folds in by name, not by path;
+  an old-table migration plan still waiting is closed, to be drafted again
+  (production held none).
 - `turn_memory_grants` is created: what one turn may do to memory.
 
 This is a one-step cutover by the owner's ruling of 2026-12-01: the release
@@ -94,6 +96,8 @@ _FALLBACK_TYPE = "project"
 EMPTY_BODY = "（这条旧记忆没有正文）"
 RESCUED_NAME = "legacy-memory-index-notes"
 RESCUED_DESCRIPTION = "旧索引里没有对应记忆的几行，切换时原样保留"
+#: The summary of a migration plan this cutover closes (`memory_migration_plans`).
+STALE_PLAN = "记忆切换成结构化之后，这份计划描述的文件和索引已经不在了；需要重新生成"
 
 
 def _parse(text: str) -> tuple[dict[str, str], str, str | None]:
@@ -241,7 +245,7 @@ def upgrade() -> None:
     # of `turn_memory_grants` point at.
     with_lock_retries(
         "memory_files, memory_file_changes, memory_handoffs_applied,"
-        " project_skills, agent_turns, projects"
+        " project_skills, memory_migration_plans, agent_turns, projects"
     )
     bind = op.get_bind()
 
@@ -478,6 +482,15 @@ def upgrade() -> None:
             ),
             {"id": proposal["id"], "proposal": json.dumps(body, ensure_ascii=False)},
         )
+
+    # --- old-table migration plans still waiting describe files and an index
+    # that no longer exist; they are closed, to be drafted again.
+    op.execute(
+        sa.text(
+            "UPDATE memory_migration_plans SET status = 'failed', summary = :why,"
+            " updated_at = now() WHERE status IN ('draft', 'approved')"
+        ).bindparams(why=STALE_PLAN)
+    )
 
     # migration-safety: allow drop-table — one-step cutover ruled by the owner on 2026-12-01; no seat hands a tree back any more
     op.drop_table("memory_handoffs_applied")

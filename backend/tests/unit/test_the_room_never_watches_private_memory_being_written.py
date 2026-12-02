@@ -11,6 +11,7 @@ import json
 import pytest
 
 from app.domain.agent.harness.claude_code.runner import Runner
+from app.domain.session_record.privacy import for_reader
 
 pytestmark = pytest.mark.anyio
 
@@ -139,3 +140,29 @@ async def test_the_shared_memory_being_written_streams_as_it_is_written(tmp_path
     frames = await _frames(tmp_path, TOOL, _pieces(arguments))
 
     assert json.loads(frames[-1]["blocks"][0]["arguments"]) == arguments
+
+
+async def test_a_finished_private_memory_call_says_nothing_of_it_to_another_reader(
+    tmp_path,
+):
+    """Once the call and its result are written down, another member reading
+    the session's records reads that a private memory was touched, never what
+    it says — not in the call, its result, or anything stamped beside them."""
+    runner = Runner(tmp_path / "state")
+    runner.outbox.register(1)
+    call = {
+        "type": "tool_use",
+        "id": "toolu_9",
+        "name": TOOL,
+        "input": _create("private", scope_first=True),
+    }
+    runner.observe({"type": "assistant", "message": {"content": [call]}})
+    result = {"type": "tool_result", "tool_use_id": "toolu_9", "content": "ok"}
+    runner.observe({"type": "user", "message": {"content": [result]}})
+    records = [entry["record"] for entry in runner.journal.read(0)]
+
+    as_bob = json.dumps([for_reader(r, "bob") for r in records], ensure_ascii=False)
+    as_alice = json.dumps([for_reader(r, "alice") for r in records], ensure_ascii=False)
+    for said in (SECRET, "不喝咖啡"):
+        assert said not in as_bob
+        assert said in as_alice
