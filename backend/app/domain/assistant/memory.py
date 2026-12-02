@@ -29,18 +29,23 @@ holds the memory file as it then was, which reads back the same way.
 from __future__ import annotations
 
 import copy
+import json
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import BadRequestError
 from app.core.sentences import say
 from app.domain.assistant import changes, gate
-from app.domain.assistant.models import AssistantChange
+from app.domain.assistant.models import (
+    AssistantChange,
+    AssistantConversation,
+    AssistantMessage,
+)
 from app.domain.day_windows import utc_now
 from app.domain.memory.files import (
     Memory,
@@ -67,6 +72,11 @@ SCOPE = MemoryFileScope.personal
 CARD = "memory"
 #: On a card (``AssistantChange.payload``) whose memory text was cleared.
 CLEARED = "cleared"
+#: The tool the person's 芝士 reads and writes their memory with. An answer
+#: keeps each of its calls with the arguments it was written with
+#: (``AssistantMessage.parts``: ``steps``, and each subagent's ``steps``),
+#: the memory's name, description and text among them.
+TOOL = "cheese_memory"
 
 #: The order the settings page lists memories in: the index's.
 _TYPE_ORDER = {kind: n for n, kind in enumerate(MemoryType)}
@@ -331,13 +341,16 @@ async def clear(
     """Forget everything; how many memories there were. The caller commits.
 
     The settings page promises the person their 芝士 forgets what it knew of
-    them, so the history of their memory goes with it (a change keeps the
-    whole text, and could put it back): the change records, and the text the
-    cards of their answers keep for undoing (``CLEARED`` on a card, which
-    then undoes nothing). The tidy starts reading their conversations from
-    now: what it would read before this moment is what was just cleared."""
+    them, so every copy of their memory's words goes with it: the change
+    records (a change keeps the whole text, and could put it back), the text
+    the cards of their answers keep for undoing (``CLEARED`` on a card, which
+    then undoes nothing), and what their answers kept of it — each memory
+    call's arguments and each card's copy (``cleared_parts``). What the
+    person and 芝士 said in words stays: it is the conversation. The tidy
+    starts reading their conversations from now: what it would read before
+    this moment is what was just cleared."""
     # The rules first: a tidy writing now holds them, then the memories.
-    await gate.read_conversations_from(session, user_id, now)
+    await gate.memory_cleared(session, user_id, now)
     gone = await session.execute(
         delete(MemoryFileRecord).where(
             MemoryFileRecord.project_id.is_(None),
@@ -359,7 +372,102 @@ async def clear(
     )
     for card in cards:
         card.payload = cleared_card(card.payload)
+    answers = await session.scalars(
+        select(AssistantMessage)
+        .join(
+            AssistantConversation,
+            AssistantConversation.id == AssistantMessage.conversation_id,
+        )
+        .where(AssistantConversation.user_id == user_id, _carries_memory())
+    )
+    for answer in answers:
+        answer.parts = cleared_parts(answer.parts or {})
     return int(getattr(gone, "rowcount", 0) or 0)
+
+
+def _carries_memory():
+    """An answer whose parts hold the memory's words: a memory call of its
+    own or of a subagent's, or a memory card."""
+    parts = AssistantMessage.parts
+    return or_(
+        parts.contains({"steps": [{"name": TOOL}]}),
+        parts.contains({"subagents": [{"steps": [{"name": TOOL}]}]}),
+        parts.contains({"edits": [{"kind": CARD}]}),
+    )
+
+
+def _memory_steps(parts: dict) -> list[dict]:
+    """The memory calls an answer kept: its own and its subagents'."""
+    steps = [
+        *(parts.get("steps") or []),
+        *(s for b in parts.get("subagents") or [] for s in b.get("steps") or []),
+    ]
+    return [s for s in steps if s.get("name") == TOOL]
+
+
+def cleared_parts(parts: dict, cards: set[int] | None = None) -> dict:
+    """An answer's parts with the memory's words taken off: each memory call
+    keeps only its verb, so its line still says what it did, and loses what
+    it said when it failed; each memory card that was cleared (``cards``, by
+    id; every one when None) is as a clear leaves it (``cleared_card``).
+    Everything else it did stays as it was."""
+    out = copy.deepcopy(parts)
+    for step in _memory_steps(out):
+        step["args"] = _verb_only(step.get("args"))
+        step.pop("shown", None)
+        if "failed" in step:
+            step["failed"] = ""
+    if out.get("edits"):
+        out["edits"] = [
+            cleared_card(e)
+            if e.get("kind") == CARD and (cards is None or e.get("id") in cards)
+            else e
+            for e in out["edits"]
+        ]
+    return out
+
+
+def _verb_only(args: object) -> str:
+    try:
+        said = json.loads(args) if isinstance(args, str) else None
+    except ValueError:
+        said = None
+    verb = said.get("action") if isinstance(said, dict) else None
+    return json.dumps({"action": verb}) if isinstance(verb, str) else ""
+
+
+async def kept(
+    session: AsyncSession,
+    user_id: int,
+    work: str,
+    parts: dict | None,
+    *,
+    since: datetime,
+) -> dict | None:
+    """An answer's parts as they are to be kept; the caller keeps them in
+    this transaction. An answer being written since ``since`` that the
+    person cleared their memory during could not be reached by the clear:
+    it is kept without the memory's words, its memory calls' and the cards
+    the clear took the words off. It holds the person's rules first, as a
+    clear does, so a clear either came first and is seen here, or comes
+    after and finds the answer kept."""
+    if not parts or not (
+        _memory_steps(parts)
+        or any(e.get("kind") == CARD for e in parts.get("edits") or [])
+    ):
+        return parts
+    cleared_at = await gate.memory_cleared_at(session, user_id)
+    if cleared_at is None or cleared_at < since:
+        return parts
+    cards = await session.scalars(
+        select(AssistantChange.id).where(
+            AssistantChange.work == work,
+            AssistantChange.user_id == user_id,
+            AssistantChange.kind == CARD,
+            AssistantChange.payload[CLEARED].as_boolean().is_(True),
+        )
+    )
+    return cleared_parts(parts, set(cards.all()))
 
 
 def cleared_card(card: dict) -> dict:
@@ -377,23 +485,6 @@ def cleared_card(card: dict) -> dict:
     kept[CLEARED] = True
     out[CLEARED] = True
     return out
-
-
-async def cleared_of(session: AsyncSession, user_id: int, ids: list[int]) -> set[int]:
-    """Which of these cards of the person's lost their memory's words to a
-    clear: an answer keeps a copy of its cards as they were told, words
-    included, and shows them as they stand now."""
-    if not ids:
-        return set()
-    found = await session.scalars(
-        select(AssistantChange.id).where(
-            AssistantChange.id.in_(ids),
-            AssistantChange.user_id == user_id,
-            AssistantChange.kind == CARD,
-            AssistantChange.payload[CLEARED].as_boolean().is_(True),
-        )
-    )
-    return set(found.all())
 
 
 def made(name: str, description: str, kind: str, body: str) -> Memory:

@@ -909,14 +909,14 @@ export function createAssistant(opts: AssistantOptions = {}) {
     proposals.value = mark(proposals.value)
     messages.value = messages.value.map((m) => (m.proposals ? { ...m, proposals: mark(m.proposals) } : m))
   }
-
-  /** 服务端说这几次写入现在撤销了哪几格：面板照着划掉或恢复。 */
+  /** 服务端说这几次写入现在撤销了哪几格：面板照着划掉或恢复，上面摆着的之前的话题里的卡也一样。 */
   function settleChanges(changed: AgentChange[]) {
     const now = new Map(changed.map((c) => [c.id, c.undone]))
-    const strike = (list: AssistantEdit[]) =>
-      list.map((e) => (now.has(e.id) ? { ...e, undone: now.get(e.id) ?? [] } : e))
+    const strike = (es: AssistantEdit[]) => es.map((e) => (now.has(e.id) ? { ...e, undone: now.get(e.id) ?? [] } : e))
+    const inAll = (ms: AssistantMessage[]) => ms.map((m) => (m.edits ? { ...m, edits: strike(m.edits) } : m))
     edits.value = strike(edits.value)
-    messages.value = messages.value.map((m) => (m.edits ? { ...m, edits: strike(m.edits) } : m))
+    messages.value = inAll(messages.value)
+    earlier.value = earlier.value.map((t) => ({ ...t, messages: inAll(t.messages) }))
   }
 
   /** 撤销一次写入里的一格（芝士的字段名）：服务端写回这一轮之前的样子。 */

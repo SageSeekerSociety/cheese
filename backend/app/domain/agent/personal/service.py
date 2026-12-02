@@ -507,6 +507,16 @@ TELL_AFTER_S = 120
 LOOKING_S = 30
 
 
+def _asked_at(consumption: Consumption) -> datetime:
+    """When the question was asked: everything its answer did came after.
+    A record without it is taken as asked at the start of time, so a clear
+    at any point counts as during it."""
+    at = consumption.data.get("asked_at")
+    if not isinstance(at, (int, float)):
+        return datetime.min.replace(tzinfo=UTC)
+    return datetime.fromtimestamp(at, UTC)
+
+
 def _looking_key(conversation_id: str) -> str:
     return f"assistant:looking:{conversation_id}"
 
@@ -720,6 +730,13 @@ class Answers:
             async with self._sessions() as session:
                 store = AssistantConversations(session)
                 conversation = await store.owned(user_id, conversation_id)
+                parts = await assistant_memory.kept(
+                    session,
+                    user_id,
+                    consumption.work_id,
+                    parts,
+                    since=_asked_at(consumption),
+                )
                 await store.append(
                     conversation,
                     "assistant",
