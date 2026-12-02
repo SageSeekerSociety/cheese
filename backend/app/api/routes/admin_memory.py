@@ -54,7 +54,9 @@ from app.domain.memory.migration_service import MemoryMigrationService
 from app.domain.memory.models import MemoryMigrationPlan
 from app.domain.memory.reads import body_reads
 
-router = APIRouter(prefix="/admin/memory", tags=["admin"], dependencies=[PLATFORM_ADMIN])
+router = APIRouter(
+    prefix="/admin/memory", tags=["admin"], dependencies=[PLATFORM_ADMIN]
+)
 
 
 def _plan_out(row: MemoryMigrationPlan, *, with_report: bool = False) -> dict:

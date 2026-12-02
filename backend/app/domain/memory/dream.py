@@ -98,6 +98,12 @@ FAILURE_BACKOFF_FIRST = timedelta(minutes=30)
 #: 接连失败最多等这么久：原因修好之后，最晚一天内重新整理上。
 FAILURE_BACKOFF_MAX = timedelta(days=1)
 
+#: 一批消息的答案接连这么多次不收（形状不对、来源核不上、写入边界不收），就跳过
+#: 这一批、报给平台：同一批再喂一遍多半还是同样的答案，不跳过这个作用域就停在
+#: 这里，之后的话再也读不到。网关失败（服务不可用、额度用完）不算：那不是这一批
+#: 的问题，等它好了照读。
+SKIP_AFTER_UNUSABLE = 3
+
 #: 有积压的作用域两次续读之间至少隔这么久（巡检本来就十分钟一次）。
 BACKLOG_GAP = timedelta(minutes=10)
 
@@ -251,6 +257,8 @@ class ScopeCursor:
     failure_streak: int = 0
     last_failed_at: datetime | None = None
     last_run_at: datetime | None = None
+    #: 其中接连几次是答案不收（不算网关失败，见 `SKIP_AFTER_UNUSABLE`）。
+    unusable: int = 0
 
     @classmethod
     def of(cls, raw: object) -> ScopeCursor:
@@ -259,6 +267,7 @@ class ScopeCursor:
         cutoff = _at(data.get("cutoff_at")) or CUTOVER_AT
         seqs = data.get("cursor")
         streak = data.get("failure_streak")
+        unusable = data.get("unusable")
         return cls(
             cutoff_at=cutoff,
             floor=max(_at(data.get("floor")) or cutoff, cutoff),
@@ -275,6 +284,9 @@ class ScopeCursor:
             else 0,
             last_failed_at=_at(data.get("last_failed_at")),
             last_run_at=_at(data.get("last_run_at")),
+            unusable=unusable
+            if isinstance(unusable, int) and not isinstance(unusable, bool)
+            else 0,
         )
 
     def to_json(self) -> dict:
@@ -291,6 +303,7 @@ class ScopeCursor:
             if self.last_failed_at
             else None,
             "last_run_at": self.last_run_at.isoformat() if self.last_run_at else None,
+            "unusable": self.unusable,
         }
 
     def waits(self, now: datetime) -> bool:
@@ -324,6 +337,7 @@ class ScopeCursor:
         self.seqs.update(seqs)
         self.pending_backlog = backlog
         self.failure_streak = 0
+        self.unusable = 0
         self.last_failed_at = None
         self.last_run_at = started
         if not backlog:
@@ -334,12 +348,18 @@ class ScopeCursor:
                 if at >= self.floor
             }
 
-    def failed(self, now: datetime) -> None:
-        """这一份没写成：游标不动，退避加一档，留成积压等退避过了再读。"""
+    def failed(self, now: datetime, *, unusable: bool = False) -> None:
+        """这一份没写成：游标不动，退避加一档，留成积压等退避过了再读。
+        ``unusable``：是答案不收，不是网关失败。"""
         self.failure_streak += 1
+        self.unusable = self.unusable + 1 if unusable else 0
         self.last_failed_at = now
         self.last_run_at = now
         self.pending_backlog = True
+
+    def give_up_next(self) -> bool:
+        """再有一次答案不收，就该跳过这一批了。"""
+        return self.unusable + 1 >= SKIP_AFTER_UNUSABLE
 
     def held_back(self, now: datetime) -> None:
         """撞上了别人的改动（版本冲突）：游标不动，不算失败，下一次重试。"""
@@ -524,6 +544,24 @@ async def recently_deleted(
     return set(rows.all())
 
 
+def _cursor_overview(cursors: dict[str, ScopeCursor]) -> dict:
+    """team 的游标原样；private 的只给数：键里是人名，对话是那个人的私聊。"""
+    team = cursors.get("team")
+    privates = [c for key, c in cursors.items() if key != "team"]
+    return {
+        "team": team.to_json() if team else None,
+        "private": {
+            "scopes": len(privates),
+            "pending_backlog": sum(1 for c in privates if c.pending_backlog),
+            "failing": sum(1 for c in privates if c.failure_streak),
+            "conversations_read": sum(len(c.seqs) for c in privates),
+            "last_run_at": max(
+                (c.last_run_at for c in privates if c.last_run_at), default=None
+            ),
+        },
+    }
+
+
 async def overview(
     session: AsyncSession, project_id: uuid.UUID, *, runs: int = 10
 ) -> dict:
@@ -544,7 +582,7 @@ async def overview(
         "claimed_at": state.claimed_at.isoformat()
         if state and state.claimed_at
         else None,
-        "scope_cursors": (state.scope_cursors or {}) if state else {},
+        **_cursor_overview(cursors_of(state)),
         "runs": [
             {
                 "id": str(row.id),
@@ -764,6 +802,9 @@ def check_answer(
         if entry is None:
             raise DreamAnswerError("delete_not_fed")
         guarded(entry)
+        if not entry.body_shown:
+            # 没看过正文就删，等于凭名字和一句描述把一条记忆并掉了。
+            raise DreamAnswerError("body_not_shown")
         merged = item.get("merged_into")
         if merged is not None and _uuid(merged, "merged_into") not in by_id:
             raise DreamAnswerError("merged_into_not_fed")
@@ -796,7 +837,10 @@ def check_answer(
                 entry=entry,
                 description=description,
                 body=body,
-                sources=sources or list(entry.sources),
+                # 没给新的来源：改写的出处是它改的那一版，不把旧的摘录挂到新的
+                # 正文上——那句原话说的不一定是改写之后的话。
+                sources=sources
+                or [{"kind": "entry", "id": str(entry.id), "version": entry.version}],
             )
         )
 
@@ -865,6 +909,7 @@ __all__ = [
     "PROMPT_SCOPE_MAX",
     "PROMPT_TRANSCRIPT_MAX",
     "RESURRECT_WINDOW",
+    "SKIP_AFTER_UNUSABLE",
     "DreamAnswerError",
     "DreamDue",
     "DreamPlan",

@@ -8,6 +8,7 @@
 （`agent/dream_transcript.py`）。消息包在 `<transcript_data>` 里，里面的字当数据读。
 """
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -37,6 +38,13 @@ TEAM_DREAM_SYSTEM = piece("dream/team", **_LIMITS)
 PRIVATE_DREAM_SYSTEM = piece("dream/private", **_LIMITS)
 
 _OPEN, _CLOSE = "<transcript_data>", "</transcript_data>"
+#: 写在消息、频道名、署名里的边界标签（大小写、空白、斜杠都不论）：换个写法，
+#: 它就不能把后面的字伪装成边界外的指令。
+_TAG = re.compile(r"<\s*/?\s*transcript[\s_-]*data\s*>", re.IGNORECASE)
+
+
+def _inert(text: str) -> str:
+    return _TAG.sub("‹transcript-data›", text)
 
 
 @dataclass(frozen=True)
@@ -60,10 +68,10 @@ class Conversation:
 def line_text(line: Line) -> str:
     """一条消息在提示词里的样子；预算按它的长度算。"""
     mark = f"[block:{line.block_id}]" if line.block_id else "[ai]"
-    body = line.text.replace(_OPEN, "<transcript-data>").replace(
-        _CLOSE, "</transcript-data>"
+    return (
+        f"{mark} {line.at:%Y-%m-%d %H:%M} UTC {_inert(line.author)}: "
+        f"{_inert(line.text)}"
     )
-    return f"{mark} {line.at:%Y-%m-%d %H:%M} UTC {line.author}: {body}"
 
 
 def _memories(entries: Sequence[SnapshotEntry], *, talk_read_only: bool) -> str:
@@ -79,12 +87,12 @@ def _memories(entries: Sequence[SnapshotEntry], *, talk_read_only: bool) -> str:
         body = (
             entry.body.strip()
             if entry.body_shown
-            else "（正文太长没有带上：这一条只能改 description、删，或者原样留着）"
+            else "（正文太长没有带上：这一条只能改 description，或者原样留着）"
         )
         out.append(
             f"### {entry.name}{mark}\n"
             f"id: {entry.id}\ntype: {entry.type.value}\n"
-            f"description: {entry.description}\n\n{body}"
+            f"description: {_inert(entry.description)}\n\n{_inert(body)}"
         )
     return "\n\n".join(out)
 
@@ -94,7 +102,7 @@ def _transcript(conversations: Sequence[Conversation]) -> str:
         return f"{_OPEN}\n（这段时间没有新的对话）\n{_CLOSE}"
     parts = []
     for conversation in conversations:
-        parts.append(f"## {conversation.label}")
+        parts.append(f"## {_inert(conversation.label)}")
         parts.extend(line_text(line) for line in conversation.lines)
     return f"{_OPEN}\n" + "\n".join(parts) + f"\n{_CLOSE}"
 

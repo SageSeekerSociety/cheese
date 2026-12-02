@@ -86,6 +86,12 @@ class _Scope:
     def key(self) -> str:
         return dream.scope_key(self.scope, self.owner)
 
+    @classmethod
+    def of_key(cls, key: str) -> "_Scope":
+        if key == "team":
+            return cls(MemoryFileScope.team, None)
+        return cls(MemoryFileScope.private, key.removeprefix("private:"))
+
 
 @dataclass(frozen=True)
 class ScopeResult:
@@ -158,7 +164,7 @@ class DreamRunner:
             if project is None:
                 raise NotFoundError("Project not found")
             if project.root_topic_id is None:
-                raise NotFoundError("Project has no root topic")
+                return {"status": "not_due", "reason": "项目没有根房间"}
             root_topic_id = project.root_topic_id
             state = await dream.state_of(session, project_id)
             tokens = await _output_tokens_since(
@@ -172,29 +178,30 @@ class DreamRunner:
             )
             full = decision.due or now_anyway
             cursors = dream.cursors_of(state)
-            private_rooms = await private_chat_owners(session, project_id)
-            owners = sorted(
-                set(await private_owners(session, project_id))
-                | set(private_rooms.values())
-            )
-            scopes = [
-                _Scope(MemoryFileScope.team, None),
-                *(_Scope(MemoryFileScope.private, owner) for owner in owners),
-            ]
             if full:
+                private_rooms = await private_chat_owners(session, project_id)
+                owners = sorted(
+                    set(await private_owners(session, project_id))
+                    | set(private_rooms.values())
+                )
                 due = [
                     s
-                    for s in scopes
-                    if not dream.ScopeCursor.of(
-                        (state.scope_cursors or {}).get(s.key) if state else None
-                    ).waits(now)
+                    for s in (
+                        _Scope(MemoryFileScope.team, None),
+                        *(_Scope(MemoryFileScope.private, o) for o in owners),
+                    )
+                    if not (s.key in cursors and cursors[s.key].waits(now))
                 ]
             else:
+                # 没到量：只续读留下积压的那几份，不必先问一遍这个项目的私聊。
                 due = [
-                    s
-                    for s in scopes
-                    if s.key in cursors and cursors[s.key].backlog_due(now)
+                    _Scope.of_key(key)
+                    for key, cursor in sorted(cursors.items())
+                    if cursor.backlog_due(now)
                 ]
+                private_rooms = (
+                    await private_chat_owners(session, project_id) if due else {}
+                )
             if not due:
                 return {
                     "status": "not_due",
@@ -223,6 +230,9 @@ class DreamRunner:
             results = await self._run_scopes(
                 project_id, run_id, lease, due, author, private_rooms, now
             )
+            return await self._finish(
+                project_id, run_id, root_topic_id, lease, results, tokens, full
+            )
         except Exception as exc:
             # 进程里出了错：当场记成 failed、放锁，在同一个事务里。
             async with self._sessions() as session:
@@ -238,9 +248,6 @@ class DreamRunner:
                 )
                 await session.commit()
             raise
-        return await self._finish(
-            project_id, run_id, root_topic_id, lease, results, tokens, full
-        )
 
     async def _run_scopes(
         self,
@@ -370,16 +377,32 @@ class DreamRunner:
                 fed=batch.fed,
                 recently_deleted=deleted,
             )
-        except (GatewayCallError, dream.DreamAnswerError) as exc:
+        except GatewayCallError as exc:
             logger.warning(
-                "memory dream not applied project=%s scope=%s: %s",
+                "memory dream call failed project=%s scope=%s: %s",
                 project_id,
                 scope.scope.value,
                 exc,
             )
             await self._mark(project_id, lease, scope, failed=True)
-            return ScopeResult(
-                FAILED, reason=str(exc) or type(exc).__name__, called=True
+            return ScopeResult(FAILED, reason="gateway", called=True)
+        except dream.DreamAnswerError as exc:
+            logger.warning(
+                "memory dream answer not taken project=%s scope=%s: %s",
+                project_id,
+                scope.scope.value,
+                exc,
+            )
+            return await self._unusable(
+                project_id,
+                run_id,
+                lease,
+                scope,
+                batch,
+                cursor,
+                str(exc),
+                author=author,
+                started=started,
             )
         except dream.DreamRefused as exc:
             # 推进游标：同一批消息再喂一遍多半还是同一份答案。告警交给人看。
@@ -418,6 +441,45 @@ class DreamRunner:
             lease_lost=result.lease_lost,
         )
 
+    async def _unusable(
+        self,
+        project_id: uuid.UUID,
+        run_id: uuid.UUID,
+        lease: uuid.UUID,
+        scope: _Scope,
+        batch: Batch,
+        cursor: dream.ScopeCursor,
+        reason: str,
+        *,
+        author: str,
+        started: datetime,
+    ) -> ScopeResult:
+        """答案不收：退避一档；接连 `SKIP_AFTER_UNUSABLE` 次，跳过这一批（推进游标、
+        报给平台），不然这个作用域停在这一批上，之后的话再也读不到。"""
+        if not cursor.give_up_next():
+            try:
+                await self._mark(project_id, lease, scope, failed=True, unusable=True)
+            except _LeaseLost:
+                return ScopeResult(FAILED, reason="lease_lost", lease_lost=True)
+            return ScopeResult(FAILED, reason=reason, called=True)
+        skipped = await self._commit(
+            project_id,
+            run_id,
+            lease,
+            scope,
+            batch,
+            None,
+            author=author,
+            started=started,
+        )
+        if skipped.lease_lost:
+            return skipped
+        return ScopeResult(
+            REFUSED,
+            reason=f"答案接连 {dream.SKIP_AFTER_UNUSABLE} 次不收，跳过这一批：{reason}",
+            called=True,
+        )
+
     async def _mark(
         self,
         project_id: uuid.UUID,
@@ -425,6 +487,7 @@ class DreamRunner:
         scope: _Scope,
         *,
         failed: bool,
+        unusable: bool = False,
     ) -> None:
         """这一份没写成：游标不动，失败的加一档退避，冲突的只记积压。"""
         now = self._clock()
@@ -436,7 +499,7 @@ class DreamRunner:
                 None
             )
             if failed:
-                cursor.failed(now)
+                cursor.failed(now, unusable=unusable)
             else:
                 cursor.held_back(now)
             dream.put_cursor(state, scope.key, cursor)
@@ -530,10 +593,6 @@ class DreamRunner:
                 return ScopeResult(CONFLICT, reason="version_moved")
             except MemoryFileLimit as exc:
                 await session.rollback()
-                try:
-                    await self._mark(project_id, lease, scope, failed=True)
-                except _LeaseLost:
-                    return ScopeResult(FAILED, reason="lease_lost", lease_lost=True)
                 return ScopeResult(FAILED, reason=exc.reason)
             cursor = dream.cursors_of(state).get(scope.key) or dream.ScopeCursor.of(
                 None

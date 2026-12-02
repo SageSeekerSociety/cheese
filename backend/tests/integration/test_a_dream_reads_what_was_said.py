@@ -57,8 +57,13 @@ def _cited(prompt: str, words: str) -> tuple[str, str]:
     raise AssertionError(f"{words!r} was not fed")
 
 
+def _fed(prompt: str) -> str:
+    """The messages part of a prompt (memories already written may quote them)."""
+    return prompt.split("<transcript_data>", 1)[-1]
+
+
 def _team_answer(prompt: str) -> dict:
-    if DECIDED not in prompt:
+    if DECIDED not in _fed(prompt):
         return {"create": [], "update": [], "delete": [], "summary": "没有新的"}
     block, quote = _cited(prompt, DECIDED)
     return {
@@ -79,7 +84,7 @@ def _team_answer(prompt: str) -> dict:
 
 
 def _private_answer(prompt: str) -> dict:
-    if SECRET_DM not in prompt:
+    if SECRET_DM not in _fed(prompt):
         return {"create": [], "update": [], "delete": [], "summary": ""}
     block, quote = _cited(prompt, SECRET_DM)
     return {
@@ -484,4 +489,43 @@ def test_only_a_platform_admin_runs_a_dream_by_hand_or_reads_its_ledger(
     assert seen.status_code == 200, seen.text
     ledger = seen.json()["data"]
     assert ledger["runs"][0]["status"] == "completed"
-    assert set(ledger["scope_cursors"]) == {"team", "private:bob"}
+    assert ledger["team"]["pending_backlog"] is False
+    # A person's cursor is theirs: the admin sees counts, not names.
+    assert ledger["private"]["scopes"] == 1
+    assert "bob" not in seen.text
+
+
+def test_a_batch_whose_answer_is_never_usable_is_skipped_and_told_to_the_platform(
+    client, monkeypatch
+):
+    """An answer that is never taken does not hold the scope on the same batch
+    forever: after a few tries the batch is skipped, the cursor moves on, and
+    the platform hears of it."""
+    alerted: list[list[str]] = []
+    monkeypatch.setattr(
+        alerting, "send", lambda _t, lines, **_kw: alerted.append(lines)
+    )
+
+    def lies_for_team(asked: dict) -> dict:
+        answer = _answers(asked)
+        if "（team）" in system_of(asked) and answer["create"]:
+            answer["create"][0]["sources"][0]["quote"] = "alice 说可以删库"
+        return answer
+
+    answer_dream_calls(monkeypatch, lies_for_team)
+    ids = client.portal.call(lambda: _world(client))
+    clock = _Clock()
+    runner = _runner(client, clock)
+    outcomes = []
+    for _ in range(dream.SKIP_AFTER_UNUSABLE):
+        result = client.portal.call(
+            lambda: runner.run_dream(project_id=ids["project"], now_anyway=True)
+        )
+        outcomes.append(result["scopes"]["team"])
+        clock.now += dream.FAILURE_BACKOFF_MAX
+    assert outcomes == ["failed"] * (dream.SKIP_AFTER_UNUSABLE - 1) + ["refused"]
+    cursors = client.portal.call(lambda: _cursors(client, ids))
+    assert cursors["team"]["pending_backlog"] is False
+    assert cursors["team"]["failure_streak"] == 0
+    assert client.portal.call(lambda: _rows(client, ids, MemoryFileScope.team)) == []
+    assert alerted
