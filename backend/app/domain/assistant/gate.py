@@ -464,14 +464,20 @@ def tidy_cursor_from(now: datetime) -> dict:
     return {"cursor": None, "pending_backlog": False, "cutoff_at": now.isoformat()}
 
 
-async def read_conversations_from(
-    session: AsyncSession, user_id: int, now: datetime
-) -> None:
-    """The tidy reads the person's conversations from ``now`` on; the caller
-    commits."""
+async def memory_cleared(session: AsyncSession, user_id: int, now: datetime) -> None:
+    """The person cleared their memory at ``now``: the tidy reads their
+    conversations from then on, and an answer still being written then is
+    kept without its memory's words. The caller commits."""
     row = await _own_rules(session, user_id)
     row.memory_tidy_cursor = tidy_cursor_from(now)
+    row.memory_cleared_at = now
     await session.flush()
+
+
+async def memory_cleared_at(session: AsyncSession, user_id: int) -> datetime | None:
+    """When the person last cleared their memory, holding their rules until
+    the caller commits: a clear after this waits for it."""
+    return (await _own_rules(session, user_id)).memory_cleared_at
 
 
 async def recent(

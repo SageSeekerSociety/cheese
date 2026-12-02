@@ -35,7 +35,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import delete, exists, or_, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import BadRequestError
@@ -350,7 +350,7 @@ async def clear(
     starts reading their conversations from now: what it would read before
     this moment is what was just cleared."""
     # The rules first: a tidy writing now holds them, then the memories.
-    await gate.read_conversations_from(session, user_id, now)
+    await gate.memory_cleared(session, user_id, now)
     gone = await session.execute(
         delete(MemoryFileRecord).where(
             MemoryFileRecord.project_id.is_(None),
@@ -405,11 +405,12 @@ def _memory_steps(parts: dict) -> list[dict]:
     return [s for s in steps if s.get("name") == TOOL]
 
 
-def cleared_parts(parts: dict) -> dict:
+def cleared_parts(parts: dict, cards: set[int] | None = None) -> dict:
     """An answer's parts with the memory's words taken off: each memory call
     keeps only its verb, so its line still says what it did, and loses what
-    it said when it failed; each memory card is as a clear leaves it
-    (``cleared_card``). Everything else it did stays as it was."""
+    it said when it failed; each memory card that was cleared (``cards``, by
+    id; every one when None) is as a clear leaves it (``cleared_card``).
+    Everything else it did stays as it was."""
     out = copy.deepcopy(parts)
     for step in _memory_steps(out):
         step["args"] = _verb_only(step.get("args"))
@@ -418,7 +419,10 @@ def cleared_parts(parts: dict) -> dict:
             step["failed"] = ""
     if out.get("edits"):
         out["edits"] = [
-            cleared_card(e) if e.get("kind") == CARD else e for e in out["edits"]
+            cleared_card(e)
+            if e.get("kind") == CARD and (cards is None or e.get("id") in cards)
+            else e
+            for e in out["edits"]
         ]
     return out
 
@@ -433,31 +437,37 @@ def _verb_only(args: object) -> str:
 
 
 async def kept(
-    session: AsyncSession, user_id: int, work: str, parts: dict | None
+    session: AsyncSession,
+    user_id: int,
+    work: str,
+    parts: dict | None,
+    *,
+    since: datetime,
 ) -> dict | None:
     """An answer's parts as they are to be kept; the caller keeps them in
-    this transaction. A clear while the answer was being written took the
-    words off its memory cards but could not reach the parts the answer had
-    yet to keep: those are kept without the memory's words too. It holds the
-    person's rules first, as a clear does, so a clear either came first and
-    is seen here, or comes after and finds the answer kept."""
+    this transaction. An answer being written since ``since`` that the
+    person cleared their memory during could not be reached by the clear:
+    it is kept without the memory's words, its memory calls' and the cards
+    the clear took the words off. It holds the person's rules first, as a
+    clear does, so a clear either came first and is seen here, or comes
+    after and finds the answer kept."""
     if not parts or not (
         _memory_steps(parts)
         or any(e.get("kind") == CARD for e in parts.get("edits") or [])
     ):
         return parts
-    await gate.memory_on(session, user_id, lock=True)
-    cleared = await session.scalar(
-        select(
-            exists().where(
-                AssistantChange.work == work,
-                AssistantChange.user_id == user_id,
-                AssistantChange.kind == CARD,
-                AssistantChange.payload[CLEARED].as_boolean().is_(True),
-            )
+    cleared_at = await gate.memory_cleared_at(session, user_id)
+    if cleared_at is None or cleared_at < since:
+        return parts
+    cards = await session.scalars(
+        select(AssistantChange.id).where(
+            AssistantChange.work == work,
+            AssistantChange.user_id == user_id,
+            AssistantChange.kind == CARD,
+            AssistantChange.payload[CLEARED].as_boolean().is_(True),
         )
     )
-    return cleared_parts(parts) if cleared else parts
+    return cleared_parts(parts, set(cards.all()))
 
 
 def cleared_card(card: dict) -> dict:

@@ -13,8 +13,11 @@ takes them off the same way.
 
 Who cleared, and when, is read off their memory cards: a clear marks every
 one of them ``cleared`` and writes it, so the latest ``updated_at`` among
-them is their last clear. Only answers kept before it are touched; what their
-芝士 remembered after it is not what they cleared.
+them is their last clear. An answer kept before it is touched, and so is one
+kept after it that carries a card the clear took the words off (an answer
+still being written when they cleared); what their 芝士 remembered after the
+clear in other answers is not what they cleared. In an answer of the second
+kind only its cleared cards lose their words, and its memory calls.
 
 Data only, on a handful of rows (none on dev when it was written), so one
 pass in Python. Idempotent: a second run finds the same answers and writes
@@ -42,18 +45,23 @@ _TOOL = "cheese_memory"
 _CARD = "memory"
 _CLEARED = "cleared"
 
-_KEPT_BEFORE_A_CLEAR = sa.text(
+#: Each memory card a clear took the words off: its id, whose, and when.
+_CLEARED_CARDS = sa.text(
     """
-    SELECT m.id, m.parts
+    SELECT id, user_id, updated_at
+      FROM assistant_changes
+     WHERE kind = :card AND (payload ->> :cleared)::boolean IS TRUE
+    """
+)
+
+#: The answers of the people who cleared that hold memory words, with whose
+#: they are and when they were kept.
+_THEIR_ANSWERS = sa.text(
+    """
+    SELECT m.id, m.parts, c.user_id, m.created_at
       FROM assistant_messages m
       JOIN assistant_conversations c ON c.id = m.conversation_id
-      JOIN (
-            SELECT user_id, max(updated_at) AS at
-              FROM assistant_changes
-             WHERE kind = :card AND (payload ->> :cleared)::boolean IS TRUE
-             GROUP BY user_id
-           ) cleared ON cleared.user_id = c.user_id
-     WHERE m.created_at <= cleared.at
+     WHERE c.user_id = ANY(:users)
        AND (m.parts @> CAST(:own AS jsonb)
             OR m.parts @> CAST(:branch AS jsonb)
             OR m.parts @> CAST(:edit AS jsonb))
@@ -82,7 +90,7 @@ def _verb_only(args: object) -> str:
     return json.dumps({"action": verb}) if isinstance(verb, str) else ""
 
 
-def _cleared_parts(parts: dict) -> dict:
+def _cleared_parts(parts: dict, cards: set[int] | None) -> dict:
     out = copy.deepcopy(parts)
     steps = [
         *(out.get("steps") or []),
@@ -97,25 +105,41 @@ def _cleared_parts(parts: dict) -> dict:
             step["failed"] = ""
     if out.get("edits"):
         out["edits"] = [
-            _cleared_card(e) if e.get("kind") == _CARD else e for e in out["edits"]
+            _cleared_card(e)
+            if e.get("kind") == _CARD and (cards is None or e.get("id") in cards)
+            else e
+            for e in out["edits"]
         ]
     return out
 
 
 def upgrade() -> None:
     bind = op.get_bind()
+    cleared_at: dict[int, object] = {}
+    cards: set[int] = set()
+    for card_id, user_id, at in bind.execute(
+        _CLEARED_CARDS, {"card": _CARD, "cleared": _CLEARED}
+    ):
+        cards.add(card_id)
+        cleared_at[user_id] = max(cleared_at.get(user_id, at), at)
+    if not cleared_at:
+        return
     rows = bind.execute(
-        _KEPT_BEFORE_A_CLEAR,
+        _THEIR_ANSWERS,
         {
-            "card": _CARD,
-            "cleared": _CLEARED,
+            "users": list(cleared_at),
             "own": json.dumps({"steps": [{"name": _TOOL}]}),
             "branch": json.dumps({"subagents": [{"steps": [{"name": _TOOL}]}]}),
             "edit": json.dumps({"edits": [{"kind": _CARD}]}),
         },
     ).all()
-    for message_id, parts in rows:
-        cleared = _cleared_parts(parts)
+    for message_id, parts, user_id, kept_at in rows:
+        if kept_at <= cleared_at[user_id]:
+            cleared = _cleared_parts(parts, None)
+        elif any(e.get("id") in cards for e in parts.get("edits") or []):
+            cleared = _cleared_parts(parts, cards)
+        else:
+            continue
         if cleared == parts:
             continue
         bind.execute(

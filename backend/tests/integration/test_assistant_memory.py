@@ -712,3 +712,41 @@ def test_an_answer_kept_after_a_clear_it_spanned_keeps_no_memory(client, gateway
     for words in (FORMAL["body"], FORMAL["description"]):
         assert words not in read.text
         assert words not in _kept(client, conversation)
+
+
+def test_an_answer_that_only_read_a_memory_as_it_was_cleared_keeps_no_name(
+    client, gateway
+):
+    """An answer that only read a memory leaves no card for a clear to mark;
+    cleared while it was being written, it is still kept without the name it
+    read."""
+    me = _auth(client, "alice")
+    _remember(client, _acting(client, "alice"))
+    conversation = client.post("/assistant/conversations", headers=me).json()["data"][
+        "id"
+    ]
+    gateway.script = [
+        ("tool", "cheese_memory", {"action": "read", "name": FORMAL["name"]}),
+        ("held", "看过了，", "照这个写。"),
+    ]
+    answered: list = []
+    asking = threading.Thread(
+        target=lambda: answered.append(
+            client.post(
+                f"/assistant/conversations/{conversation}/ask",
+                json={"question": "写给老师要注意什么"},
+                headers=me,
+            )
+        )
+    )
+    asking.start()
+    assert gateway.holding.wait(60)
+
+    client.delete("/assistant/memory", headers=me)
+    gateway.release.set()
+    asking.join(60)
+
+    assert answered[0].status_code == 200, answered[0].text
+    read = client.get(f"/assistant/conversations/{conversation}", headers=me)
+    assert FORMAL["name"] not in read.text
+    assert FORMAL["name"] not in _kept(client, conversation)

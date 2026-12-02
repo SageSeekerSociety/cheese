@@ -5,6 +5,8 @@ The rules, as stated before the migration was written:
 
 - an answer kept before the person's clear keeps no memory words: each memory
   call only its verb, each memory card cleared;
+- an answer kept after the clear that carries a card the clear took the words
+  off (it was still being written) loses them too;
 - what their 芝士 remembered after the clear is not what they cleared, and
   stays;
 - a person who never cleared keeps their answers as they were.
@@ -65,20 +67,25 @@ def _seed(db: ReplayDatabase) -> dict[str, uuid.UUID]:
                 " now()) RETURNING id",
                 user_id,
             )
-            payload = {"title": "记忆", "changed": {"memory": {"label": ""}}}
-            if cleared:
-                payload["cleared"] = True
-            card = await conn.fetchval(
-                "INSERT INTO assistant_changes (user_id, work, kind, target, payload,"
-                " undone, created_at, updated_at) VALUES ($1, 'w', 'memory', 'formal',"
-                " $2::jsonb, '[]', now() - interval '2 days', now() - interval '1 day')"
-                " RETURNING id",
-                user_id,
-                json.dumps(payload),
-            )
-            for seq, (name, body, age) in enumerate(
-                [("before", BODY, "3 days"), ("after", LATER, "1 hour")], start=1
-            ):
+            cards = {}
+            for name, was_cleared in (("old", cleared), ("new", False)):
+                payload: dict = {"title": "记忆", "changed": {"memory": {"label": ""}}}
+                if was_cleared:
+                    payload["cleared"] = True
+                cards[name] = await conn.fetchval(
+                    "INSERT INTO assistant_changes (user_id, work, kind, target,"
+                    " payload, undone, created_at, updated_at) VALUES ($1, 'w',"
+                    " 'memory', 'formal', $2::jsonb, '[]', now() - interval '2 days',"
+                    " now() - interval '1 day') RETURNING id",
+                    user_id,
+                    json.dumps(payload),
+                )
+            answers = [
+                ("before", BODY, "3 days", cards["old"]),
+                ("spanned", BODY, "2 hours", cards["old"]),
+                ("after", LATER, "1 hour", cards["new"]),
+            ]
+            for seq, (name, body, age, card) in enumerate(answers, start=1):
                 ids[f"{who}-{name}"] = await conn.fetchval(
                     "INSERT INTO assistant_messages (id, conversation_id, seq, role,"
                     " text, stopped, parts, created_at, updated_at) VALUES"
@@ -104,9 +111,10 @@ def test_answers_kept_before_a_clear_lose_its_words_and_the_rest_stay():
             for name, i in ids.items()
         }
 
-    cleared = parts["clearer-before"]
-    assert BODY not in json.dumps(cleared, ensure_ascii=False)
-    assert json.loads(cleared["steps"][0]["args"]) == {"action": "create"}
-    assert cleared["edits"][0]["cleared"] is True
+    for name in ("clearer-before", "clearer-spanned"):
+        cleared = parts[name]
+        assert BODY not in json.dumps(cleared, ensure_ascii=False)
+        assert json.loads(cleared["steps"][0]["args"]) == {"action": "create"}
+        assert cleared["edits"][0]["cleared"] is True
     assert LATER in json.dumps(parts["clearer-after"], ensure_ascii=False)
     assert BODY in json.dumps(parts["keeper-before"], ensure_ascii=False)
