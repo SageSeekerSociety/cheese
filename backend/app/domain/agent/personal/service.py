@@ -401,12 +401,6 @@ class AssistantConversations:
         return row
 
 
-def _told_at(position: str) -> datetime:
-    """When something was told to a question's viewers, from its position
-    (which starts with the moment, in ms)."""
-    return datetime.fromtimestamp(int(position.split("-", 1)[0]) / 1000, UTC)
-
-
 def parts_of(told: list[tuple[str, str, dict]]) -> dict | None:
     """What 芝士 did while answering, from what its viewers were told: each
     time it reasoned and for how long, each tool call with its arguments and
@@ -511,6 +505,16 @@ TELL_AFTER_S = 120
 #: How long a panel's word that it is showing a conversation holds: it says so
 #: again sooner than this while it does (``looking``).
 LOOKING_S = 30
+
+
+def _asked_at(consumption: Consumption) -> datetime:
+    """When the question was asked: everything its answer did came after.
+    A record without it is taken as asked at the start of time, so a clear
+    at any point counts as during it."""
+    at = consumption.data.get("asked_at")
+    if not isinstance(at, (int, float)):
+        return datetime.min.replace(tzinfo=UTC)
+    return datetime.fromtimestamp(at, UTC)
 
 
 def _looking_key(conversation_id: str) -> str:
@@ -710,8 +714,7 @@ class Answers:
             # Told to wrap up before it, it wrote down where it got to: that
             # stays, and the person is told why it ended there.
             text, refusal = written.strip(), PAST_CEILING_NOTICE
-        told = await self._consumptions.told(consumption.work_id)
-        parts = parts_of(told)
+        parts = parts_of(await self._consumptions.told(consumption.work_id))
         if parts and not failed and not stopped and not text.strip():
             # It worked and then wrote nothing: the page says so rather than
             # showing an answer with no words.
@@ -732,8 +735,7 @@ class Answers:
                     user_id,
                     consumption.work_id,
                     parts,
-                    # What the answer did was told from its first position on.
-                    since=_told_at(told[0][0]) if told else datetime.now(UTC),
+                    since=_asked_at(consumption),
                 )
                 await store.append(
                     conversation,
