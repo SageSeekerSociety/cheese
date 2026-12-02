@@ -1,110 +1,118 @@
-"""记忆文件的真相层：读写 `memory_files`，并把 L1 索引拼成注入用的那一段。
+"""记忆的写入边界：读写 `memory_files`，每一条写入路都从这里过。
 
-数据库是真相，会话目录里那一份是副本（见 `files.py` 与 `session.py`）。所以这里
-只有两件事：按 (项目, 作用域, 路径) 存取，以及「这一轮的索引长什么样」。
+改记忆的路有好几条——agent 的 `cheese_memory`、面板、恢复、方法确认时并掉的、
+旧表搬迁、个人芝士——它们全都经过 `create` / `update` / `put` / `delete`，所以
+三件事只在这里做一次，没有哪一条路能漏：
 
-**冲突是拒绝，不是合并。** 每一行带 `version`，写入必须带回来读到的那一版；对
-不上就什么都不做，把当前的那一版一起还给调用方，让它重读再改。合并两版文本要
-先看懂两边改了什么，而 `MEMORY.md` 和记忆文件都是散文——自动合并散文的唯一结果
-是两句互相矛盾的话安静地并排躺在一起。拒绝一次写入是便宜的：agent 就在现场，
-重读一次就行。
-
-**每一次改动都在这里留一条记录（`memory_file_changes`）。** 改记忆的路有好几条——
-一轮对话收回来的、面板上的、整理的、方法确认时并掉的——它们全都经过 `write` /
-`delete`，所以记录写在这一层，写入方只要说清自己是哪一种（`writer`，必填），没有
-哪一条路能忘了记。记录和改动在同一个事务里：改动回滚，记录跟着没了。
+- **判据**：名字、类型与作用域、一句话描述、正文长度（`files.breach`），像凭据的
+  文字（`core.obs.scrub_secrets` 认得出的那几种）一律不收，communication 不能点
+  别的成员的名（`files.names_another`）。
+- **冲突是拒绝，不是合并。** 每一行带 `version`，改和删必须带回读到的那一版；对不
+  上就什么都不做，把现在那一版交回去让调用方重读再改。
+- **改动记录**（`memory_file_changes`）和改动在同一个事务里：改动回滚，记录跟着
+  没了。内容没变的一次「改动」不记，也不算改动（``changed=False``）。
 """
 
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime
 
-from sqlalchemy import ColumnElement, delete, select
+from sqlalchemy import ColumnElement, delete, literal, select, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ConflictError, NotFoundError, ValidationError
+from app.core.obs import scrub_secrets
 from app.core.sentences import say
+from app.domain.day_windows import utc_now
 from app.domain.memory.files import (
-    INDEX_NAME,
+    Memory,
     MemoryFileScope,
-    check_path,
-    fit_index,
-    limit_breach,
-    policy_breach,
-    prefix_of,
-    without_entries,
+    MemoryType,
+    breach,
+    clean_name,
+    names_another,
 )
+from app.domain.memory.index import render_index
 from app.domain.memory.models import MemoryFileChange, MemoryFileRecord
 from app.domain.memory.writers import MemoryWriter
-from app.domain.prompts import private_index_pointer
 
 
 class MemoryFileConflict(ConflictError):
-    """这一版已经不是读到的那一版了。
+    """这一版已经不是读到的那一版了，或者同名的一条已经在了。
 
-    带着两个版本号，是因为调用方（agent 或人）要做的下一件事是重读；只说
-    「冲突了」等于让它再猜一次自己读到的是什么。
+    ``current`` 是现在那一行（已被删掉是 None）。调用方已经判过它读得到这个作用域
+    （门在写入之前），所以现在那一版的字段跟着冲突一起交回去，当轮就能合并。
     """
 
-    def __init__(self, path: str, expected: int | None, current: int | None):
-        self.path = path
+    def __init__(
+        self, name: str, expected: int | None, current: MemoryFileRecord | None
+    ):
+        self.name = name
         self.expected = expected
         self.current = current
         if current is None:
             detail = say("memoryFileDeleted")
         elif expected is None:
-            detail = say("memoryFileAlreadyExists", current=current)
+            detail = say("memoryFileAlreadyExists", current=current.version)
         else:
-            detail = say("memoryFileVersionMoved", expected=expected, current=current)
+            detail = say(
+                "memoryFileVersionMoved", expected=expected, current=current.version
+            )
+        data: dict = {
+            "name": name,
+            "expected": expected,
+            "current": None if current is None else current.version,
+        }
+        if current is not None:
+            data["entry"] = {
+                "id": str(current.id),
+                "version": current.version,
+                "type": current.memory_type.value,
+                "description": current.description,
+                "body": current.body,
+            }
         super().__init__(
-            say("memoryFileVersionConflict", path=path, detail=detail),
-            # 两个版本号也进 `data`：那句话是给人读的，而重读这件事要动手，动手
-            # 的人（界面上的那次重试）需要知道自己在重读第几版。
-            data={"path": path, "expected": expected, "current": current},
+            say("memoryFileVersionConflict", path=name, detail=detail), data=data
         )
 
 
 class MemoryFileLimit(ValidationError):
-    """这一版超了单条上限（`files.limit_breach`），一个字都没写。"""
+    """这一条写不进去（`files.breach`、凭据、点名），一个字都没写。"""
 
-    def __init__(self, path: str, reason: str):
-        self.path = path
+    def __init__(self, name: str, reason: str):
+        self.name = name
         self.reason = reason
-        super().__init__(say("memoryFileNotWritten", path=path, reason=reason))
+        super().__init__(say("memoryFileNotWritten", path=name, reason=reason))
 
 
 class MemoryFileMissing(NotFoundError):
-    """要改的这个文件不在。"""
+    """要改的这一条不在。"""
 
 
 @dataclass(frozen=True)
-class IndexSection:
-    """一份索引，和它是谁的。"""
+class Written:
+    """一次写入的结果：现在那一行（删掉了是 None）、记下的那一条改动（没变是
+    None），以及它到底改没改。"""
 
-    label: str
-    prefix: str
-    text: str
+    row: MemoryFileRecord | None
+    change: MemoryFileChange | None
 
-
-@dataclass(frozen=True)
-class MemoryIndex:
-    """这一轮注入的 L1 索引，和它被截断时要说的话。"""
-
-    sections: list[IndexSection]
-    warnings: list[str]
-
-    def is_empty(self) -> bool:
-        return not self.warnings and not any(
-            section.text.strip() for section in self.sections
-        )
+    @property
+    def changed(self) -> bool:
+        return self.change is not None
 
 
-#: What a private chat or private channel tells the agent about `team/`.
-SHARED_READ_ONLY = (
-    "这里是私聊或私密频道，`team/` 只读：在这里听到的话只有在场的人能读，"
-    "写进 `team/` 的改动不会保存。"
-)
+#: 翻页位置：上一页最后一条的 `(updated_at, id)`。
+Cursor = tuple[datetime, uuid.UUID]
+
+#: 一页最多几条。
+PAGE_MAX = 100
+
+#: 写进记忆的文字里认出了凭据时说的那句。
+# i18n-exempt: returned to the agent's tool call as the reason
+LOOKS_LIKE_A_SECRET = "这段文字里有像凭据（密钥、token、密码）的内容，记忆不收凭据"
 
 
 def _in_project(project_id: uuid.UUID | None) -> ColumnElement[bool]:
@@ -118,49 +126,55 @@ def _owner(scope: MemoryFileScope, handle: str | None) -> str:
     return "" if scope is MemoryFileScope.team else (handle or "")
 
 
+def reason_not_written(
+    memory: Memory,
+    scope: MemoryFileScope,
+    *,
+    owner: str | None,
+    new: bool,
+    people: dict[str, str] | None,
+) -> str | None:
+    """这一条为什么写不进去；写得进去是 None。所有写入路共用这一道。"""
+    if reason := breach(memory, scope, new=new):
+        return reason
+    for text in (memory.description, memory.body):
+        if scrub_secrets(text) != text:
+            return LOOKS_LIKE_A_SECRET
+    if (
+        memory.type is MemoryType.communication
+        and people is not None
+        and (named := names_another(f"{memory.description}\n{memory.body}", owner or "", people))
+    ):
+        # i18n-exempt: returned to the agent's tool call as the reason
+        return (
+            f"这条 communication 记录提到了另一位成员（{named}）。要你区别对待别人的"
+            "话不记；能改写成不点名、他对自己这边的要求时再记"
+        )
+    return None
+
+
 class MemoryFileStore:
     """`memory_files` 的读写。一个请求一个实例，跟着那一个会话走。"""
 
     def __init__(self, session: AsyncSession):
         self._session = session
-        #: 一个实例是一次改动（一次对账、一轮整理、一个请求）：它记下的每一行都带
-        #: 这个 id，恢复一次删除时靠它找到同一次改动里拿掉的那一行索引
-        #: （`history._removed_index_line`）。
+        #: 一个实例是一次改动（一次工具调用、一个请求、一次恢复）：它记下的每一行
+        #: 都带这个 id。
         self.event_id = uuid.uuid4()
 
-    def _record(
+    # --- reading ---------------------------------------------------------
+
+    def _scope(
         self,
-        *,
         project_id: uuid.UUID | None,
         scope: MemoryFileScope,
         owner_handle: str | None,
-        path: str,
-        writer: MemoryWriter,
-        changed_by: str,
-        before: str | None,
-        after: str | None,
-    ) -> None:
-        """把这一次改动记进 `memory_file_changes`，和改动同一个事务。
-
-        personal 不记：它不在任何项目里，有自己那条撤销（`assistant.memory.put`
-        交回改之前的那一份）；正文没变也不记——一条没有差别的记录只会把真改过
-        的那几条淹掉。
-        """
-        if project_id is None or before == after:
-            return
-        self._session.add(
-            MemoryFileChange(
-                project_id=project_id,
-                scope=scope,
-                owner_handle=_owner(scope, owner_handle),
-                path=path,
-                writer=writer,
-                changed_by=changed_by,
-                event_id=self.event_id,
-                before=before,
-                after=after,
-            )
-        )
+    ) -> list[ColumnElement[bool]]:
+        return [
+            _in_project(project_id),
+            MemoryFileRecord.scope == scope,
+            MemoryFileRecord.owner_handle == _owner(scope, owner_handle),
+        ]
 
     async def list(
         self,
@@ -170,147 +184,296 @@ class MemoryFileStore:
         *,
         for_update: bool = False,
     ) -> list[MemoryFileRecord]:
-        """一个作用域下的全部文件，路径序（索引在最前，其余按名字）。"""
+        """一个作用域下的全部记忆，名字序。"""
         stmt = (
             select(MemoryFileRecord)
-            .where(
-                _in_project(project_id),
-                MemoryFileRecord.scope == scope,
-                MemoryFileRecord.owner_handle == _owner(scope, owner_handle),
-            )
-            .order_by(MemoryFileRecord.path)
+            .where(*self._scope(project_id, scope, owner_handle))
+            .order_by(MemoryFileRecord.name)
         )
         if for_update:
             stmt = stmt.with_for_update()
         return list((await self._session.scalars(stmt)).all())
+
+    async def page(
+        self,
+        project_id: uuid.UUID | None,
+        scope: MemoryFileScope,
+        owner_handle: str | None,
+        *,
+        memory_type: MemoryType | None = None,
+        after: Cursor | None = None,
+        limit: int = PAGE_MAX,
+    ) -> tuple[list[MemoryFileRecord], Cursor | None]:
+        """一页记忆，最近改过的在前；返回这一页和下一页的位置（读到头是 None）。"""
+        limit = max(1, min(limit, PAGE_MAX))
+        stmt = select(MemoryFileRecord).where(
+            *self._scope(project_id, scope, owner_handle)
+        )
+        if memory_type is not None:
+            stmt = stmt.where(MemoryFileRecord.memory_type == memory_type)
+        if after is not None:
+            stmt = stmt.where(
+                tuple_(MemoryFileRecord.updated_at, MemoryFileRecord.id)
+                < tuple_(literal(after[0]), literal(after[1]))
+            )
+        rows = list(
+            (
+                await self._session.scalars(
+                    stmt.order_by(
+                        MemoryFileRecord.updated_at.desc(), MemoryFileRecord.id.desc()
+                    ).limit(limit + 1)
+                )
+            ).all()
+        )
+        page = rows[:limit]
+        more = len(rows) > limit
+        return page, ((page[-1].updated_at, page[-1].id) if more and page else None)
 
     async def get(
         self,
         project_id: uuid.UUID | None,
         scope: MemoryFileScope,
         owner_handle: str | None,
-        path: str,
+        name: str,
         *,
         for_update: bool = False,
     ) -> MemoryFileRecord | None:
-        check_path(path)
         stmt = select(MemoryFileRecord).where(
-            _in_project(project_id),
-            MemoryFileRecord.scope == scope,
-            MemoryFileRecord.owner_handle == _owner(scope, owner_handle),
-            MemoryFileRecord.path == path,
+            *self._scope(project_id, scope, owner_handle),
+            MemoryFileRecord.name == clean_name(name),
         )
         if for_update:
             stmt = stmt.with_for_update()
         return await self._session.scalar(stmt)
 
-    async def get_by_id(self, file_id: uuid.UUID) -> MemoryFileRecord | None:
-        """按主键取一行；没有这一行就是 None。
+    async def get_by_id(self, entry_id: uuid.UUID) -> MemoryFileRecord | None:
+        """按主键取一行。删除那条路（`routes/memory.py`）手上只有一个 id：这条记忆
+        属于哪个项目、哪个作用域、谁的那一份，都要从这一行上读出来。"""
+        return await self._session.get(MemoryFileRecord, entry_id)
 
-        修剪那条路（`routes/memory.py`）手上只有一个 id：这条记忆属于哪个项目、
-        哪个作用域、谁的那一份，全都要从这一行上读出来，才判得了「问的人删不删
-        得动它」。所以它是按主键读，不是按 `(项目, 作用域, 路径)`——那个三元组
-        正是这里要问出来的答案。
+    async def index(
+        self,
+        project_id: uuid.UUID | None,
+        scope: MemoryFileScope,
+        owner_handle: str | None = None,
+    ) -> str:
+        """这个作用域注入用的索引（`index.render_index`）；没有记忆是空串。"""
+        return render_index(await self.list(project_id, scope, owner_handle), scope)
+
+    # --- writing ---------------------------------------------------------
+
+    def _record(
+        self,
+        *,
+        row: MemoryFileRecord,
+        writer: MemoryWriter,
+        by: str,
+        before: MemoryFileRecord | Memory | None,
+        before_version: int | None,
+        after: Memory | None,
+    ) -> MemoryFileChange | None:
+        """把这一次改动记进 `memory_file_changes`，和改动同一个事务。
+
+        personal 先不记（个人芝士的历史与撤销在它自己的那一路上）。
         """
-        return await self._session.get(MemoryFileRecord, file_id)
+        before_memory = before.memory() if isinstance(before, MemoryFileRecord) else before
+        before_text = None if before_memory is None else before_memory.snapshot()
+        after_text = None if after is None else after.snapshot()
+        if before_text == after_text:
+            return None
+        change = MemoryFileChange(
+            project_id=row.project_id,
+            scope=row.scope,
+            owner_handle=row.owner_handle,
+            name=row.name,
+            writer=writer,
+            changed_by=by,
+            event_id=self.event_id,
+            entry_id=row.id,
+            before_version=before_version,
+            after_version=None if after is None else row.version,
+            before=before_text,
+            after=after_text,
+            created_at=utc_now(),
+        )
+        if row.project_id is not None:
+            self._session.add(change)
+        return change
 
-    async def write(
+    def _check(
+        self,
+        memory: Memory,
+        scope: MemoryFileScope,
+        owner: str | None,
+        *,
+        new: bool,
+        people: dict[str, str] | None,
+    ) -> None:
+        if reason := reason_not_written(
+            memory, scope, owner=owner, new=new, people=people
+        ):
+            raise MemoryFileLimit(memory.name, reason)
+
+    async def create(
         self,
         *,
         project_id: uuid.UUID | None,
         scope: MemoryFileScope,
         owner_handle: str | None,
-        path: str,
-        content: str,
-        updated_by: str,
-        expected_version: int | None,
+        memory: Memory,
+        by: str,
         writer: MemoryWriter,
-    ) -> MemoryFileRecord:
-        """写入一版；版本对不上就抛 :class:`MemoryFileConflict`，超了单条上限就抛
-        :class:`MemoryFileLimit`。
+        provenance: dict | None = None,
+        people: dict[str, str] | None = None,
+    ) -> Written:
+        """新建一条。同名的已经在就是冲突（不覆盖：先读，再改）。
 
-        ``expected_version=None`` 是**新建**：已经有一条同名记忆时它也是冲突，
-        因为「先查重，再新建」是写记忆的规矩，而一个新的空文件正好是它最容易被
-        绕过的地方。要覆盖已经存在的那一条，得先读到它的版本号。
-
-        新建这一步是**先查后插**，两个同时起手的新建会在 ``get`` 之后、``flush``
-        之前撞上唯一约束——上面那条「已经有一条了」正是这个竞赛的结果，所以输家
-        的 ``IntegrityError`` 不是故障，是答案，接住它重读一次并发同样的冲突。
-
-        接住它要有保存点，而保存点有三件事必须按顺序做对，少一件会话就整条作废
-        （那一次 ``flush`` 失败会把「回滚过了」这个状态一路标到外层事务上，接着
-        这个请求里要发的那条 409 自己就先炸了）：对象在保存点**里面** add
-        （``begin_nested()`` 会先把待写对象 flush 出去，在外面 add 的那一行 INSERT
-        落在保存点外面，回滚不掉）、撞上时**自己动手**回滚这一次保存点（让异常从
-        ``async with`` 里传出去，等于把失败标记传给外层）、回滚之后再读一次。
-
-        ``writer`` 是这一次从哪条路来的，进改动记录（`_record`）。
+        两个同时起手的新建会在查重之后撞上唯一约束：输家的 ``IntegrityError`` 是
+        答案不是故障，在保存点里接住、回滚这一次保存点、再读一次那一行。
         """
-        check_path(path)
-        row = await self.get(project_id, scope, owner_handle, path, for_update=True)
-        previous = row.content if row else None
-        if breach := limit_breach(path, content, previous) or policy_breach(
-            f"{prefix_of(scope, owner_handle)}/{path}", content, previous
-        ):
-            raise MemoryFileLimit(path, breach)
+        memory = replace(memory, name=clean_name(memory.name))
+        self._check(memory, scope, owner_handle, new=True, people=people)
+        existing = await self.get(project_id, scope, owner_handle, memory.name)
+        if existing is not None:
+            raise MemoryFileConflict(memory.name, None, existing)
+        row = MemoryFileRecord(
+            project_id=project_id,
+            scope=scope,
+            owner_handle=_owner(scope, owner_handle),
+            name=memory.name,
+            memory_type=memory.type,
+            description=memory.description,
+            body=memory.body.strip(),
+            provenance=provenance or {},
+            version=1,
+            updated_by=by,
+        )
+        savepoint = await self._session.begin_nested()
+        try:
+            self._session.add(row)
+            await self._session.flush()
+        except IntegrityError:
+            await savepoint.rollback()
+            current = await self.get(project_id, scope, owner_handle, memory.name)
+            if current is None:
+                raise
+            raise MemoryFileConflict(memory.name, None, current) from None
+        await savepoint.commit()
+        change = self._record(
+            row=row,
+            writer=writer,
+            by=by,
+            before=None,
+            before_version=None,
+            after=row.memory(),
+        )
+        await self._session.flush()
+        return Written(row=row, change=change)
+
+    async def update(
+        self,
+        *,
+        project_id: uuid.UUID | None,
+        scope: MemoryFileScope,
+        owner_handle: str | None,
+        name: str,
+        expected_version: int,
+        by: str,
+        writer: MemoryWriter,
+        description: str | None = None,
+        body: str | None = None,
+        memory_type: MemoryType | None = None,
+        provenance: dict | None = None,
+        people: dict[str, str] | None = None,
+    ) -> Written:
+        """改一条：只改给了的字段。版本对不上是冲突；改完和原来一样就什么都不做，
+        ``changed`` 是 False，版本不动。"""
+        row = await self.get(project_id, scope, owner_handle, name, for_update=True)
         if row is None:
-            if expected_version is not None:
-                raise MemoryFileConflict(path, expected_version, None)
-            row = MemoryFileRecord(
-                project_id=project_id,
-                scope=scope,
-                owner_handle=_owner(scope, owner_handle),
-                path=path,
-                content=content,
-                version=1,
-                updated_by=updated_by,
-            )
-            savepoint = await self._session.begin_nested()
-            try:
-                self._session.add(row)
-                await self._session.flush()
-            except IntegrityError:
-                await savepoint.rollback()
-                current = await self.get(project_id, scope, owner_handle, path)
-                if current is None:
-                    # 不是这个竞赛——撞的是我们不认识的约束。宁可 500，也不要把
-                    # 一次没写进去的写入说成「写好了」。
-                    raise
-                # `from None`：这次冲突是规矩本身的结果，而那一条 IntegrityError
-                # 是它的实现细节——挂在链上，读日志的人会以为出了事故。
-                raise MemoryFileConflict(
-                    path, expected_version, current.version
-                ) from None
-            await savepoint.commit()
-            self._record(
+            raise MemoryFileMissing(say("memoryFileGone", path=clean_name(name)))
+        if expected_version != row.version:
+            raise MemoryFileConflict(row.name, expected_version, row)
+        before = row.memory()
+        after = Memory(
+            name=row.name,
+            type=memory_type or row.memory_type,
+            description=before.description if description is None else description,
+            body=(before.body if body is None else body).strip(),
+        )
+        if after == before:
+            return Written(row=row, change=None)
+        self._check(after, scope, owner_handle, new=False, people=people)
+        return await self._replace(
+            row, before, after, by=by, writer=writer, provenance=provenance
+        )
+
+    async def put(
+        self,
+        *,
+        project_id: uuid.UUID | None,
+        scope: MemoryFileScope,
+        owner_handle: str | None,
+        memory: Memory,
+        expected_version: int | None,
+        by: str,
+        writer: MemoryWriter,
+        provenance: dict | None = None,
+    ) -> Written:
+        """写下整条：``expected_version=None`` 是新建（同名已在是冲突），否则替换
+        那一版（对不上是冲突）。面板、恢复和个人芝士这些手上有整条的路用它。"""
+        if expected_version is None:
+            return await self.create(
                 project_id=project_id,
                 scope=scope,
                 owner_handle=owner_handle,
-                path=path,
+                memory=memory,
+                by=by,
                 writer=writer,
-                changed_by=updated_by,
-                before=None,
-                after=content,
+                provenance=provenance,
             )
-            await self._session.flush()
-            return row
-        if expected_version is None or expected_version != row.version:
-            raise MemoryFileConflict(path, expected_version, row.version)
-        self._record(
-            project_id=project_id,
-            scope=scope,
-            owner_handle=owner_handle,
-            path=path,
-            writer=writer,
-            changed_by=updated_by,
-            before=row.content,
-            after=content,
+        row = await self.get(
+            project_id, scope, owner_handle, memory.name, for_update=True
         )
-        row.content = content
+        if row is None or row.version != expected_version:
+            raise MemoryFileConflict(clean_name(memory.name), expected_version, row)
+        before = row.memory()
+        after = replace(memory, name=row.name, body=memory.body.strip())
+        if after == before:
+            return Written(row=row, change=None)
+        self._check(after, scope, owner_handle, new=False, people=None)
+        return await self._replace(
+            row, before, after, by=by, writer=writer, provenance=provenance
+        )
+
+    async def _replace(
+        self,
+        row: MemoryFileRecord,
+        before: Memory,
+        after: Memory,
+        *,
+        by: str,
+        writer: MemoryWriter,
+        provenance: dict | None,
+    ) -> Written:
+        before_version = row.version
+        row.memory_type = after.type
+        row.description = after.description
+        row.body = after.body
+        if provenance is not None:
+            row.provenance = provenance
         row.version = row.version + 1
-        row.updated_by = updated_by
+        row.updated_by = by
+        row.updated_at = utc_now()
+        change = self._record(
+            row=row,
+            writer=writer,
+            by=by,
+            before=before,
+            before_version=before_version,
+            after=after,
+        )
         await self._session.flush()
-        return row
+        return Written(row=row, change=change)
 
     async def delete(
         self,
@@ -318,32 +481,30 @@ class MemoryFileStore:
         project_id: uuid.UUID | None,
         scope: MemoryFileScope,
         owner_handle: str | None,
-        path: str,
+        name: str,
         expected_version: int | None,
-        updated_by: str,
+        by: str,
         writer: MemoryWriter,
-    ) -> None:
-        """删掉一条记忆；索引那一行由调用方一并删（它才看得见两份）。"""
-        check_path(path)
-        row = await self.get(project_id, scope, owner_handle, path, for_update=True)
+    ) -> Written:
+        """删掉一条。``expected_version=None`` 是不论哪一版（面板上点删、整理并掉）。"""
+        row = await self.get(project_id, scope, owner_handle, name, for_update=True)
         if row is None:
-            raise MemoryFileMissing(say("memoryFileGone", path=path))
+            raise MemoryFileMissing(say("memoryFileGone", path=clean_name(name)))
         if expected_version is not None and expected_version != row.version:
-            raise MemoryFileConflict(path, expected_version, row.version)
-        self._record(
-            project_id=project_id,
-            scope=scope,
-            owner_handle=owner_handle,
-            path=path,
+            raise MemoryFileConflict(row.name, expected_version, row)
+        change = self._record(
+            row=row,
             writer=writer,
-            changed_by=updated_by,
-            before=row.content,
+            by=by,
+            before=row,
+            before_version=row.version,
             after=None,
         )
         await self._session.execute(
             delete(MemoryFileRecord).where(MemoryFileRecord.id == row.id)
         )
         await self._session.flush()
+        return Written(row=None, change=change)
 
     async def forget(
         self,
@@ -351,69 +512,31 @@ class MemoryFileStore:
         project_id: uuid.UUID | None,
         scope: MemoryFileScope,
         owner_handle: str | None,
-        paths: Sequence[str],
-        updated_by: str,
+        names: Sequence[str],
+        by: str,
         writer: MemoryWriter,
     ) -> tuple[str, ...]:
-        """删掉几条记忆，连同索引里指向它们的那几行。返回真删掉的路径。
-
-        已经不在的跳过：把它们并进别处的人只关心它们最后不在了。
-        """
+        """删掉几条；已经不在的跳过（把它们并进别处的人只关心它们最后不在了）。
+        返回真删掉的名字。"""
         gone: tuple[str, ...] = ()
-        for path in dict.fromkeys(paths):
-            check_path(path)
-            if path == INDEX_NAME:
-                continue
-            if await self.get(project_id, scope, owner_handle, path) is None:
+        for name in dict.fromkeys(clean_name(n) for n in names):
+            if await self.get(project_id, scope, owner_handle, name) is None:
                 continue
             await self.delete(
                 project_id=project_id,
                 scope=scope,
                 owner_handle=owner_handle,
-                path=path,
+                name=name,
                 expected_version=None,
-                updated_by=updated_by,
+                by=by,
                 writer=writer,
             )
-            gone = (*gone, path)
-        index = await self.get(
-            project_id, scope, owner_handle, INDEX_NAME, for_update=True
-        )
-        if index is not None:
-            trimmed = without_entries(index.content, set(paths))
-            if trimmed != index.content:
-                await self.write(
-                    project_id=project_id,
-                    scope=scope,
-                    owner_handle=owner_handle,
-                    path=INDEX_NAME,
-                    content=trimmed,
-                    updated_by=updated_by,
-                    expected_version=index.version,
-                    writer=writer,
-                )
+            gone = (*gone, name)
         return gone
-
-    async def index_text(
-        self,
-        project_id: uuid.UUID | None,
-        scope: MemoryFileScope,
-        owner_handle: str | None = None,
-    ) -> str | None:
-        """这个作用域的索引正文；一个字的记忆都没有时 None。"""
-        row = await self.get(project_id, scope, owner_handle, INDEX_NAME)
-        if row is None or not row.content.strip():
-            return None
-        return row.content
 
 
 async def private_owners(session: AsyncSession, project_id: uuid.UUID) -> list[str]:
-    """这个项目里有哪些人的 private 树，人名序。
-
-    一轮会话只铺这一轮那一位的 private（`memory_index`），而整理要看的是**这个
-    项目全部**的私人记忆：它是唯一一个把整棵树放在一起看的时刻，漏掉
-    一个没说过话的人，等于他的记忆没有人整理。所以这里不问「谁在场」，问「谁有」。
-    """
+    """这个项目里有哪些人有私人记忆，人名序。"""
     rows = await session.scalars(
         select(MemoryFileRecord.owner_handle)
         .where(
@@ -426,54 +549,45 @@ async def private_owners(session: AsyncSession, project_id: uuid.UUID) -> list[s
     return [handle for handle in rows.all() if handle]
 
 
+#: 私聊或私密频道里说给 agent 的那句：项目共享记忆在这里只读（#3830）。
+SHARED_READ_ONLY = (
+    "这里是私聊或私密频道，项目共享记忆（team）只读：在这里听到的话只有在场的人"
+    "能读，不写进全项目共看的记忆。"
+)
+
+
+@dataclass(frozen=True)
+class MemoryIndex:
+    """这一轮开场注入的项目共享索引，和要一并说给 agent 的话。"""
+
+    team: str
+    notes: list[str]
+
+    def is_empty(self) -> bool:
+        return not self.team.strip() and not self.notes
+
+
 async def memory_index(
     session: AsyncSession,
     project_id: uuid.UUID,
     *,
-    speaker: str | None,
     shared_read_only: bool = False,
 ) -> MemoryIndex:
-    """这一轮注入的 L1 索引：team 一份，加上 ``speaker`` 那一份 private 在哪
-    （只有一个人和芝士的私聊里有这一位，`turn_speakers.private_memory_for`）。
+    """这一轮开场注入的项目共享（team）索引。
 
-    ``shared_read_only``：私聊和私密频道里 team 只读（#3830）。在那里听到的话
-    只有在场的人能读，写进全项目共看的 team 就成了别人的后门，所以记忆对账不收
-    team 的改动（`memory_ledger`），这里把这件事说给 agent 听。
-
-    这一位的那一份不注入正文，只说它在哪、先读它
-    （`instructions.private_index_pointer`）：注入记进会话记录，而 agent 读那个文件
-    的那一次调用记录只给本人看。
-
-    超预算照样注入（截断后），并在注入块里说清截断过：静默截断读起来就是「索引
-    就这么长」，于是没有人会去修它。
+    私人记忆的索引不在这里：它只在本人的私聊里注入，走只给本人看的那一路
+    （`PrivateText`，`private_index`）。
     """
-    store = MemoryFileStore(session)
-    sections: list[IndexSection] = []
-    warnings: list[str] = []
-    wanted: list[tuple[MemoryFileScope, str | None, str]] = [
-        (MemoryFileScope.team, None, "项目共享（team）")
-    ]
-    if speaker:
-        wanted.append((MemoryFileScope.private, speaker, f"关于 {speaker}（private）"))
-    for scope, owner, label in wanted:
-        text = await store.index_text(project_id, scope, owner)
-        if text is None:
-            continue
-        if owner is not None:
-            sections.append(
-                IndexSection(
-                    label=label,
-                    prefix=prefix_of(scope, owner),
-                    text=private_index_pointer(owner),
-                )
-            )
-            continue
-        fitted, warning = fit_index(text)
-        if warning:
-            warnings.append(f"{prefix_of(scope, owner)}/{INDEX_NAME}：{warning}")
-        sections.append(
-            IndexSection(label=label, prefix=prefix_of(scope, owner), text=fitted)
-        )
-    if shared_read_only:
-        warnings.append(SHARED_READ_ONLY)
-    return MemoryIndex(sections=sections, warnings=warnings)
+    team = await MemoryFileStore(session).index(project_id, MemoryFileScope.team)
+    return MemoryIndex(
+        team=team, notes=[SHARED_READ_ONLY] if shared_read_only else []
+    )
+
+
+async def private_index(
+    session: AsyncSession, project_id: uuid.UUID, owner: str
+) -> str:
+    """``owner`` 在这个项目里的私人记忆索引；一条都没有是空串。"""
+    return await MemoryFileStore(session).index(
+        project_id, MemoryFileScope.private, owner
+    )
