@@ -10,9 +10,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 # A `timeout` named as another implementation, built on the real one. With
-# TIMEOUT_VARIANT "late-start" it drops TERM sent to it during its first 0.3s,
-# as a real `timeout` does while it is still setting up after starting its
-# command; "renamed" changes nothing else.
+# TIMEOUT_VARIANT "late-start" it ignores TERM sent to it during its first
+# 0.3s, standing in for a real `timeout` that a TERM sent the moment its
+# command is up can miss; "renamed" changes nothing else.
 VARIANT_TIMEOUT = r"""#!/usr/bin/env bash
 if [[ "$1" == --version ]]; then
   printf 'timeout (uutils coreutils) 0.10.0\n'
@@ -413,8 +413,8 @@ fi
                 self.assert_no_start(calls)
 
     def test_a_timeout_with_the_needed_behaviours_runs_the_pull_whatever_it_is(self):
-        # #5118: a timeout that forwards TERM, kills after the grace and exits
-        # 124/137 runs the pull, whichever implementation it reports.
+        # #5118: the pull runs whichever implementation `timeout --version`
+        # reports; nothing gates it on a vendor's name.
         result, calls = self.run_start(
             [(0, " forgejo Pulled\n")], timeout_variant="renamed"
         )

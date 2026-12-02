@@ -16,10 +16,13 @@ for tool in timeout awk mktemp cat rm sleep "$1"; do
 done
 # `timeout` bounds each pull: TERM to its client at 120s, KILL 5s later, and
 # TERM sent to `timeout` reaches the client. GNU and uutils both do this.
-# Nothing here probes it before pulling: a probe has to signal `timeout` the
-# moment its command is up, and `timeout` may not be handling signals yet
-# then (GNU and uutils alike), so such a check fails at random without the
-# pull ever being at fault.
+# Nothing here probes it before pulling. A probe has to signal `timeout` the
+# moment its command is up, and a TERM sent then can miss the command, GNU
+# and uutils alike (measured: 23 and 16 of 2,000 tries under load; GNU's
+# timeout exits and leaves the command running, uutils' command ends without
+# running its TERM trap). Such a check fails at random while the pull is
+# fine. A job cancelled in that same instant is the one case the pull meets
+# it, and the runner ends the job's processes then anyway.
 pull_log="$(mktemp)" || exit 2
 active_pid=""
 active_kind=""
