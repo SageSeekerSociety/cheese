@@ -11,7 +11,6 @@
 import type {
   AssistantActivityItem,
   AssistantMemory,
-  AssistantMemoryItem,
   AssistantMemoryTidy,
   AssistantRoutine,
   AssistantRoutineForm,
@@ -20,6 +19,9 @@ import type {
 
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+
+import AssistantMemoryItems from './AssistantMemoryItems.vue'
+import AssistantMemoryTidies from './AssistantMemoryTidies.vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseLoadError from '@/components/base/BaseLoadError.vue'
@@ -71,20 +73,7 @@ function add(list: 'ask' | 'allow') {
   drafts.value[list] = ''
 }
 
-/** 正在改的那条记忆，和改到一半的两格。 */
-const editing = ref<{ name: string; description: string; text: string } | null>(null)
 const clearing = ref(false)
-
-function edit(item: AssistantMemoryItem) {
-  editing.value = { name: item.name, description: item.description, text: item.text }
-}
-
-function saveEdit() {
-  const now = editing.value
-  if (!now || !now.description.trim() || !now.text.trim()) return
-  emit('memoryEdit', now.name, now.description.trim(), now.text.trim())
-  editing.value = null
-}
 
 function confirmClear() {
   emit('memoryClear')
@@ -368,86 +357,18 @@ function last(r: AssistantRoutine): string {
         <p class="settings-card__desc">
           {{ memory.enabled ? t('account.assistant.memory.desc') : t('account.assistant.memory.off') }}
         </p>
-        <p v-if="!memory.items.length" class="ast__none">{{ t('account.assistant.memory.empty') }}</p>
-        <ul v-else class="ast__recent">
-          <li v-for="item in memory.items" :key="item.name" class="ast__routine">
-            <form v-if="editing?.name === item.name" class="ast__memory-edit" @submit.prevent="saveEdit">
-              <input
-                :id="`ast-memory-${item.name}-description`"
-                v-model="editing.description"
-                class="ast__text"
-                maxlength="150"
-                autocomplete="off"
-                :aria-label="t('account.assistant.memory.description')"
-              />
-              <textarea
-                :id="`ast-memory-${item.name}-text`"
-                v-model="editing.text"
-                class="ast__text ast__textarea"
-                rows="3"
-                maxlength="1000"
-                autocomplete="off"
-                :aria-label="t('account.assistant.memory.text')"
-              />
-              <div class="ast__actions">
-                <BaseButton kind="ghost" size="sm" @click="editing = null">
-                  {{ t('account.assistant.routines.cancel') }}
-                </BaseButton>
-                <BaseButton
-                  kind="secondary"
-                  size="sm"
-                  type="submit"
-                  :disabled="saving || !editing.description.trim() || !editing.text.trim()"
-                >
-                  {{ t('account.assistant.memory.save') }}
-                </BaseButton>
-              </div>
-            </form>
-            <template v-else>
-              <div class="ast__body">
-                <p class="ast__summary">{{ item.description }}</p>
-                <p class="ast__reason ast__memory-text">{{ item.text }}</p>
-              </div>
-              <div class="ast__actions">
-                <BaseButton kind="ghost" size="sm" :disabled="saving" @click="edit(item)">
-                  {{ t('account.assistant.memory.edit') }}
-                </BaseButton>
-                <BaseButton kind="ghost" size="sm" :disabled="saving" @click="emit('memoryDelete', item.name)">
-                  {{ t('account.assistant.items.remove') }}
-                </BaseButton>
-              </div>
-            </template>
-          </li>
-        </ul>
-        <div v-if="tidies.length" class="ast__tidies">
-          <h3 class="ast__tidies-title">{{ t('account.assistant.memory.tidies.title') }}</h3>
-          <ul class="ast__recent">
-            <li v-for="tidy in tidies" :key="tidy.id" class="ast__routine">
-              <div class="ast__body">
-                <p class="ast__summary">
-                  {{
-                    t('account.assistant.memory.tidies.summary', {
-                      created: tidy.created.length,
-                      updated: tidy.updated.length,
-                      deleted: tidy.deleted.length,
-                    })
-                  }}
-                </p>
-                <p class="ast__meta">
-                  <time :datetime="tidy.at">{{ relTime(tidy.at) }}</time>
-                  <span>{{ [...tidy.created, ...tidy.updated, ...tidy.deleted].join(', ') }}</span>
-                </p>
-              </div>
-              <div class="ast__actions">
-                <span v-if="tidy.undone" class="ast__reason">{{ t('account.assistant.memory.tidies.undone') }}</span>
-                <BaseButton v-else kind="ghost" size="sm" :disabled="saving" @click="emit('tidyUndo', tidy.id)">
-                  {{ t('account.assistant.memory.tidies.undo') }}
-                </BaseButton>
-              </div>
-            </li>
-          </ul>
-          <p v-if="tidyError" class="ast__tidy-error" role="alert">{{ tidyError }}</p>
-        </div>
+        <AssistantMemoryItems
+          :items="memory.items"
+          :saving="saving"
+          @edit="(name: string, d: string, text: string) => emit('memoryEdit', name, d, text)"
+          @delete="(name: string) => emit('memoryDelete', name)"
+        />
+        <AssistantMemoryTidies
+          :tidies="tidies"
+          :error="tidyError"
+          :saving="saving"
+          @undo="(id: string) => emit('tidyUndo', id)"
+        />
         <div v-if="memory.items.length" class="ast__memory-foot">
           <BaseButton kind="ghost" size="sm" :disabled="saving" @click="clearing = true">
             {{ t('account.assistant.memory.clear') }}
@@ -850,43 +771,6 @@ function last(r: AssistantRoutine): string {
 
 .ast__memory-head .settings-card__title {
   margin-bottom: 0;
-}
-
-.ast__memory-text {
-  white-space: pre-line;
-  overflow-wrap: anywhere;
-}
-
-.ast__memory-edit {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.ast__textarea {
-  resize: vertical;
-}
-
-.ast__tidies {
-  border-top: 1px solid var(--line);
-}
-
-.ast__tidies-title {
-  padding: 12px 24px 0;
-  margin: 0;
-  font-size: 13px;
-  line-height: var(--lh-13);
-  font-weight: 600;
-  color: var(--muted);
-}
-
-.ast__tidy-error {
-  padding: 0 24px 12px;
-  margin: 0;
-  font-size: 13px;
-  line-height: var(--lh-13);
-  color: var(--danger-ink);
 }
 
 .ast__memory-foot {

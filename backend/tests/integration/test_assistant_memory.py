@@ -183,7 +183,11 @@ def test_a_card_kept_from_before_memories_were_rows_still_undoes(client):
             payload={
                 "title": "记忆",
                 "changed": {
-                    "memory": {"label": "在带操作系统助教课", "before": old_file, "after": None}
+                    "memory": {
+                        "label": "在带操作系统助教课",
+                        "before": old_file,
+                        "after": None,
+                    }
                 },
             },
             undone=[],
@@ -192,9 +196,7 @@ def test_a_card_kept_from_before_memories_were_rows_still_undoes(client):
         await db.flush()
         return card.id
 
-    r = client.post(
-        f"/assistant/changes/{_db(client, kept)}/undo", json={}, headers=me
-    )
+    r = client.post(f"/assistant/changes/{_db(client, kept)}/undo", json={}, headers=me)
 
     assert r.status_code == 200, r.text
     [item] = _memory(client, me)["items"]

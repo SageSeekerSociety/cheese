@@ -178,7 +178,9 @@ def test_duplicates_merge_and_what_was_replaced_goes_and_the_person_pays(client)
     rows = _rows(client)
     assert "formal-writing-teachers" not in rows and "defense-date" not in rows
     assert "defense-moved" in rows and len(rows) == len(MEMORIES) - 2
-    assert rows["formal-to-teachers"].description == "给老师写东西用书面语、称呼「X 老师」"
+    assert (
+        rows["formal-to-teachers"].description == "给老师写东西用书面语、称呼「X 老师」"
+    )
 
     async def charged(db):
         return await db.scalar(
@@ -190,7 +192,9 @@ def test_duplicates_merge_and_what_was_replaced_goes_and_the_person_pays(client)
 
 def test_a_new_memory_is_taken_from_the_persons_own_words(client):
     user_id = _seed(client, memories=[])
-    [said] = _said(client, "alice", ("user", "以后给我写周报都按完成、问题、计划三段写"))
+    [said] = _said(
+        client, "alice", ("user", "以后给我写周报都按完成、问题、计划三段写")
+    )
 
     def answer(prompt):
         return {
@@ -349,7 +353,11 @@ def test_cleared_while_the_model_thinks_writes_nothing(client):
                 "description": "回答要简短",
                 "body": "他喜欢简短的回答。",
                 "sources": [
-                    {"kind": "assistant_message", "id": said, "quote": "我喜欢简短的回答"}
+                    {
+                        "kind": "assistant_message",
+                        "id": said,
+                        "quote": "我喜欢简短的回答",
+                    }
                 ],
             }
         ]
@@ -408,6 +416,7 @@ def test_a_tidy_that_would_remove_too_much_is_refused(client):
 
 def _fresh_tidy(client, user_id: int) -> None:
     """As if the person had never been tidied."""
+
     async def clear(db):
         await db.execute(
             update(AssistantRules)
