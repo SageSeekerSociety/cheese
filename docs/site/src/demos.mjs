@@ -26,7 +26,7 @@ import { esc, docHref } from './render.mjs'
 import { PLATFORM } from './where.mjs'
 import { num, show, simulate, fill, evaluate, sumContext } from './demo-model.mjs'
 import { selectSuites, fnmatchcase } from './ci-scope.mjs'
-import { fitIndex, limitBreach, indexTextOf } from './memory-limits.mjs'
+import { renderIndex } from './memory-limits.mjs'
 import { archSpec, archText } from './arch.mjs'
 import { archBoard, archCtl, archFallback, archSide, walkOf } from './arch-view.mjs'
 import { panelSpec, panelHtml, panelText } from './demo-panel.mjs'
@@ -406,9 +406,9 @@ function renderFlow(spec, where) {
 }
 
 // ---------- demo-memory ----------
-// The two single-entry limits and the injection budget, dragged instead of
+// The single-entry limits and the injection budget, dragged instead of
 // described. The numbers are the build's (gen/memory_limits.py reads them out
-// of `backend/app/domain/memory/files.py`); the fence names the ones it shows,
+// of `backend/app/domain/memory/`); the fence names the ones it shows,
 // so a constant that is renamed fails the build instead of quietly disappearing.
 export function memoryData(spec, where) {
   const src = sourceOf(spec, where)
@@ -420,7 +420,7 @@ export function memoryData(spec, where) {
   return {
     title: spec.title,
     note: spec.note,
-    limits: { ...src.constants, linePrefix: src.linePrefix },
+    limits: { ...src.constants, lineOverhead: src.lineOverhead, scope: src.scope },
     shown: wanted,
   }
 }
@@ -429,10 +429,8 @@ function renderMemory(spec, where) {
   const cfg = memoryData(spec, where)
   const c = cfg.limits
   const facts = [
-    `索引进上下文前按行截断：超过 ${num(c.INDEX_MAX_LINES)} 行或 ${num(Math.round(c.INDEX_MAX_BYTES / 1024))}KB 就只注入前面的部分，并附一句警告。`,
-    `索引里新写的一行超过 ${num(c.INDEX_LINE_MAX)} 字符就拒收，那一版存成 .rejected.md。`,
-    `一条记忆的正文超过 ${num(c.BODY_MAX)} 字就拒收，那一版存成 .rejected.md。`,
-    `这两条在会话对账时和写接口上都拦，接口回 422。`,
+    `一个作用域的索引注入时超过 ${num(c.INDEX_MAX_LINES)} 行或 ${num(Math.round(c.INDEX_MAX_BYTES / 1024))}KB，只列装得下的最近改过的那几条，末尾一句说还有几条、怎么翻页；写入照收。`,
+    `新建的名字超过 ${num(c.NAME_MAX)} 字符、一句话描述超过 ${num(c.DESCRIPTION_MAX)} 字、正文超过 ${num(c.BODY_MAX)} 字（communication ${num(c.TALK_BODY_MAX)} 字）就拒收，回 422，一个字都不写。`,
   ]
   return `<figure class="demo demo-mem" data-demo="memory" aria-label="${esc(spec.title)}">
   ${head(spec.title, spec.note)}
@@ -621,12 +619,11 @@ export function demoText(lang, body, { where }) {
   if (lang === 'demo-memory') {
     const cfg = memoryData(spec, where)
     const c = cfg.limits
-    const sample = fitIndex(c, indexTextOf(c, c.INDEX_MAX_LINES + 40, 128))
+    const sample = renderIndex(c, c.INDEX_MAX_LINES + 40, 128)
     return `**${spec.title}**（网页上是一组可以拖的参数，看截断和拒收发生在哪；这里是文字版。）
-- 索引进上下文前按行截断：超过 ${num(c.INDEX_MAX_LINES)} 行或 ${num(c.INDEX_MAX_BYTES)} 字节（${Math.round(c.INDEX_MAX_BYTES / 1024)}KB）时只注入前面的部分，并附一句警告；照每行 128 字节算，${num(c.INDEX_MAX_LINES + 40)} 行的索引只注入 ${num(sample.keptLines)} 行。
-- 索引里新写的一行超过 ${num(c.INDEX_LINE_MAX)} 字符就拒收，那一版存成 .rejected.md；早先就有的一行不挡这一次。
-- 一条记忆的正文超过 ${num(c.BODY_MAX)} 字就拒收，那一版存成 .rejected.md。
-- 两条单条上限在会话对账时和写接口上都拦，接口回 422；总长没有写入闸，只截断。`
+- 一个作用域的索引注入时超过 ${num(c.INDEX_MAX_LINES)} 行或 ${num(c.INDEX_MAX_BYTES)} 字节（${Math.round(c.INDEX_MAX_BYTES / 1024)}KB），按更新时间从新到旧挑出装得下的那几条，末尾一句说还有几条、用 cheese_memory(action=list) 翻页；换行和那句提示都算在预算里。照每行 128 字节算，${num(c.INDEX_MAX_LINES + 40)} 条的作用域只列 ${num(sample.keptLines)} 条。
+- 单条上限：新建的名字不超过 ${num(c.NAME_MAX)} 字符（早先写下的长名字到 ${num(c.NAME_WIDTH)} 仍能改、删），一句话描述不超过 ${num(c.DESCRIPTION_MAX)} 字，正文不超过 ${num(c.BODY_MAX)} 字，communication 的正文不超过 ${num(c.TALK_BODY_MAX)} 字。超了回 422，一个字都不写。
+- 总量没有写入闸，只在注入时截断。`
   }
   const steps = bound(spec, where)
   const list = steps.map((s) => {

@@ -1,13 +1,13 @@
 """迁移的规矩：每条旧记忆都有去处，private 不上 team，先报告后写入。
 
 纯模块（`app/domain/memory/migration.py`）的那一半：旧表长什么样、模型说了什么、
-新树会写成什么样、报告上写着什么。写下去以后会发生什么（版本冲突、事务）在
+会写成哪几条记忆、报告上写着什么。写下去以后会发生什么（版本冲突、事务）在
 `tests/integration/test_the_old_table_moves_only_after_a_human_says_yes.py` 里。
 """
 
 import pytest
 
-from app.domain.memory.files import MemoryFileScope
+from app.domain.memory.files import Memory, MemoryFileScope, MemoryType
 from app.domain.memory.migration import (
     MigrationError,
     OldEntry,
@@ -49,12 +49,23 @@ def _entry(
     return OldEntry(source_id=source_id, origin=origin, where=where, content=content)
 
 
-def _team_file(name: str, version: int = 3) -> tuple[MemoryFileScope, str, str, int]:
-    return (MemoryFileScope.team, "", f"{name}.md", version)
+_SHELF = Memory(
+    name="integration-tests-hit-a-real-db",
+    type=MemoryType.feedback,
+    description="集成测试打真库",
+    body="集成测试必须打真数据库，不许 mock。",
+)
 
 
-def _index_scope() -> tuple[MemoryFileScope, str, str, int]:
-    return (MemoryFileScope.team, "", "MEMORY.md", 7)
+def _existing(*names: str, version: int = 3) -> dict[str, tuple[Memory, int]]:
+    """team 里已经有的那几条：位置 → 那一条和它的版本。"""
+    return {
+        f"team/{name}": (
+            Memory(name=name, type=MemoryType.project, description=name, body="正文。"),
+            version,
+        )
+        for name in names
+    }
 
 
 def _decision(source: str, destination: str, **fields) -> dict:
@@ -122,13 +133,12 @@ def test_an_unreadable_answer_is_refused(answer):
 # --- 计划：去哪儿、写什么 --------------------------------------------------
 
 
-def _plan(entries, raw, *, existing=None, owners=None, files=None):
+def _plan(entries, raw, *, existing=None, owners=None):
     return build_plan(
         project_id="p-1",
         entries=entries,
         existing=existing if existing is not None else {},
         owners=owners if owners is not None else ["alice"],
-        files=files if files is not None else [_index_scope()],
         raw_decisions=raw,
     )
 
@@ -144,7 +154,7 @@ def test_a_new_team_memory_and_a_new_private_one_are_both_planned():
             _decision(
                 "e1",
                 "team",
-                path="pagination-uses-cursor",
+                name="pagination-uses-cursor",
                 type="project",
                 description="分页接口用 cursor",
                 body="分页接口用 cursor。\n\n**Why:** offset 在深页上慢。",
@@ -153,7 +163,7 @@ def test_a_new_team_memory_and_a_new_private_one_are_both_planned():
                 "e2",
                 "private",
                 owner="alice",
-                path="prefers-small-prs",
+                name="prefers-small-prs",
                 type="feedback",
                 description="他偏好小 PR",
                 body="这一带的改动，他偏好一个合起来的 PR。",
@@ -161,24 +171,20 @@ def test_a_new_team_memory_and_a_new_private_one_are_both_planned():
         ],
     )
 
-    paths = sorted(planned.prefixed for planned in plan.files)
-    assert paths == [
-        "private/alice/prefers-small-prs.md",
-        "team/pagination-uses-cursor.md",
+    assert sorted(planned.where for planned in plan.memories) == [
+        "private/alice/prefers-small-prs",
+        "team/pagination-uses-cursor",
     ]
-    team = next(f for f in plan.files if f.prefixed.startswith("team/"))
+    team = next(m for m in plan.memories if m.scope is MemoryFileScope.team)
     assert team.is_new and team.version is None
-    assert team.content.startswith(
-        "---\nname: pagination-uses-cursor\ndescription: 分页接口用 cursor\n"
-        "type: project\n---\n"
+    assert (team.name, team.type, team.description) == (
+        "pagination-uses-cursor",
+        MemoryType.project,
+        "分页接口用 cursor",
     )
-    # 索引跟着涨：两个新文件两条指针，而且是整份新内容（旧行留着）。
-    index = next(item for item in plan.indexes if item.scope is MemoryFileScope.team)
-    assert index.version == 7
-    assert index.added_lines == 1  # 私人的那一条进的是 alice 自己的索引
-    assert "旧行" not in index.content
-    assert "索引" in plan.report() and "team 的索引" in plan.report()
-    assert "team/pagination-uses-cursor.md" in plan.report()
+    # 私人的那一条不算进 team 的索引行数。
+    assert plan.team_index_lines() == 1
+    assert "team/pagination-uses-cursor" in plan.report()
 
 
 def test_an_entry_without_a_destination_stops_the_whole_plan():
@@ -229,7 +235,7 @@ def test_what_is_about_a_person_never_becomes_a_project_rule():
                 _decision(
                     "e1",
                     "team",
-                    path="no-closing-summary",
+                    name="no-closing-summary",
                     type="feedback",
                     description="不要末尾总结",
                     body="回答末尾不要总结。",
@@ -248,7 +254,7 @@ def test_the_same_entry_can_go_to_that_persons_private_tree():
                 "e1",
                 "private",
                 owner="alice",
-                path="no-closing-summary",
+                name="no-closing-summary",
                 type="feedback",
                 description="不要末尾总结",
                 body="回答末尾不要总结。",
@@ -256,7 +262,7 @@ def test_the_same_entry_can_go_to_that_persons_private_tree():
         ],
     )
 
-    assert plan.files[0].prefixed == "private/alice/no-closing-summary.md"
+    assert plan.memories[0].where == "private/alice/no-closing-summary"
 
 
 def test_a_user_type_memory_cannot_land_in_team():
@@ -267,7 +273,7 @@ def test_a_user_type_memory_cannot_land_in_team():
                 _decision(
                     "e1",
                     "team",
-                    path="alice-go",
+                    name="alice-go",
                     type="user",
                     description="他写 Go",
                     body="他写了十年 Go。",
@@ -287,7 +293,7 @@ def test_a_private_memory_must_have_a_known_owner():
                     "e1",
                     "private",
                     owner="bob",
-                    path="short-answers",
+                    name="short-answers",
                     type="feedback",
                     description="短回答",
                     body="他要短回答。",
@@ -302,55 +308,42 @@ def test_a_private_memory_must_have_a_known_owner():
 # --- 合并：往一条已经存在的记忆上补 ----------------------------------------
 
 
-_SHELF = (
-    "---\nname: integration-tests-hit-a-real-db\ndescription: 集成测试打真库\n"
-    "type: feedback\n---\n\n集成测试必须打真数据库，不许 mock。\n"
-)
-
-
-def test_a_merge_appends_to_the_body_and_leaves_the_frontmatter_alone():
+def test_a_merge_appends_to_the_body_and_leaves_the_rest_alone():
     plan = _plan(
         [_entry("e1", "上个季度吃过 mock 的亏")],
         [
             _decision(
                 "e1",
                 "merge",
-                path="integration-tests-hit-a-real-db",
+                name="integration-tests-hit-a-real-db",
                 body="**Why:** 上个季度 mock 的测试全过，生产的迁移炸了。",
             )
         ],
-        existing={
-            "team/integration-tests-hit-a-real-db.md": _SHELF,
-            "team/MEMORY.md": (
-                "- [integration-tests-hit-a-real-db]"
-                "(integration-tests-hit-a-real-db.md) — 打真库\n"
-            ),
-        },
-        files=[_team_file("integration-tests-hit-a-real-db"), _index_scope()],
+        existing={f"team/{_SHELF.name}": (_SHELF, 3)},
     )
 
-    merged = plan.files[0]
+    (merged,) = plan.memories
     assert merged.is_new is False
     assert merged.version == 3
-    assert merged.content.startswith(_SHELF.rstrip())
-    assert "**Why:** 上个季度" in merged.content
-    assert merged.content.count("name: integration-tests-hit-a-real-db") == 1
-    # 合并的那一条已经有索引行了，不再加一行。
-    assert plan.indexes == ()
+    assert (merged.type, merged.description) == (_SHELF.type, _SHELF.description)
+    assert merged.body.startswith(_SHELF.body)
+    assert "**Why:** 上个季度" in merged.body
+    # 并进已有的那一条，team 的条数不变。
+    assert plan.team_index_lines() == 1
 
 
 def test_merging_into_something_that_is_not_there_is_refused():
     with pytest.raises(MigrationError) as refused:
         _plan(
             [_entry("e1", "一")],
-            [_decision("e1", "merge", path="nope", body="正文")],
+            [_decision("e1", "merge", name="nope", body="正文")],
         )
 
     assert "merge" in str(refused.value)
 
 
-def test_a_new_file_may_not_land_on_top_of_an_existing_one():
-    """新建撞上已经存在的文件，写下去就是整份覆盖——这次迁移没有这个动作。"""
+def test_a_new_memory_may_not_land_on_top_of_an_existing_one():
+    """新建撞上已经存在的那一条，写下去就是整条覆盖——这次迁移没有这个动作。"""
     with pytest.raises(MigrationError) as refused:
         _plan(
             [_entry("e1", "一")],
@@ -358,128 +351,68 @@ def test_a_new_file_may_not_land_on_top_of_an_existing_one():
                 _decision(
                     "e1",
                     "team",
-                    path="integration-tests-hit-a-real-db",
+                    name="integration-tests-hit-a-real-db",
                     type="feedback",
                     description="打真库",
                     body="正文",
                 )
             ],
-            existing={"team/integration-tests-hit-a-real-db.md": _SHELF},
-            files=[_team_file("integration-tests-hit-a-real-db"), _index_scope()],
+            existing={f"team/{_SHELF.name}": (_SHELF, 3)},
         )
 
     assert "已经存在" in str(refused.value)
 
 
-def test_nothing_may_be_written_into_the_index_itself():
-    with pytest.raises(MigrationError) as refused:
-        _plan(
-            [_entry("e1", "一")],
-            [
-                _decision(
-                    "e1",
-                    "team",
-                    path="MEMORY",
-                    type="project",
-                    description="正文",
-                    body="正文",
-                )
-            ],
-        )
-
-    assert "索引" in str(refused.value)
-
-
-# --- 索引：加行、不重复加 --------------------------------------------------
-
-
-def test_a_line_that_is_already_in_the_index_is_not_added_twice():
-    index = {
-        "team/MEMORY.md": "- [no-closing-summary](no-closing-summary.md) — 别总结\n",
-        "team/no-closing-summary.md": _SHELF,
-    }
+def test_two_old_memories_sent_to_one_new_name_become_one_memory():
     plan = _plan(
-        [_entry("e1", "一")],
-        [
-            _decision(
-                "e1",
-                "merge",
-                path="no-closing-summary",
-                body="补一句。",
-            )
-        ],
-        existing=index,
-        files=[_team_file("no-closing-summary"), _index_scope()],
-    )
-
-    assert plan.indexes == ()
-
-
-def test_a_new_memory_gets_one_line_in_the_index_of_its_own_tree():
-    plan = _plan(
-        [
-            _entry("e1", "一"),
-            _entry("e2", "二", origin=Source.person),
-            _entry("e3", "三", origin=Source.person),
-        ],
+        [_entry("e1", "一"), _entry("e2", "二")],
         [
             _decision(
                 "e1",
                 "team",
-                path="pagination-uses-cursor",
+                name="pagination-uses-cursor",
                 type="project",
                 description="分页用 cursor",
-                body="正文。",
+                body="第一句。",
             ),
             _decision(
                 "e2",
-                "private",
-                owner="alice",
-                path="short-answers",
-                type="feedback",
-                description="短回答",
-                body="正文。",
-            ),
-            _decision(
-                "e3",
-                "private",
-                owner="alice",
-                path="prefers-small-prs",
-                type="feedback",
-                description="小 PR",
-                body="正文。",
+                "team",
+                name="pagination-uses-cursor",
+                type="project",
+                description="分页用 cursor",
+                body="第二句。",
             ),
         ],
     )
 
-    # 两棵树各有一份索引：team 一份，alice 一份。私人的那两条不进 team 的索引。
-    assert len(plan.indexes) == 2
-    team = next(index for index in plan.indexes if index.scope is MemoryFileScope.team)
-    assert team.content.count("- [") == 1
-    alice = next(index for index in plan.indexes if index.owner == "alice")
-    assert alice.added_lines == 2
-    assert alice.content.count("- [") == 2
-    # 索引没有标题行：一行一条指针，行数就是条数。
+    (memory,) = plan.memories
+    assert "第一句。" in memory.body and "第二句。" in memory.body
     assert plan.team_index_lines() == 1
 
 
-def test_the_report_says_whether_the_team_index_made_the_goal():
-    before = "- [a](a.md) — 一行\n" * 119
-    plan = _plan(
+# --- 索引条数的目标 --------------------------------------------------------
+
+
+def _one_more_team_memory(existing):
+    return _plan(
         [_entry("e1", "一")],
         [
             _decision(
                 "e1",
                 "team",
-                path="b",
+                name="b",
                 type="project",
                 description="b",
                 body="正文。",
             )
         ],
-        existing={"team/MEMORY.md": before},
-        files=[_index_scope()],
+        existing=existing,
     )
+
+
+def test_the_report_says_whether_the_team_index_made_the_goal():
+    plan = _one_more_team_memory(_existing(*(f"a{i}" for i in range(119))))
 
     assert plan.team_index_lines() == 120
     assert plan.over_goal() is False
@@ -487,22 +420,7 @@ def test_the_report_says_whether_the_team_index_made_the_goal():
 
 
 def test_the_report_says_it_loudly_when_the_index_is_still_too_long():
-    before = "- [a](a.md) — 一行\n" * 130
-    plan = _plan(
-        [_entry("e1", "一")],
-        [
-            _decision(
-                "e1",
-                "team",
-                path="b",
-                type="project",
-                description="b",
-                body="正文。",
-            )
-        ],
-        existing={"team/MEMORY.md": before},
-        files=[_index_scope()],
-    )
+    plan = _one_more_team_memory(_existing(*(f"a{i}" for i in range(130))))
 
     assert plan.over_goal() is True
     assert "没达标" in plan.report()
@@ -524,13 +442,11 @@ def test_a_suggestion_is_listed_and_writes_nothing():
         ],
     )
 
-    assert plan.files == () and plan.indexes == ()
+    assert plan.memories == ()
     assert [item.target for item in plan.suggestions] == ["CLAUDE.md"]
     report = plan.report()
     assert "只是建议，不自动改" in report
     assert "CLAUDE.md" in report
-    # 一个字都不动 CLAUDE.md：计划里没有它。
-    assert all("CLAUDE.md" not in planned.prefixed for planned in plan.files)
 
 
 def test_a_suggestion_without_a_target_is_refused():
@@ -544,7 +460,7 @@ def test_a_discard_is_reported_with_its_reason():
         [_decision("e1", "discard", reason="读一眼 README 就知道，不值得记")],
     )
 
-    assert plan.files == ()
+    assert plan.memories == ()
     assert "读一眼 README 就知道" in plan.report()
     assert "旧表一个字都不删" in plan.report()
 
@@ -571,19 +487,20 @@ def test_the_counts_add_up():
 # --- 问模型的那一段 --------------------------------------------------------
 
 
-def test_the_prompt_carries_the_sources_the_people_and_the_existing_tree():
+def test_the_prompt_carries_the_sources_the_people_and_the_existing_memories():
     prompt = migration_prompt(
         project_id="p-1",
         project_name="cheese 自建",
         entries=[_entry("e1", "分页用 cursor")],
         owners=["alice"],
         existing={
-            "team/MEMORY.md": "- [a](a.md) — 钩子一句\n",
-            "team/a.md": "正文",
+            "team/a": Memory(
+                name="a", type=MemoryType.project, description="钩子一句", body="正文"
+            )
         },
     )
 
     assert "cheese 自建" in prompt and "p-1" in prompt
     assert "alice" in prompt
-    assert "`team/a.md` — 钩子一句" in prompt
+    assert "`team/a`" in prompt and "钩子一句" in prompt
     assert "`e1`" in prompt and "分页用 cursor" in prompt

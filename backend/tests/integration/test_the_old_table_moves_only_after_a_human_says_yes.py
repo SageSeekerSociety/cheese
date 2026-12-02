@@ -5,8 +5,8 @@
 
 - dry-run 一个字都不写进 `memory_files`（报告先给人看，看的是它）；
 - 点头只认 `settings.memory_migration_reviewer` 这一个人，apply 只认 approved；
-- 落笔动的是新树，**旧表在这条路上只读**（搬完不删，删表是 30 天后的另一个迁移）；
-- 报告出来之后有人改过那棵树、或者旧记忆本身变了，整次都不写：报告描述的已经不
+- 落笔动的是记忆，**旧表在这条路上只读**（搬完不删，删表是 30 天后的另一个迁移）；
+- 报告出来之后有人改过要写的那条记忆、或者旧记忆本身变了，整次都不写：报告描述的已经不
   是当下的东西了，重跑 dry-run。
 """
 
@@ -20,7 +20,7 @@ from app.core.errors import BadRequestError, ConflictError, ForbiddenError
 from app.domain.agent.announce import announce
 from app.domain.agent_instance.adapters import project_team
 from app.domain.gateway_chat import Completion, Usage
-from app.domain.memory.files import MemoryFileScope, prefix_of
+from app.domain.memory.files import Memory, MemoryFileScope, MemoryType
 from app.domain.memory.files_store import MemoryFileStore
 from app.domain.memory.migration_service import MemoryMigrationService
 from app.domain.memory.models import (
@@ -112,17 +112,17 @@ async def _old_rows(session, project_id) -> list[str]:
     return [row.content for row in rows.all()]
 
 
-async def _team_files(session, project_id) -> dict[str, str]:
-    """新树 team 那一半：路径 → 正文。"""
+async def _team_files(session, project_id) -> dict[str, Memory]:
+    """team 那一份：名字 → 那一条。"""
     rows = await MemoryFileStore(session).list(project_id, MemoryFileScope.team)
-    return {row.path: row.content for row in rows}
+    return {row.name: row.memory() for row in rows}
 
 
-async def _private_files(session, project_id, owner: str) -> dict[str, str]:
+async def _private_files(session, project_id, owner: str) -> dict[str, Memory]:
     rows = await MemoryFileStore(session).list(
         project_id, MemoryFileScope.private, owner
     )
-    return {row.path: row.content for row in rows}
+    return {row.name: row.memory() for row in rows}
 
 
 def _decision(source: str, destination: str, reason: str = "因为它在这儿", **fields):
@@ -141,7 +141,7 @@ async def test_the_report_comes_before_any_write(business_db_factory):
                 _decision(
                     f"entry:{entry.id}",
                     "team",
-                    path="run-e2e-before-release",
+                    name="run-e2e-before-release",
                     type="project",
                     description="发版前跑 make e2e",
                     body="发版前先跑一遍 make e2e。",
@@ -154,9 +154,9 @@ async def test_the_report_comes_before_any_write(business_db_factory):
         await session.commit()
 
         assert plan.status == MemoryMigrationStatus.draft.value
-        # 报告里那条路写得出来（哪一条、去哪儿、为什么），但树上一个文件都还没有。
+        # 报告里那条路写得出来（哪一条、去哪儿、为什么），但一条记忆都还没写。
         assert "发版前先跑一遍 make e2e" in plan.report
-        assert "team/run-e2e-before-release.md" in plan.report
+        assert "team/run-e2e-before-release" in plan.report
         assert "因为它在这儿" in plan.report
         assert await _team_files(session, project.id) == {}
         assert await _old_rows(session, project.id) == ["发版前先跑一遍 make e2e"]
@@ -184,7 +184,7 @@ async def test_what_the_migration_asks_is_charged_to_the_project(business_db_fac
                 _decision(
                     f"entry:{entry.id}",
                     "team",
-                    path="run-e2e-before-release",
+                    name="run-e2e-before-release",
                     type="project",
                     description="发版前跑 make e2e",
                     body="发版前先跑一遍 make e2e。",
@@ -251,7 +251,7 @@ async def test_a_plan_that_breaks_the_hard_rules_is_refused_whole(
                 _decision(
                     f"entry:{entry.id}",
                     "team",
-                    path="prefers-vim",
+                    name="prefers-vim",
                     type="user",
                     description="他习惯用 vim",
                     body="他习惯用 vim。",
@@ -309,7 +309,7 @@ async def test_nothing_lands_before_the_yes(business_db_factory):
                     _decision(
                         f"entry:{entry.id}",
                         "team",
-                        path="run-e2e-before-release",
+                        name="run-e2e-before-release",
                         type="project",
                         description="发版前跑 make e2e",
                         body="发版前先跑一遍 make e2e。",
@@ -338,25 +338,17 @@ async def test_the_approved_plan_lands_and_the_old_table_stays_put(
     async with business_db_factory() as session:
         project = await _project(session)
         await write_overview(session, project.id, _DOC, "alice")
-        store = MemoryFileStore(session)
-        await store.write(
+        await MemoryFileStore(session).create(
             project_id=project.id,
             scope=MemoryFileScope.team,
             owner_handle=None,
-            path="pagination.md",
-            content="# pagination\n\n分页那一套。\n",
-            updated_by="alice",
-            expected_version=None,
-            writer=MemoryWriter.panel,
-        )
-        await store.write(
-            project_id=project.id,
-            scope=MemoryFileScope.team,
-            owner_handle=None,
-            path="MEMORY.md",
-            content="- [pagination](pagination.md) — 分页那一套\n",
-            updated_by="alice",
-            expected_version=None,
+            memory=Memory(
+                name="pagination",
+                type=MemoryType.project,
+                description="分页那一套",
+                body="分页那一套。",
+            ),
+            by="alice",
             writer=MemoryWriter.panel,
         )
         agent = await _old(session, project, "发版前先跑一遍 make e2e")
@@ -370,7 +362,7 @@ async def test_the_approved_plan_lands_and_the_old_table_stays_put(
                 _decision(
                     f"entry:{agent.id}",
                     "team",
-                    path="run-e2e-before-release",
+                    name="run-e2e-before-release",
                     type="project",
                     description="发版前跑 make e2e",
                     body="发版前先跑一遍 make e2e。",
@@ -380,7 +372,7 @@ async def test_the_approved_plan_lands_and_the_old_table_stays_put(
                     "private",
                     owner="alice",
                     type="user",
-                    path="prefers-vim",
+                    name="prefers-vim",
                     description="他习惯用 vim",
                     body="他习惯用 vim。",
                 ),
@@ -388,7 +380,7 @@ async def test_the_approved_plan_lands_and_the_old_table_stays_put(
                     "overview:大家都该知道的#1",
                     "merge",
                     "总览里已经有一句分页的话，并进去",
-                    path="pagination",
+                    name="pagination",
                     body="游标是 cursor，不是 offset。",
                 ),
                 _decision(
@@ -419,25 +411,21 @@ async def test_the_approved_plan_lands_and_the_old_table_stays_put(
 
         assert row.status == MemoryMigrationStatus.applied.value
         assert row.applied_at is not None
-        assert "4 条旧记忆 → 3 个文件" in row.summary
+        assert "4 条旧记忆 → 3 条记忆" in row.summary
         assert "suggest 1" in row.summary
 
         team = await _team_files(session, project_id)
-        # 新开的那一条在，带 frontmatter。
-        assert "name: run-e2e-before-release" in team["run-e2e-before-release.md"]
-        assert "发版前先跑一遍 make e2e。" in team["run-e2e-before-release.md"]
-        # 并进去的那一条：原文件的 frontmatter 一个字不动，正文接在后面。
-        assert team["pagination.md"].startswith("# pagination")
-        assert "游标是 cursor，不是 offset。" in team["pagination.md"]
-        # 索引里多了新文件那一行，已经有的一行不重复。
-        assert team["MEMORY.md"].count("pagination.md") == 1
-        assert (
-            "[run-e2e-before-release](run-e2e-before-release.md)" in team["MEMORY.md"]
-        )
+        assert set(team) == {"pagination", "run-e2e-before-release"}
+        # 新开的那一条在。
+        assert team["run-e2e-before-release"].type is MemoryType.project
+        assert "发版前先跑一遍 make e2e。" in team["run-e2e-before-release"].body
+        # 并进去的那一条：原来的描述一个字不动，正文接在后面。
+        assert team["pagination"].description == "分页那一套"
+        assert team["pagination"].body.startswith("分页那一套。")
+        assert "游标是 cursor，不是 offset。" in team["pagination"].body
 
         private = await _private_files(session, project_id, "alice")
-        assert "name: prefers-vim" in private["prefers-vim.md"]
-        assert "type: user" in private["prefers-vim.md"]
+        assert private["prefers-vim"].type is MemoryType.user
 
         # 旧表：一条不多、一条不少、一个字没改。搬完不删，删表是 30 天后的另一次。
         assert await _old_rows(session, project_id) == before
@@ -486,7 +474,7 @@ async def test_a_second_report_does_not_move_what_already_moved(business_db_fact
                 _decision(
                     f"entry:{first.id}",
                     "team",
-                    path="the-first",
+                    name="the-first",
                     type="project",
                     description="第一条",
                     body="第一条。",
@@ -494,7 +482,7 @@ async def test_a_second_report_does_not_move_what_already_moved(business_db_fact
                 _decision(
                     f"entry:{second.id}",
                     "team",
-                    path="the-second",
+                    name="the-second",
                     type="project",
                     description="第二条",
                     body="第二条。",
@@ -521,9 +509,9 @@ async def test_a_second_report_does_not_move_what_already_moved(business_db_fact
             await MemoryMigrationService(
                 session, chat=_Model([]), announce=announce, team=project_team
             ).dry_run(project.id, by="alice")
-        # 树还是那两份，没长出第二份同名的东西。
+        # 还是那两条，没长出第二份同名的东西。
         team = await _team_files(session, project.id)
-        assert sorted(team) == ["MEMORY.md", "the-first.md", "the-second.md"]
+        assert sorted(team) == ["the-first", "the-second"]
 
 
 # --- 报告和现实对不上：整次都不写 -------------------------------------------
@@ -540,7 +528,7 @@ async def _one_file_plan(business_db_factory, *, handle: str = "alice"):
                     _decision(
                         f"entry:{entry.id}",
                         "team",
-                        path="run-e2e-before-release",
+                        name="run-e2e-before-release",
                         type="project",
                         description="发版前跑 make e2e",
                         body="发版前先跑一遍 make e2e。",
@@ -559,22 +547,27 @@ async def _one_file_plan(business_db_factory, *, handle: str = "alice"):
 async def test_a_change_to_the_tree_between_yes_and_write_stops_the_whole_thing(
     business_db_factory,
 ):
-    """复核那几分钟里有人写了同一份文件：写下去就是覆盖他的改动。
+    """复核那几分钟里有人写了同一条记忆：写下去就是覆盖他的改动。
 
     冲突是拒绝，不是合并——落在这一层就是「整次都没写」，而不是「跳过那一个」。
     """
     project_id, plan_id, planned, _ = await _one_file_plan(business_db_factory)
+    bobs = Memory(
+        name=planned["name"],
+        type=MemoryType.project,
+        description="另一个人写的",
+        body="另一个人写的一版。",
+    )
 
     async with business_db_factory() as session:
-        # 复核人点头之后、落笔之前，另一个人改了那条记忆。
-        await MemoryFileStore(session).write(
+        # 复核人点头之后、落笔之前，另一个人写下了同名的那条记忆。
+        await MemoryFileStore(session).put(
             project_id=project_id,
             scope=MemoryFileScope(planned["scope"]),
             owner_handle=planned["owner"] or None,
-            path=planned["path"],
-            content="# run-e2e-before-release\n\n另一个人写的一版。\n",
-            updated_by="bob",
+            memory=bobs,
             expected_version=planned["version"],
+            by="bob",
             writer=MemoryWriter.panel,
         )
         await session.commit()
@@ -590,12 +583,10 @@ async def test_a_change_to_the_tree_between_yes_and_write_stops_the_whole_thing(
             session, announce=announce, team=project_team
         ).get_or_404(plan_id)
         assert row.status == MemoryMigrationStatus.failed.value
-        assert "复核之后有人改过这棵树" in row.summary
+        assert "重跑 dry-run" in row.summary
         team = await _team_files(session, project_id)
-        # 只有 bob 那一版；搬迁那一份一个字都没进去，索引也没动。
-        assert team == {
-            planned["path"]: "# run-e2e-before-release\n\n另一个人写的一版。\n"
-        }
+        # 只有 bob 那一版；搬迁那一份一个字都没进去。
+        assert team == {planned["name"]: bobs}
 
 
 async def test_a_change_to_the_old_memories_between_yes_and_write_stops_it(
@@ -646,8 +637,7 @@ async def test_the_reviewer_reads_the_plan_back_before_apply(business_db_factory
         assert row.sources[0]["source_id"].startswith("entry:")
         assert row.sources[0]["origin"] == "agent"
         assert row.report.startswith("# 旧记忆迁移报告")
-        assert row.decisions and row.files and row.indexes
+        assert row.decisions and row.files
         assert row.created_by == "dave"
         assert row.approved_by == settings.memory_migration_reviewer
-        # 作用域和前缀是同一件事的两种写法，读的人不该在两处之间猜。
-        assert f"{prefix_of(MemoryFileScope.team, None)}/" in row.report
+        assert "team/run-e2e-before-release" in row.report

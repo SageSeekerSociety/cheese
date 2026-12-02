@@ -4,8 +4,8 @@ memory beyond how they want to be talked to, the task owner's included.
 A task's conversation is the shared room's: its session goes on to work for
 whoever speaks there next, and what it read for one person would still be in
 reach of the next one (`turn_speakers`). Only a person's private chat carries
-their whole private memory; here the owner's index points at no
-`communication` note, so nothing of theirs is laid down or pointed at.
+their whole private memory; here the owner has no `communication` note, so
+nothing of theirs reaches the session.
 """
 
 import uuid
@@ -13,15 +13,18 @@ import uuid
 from app.api import deps as session_turn_deps
 from app.domain.agent.chat import ChatService
 from app.domain.agent.compute import ComputePool
-from app.domain.memory.files import INDEX_NAME, MemoryFileScope, prompt_path
+from app.domain.memory.files import Memory, MemoryFileScope, MemoryType
 from app.domain.memory.files_store import MemoryFileStore
 from app.domain.memory.writers import MemoryWriter
 from tests.conftest import StubChannel, settle_turn
 from tests.integration.conftest import open_task, post_project, session_auth_headers
 
 OWNER = "alice"
-OWNER_HOOK = "- [他要结论在最前面](conclusion-first.md) — 负责人那一份的钩子"
-BOB_HOOK = "- [别人的](elsewhere.md) — 不负责这件事的人那一份的钩子"
+#: What each person keeps privately: a name, its one line, its body.
+PRIVATE = {
+    OWNER: ("conclusion-first", "负责人那一份的一句话", "负责人那一份的正文"),
+    "bob": ("elsewhere", "不负责这件事的人那一份的一句话", "别人那一份的正文"),
+}
 
 
 class Screen(StubChannel):
@@ -54,15 +57,18 @@ def _task(client) -> str:
 
     async def lay(session):
         store = MemoryFileStore(session)
-        for owner, hook in ((OWNER, OWNER_HOOK), ("bob", BOB_HOOK)):
-            await store.write(
+        for owner, (name, description, body) in PRIVATE.items():
+            await store.create(
                 project_id=uuid.UUID(project["id"]),
                 scope=MemoryFileScope.private,
                 owner_handle=owner,
-                path=INDEX_NAME,
-                content=hook,
-                updated_by="cheese",
-                expected_version=None,
+                memory=Memory(
+                    name=name,
+                    type=MemoryType.feedback,
+                    description=description,
+                    body=body,
+                ),
+                by="cheese",
                 writer=MemoryWriter.panel,
             )
 
@@ -91,10 +97,7 @@ def test_a_task_turn_carries_nobodys_private_memory(client, tmp_path):
 
     client.portal.call(run)
 
-    for absent in (
-        prompt_path(f"private/{OWNER}/{INDEX_NAME}"),
-        OWNER_HOOK,
-        prompt_path(f"private/bob/{INDEX_NAME}"),
-        BOB_HOOK,
-    ):
-        assert absent not in screen.told
+    assert screen.told
+    for name, description, body in PRIVATE.values():
+        for absent in (name, description, body):
+            assert absent not in screen.told

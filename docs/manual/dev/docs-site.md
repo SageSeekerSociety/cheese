@@ -56,7 +56,7 @@ okcheese.com 这个部署配的是 `DOCS_ORIGIN=https://docs.okcheese.com`：文
 - **`demo-sim`**：拖参数看结论。参数是滑块、开关或下拉；判定规则和读数写在 fence 里，由 `src/demo-model.mjs` 里那个很小的表达式语言求值（数字、`&&` `||` `!`、比较和四则，没有 `eval`）。要跟着代码里的真实数字动的模拟，用 `data:` 绑定构建时算出来的数据集。
 - **`demo-ci`**：勾几行改动路径，看 `Required CI` 会要求哪些套件跑、哪些必须跳过，右边每一行说清是谁命中哪条 pattern。左栏有预设场景（只改文档 / 改前端 / 改部署脚本……），也可以自己敲一条路径进去。
 - **`demo-flow`**：把一次请求或一次交接按参与方分列，一步一支箭头，切换路线（正常 / 被拦 / 过期）看它停在哪一步。`resident:` 列出「不在这张图里、也不跟着变」的常驻那一层，画成底下那条带子。
-- **`demo-memory`**：拖上限看后果：索引几行、每行多少字节、新写的一行多少字符、一条正文多少字，右边立刻说这一版是注入时截断、拒收成 `.rejected.md`，还是接口回 422。
+- **`demo-memory`**：拖上限看后果：一个作用域几条记忆、索引每行多少字节，新写的一条名字、一句话描述、正文各多长、是不是 communication，右边立刻说索引注入时截断到几条、这一条是收下还是拒收（422）。
 - **`demo-arch`**：把一次经过拆成一张站点图——包从哪个口进、每一站收到什么又交出什么、哪一站把它拦下。`kind:` 选画哪张图（`llm` 一次模型调用、`machines` 一次工具调用），`entries:` × `scenes:` 是读者能换的两组按钮，`blocks:` 声明这个 fence 认为哪些组合会被拦下——图里不再拦了，构建就失败，文案和画面对不上也是。站点和每一站的字段写在 `src/arch.mjs`；地图在 `src/arch-view.mjs`，是纯函数：构建时预渲染成 HTML，浏览器里 `src/arch-window.mjs` 调同一批函数重画，两侧不会说两套话。图里的路径、端口、状态码、上限由 `gen/arch_facts.py` 从代码里读出来，`build.mjs` 比对。窄屏和无脚本时换成一份逐站的清单。
 
 ### 用产品里的真组件演 {#demos-embed}
@@ -112,7 +112,7 @@ okcheese.com 这个部署配的是 `DOCS_ORIGIN=https://docs.okcheese.com`：文
 
 fence 的正文是 YAML 的一个很小的子集：顶格的 `key: value`；`key:` 后面留空就跟一列 `- key: value`；条目下再缩进一层写 `key: value`。`- ` 条目里的 `key: value` 一律是这条自己的字段。看不懂的行会让构建带着「哪一页、第几行」失败，不会静默出一个空组件。规则的 `text` 里 `{key}` 会换成那个参数的值；`out` 和 `derived` 是表达式，同时给构建和浏览器用，所以组件在脚本加载前后不会说两套话。
 
-`source: <构建源名>` 让 fence 只说明它要展示什么（`expect:` 列出套件名、`limits:` 列出常数名），数据由 `build.mjs` 从代码里读出来交给它：名字对不上、常数被改名或删掉、某条路径一条 pattern 都命不中，构建就失败。比这更硬的一层是**对照真代码跑**：CI 那页的选择结果会和真跑一遍 `.github/scripts/required-ci.py` 的 `select()` 逐套件比，记忆那页的截断与拒收会和 `files.py` 的 `fit_index` / `limit_breach` 逐样本比（页面里的 `src/ci-scope.mjs`、`src/memory-limits.mjs` 是这两段代码的移植），差一条就让构建失败。
+`source: <构建源名>` 让 fence 只说明它要展示什么（`expect:` 列出套件名、`limits:` 列出常数名），数据由 `build.mjs` 从代码里读出来交给它：名字对不上、常数被改名或删掉、某条路径一条 pattern 都命不中，构建就失败。比这更硬的一层是**对照真代码跑**：CI 那页的选择结果会和真跑一遍 `.github/scripts/required-ci.py` 的 `select()` 逐套件比，记忆那页的截断与拒收会和 `index.py` 的 `render_index`、`files.py` 的 `breach` 逐样本比（页面里的 `src/ci-scope.mjs`、`src/memory-limits.mjs` 是这两段代码的移植），差一条就让构建失败。
 
 `demo-arch` 还有一份 DOM 测试：`docs/site/test/demo-arch.test.mjs` 用 happy-dom（借 `frontend/node_modules` 里那一份，不引新依赖）挂载构建产物，真点「下一站」、真换场景，断言包停在哪一站、检视面板说哪一句、哪一站被画成拦下——构建时那份 HTML 和浏览器里那份是同一批字符串，哪边坏了它就红。跑法见文件头。 `demo-panel` 和 `:::walk` 的在 `docs/site/test/demo-panel.test.mjs`：不播放时停在结果、播放时从动作之前开始、停在结果上、点步骤切到那一帧，以及构建拒绝产品里没有的界面字样和超过四拍的演示。
 
@@ -173,7 +173,7 @@ fence 的正文是 YAML 的一个很小的子集：顶格的 `key: value`；`key
 | [CI 设计](/dev/ci) | 改到哪些路径就跑哪些套件，谁被跳过 | `demo-ci` | `.github/scripts/required-ci-paths.json`，加 `required-ci.yml` 里的套件→工作流；结果和真跑一遍 `required-ci.py` 对过 |
 | [频道预览](/dev/preview) | 凭证、cookie、房间访问权三步怎么换，谁在哪一步被挡 | `demo-flow` | `backend/app/api/preview_host.py` 与 `domain/site/hosting.py` 里的 TTL、cookie 属性和每个请求的检查 |
 | [部署拓扑](/dev/topology) | 滚动发版时正在跑的轮怎么交接，常驻那层为什么不断 | `demo-flow` | `backend/app/core/ownership.py`、`main.py` 的交接顺序、`handover_timeout_s` |
-| [记忆](/dev/memory#limits) | 三个上限分别在哪一步拦住什么 | `demo-memory` | `domain/memory/files.py` 的常数，`gen/memory_limits.py` 读出来，和 `fit_index` / `limit_breach` 对过 |
+| [记忆](/dev/memory#limits) | 注入预算截断什么、单条上限拒收什么 | `demo-memory` | `domain/memory/files.py` 的常数，`gen/memory_limits.py` 读出来，和 `render_index` / `breach` 对过 |
 | [记忆](/dev/memory) | 一轮里记忆怎么流转 | `demo-steps` + `embed: memory` | 这一页各节；画面是剧本 `scenes/memory.json` |
 | [设备与机器接入](/dev/machines) | 一台机器怎么接进来、出错时怎么办 | `demo-steps` + `embed: machines` | 这一页各节；画面是剧本 `scenes/machines.json` |
 | [计费流程](/dev/billing) | 两道刹车各在什么时候拦 | `demo-sim` | 这一页「额度 = 花费 ÷ 每额度价格」的折算 |

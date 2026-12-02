@@ -1893,8 +1893,8 @@ PLATFORM_TOOLS = ToolTable(
                             "type": "array",
                             "items": {"type": "string"},
                             "description": (
-                                "这项技能吸收掉的 team 记忆，如 team/weekly-report-order.md；"
-                                "保存后它们会被删掉，免得同一条规则存两份"
+                                "这项技能吸收掉的 team 记忆的名字（cheese_memory 里的 name），"
+                                "如 weekly-report-order；保存后它们会被删掉，免得同一条规则存两份"
                             ),
                         },
                     },
@@ -2690,8 +2690,8 @@ DELEGATED_TOOLS = ToolTable(
                     ["name"],
                 ),
                 "project": _verb(
-                    "读项目共享记忆里的一条正文：给出索引里那一条链接的文件名（如 deploy.md）。",
-                    {"name": _text("记忆的文件名")},
+                    "读项目共享记忆里的一条正文：给出索引里那一条的名字（如 deploy-with-ci）。",
+                    {"name": _text("记忆的名字（索引那一行反引号里的那个）")},
                     ["name"],
                 ),
             },

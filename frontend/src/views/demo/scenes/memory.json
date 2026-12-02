@@ -18,35 +18,27 @@
   "backstage": "memory",
   "files": [
     {
-      "path": "team/MEMORY.md",
-      "lines": ["- 集成测试连真库，不 mock", "- 周报按项目分节，结尾列待办"]
+      "path": "项目共享/integration-tests-real-db",
+      "lines": ["feedback", "集成测试连真库，不 mock"]
     },
     {
-      "path": "team/integration-tests-real-db.md",
-      "lines": ["type: feedback"]
+      "path": "项目共享/weekly-report-shape",
+      "lines": ["project", "周报按项目分节，结尾列待办"]
     },
     {
-      "path": "team/weekly-report-shape.md",
-      "lines": ["type: project"]
+      "path": "私人（王长鑫）/frontend-by-backend-analogy",
+      "lines": ["user", "讲前端时拿后端的东西打比方"]
     },
     {
-      "path": "private/wang/MEMORY.md",
-      "lines": ["- 讲前端时拿后端的东西打比方"]
-    },
-    {
-      "path": "private/wang/frontend-by-backend-analogy.md",
-      "lines": ["type: user"]
-    },
-    {
-      "path": "private/li/MEMORY.md",
-      "lines": ["- 李甘要中英双语的摘要"]
+      "path": "私人（李甘）/bilingual-summary",
+      "lines": ["communication", "李甘要中英双语的摘要"]
     }
   ],
   "steps": [
     {
-      "label": "输入之前：铺好、注入索引",
+      "label": "输入之前：注入索引",
       "focus": "backstage",
-      "tag": "只注入 team 和说话那个人的索引，正文不注入",
+      "tag": "只注入项目共享和说话那个人的索引（每条一行描述），正文不注入",
       "events": [
         {
           "at": 300,
@@ -57,7 +49,7 @@
         {
           "at": 1000,
           "do": "inject",
-          "paths": ["team/MEMORY.md", "private/wang/MEMORY.md"]
+          "paths": ["项目共享/", "私人（王长鑫）/"]
         },
         {
           "at": 1100,
@@ -77,8 +69,8 @@
           "do": "act",
           "who": "cheese",
           "turn": "t1",
-          "tool": "Read",
-          "arg": "~/.cheese/memory/team/weekly-report-shape.md"
+          "tool": "cheese_memory.read",
+          "arg": "读 weekly-report-shape"
         }
       ]
     },
@@ -112,73 +104,57 @@
     {
       "label": "写之前先查重",
       "focus": "site",
-      "tag": "同一件事改原文件，不新建副本",
+      "tag": "同一件事改原来那条，不新建一条",
       "events": [
         {
           "at": 200,
           "do": "note",
           "who": "cheese",
           "turn": "t1",
-          "text": "这是王长鑫个人的表达习惯，写进他的 private。"
+          "text": "这是王长鑫个人的表达习惯，写进他的私人记忆。"
         },
         {
           "at": 800,
           "do": "act",
           "who": "cheese",
           "turn": "t1",
-          "tool": "Read",
-          "arg": "~/.cheese/memory/private/wang/MEMORY.md"
-        },
-        {
-          "at": 1400,
-          "do": "act",
-          "who": "cheese",
-          "turn": "t1",
-          "tool": "Grep",
-          "arg": "总结 ~/.cheese/memory"
+          "tool": "cheese_memory.list",
+          "arg": "列出私人记忆"
         }
       ]
     },
     {
-      "label": "写一条：一个文件加索引一行",
+      "label": "写一条：一次调用，当场入库",
       "focus": "backstage",
-      "tag": "索引一行 ≤150 字符，正文 ≤1000 字",
+      "tag": "描述一行 ≤120 字，正文 ≤1000 字",
       "events": [
         {
           "at": 200,
           "do": "act",
           "who": "cheese",
           "turn": "t1",
-          "tool": "Write",
-          "arg": "~/.cheese/memory/private/wang/no-trailing-summary.md"
+          "tool": "cheese_memory.create",
+          "arg": "记下 no-trailing-summary"
         },
         {
           "at": 300,
           "do": "file",
-          "path": "private/wang/no-trailing-summary.md",
-          "lines": ["type: feedback", "回答末尾不总结做了什么", "Why: 他自己会看文件"]
+          "path": "私人（王长鑫）/no-trailing-summary",
+          "lines": ["feedback", "回答末尾不总结做了什么，他自己会看文件"]
         },
         {
           "at": 1000,
           "do": "act",
           "who": "cheese",
           "turn": "t1",
-          "tool": "Edit",
-          "arg": "~/.cheese/memory/private/wang/MEMORY.md"
+          "tool": "cheese_memory.update",
+          "arg": "修改 weekly-report-shape"
         },
         {
           "at": 1100,
           "do": "file",
-          "path": "private/wang/MEMORY.md",
-          "add": "- 回答末尾别总结，他自己看文件"
-        },
-        {
-          "at": 1500,
-          "do": "act",
-          "who": "cheese",
-          "turn": "t1",
-          "tool": "Edit",
-          "arg": "~/.cheese/memory/team/weekly-report-shape.md"
+          "path": "项目共享/weekly-report-shape",
+          "lines": ["project", "周报按项目分节，每条待办写负责人"]
         },
         {
           "at": 1800,
@@ -189,54 +165,24 @@
       ]
     },
     {
-      "label": "这一轮结束：收回会话、写回库",
-      "focus": "backstage",
-      "tag": "两边都改了同一条时平台赢，会话那版存成 .conflict.md",
+      "label": "现场里的那条记录",
+      "focus": "chat",
+      "tag": "私人记忆的改动只记进本人的私聊",
       "events": [
         {
-          "at": 200,
+          "at": 100,
           "do": "end",
           "turn": "t1"
         },
         {
           "at": 300,
-          "do": "inject",
-          "paths": []
-        },
-        {
-          "at": 900,
-          "do": "file",
-          "path": "team/MEMORY.md",
-          "remove": "- 周报按项目分节，结尾列待办"
-        },
-        {
-          "at": 950,
-          "do": "file",
-          "path": "team/MEMORY.md",
-          "add": "- 周报按项目分节，每条待办写负责人"
-        },
-        {
-          "at": 1600,
-          "do": "file",
-          "path": "team/weekly-report-shape.conflict.md",
-          "lines": ["会话这一版没收：李甘刚改过这一条", "重读平台那一版再写"]
-        }
-      ]
-    },
-    {
-      "label": "房间里的那条事件",
-      "focus": "chat",
-      "tag": "private 的改动只说进本人的私聊",
-      "events": [
-        {
-          "at": 300,
           "do": "mark",
-          "text": "记忆有变化 · private/wang 新增 1 条（在王长鑫与芝士的私聊里）"
+          "text": "你的私人记忆新增一条：no-trailing-summary（记在王长鑫与芝士的私聊里）"
         },
         {
           "at": 1300,
           "do": "mark",
-          "text": "总览房间：team 有 1 条被盖回，芝士那一版在 .conflict.md"
+          "text": "项目共享记忆改了一条：weekly-report-shape（记在这个房间的现场里）"
         }
       ]
     },
@@ -246,12 +192,6 @@
       "tag": "换人说话，注入的 private 跟着换",
       "events": [
         {
-          "at": 300,
-          "do": "file",
-          "path": "team/weekly-report-shape.conflict.md",
-          "gone": true
-        },
-        {
           "at": 600,
           "do": "say",
           "who": "li",
@@ -260,7 +200,7 @@
         {
           "at": 1300,
           "do": "inject",
-          "paths": ["team/MEMORY.md", "private/li/MEMORY.md"]
+          "paths": ["项目共享/", "私人（李甘）/"]
         },
         {
           "at": 1400,
@@ -273,7 +213,7 @@
           "do": "note",
           "who": "cheese",
           "turn": "t2",
-          "text": "这轮是李甘在说话：读到的是 team 和李甘的索引，王长鑫的偏好不在里面。"
+          "text": "这轮是李甘在说话：读到的是项目共享和李甘的索引，王长鑫的偏好不在里面。"
         },
         {
           "at": 2900,

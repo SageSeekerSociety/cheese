@@ -1,22 +1,18 @@
-"""记忆那一段，只在真会把记忆对账回去的骨架里出现。
+"""记忆那一段，只在真拿得到记忆工具的骨架里出现。
 
-记忆的规矩说的是一件事：**写 `~/.cheese/memory/` 下的文件**。而这件事只有支持
-对账的骨架做得到——写下去的文件要有人带回平台、下一轮再铺回来。带不回去的骨架
-（codex、pi）读到的是一条做不到的说明：它照着写，文件留在会话机上，下一轮什么都
-不在，而它一个字都不知道为什么。
+记忆的规矩说的是一件事：**用 `cheese_memory` 读写项目记忆**。而这个工具只给
+记得住房间记忆的骨架（`keeps_memory`）：别的骨架（codex、pi）读到的是一条做不到
+的说明——它照着去调一个它没有的工具，而它一个字都不知道为什么。
 
 所以这一段不由提示词自己猜，由调用方按 runtime 的能力传进来
-（`session_host/host.py` 的 `keeps_memory`，读的是骨架注册表）。
+（`session_host` 的 `keeps_memory`，读的是骨架注册表）。
 """
 
 from app.domain.agent.room.system_prompt import session_system_prompt
-from app.domain.memory.files_store import IndexSection, MemoryIndex
+from app.domain.memory.files_store import MemoryIndex
 from app.domain.prompts import Facts, Kind, piece, render_opening, render_system
 
-INDEX = MemoryIndex(
-    sections=[IndexSection(label="项目", prefix="team", text="- [甲](a.md) — 记忆甲")],
-    warnings=[],
-)
+INDEX = MemoryIndex(team="- `a` (project) — 记忆甲\n", notes=[])
 
 
 def _told(index: MemoryIndex | None, *, harness: str) -> tuple[str, dict[str, str]]:
@@ -62,7 +58,7 @@ def test_the_rules_do_not_need_an_index_to_be_there():
 
 def test_an_empty_index_is_not_a_section():
     system, sections = _told(
-        MemoryIndex(sections=[], warnings=[]), harness="claude-code"
+        MemoryIndex(team="", notes=[]), harness="claude-code"
     )
 
     assert piece("memory/multi_person") in system
