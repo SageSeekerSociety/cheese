@@ -2,8 +2,7 @@
 
 ``_hear`` is the one door: one thing a session said or did, handed to the room's
 reader. Around it sit the receipt a runner's acceptance produces
-(``_hear_receipt``), the room's memory reconciliation (``reconcile_memory``,
-``memory``), and, for a harness whose runner keeps no stuck-work clocks of its
+(``_hear_receipt``), and, for a harness whose runner keeps no stuck-work clocks of its
 own (`harness/driven/lifecycle.py`'s ``Watchdog``), the room's account of the
 open turn — ``pulse`` records a mark, ``verdict`` asks whether the seat's clocks
 show a turn stuck in a way nothing else notices, and ``_end_by_verdict`` ends
@@ -69,39 +68,6 @@ async def _hear_receipt(svc: pkg.RoomSessions, receipt: InputReceipt) -> None:
         Read(str(identity.work_id), Received(receipt)),
         required=True,
     )
-
-
-async def reconcile_memory(svc: pkg.RoomSessions, session: SessionRef) -> None:
-    """Ask the room to reconcile its memory tree, and never fail the turn on it.
-
-    A memory tree that could not be reconciled is a memory that is a turn
-    behind — the next moment asks again, with the same three sides. Letting
-    the exception through would end a turn that was otherwise fine, over the
-    room's notes.
-    """
-    if svc._memory is None:
-        return
-    try:
-        await svc._memory(session)
-    except Exception:
-        logger.exception(
-            "memory reconciliation failed conversation=%s agent=%s",
-            session.conversation_id,
-            session.agent_handle,
-        )
-
-
-async def memory(
-    svc: pkg.RoomSessions, session: SessionRef, request: dict
-) -> dict | None:
-    """One memory reconciliation, with the live session of ``session``'s
-    seat. ``None`` is 「这里没有记忆文件」 — no live session there, or a
-    harness whose sessions keep none — which the caller reads as 「这一轮不用
-    对账」, not as a failure."""
-    live = svc.live.get(svc._seat_of(session))
-    if live is None:
-        return None
-    return await svc.host.memory(live.ref, request)
 
 
 def pulse(svc: pkg.RoomSessions, seat: Seat, marks: frozenset[str]) -> None:

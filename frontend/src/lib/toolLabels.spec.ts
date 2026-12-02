@@ -3,7 +3,7 @@
 // language.
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import { isPlatformEvent, toolLabel } from './toolLabels'
+import { isPlatformEvent, toolLabel, toolPreview } from './toolLabels'
 
 import { setLocale } from '@/i18n'
 
@@ -72,6 +72,37 @@ describe('toolLabel', () => {
     // 旧拼法仍然认 —— 历史行还躺在库里。
     expect(toolLabel('mcp__cheese__update_doc')).toBe('更新文档')
     expect(toolLabel('FutureTool')).toBe('FutureTool')
+  })
+})
+
+describe('a memory step', () => {
+  // 现场里一次 `cheese_memory` 调用读成「记忆」加上做了什么、动的是哪一条。
+  const step = (input: Record<string, unknown>, preview = '') => {
+    const part = { name: 'mcp__native__cheese_memory', input, preview }
+    return `${toolLabel(part.name, input)} ${toolPreview(part)}`
+  }
+
+  it('says what was done to which memory', () => {
+    expect(step({ action: 'update', scope: 'team', name: 'release-freeze' }, 'release-freeze')).toBe(
+      '记忆 修改 release-freeze'
+    )
+    expect(step({ action: 'create', scope: 'private', name: 'reply-short' })).toBe('记忆 记下 reply-short')
+    expect(step({ action: 'delete', scope: 'team', name: 'draft' })).toBe('记忆 删除 draft')
+    expect(step({ action: 'read', scope: 'team', name: 'weekly' })).toBe('记忆 读 weekly')
+  })
+
+  it('names which share a list reads, not the raw scope', () => {
+    expect(step({ action: 'list', scope: 'team' }, 'team')).toBe('记忆 列出项目共享记忆')
+    expect(step({ action: 'list', scope: 'private' }, 'private')).toBe('记忆 列出私人记忆')
+  })
+
+  it('shows what the platform put in place of another person’s memory as it is', () => {
+    const hidden = '（wang 的 private 记忆，只有本人看得到）'
+    expect(toolPreview({ name: 'cheese_memory', input: { action: 'list' }, preview: hidden })).toBe(hidden)
+  })
+
+  it('leaves every other tool’s preview alone', () => {
+    expect(toolPreview({ name: 'Read', input: { file_path: 'a.md' }, preview: 'a.md' })).toBe('a.md')
   })
 })
 

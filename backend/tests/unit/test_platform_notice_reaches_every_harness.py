@@ -142,7 +142,6 @@ async def test_a_notice_reaches_the_working_session(tmp_path, wire):
     runtime.report_to(
         room_reader(events=AsyncMock(), activity=AsyncMock(), receipts=AsyncMock()),
         unread=lambda _topic: None,
-        memory=AsyncMock(),
     )
     register_input = AsyncMock()
     try:

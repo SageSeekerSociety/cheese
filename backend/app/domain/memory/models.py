@@ -27,12 +27,13 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
 from app.domain.common import Timestamps, UuidPk, _now
 from app.domain.memory import scopes
-from app.domain.memory.files import MemoryFileScope
+from app.domain.memory.files import Memory, MemoryFileScope, MemoryType
 from app.domain.memory.writers import MemoryWriter
 
 
@@ -189,43 +190,54 @@ class MemoryEntry(UuidPk, Timestamps, Base):
 
 
 class MemoryFileRecord(UuidPk, Timestamps, Base):
-    """一条记忆：一个 markdown 文件，按项目 + 作用域 + 路径定位（见 `files.py`）。
+    """一条记忆：按项目 + 作用域 + 人 + 名字定位，字段分开存（见 `files.py`）。
 
-    这张表是真相，会话目录里那一份是副本：agent 用原生的 Write/Edit 改副本，
-    平台按版本号同步回这里，冲突拒绝并让它重读。所以每次写入都带 `version`，
-    每次成功都 `version + 1`——「文件在会话里被改过、库里那一份已经不是它了」
-    这件事必须有地方能看出来，否则两边同时改就是后写的那个静默赢。
+    agent 通过平台工具 `cheese_memory` 读写这一行，人在面板上看、删、恢复它；
+    每一次写入都经过写入边界（`files_store.MemoryFileStore`）。每次写入都带
+    `version`，每次成功都 `version + 1`：两个人（或两个芝士）同时改同一条，后到的
+    那一次对不上版本号，被拒绝并拿到现在那一版，而不是静默覆盖。
 
-    ``owner_handle`` 对 team 记忆是**空串**，不是 NULL。设计上写的是「可空」，
-    但可空在这里会真的坏事：唯一约束在 SQL 里是 NULL != NULL，同一个项目里
-    `MEMORY.md` 于是可以插进去任意多行不带 owner 的 team 记忆，而那正是
-    「先查重再新建」要挡的东西——约束不生效的地方，查重就只剩一次竞态。空串
-    让这一列在任何情况下都参与唯一约束，而「空串 = team」由 `prefix_of` 一手
-    决定，没有第二个地方可以读错。
+    ``owner_handle`` 对 team 记忆是**空串**，不是 NULL：唯一约束在 SQL 里是
+    NULL != NULL，可空的话同一个项目里可以插进去任意多条同名的 team 记忆。
+
+    没有索引行：注入用的那份索引由平台按这些行现拼（`index.render_index`）。
     """
 
     __tablename__ = "memory_files"
 
-    # 一个作用域一份索引、一条记忆一个文件：这张唯一约束就是「先查重，再新建」
-    # 在数据库那一侧的样子。按 (项目, 作用域, 人, 路径) 而不是按 id 查，走的就是
-    # 它。
     __table_args__ = (
         Index(
-            "uq_memory_files_scope_path",
+            "uq_memory_files_scope_name",
             "project_id",
             "scope",
             "owner_handle",
-            "path",
+            "name",
             unique=True,
         ),
         # A personal memory has no project, and NULL never equals NULL: its
-        # (owner, path) needs a uniqueness of its own.
+        # (owner, name) needs a uniqueness of its own.
         Index(
-            "uq_memory_files_personal_path",
+            "uq_memory_files_personal_name",
             "owner_handle",
-            "path",
+            "name",
             unique=True,
             postgresql_where=text("scope = 'personal'"),
+        ),
+        # The index renderer reads one scope newest first.
+        Index(
+            "ix_memory_files_scope_updated",
+            "project_id",
+            "scope",
+            "owner_handle",
+            text("updated_at DESC"),
+        ),
+        # `files.TYPES_IN_SCOPE`, held by the database too.
+        CheckConstraint(
+            "(scope = 'team' AND memory_type IN ('feedback', 'project', 'reference'))"
+            " OR (scope = 'private')"
+            " OR (scope = 'personal' AND memory_type IN"
+            " ('user', 'feedback', 'project', 'reference'))",
+            name="ck_memory_files_type_in_scope",
         ),
     )
 
@@ -236,30 +248,54 @@ class MemoryFileRecord(UuidPk, Timestamps, Base):
     scope: Mapped[MemoryFileScope] = mapped_column(
         Enum(MemoryFileScope, native_enum=False, length=8), index=True
     )
-    # 空串 = team（见类注释）；private 时是这个人的 handle。
+    # 空串 = team（见类注释）；private / personal 时是这个人的 handle。
     owner_handle: Mapped[str] = mapped_column(String(64), default="", server_default="")
-    # 本作用域目录内的相对路径：`MEMORY.md` 或 `<slug>.md`。
-    path: Mapped[str] = mapped_column(String(200))
-    content: Mapped[str] = mapped_column(Text)
-    # 乐观锁：会话副本带着它下去，回写时必须原样带回来。
+    # kebab-case；新建限 64 字符（`files.NAME_MAX`），切换前留下的可以到 200。
+    name: Mapped[str] = mapped_column(String(200))
+    memory_type: Mapped[MemoryType] = mapped_column(
+        Enum(
+            MemoryType,
+            native_enum=False,
+            length=16,
+            create_constraint=True,
+            name="ck_memory_files_memory_type",
+        )
+    )
+    # 新写入限 120 字符（`files.DESCRIPTION_MAX`）；列宽容纳切换前留下的。
+    description: Mapped[str] = mapped_column(String(200))
+    body: Mapped[str] = mapped_column(Text)
+    #: 平台记下的来源（`provenance.py`）：谁、在哪一轮、从哪条路写的。
+    provenance: Mapped[dict] = mapped_column(
+        JSONB, default=dict, server_default=text("'{}'::jsonb")
+    )
+    # 乐观锁：写入必须带回读到的那一版。
     version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
-    # 谁改的。人做的和芝士做的走同一个字段——这一列回答的是「这一版是谁写的」，
-    # 而两种写入在下面这条变更记录里长得一样。
+    # 谁改的。人做的和芝士做的走同一个字段。
     updated_by: Mapped[str] = mapped_column(String(64), default="")
+
+    def memory(self) -> Memory:
+        return Memory(
+            name=self.name,
+            type=self.memory_type,
+            description=self.description,
+            body=self.body,
+        )
 
 
 class MemoryFileChange(UuidPk, Base):
-    """一条项目记忆被改动的一次：谁、从哪条路、什么时候、改之前和改之后。
+    """一条记忆被改动的一次：谁、从哪条路、什么时候、改之前和改之后。
 
-    **一行一次改动，改之前和改之后的整份正文都在行上。** 撤销要的是「改之前那一
+    **一行一次改动，改之前和改之后的整份快照都在行上**（`files.Memory.snapshot`；
+    切换前的行存的是当时的 markdown 文件，同一个样子）。撤销要的是「改之前那一
     份」原样，而不是一段补丁：补丁要从最新那一版倒着一路打回去，中间任何一版被
-    清掉（保留期到了），更早的那几次就再也还原不出来。整份存，每一行自己就能还原。
+    清掉（保留期到了），更早的那几次就再也还原不出来。
 
     ``before`` 是 NULL：这一次是新建。``after`` 是 NULL：这一次是删除。两者不会
-    同时是 NULL（`ck_memory_file_changes_something`）。
+    同时是 NULL（`ck_memory_file_changes_something`）。``entry_id`` 和两个版本号
+    钉住是哪一行的哪一版：删掉之后同名重建的那一条从版本 1 重新数，光凭名字和
+    版本号会把两条认成一条。
 
-    只记项目的记忆（team、private）。personal 不在任何项目里，有它自己那条撤销
-    （`assistant.memory.put` 交回改之前的那一份），也没有面板读它的改动。
+    项目的记忆（team、private）带项目；personal 不带（`ck_memory_file_changes_scope_project`）。
 
     保留 30 天（`history.RETENTION`），由周期任务清（`history.purge_expired`）。
     """
@@ -276,20 +312,31 @@ class MemoryFileChange(UuidPk, Base):
             "created_at",
         ),
         Index("ix_memory_file_changes_created_at", "created_at"),
-        # 恢复一次删除时，找同一次改动里拿掉它那一行索引的那条记录。
         Index("ix_memory_file_changes_event_id", "event_id"),
+        Index(
+            "ix_memory_file_changes_personal_created",
+            "owner_handle",
+            text("created_at DESC"),
+            postgresql_where=text("scope = 'personal'"),
+        ),
         CheckConstraint(
             "before IS NOT NULL OR after IS NOT NULL",
             name="ck_memory_file_changes_something",
         ),
+        CheckConstraint(
+            "(scope = 'personal' AND project_id IS NULL)"
+            " OR (scope != 'personal' AND project_id IS NOT NULL)",
+            name="ck_memory_file_changes_scope_project",
+        ),
     )
 
-    project_id: Mapped[uuid.UUID] = mapped_column(
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey(
             "projects.id",
             ondelete="CASCADE",
             name="fk_memory_file_changes_project_id_projects",
-        )
+        ),
+        nullable=True,
     )
     scope: Mapped[MemoryFileScope] = mapped_column(
         Enum(
@@ -302,7 +349,7 @@ class MemoryFileChange(UuidPk, Base):
     )
     #: 和 `memory_files.owner_handle` 同一个约定：team 是空串。
     owner_handle: Mapped[str] = mapped_column(String(64), default="", server_default="")
-    path: Mapped[str] = mapped_column(String(200))
+    name: Mapped[str] = mapped_column(String(200))
     writer: Mapped[MemoryWriter] = mapped_column(
         Enum(
             MemoryWriter,
@@ -314,11 +361,12 @@ class MemoryFileChange(UuidPk, Base):
     )
     #: 动手的那一个（人或芝士的 handle）。
     changed_by: Mapped[str] = mapped_column(String(64), default="")
-    #: 这一行属于哪一次改动：一次对账、一轮整理、面板上的一次删除、一次恢复各是
-    #: 一次，它写下的每一行都带同一个 id（`MemoryFileStore.event_id`）。删一条记忆
-    #: 和从索引里拿掉指向它的那一行是同一次改动里的两行，先后不定（对账先写后删，
-    #: 面板先删后写），恢复靠这个 id 而不是时间把它们配上。
+    #: 这一行属于哪一次改动：一次工具调用、一次面板操作、一次恢复各是一次。
     event_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    #: 改的是哪一行（切换前的记录是 NULL）。
+    entry_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    before_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    after_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     before: Mapped[str | None] = mapped_column(Text, nullable=True)
     after: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
@@ -465,25 +513,60 @@ class MemoryMigrationPlan(UuidPk, Timestamps, Base):
     summary: Mapped[str] = mapped_column(Text, default="")
 
 
-class MemoryHandoffApplied(Base):
-    """A private tree a seat handed back that the platform has merged
-    (`memory.session.apply_withdrawn`), until the seat is told so.
+class TurnMemoryGrant(Base):
+    """一轮对话对记忆能做什么：开轮时由平台定，`cheese_memory` 每一次调用按它判。
 
-    A seat deletes its copy of a handoff only when it hears the platform took
-    it (`runner.acknowledge`), so a handoff the platform merged and committed
-    comes back whenever that word is lost on the way. Its baseline is from
-    before the merge, so merging it again would read everything its owner
-    changed since — a note deleted from the memory panel — as untouched on the
-    platform's side and put the seat's version back. The token is written in
-    the transaction that merges the handoff; a token found here is told taken
-    and not merged again. The row goes once the seat answers that it dropped
-    the handoff (`runner.acknowledge`), or after
-    `memory_ledger.HANDOFF_APPLIED_KEPT` when it never does."""
+    会话凭证一发三十天，只绑 (项目, 对话, 座位)，分不出是哪一轮、跑在哪台机器上；
+    而 private 记忆能不能读、读谁的，恰恰取决于这一轮答的是谁、会话跑在谁的电脑
+    上。所以授权按轮次落一行：``work_id`` 是这一轮（`agent_turns.id`），这一轮
+    结束（`agent_turns.stopped_at`）之后它就不再生效；``launch_id`` 和 ``host_id``
+    是这一轮实际跑在哪一次启动、哪台主机上，换了启动或主机的调用对不上。
 
-    __tablename__ = "memory_handoffs_applied"
+    ``private_mode``：``none`` 不碰任何人的 private；``full`` 是私聊里那一位的
+    全部私人记忆；``communication`` 是多人的地方，只有 ``allowed_owners`` 里那几位
+    的 communication 记录。``allowed_owners`` 已经过电脑主人核验
+    （`turn_speakers`）。插话进来的人在送达之后加进来，``grant_version`` 随之 +1。
+    """
 
-    #: The seat's name for the handoff (`runner.Runner._hand_over`).
-    token: Mapped[str] = mapped_column(String(64), primary_key=True)
-    applied_at: Mapped[datetime] = mapped_column(
+    __tablename__ = "turn_memory_grants"
+
+    work_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey(
+            "agent_turns.id",
+            ondelete="CASCADE",
+            name="fk_turn_memory_grants_work_id_agent_turns",
+        ),
+        primary_key=True,
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey(
+            "projects.id",
+            ondelete="CASCADE",
+            name="fk_turn_memory_grants_project_id_projects",
+        ),
+        index=True,
+    )
+    conversation_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    agent_handle: Mapped[str] = mapped_column(String(128))
+    harness: Mapped[str] = mapped_column(String(32))
+    launch_id: Mapped[str] = mapped_column(String(128))
+    host_id: Mapped[str] = mapped_column(String(128))
+    allow_team_write: Mapped[bool] = mapped_column(Boolean)
+    private_mode: Mapped[str] = mapped_column(String(16))
+    allowed_owners: Mapped[list] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+    grant_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=_now
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "private_mode IN ('none', 'full', 'communication')",
+            name="ck_turn_memory_grants_private_mode",
+        ),
     )

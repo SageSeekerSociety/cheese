@@ -18,7 +18,7 @@ from app.api.routes import assistant_agent
 from app.core.sandbox_auth import mint_delegated_credential
 from app.domain.assistant.models import AssistantChange
 from app.domain.memory.files import MemoryFileScope
-from app.domain.memory.files_store import memory_index
+from app.domain.memory.files_store import memory_index, private_index
 from tests.conftest import seed_user
 from tests.integration.conftest import new_project
 from tests.integration.test_assistant import _auth, _events, _ledger_user
@@ -184,17 +184,18 @@ def test_nothing_personal_reaches_a_project(client):
     )
     assert listed.status_code in (400, 422)
 
-    async def index():
+    async def indexes():
         async with client.test_factory() as db:
-            return await memory_index(db, uuid.UUID(project["id"]), speaker="alice")
+            pid = uuid.UUID(project["id"])
+            return (
+                await memory_index(db, pid, shared_read_only=False),
+                await private_index(db, pid, "alice"),
+            )
 
-    got = asyncio.run(index())
-    assert all(
-        s.prefix.split("/")[0] != MemoryFileScope.personal.value for s in got.sections
-    )
-    assert "书面语" not in json.dumps(
-        [s.text for s in got.sections], ensure_ascii=False
-    )
+    shared, own = asyncio.run(indexes())
+    told = json.dumps([shared.team, shared.notes, own], ensure_ascii=False)
+    assert "书面语" not in told
+    assert "formal-to-teachers" not in told
 
 
 def test_a_personal_memory_is_not_pruned_through_a_project(client):

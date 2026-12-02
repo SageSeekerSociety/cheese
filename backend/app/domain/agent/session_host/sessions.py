@@ -5,7 +5,7 @@ host: the launch it was left at, whether its runner has answered since, where
 it is read (``_seat``, ``key``) and, for a harness that keeps one, where this
 backend mirrors its journal (``_mirror``).
 Beside it the two facts about a session that are read from a name rather than
-from a field — whether its harness keeps memory files the platform reconciles
+from a field — whether its harness keeps the project's memory
 (``keeps_memory``), and whether its model reads pictures (``PICTURES``,
 ``with_pictures``) — because more than one part of the core decides by them.
 
@@ -74,10 +74,10 @@ class _Running:
 
 
 def keeps_memory(harness: str) -> bool:
-    """Whether a harness's sessions keep memory as files the platform
-    reconciles (``SessionHost.memory``): the one place the registry's bit is
-    read, so the system prompt's memory section and the reconciliation cannot
-    disagree about it."""
+    """Whether a harness's sessions keep the project's memory: they hold the
+    ``cheese_memory`` tool and are told the memory section of the system
+    prompt. The one place the registry's bit is read, so the tool and the
+    prompt cannot disagree about it."""
     entry = HARNESSES.get(harness)
     return bool(entry and entry.keeps_memory)
 

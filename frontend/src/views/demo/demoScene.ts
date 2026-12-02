@@ -120,10 +120,11 @@ export type SceneEvent =
   | { at: number; do: 'seat'; who: string; dir?: string; session?: string; state?: string }
   // 话题标题换了。
   | { at: number; do: 'title'; text: string }
-  // 记忆文件树：建一个文件或者改它。`add` 在末尾加一行，`remove` 删掉等于它的那行，
-  // `lines` 整份换掉；`gone` 把文件删掉。
+  // 记忆：建一条或者改它。`path` 是「分组/名字」（分组是项目共享、某个人的私人记忆），
+  // `lines` 是 [类型, 一行描述]，整份换掉；`add` 在末尾加一行，`remove` 删掉等于它的
+  // 那行；`gone` 把这一条删掉。
   | { at: number; do: 'file'; path: string; add?: string; remove?: string; lines?: string[]; gone?: boolean }
-  // 哪几份文件此刻正被装进上下文（空数组 = 没有）。
+  // 哪几组记忆的索引此刻正被装进上下文（写分组，带末尾的 `/`；空数组 = 没有）。
   | { at: number; do: 'inject'; paths: string[] }
   // 一次请求走到哪一站、那一站怎么说。`clear` 把所有站熄掉，好走下一条路线。
   | { at: number; do: 'hop'; station: string; state: StationState; note?: string }
@@ -181,7 +182,7 @@ export interface Scene {
   stations?: Station[]
   // backstage = devices：有哪几台设备。
   devices?: DeviceDef[]
-  // backstage = memory：开场时已经在的文件。
+  // backstage = memory：开场时已经在的那几条记忆（形状同 `file` 事件）。
   files?: { path: string; lines: string[] }[]
   steps: SceneStep[]
 }

@@ -117,7 +117,7 @@ def wire(tmp_path):
 
 
 def hear(runtime, reader) -> None:
-    runtime.report_to(reader, unread=lambda _topic: None, memory=AsyncMock())
+    runtime.report_to(reader, unread=lambda _topic: None)
 
 
 @pytest.mark.anyio

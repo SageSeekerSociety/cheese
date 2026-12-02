@@ -77,6 +77,13 @@ STARTED_CONVERSATION = "started_conversation"
 #: ran there was handed every member's content, whatever that computer is now.
 ON_SESSION_HOST = "on_session_host"
 CONVERSATION_ON_SESSION_HOST = "conversation_on_session_host"
+#: The key of a recorded place holding when the credential this launch of the
+#: session was started with was issued (its ``iat``). Every credential the
+#: platform issues the seat after that — bound to a machine, or minted again
+#: for an executor restart — is issued later; one from an earlier launch, kept
+#: by whatever held it then, is issued earlier, and the memory tool refuses it
+#: (`agent.queries.memory_grant_for_call`).
+LAUNCH_ISSUED_AT = "launch_issued_at"
 
 
 @dataclass(frozen=True, slots=True)

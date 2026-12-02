@@ -1,12 +1,10 @@
 """Tidying what a person's own 芝士 remembers of them, now and then.
 
-A project's memory is tidied by a whole session of its 芝士 working on the
-files (``memory.dream``). A person's memory has no file tree in its session, and
-is small, so it is tidied with one model call instead: the memories go in, and
-what comes back is what to change — merge several into one, delete one that is
-outdated, rewrite one that is unclear — or nothing. The platform checks every
-change, applies them together through ``assistant.memory`` (so the index stays
-in step) or none of them, and never adds a fact the memories did not hold.
+A person's memory is small, so it is tidied with one model call: the memories
+go in, and what comes back is what to change — merge several into one, delete
+one that is outdated, rewrite one that is unclear — or nothing. The platform
+checks every change, applies them together through ``assistant.memory`` or none
+of them, and never adds a fact the memories did not hold.
 
 Only the memories are read, never the person's conversations: those hold
 channel messages and web pages, which are not the person's words. A person who
@@ -14,7 +12,7 @@ turned memory off is not tidied, since tidying writes. A tidy is charged to
 the person, as a project's is to the project; one out of credits waits.
 
 Like the project's dream, a tidy that would remove too much is refused whole
-(``tree.BULK_DELETE_*``), and a tidy cannot be undone.
+(``memory.dream.BULK_DELETE_*``), and a tidy cannot be undone.
 """
 
 from __future__ import annotations
@@ -33,10 +31,11 @@ from app.domain.assistant import gate
 from app.domain.assistant import memory as assistant_memory
 from app.domain.assistant.models import AssistantRules
 from app.domain.gateway_chat import GatewayCallError, GatewayChat
-from app.domain.memory.files import INDEX_NAME, MemoryFile, MemoryFileError
+from app.domain.memory.dream import BULK_DELETE_MIN, BULK_DELETE_RATIO
+from app.domain.memory.files import Memory, MemoryFileError
 from app.domain.memory.files_store import MemoryFileConflict, MemoryFileLimit
 from app.domain.memory.models import MemoryFileRecord
-from app.domain.memory.tree import BULK_DELETE_MIN, BULK_DELETE_RATIO
+from app.domain.memory.writers import MemoryWriter
 from app.domain.usage.credits import CREDIT_USD
 from app.domain.usage.ledger import Ledger, payer_for_person
 from app.domain.user.models import User
@@ -73,7 +72,7 @@ POLICY = """你整理芝士关于一位用户的记忆。只做三种改动：
 class Plan:
     """What a tidy will change, checked: memories to write, names to delete."""
 
-    write: list[MemoryFile] = field(default_factory=list)
+    write: list[Memory] = field(default_factory=list)
     delete: list[str] = field(default_factory=list)
 
 
@@ -111,7 +110,7 @@ def plan(entries: list[assistant_memory.Entry], answer: str) -> Plan:
     if not isinstance(ops, list):
         raise Refused("no_ops")
     have = {e.memory.name: e.memory for e in entries}
-    written: dict[str, MemoryFile] = {}
+    written: dict[str, Memory] = {}
     deleted: dict[str, None] = {}
     #: What each deleted memory was replaced by, which must stay.
     replaced_by: dict[str, str] = {}
@@ -121,7 +120,7 @@ def plan(entries: list[assistant_memory.Entry], answer: str) -> Plan:
             raise Refused("unknown_memory", name)
         return name
 
-    def rewritten(name: str, op: dict) -> MemoryFile:
+    def rewritten(name: str, op: dict) -> Memory:
         try:
             return assistant_memory.made(
                 name,
@@ -184,7 +183,6 @@ async def due(session: AsyncSession, now: datetime) -> list[tuple[int, str]]:
         .where(
             MemoryFileRecord.project_id.is_(None),
             MemoryFileRecord.scope == assistant_memory.SCOPE,
-            MemoryFileRecord.path != INDEX_NAME,
         )
         .group_by(MemoryFileRecord.owner_handle)
         .subquery()
@@ -288,10 +286,12 @@ async def tidy(
         return "refused"
     try:
         for memory in changes.write:
-            await assistant_memory.save(session, handle, memory, by=handle)
+            await assistant_memory.save(
+                session, handle, memory, by=handle, writer=MemoryWriter.assistant_tidy
+            )
         for name in changes.delete:
-            await assistant_memory.put(
-                session, handle, assistant_memory.path_of(name), None, by=handle
+            await assistant_memory.forget(
+                session, handle, name, by=handle, writer=MemoryWriter.assistant_tidy
             )
     except (MemoryFileConflict, MemoryFileLimit) as exc:
         # The person's 芝士 wrote meanwhile, or a rewrite is over a limit:

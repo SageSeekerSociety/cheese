@@ -249,7 +249,9 @@ class ColdCompaction:
 class PrivateText:
     """Words said to a session that only ``owner`` may read in its records: a
     member's `communication` notes, given in a multi-person place
-    (`prompts.talk_notes`). The runner puts them in the input as a block of
+    (`prompts.talk_notes`), and in a private chat the index of that member's
+    private memory (`prompts.private_index_note`), or the word that it was
+    cleared. The runner puts them in the input as a block of
     their own and stamps every record that carries that block with ``owner``
     (``cheese.private_text``), so `session_record.privacy.for_reader` empties
     it for anyone else. ``held``: the conversation was given this very text

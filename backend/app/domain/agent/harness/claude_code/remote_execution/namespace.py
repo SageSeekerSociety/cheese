@@ -283,11 +283,11 @@ def _keep_only(cover, keeps, read_only=()):
     `read_only` ones unwritable.
 
     The seats of a room share the room's home, and the rooms on a session host
-    share the host: each seat's memory tree holds the private memory of the
-    person its turn answers (`runner.memory_root`), and the session's own file
-    tools are not the only thing that runs in it. So beside its own seat and
-    its own room it sees an empty directory, and no process it starts can open
-    another seat's tree by any path. Each `keep` is bound aside first, `cover`
+    share the host: each seat's transcripts hold the private input of the
+    person its turn answers, and the session's own file tools are not the
+    only thing that runs in it. So beside its own seat and its own room it
+    sees an empty directory, and no process it starts can open another seat's
+    by any path. Each `keep` is bound aside first, `cover`
     is then covered with an empty tmpfs, and each `keep` is bound back at its
     place. A `keep` that is not there is not kept; one may be a file.
     """

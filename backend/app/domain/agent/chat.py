@@ -49,15 +49,7 @@ from app.domain.agent.gateway_usage import (
 )
 from app.domain.agent.harness import SessionRef
 from app.domain.agent.input_registration import confirm_receipt
-
-# 兼容门面：记忆的对账与整理（连同它们按房间记的四份状态）搬去了
-# `memory_ledger.py`（那里有整簇的文档）。`ChatService` 上留
-# `sweep_memory_dreams` / `run_memory_dream` 两行委托，调用点一格没动；
-# `_output_tokens_since` 搬走后本文件不用，只是给外部（测试）留的导入路径。
-from app.domain.agent.memory_ledger import (
-    MemoryLedger,
-    _output_tokens_since,  # noqa: F401 — 测试仍从 chat.py 导它
-)
+from app.domain.agent.memory_ledger import sweep_dreams
 
 # 兼容门面：点名解析、通知与 refs 搬去了 `mentions.py`（那里有直接的单测）。
 # 这里重新导出，`app.domain.agent.chat` 仍是既有调用点与测试的导入路径；下面带
@@ -134,7 +126,7 @@ class ChatService(
 ):
     """会话编排的组合根。
 
-    自己只留初始化与协作者装配（`live`、`_memory`、`prewarm`、几张
+    自己只留初始化与协作者装配（`live`、`prewarm`、几张
     `HookEvents`/`TurnCompletion` 的工厂）以及跨块共用、被别处按名字叫的那几样
     （`_agent_handle`、`_pass_policy_gate`、网关那一段的一行委托）。四块职责在
     `chat_admission` / `chat_live_input` / `chat_places` / `chat_lifecycle` 里，
@@ -181,23 +173,11 @@ class ChatService(
         # LiteLLM gateway ADMIN client (L1/L2 — defined in
         # `app.domain.agent.gateway`). None = off.
         self._gateway = gateway
-        # 记忆的对账（铺下去 / 收回来）走的是会话那条通道，所以回调挂在这里，
-        # 由 harness 在两个时刻问它：输入之前、会话停下来之后（runner 报会话空闲）。这一簇连同它按
-        # 房间记的四份状态都在 `memory_ledger.py` 里；它会用到的协作者显式
-        # 传进去（`gateway` 要先建好），留在 `ChatService` 上的
-        # 只有 `_lock_for` 和 `_model_kwargs` 两件同事还在用的东西。
-        self._memory: MemoryLedger = MemoryLedger(
-            sessions=session_factory,
-            compute=compute,
-            gateway=gateway,
-            host=self,
-        )
         #: Brings a seat that went quiet up to date (`agent.prewarm`).
         self.prewarm = SeatPrewarm(self)
         self._compute.report_to(
             room_reads.reader(self),
             unread=self.oldest_unread_at,
-            memory=self._memory.sync,
             quiet=self.prewarm.nudge,
         )
         # Strong refs to in-flight background tasks (asyncio only keeps weak
@@ -228,7 +208,6 @@ class ChatService(
             self._turn_preparation = TurnPreparation(
                 self._sessions,
                 compute=self._compute,
-                memory=self._memory,
                 base_prompt=self._base_prompt,
                 model_options=self._model_kwargs,
                 refuse=self._refuse_turn,
@@ -397,17 +376,8 @@ class ChatService(
         )
 
     async def sweep_memory_dreams(self) -> dict:
-        """巡检一圈：哪些项目该整理记忆了，逐个跑（`periodic_jobs` 里的一个）。
-
-        这一簇连同它按房间记的那四份状态搬去了 `memory_ledger.py`——判据、串行
-        和「派到哪个会话上」的文档都在那里。这里留一行委托：`app/domain/agent/periodic.py`
-        的周期任务和测试都按这个入口叫它。
-        """
-        return await self._memory.sweep()
-
-    async def run_memory_dream(self, *, project_id: uuid.UUID) -> dict:
-        """跑一次记忆整理（dream）；不该跑就什么都不做（`memory_ledger.py`）。"""
-        return await self._memory.run_dream(project_id=project_id)
+        """巡检一圈记忆整理（`periodic_jobs` 里的一个；`memory_ledger.py`）。"""
+        return await sweep_dreams()
 
     async def _agent_handle(self, session: AsyncSession, topic_id: uuid.UUID) -> str:
         return await _agent_handle(session, topic_id)

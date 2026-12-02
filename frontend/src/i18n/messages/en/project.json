@@ -87,6 +87,17 @@
     "memoryHint": "Say “remember…” in a conversation, or it writes here when it judges something important",
     "memoryUser": "Personal memory",
     "memoryProject": "Project memory",
+    "memoryType": {
+      "user": "About you",
+      "feedback": "How to work",
+      "project": "Project",
+      "reference": "Where to look",
+      "communication": "Communication"
+    },
+    "memoryScope": {
+      "team": "Shared project",
+      "private": "Private"
+    },
     "memoryDelete": "Delete this memory",
     "memoryDeleteTitle": "Delete this memory?",
     "memoryDeleteBody": "{name} will no longer remember it. You can restore it from Recent changes within 30 days.",
@@ -108,6 +119,7 @@
       "turn": "In a conversation",
       "dream_team": "Tidy-up",
       "dream_private": "Tidy-up",
+      "assistant_tidy": "Tidy-up",
       "panel": "By hand",
       "restore": "Restored",
       "skill": "Folded into a project method",

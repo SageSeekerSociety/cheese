@@ -8,7 +8,6 @@ import uuid
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import event, select, text
@@ -131,7 +130,6 @@ def test_commit_fault_does_not_turn_an_admitted_input_into_a_new_send(
         runtime.report_to(
             room_reader(receipts=receipt),
             unread=lambda _topic: None,
-            memory=AsyncMock(),
         )
         injected = []
 
@@ -230,7 +228,6 @@ def test_live_chat_retains_uncertain_input_instead_of_authorizing_queue(
         runtime.report_to(
             room_reader(receipts=chat.confirm_prompt_receipt),
             unread=lambda _topic: None,
-            memory=AsyncMock(),
         )
         monkeypatch.setattr(chat._compute, "_runtimes", lambda: [runtime])
         injected = []

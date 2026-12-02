@@ -135,12 +135,17 @@ async def may_land(
       accepts that a teammate runs on the computer holding its subscription
       and sees what is said there; the communication notes a conversation
       carried from the session host are of that same kind (owner ruling
-      2026-11-30).
+      2026-11-30), and so is every `cheese_memory` call on a person's
+      private memory it holds, with its result: in a channel or a task that
+      tool reads and writes nothing of a person's but the communication
+      notes of the people a turn answered (`memory.grants`).
     - Between two computers that are both one person's own
       (`_own_computer_of`), only that person reads either.
     - Nothing else. A private chat takes neither login row, and one that
       ran on the session host stays there, its person's own computer
-      included: there it carried that person's whole private memory
+      included: there it carried that person's whole private memory — the
+      index of it given each turn (`streaming._private_index`) and every
+      `cheese_memory` call on it, with its result
       (`turn_speakers.private_memory_for`).
 
     A conversation that ran on the session host as it was configured then

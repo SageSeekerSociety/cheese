@@ -20,8 +20,6 @@ class Kind(StrEnum):
     private = "private"
     document = "document"
     personal = "personal"
-    dream_team = "dream_team"
-    dream_private = "dream_private"
     situation = "situation"
 
 
@@ -34,8 +32,8 @@ class Facts:
     working_directory: bool = False
     #: The place has a living document.
     has_doc: bool = False
-    #: The harness this turn runs syncs the memory tree back to the platform
-    #: (`session_host.host.keeps_memory`).
+    #: The harness this turn runs keeps the project's memory: it holds the
+    #: memory tool (`session_host.host.keeps_memory`).
     memory_synced: bool = False
     #: The teammate's name on the roster.
     name: str | None = None
@@ -107,9 +105,6 @@ class Profile:
     #: The session is offered only `tools`, of the platform's and of the
     #: harness's own, and the rest are refused; otherwise it is offered all.
     narrowed: bool = False
-    #: Where the session may write files: None anywhere it works, "memory"
-    #: only its memory tree.
-    writes: str | None = None
     #: Which rulebook of this kind a session is started under. Raised by hand
     #: when the kind's role changes so that its earlier turns would contradict
     #: the new rules: a session started under another generation is not

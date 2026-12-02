@@ -32,11 +32,13 @@ from app.domain.agent.turn.steps.prepared import PreparedSend
 from app.domain.agent.turn.steps.send import send_prepared
 from app.domain.agent_session.services import AgentSessionService
 from app.domain.prompts import (
+    PRIVATE_INDEX_TOLD,
     PROFILES,
     TALK_TOLD,
     NoticeType,
     blocked_report_reminder,
     platform_prompt,
+    private_index_note,
     render_notice,
     render_opening,
     resume_notice,
@@ -206,7 +208,11 @@ async def converse(
     if untitled:
         # 每一轮都提醒，直到起了名：哪一轮才弄清要做什么，事先不知道。
         prompt_text = f"{platform_prompt(untitled_task(TITLE_CHARS), NoticeType.turn)}\n\n{prompt_text}"
-    private, talk_told = _talk_notes(prepared.talk_for, told, runtime.harness)
+    talk, talk_told = _talk_notes(prepared.talk_for, told, runtime.harness)
+    owned, owned_told = _private_index(
+        prepared.private_for, prepared.private_index, told, runtime.harness
+    )
+    private, talk_told = (*talk, *owned), (*talk_told, *owned_told)
     # 这一轮按那位成员的钟点说现在几号（`clock_zone`）：会话机的钟在别的时区，
     # 记忆里写下的日期跟着这一句走（`pieces/memory/types_*.md`）。
     prompt_text = f"{platform_prompt(now_line(prepared.clock_zone), NoticeType.turn)}\n\n{prompt_text}"
@@ -293,6 +299,8 @@ async def converse(
             cold=cold,
             private=private,
             talk_told=talk_told,
+            private_for=prepared.private_for,
+            speakers=prepared.speakers,
         ),
         topic_id=topic_id,
         turn_id=turn_id,
@@ -327,7 +335,7 @@ def _talk_notes(
     conversation holds goes along marked ``held``, said only if the session
     turns out to be a new conversation (`room.sessions.speaking.send`). Only a
     harness whose records the platform stamps for privacy carries them: the
-    same one that keeps memory as files."""
+    same one that keeps memory (`Harness.keeps_memory`)."""
     if not people or not keeps_memory(harness):
         return (), ()
     private: list[PrivateText] = []
@@ -347,6 +355,40 @@ def _talk_notes(
         )
         digests.append((key, digest))
     return tuple(private), tuple(digests)
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _private_index(
+    owner: str | None, index: str, told: dict | None, harness: str
+) -> tuple[tuple[PrivateText, ...], tuple[tuple[str, str], ...]]:
+    """In a private chat, its person's private memory index this turn hands
+    the conversation (1A), and what it holds of it once given
+    (``private_index/<handle>`` -> digest).
+
+    Given like a `communication` note (`_talk_notes`): the first time, and
+    again only when it changed since; one the conversation holds goes along
+    marked ``held``. An index that has become empty after one was given is
+    not left standing in the conversation's history: what is given then says
+    the memory was cleared, so the entries of the old one are not acted on.
+    An empty index the conversation was never given, or was already told is
+    cleared, says nothing. Only a harness
+    whose records the platform stamps for privacy carries it."""
+    if owner is None or not keeps_memory(harness):
+        return (), ()
+    key = f"{PRIVATE_INDEX_TOLD}{owner}"
+    given = (told or {}).get(key)
+    digest = _digest(index.strip())
+    if not index.strip() and given in (None, digest):
+        return (), ()
+    held = given == digest
+    text = private_index_note(owner, index, replaces=given is not None and not held)
+    return (
+        (PrivateText(owner, platform_prompt(text, NoticeType.state), held=held),),
+        ((key, digest),),
+    )
 
 
 def _when_cold(kind: Kind, model: str | None) -> ColdCompaction | None:

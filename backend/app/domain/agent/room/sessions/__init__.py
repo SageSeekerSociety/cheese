@@ -37,8 +37,8 @@ stays in ``__init__.py`` is what the tree reaches by *this* module path:
     subclass ``RoomSessions`` to replace ``ensure`` and ``_listen``
     (``tests/integration/test_input_not_sent.py``), so each one stays in the
     class body as a one-line delegation;
-  * the type aliases the tree names through this module (``MemoryConsumer``,
-    ``UnreadProbe``, ``QuietListener`` — read by
+  * the type aliases the tree names through this module (``UnreadProbe``,
+    ``QuietListener`` — read by
     ``app/domain/agent/compute.py``), and the two shapes a seat's session is
     held as (``Live``, ``Clock``);
   * the state: every map in ``__init__`` (``live``, ``work``, ``clocks``,
@@ -68,7 +68,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from app.domain.agent.harness import HARNESSES, SessionRef
@@ -107,16 +107,6 @@ if TYPE_CHECKING:
     from app.domain.agent.room.reads import RoomReader
 
 logger = logging.getLogger(__name__)
-
-# (session) — lay this room's memory tree down in that seat's session, and take
-# back what the agent wrote into it. Asked at two moments, and both ask the same
-# question: just before an input goes in (so the session reads the platform's
-# version) and just after a turn ends (so what it wrote comes back in the turn it
-# was written in). It names the seat's session, not just the room: a room with
-# several teammates live has a session per seat, and the one whose turn this is
-# is the one to ask. Everything else it needs — who is speaking, the project's
-# memory — lives on the side that owns the room (`chat.ChatService`).
-MemoryConsumer = Callable[[SessionRef], Awaitable[None]]
 
 # (topic) → the loop-clock reading at which the OLDEST message we injected and
 # have not seen consumed was written, or None when nothing is waiting.
@@ -222,7 +212,6 @@ class RoomSessions:
         #: Where the room hears what its sessions say and do.
         self.reader: RoomReader | None = None
         self.unread: UnreadProbe | None = None
-        self._memory: MemoryConsumer | None = None
         self._quiet: QuietListener | None = None
         # Seats this process took over and has not yet brought up to date with
         # what it would start today: a release changes what a session is
@@ -255,13 +244,12 @@ class RoomSessions:
         reader: RoomReader,
         *,
         unread: UnreadProbe,
-        memory: MemoryConsumer,
         quiet: QuietListener | None = None,
     ) -> None:
         """The room's books: where it hears its sessions, where it says what
-        it sent that is still unread, where its memory is reconciled, and who
-        brings a seat that went quiet up to date (``prewarm_due``)."""
-        self.reader, self.unread, self._memory = reader, unread, memory
+        it sent that is still unread, and who brings a seat that went quiet up
+        to date (``prewarm_due``)."""
+        self.reader, self.unread = reader, unread
         self._quiet = quiet
 
     def prewarm_due(self, session: SessionRef) -> Live | None:
@@ -337,12 +325,6 @@ class RoomSessions:
 
     async def _hear_receipt(self, receipt: InputReceipt) -> None:
         return await _books._hear_receipt(self, receipt)
-
-    async def reconcile_memory(self, session: SessionRef) -> None:
-        return await _books.reconcile_memory(self, session)
-
-    async def memory(self, session: SessionRef, request: dict) -> dict | None:
-        return await _books.memory(self, session, request)
 
     def _room_seat(self, topic_id: uuid.UUID) -> Seat | None:
         """The room's only live seat, or None when there is none — or several.

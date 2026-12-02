@@ -87,6 +87,8 @@ const TOOL_STEPS: Record<string, string> = {
   git: 'readingCode',
   cheese_project_search: 'searching',
   'cheese_memory.project': 'readingMemory',
+  'cheese_memory.list': 'readingMemory',
+  'cheese_memory.read': 'readingMemory',
   'cheese_library.read': 'readingAttachment',
 }
 

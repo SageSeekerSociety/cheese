@@ -89,7 +89,7 @@ async def test_a_message_put_to_a_live_session_says_which_step_took_the_time(cap
     [line] = _timing_lines(caplog)
     assert f"work={work}" in line and "outcome=ok" in line
     phases = _phases(line)
-    assert {"consume", "memory", "register", "submit"} <= set(phases)
+    assert {"consume", "register", "submit"} <= set(phases)
     # The wait is charged to the step that waited, and nowhere else.
     assert phases["submit"] >= SLOW_SUBMIT_S * 1000 * 0.8
     assert max(v for k, v in phases.items() if k != "submit") < SLOW_SUBMIT_S * 1000 / 2

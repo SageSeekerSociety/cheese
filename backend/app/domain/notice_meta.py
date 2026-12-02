@@ -17,7 +17,7 @@
 同一件事在随附技能的词汇上已经做过一次（`skill_library` 从 `agent.skills` 拆到第 1
 层）：低层要用的那套词汇搬到低层，读它的人改读向下的边。这里搬的是平台提示契约里
 **数据**的那一半 —— 码，和拼 meta 的 `notice()`。`platform_notices` 留下要说给人听
-的那几句：它们要 block 的行键和记忆树的路径，还留在第 5 层。
+的那几句：它们要 block 的行键，还留在第 5 层。
 
 契约本身（字段名、码的语义）是前后端两张卡共用的，改它要回到父话题改，不能单方面
 动。
@@ -94,9 +94,9 @@ EVENT_ENVIRONMENT_FAILED: Final = "environment_failed"
 EVENT_ENVIRONMENT_REPAIRED: Final = "environment_repaired"
 #: 这个房间的记忆在整理 —— 芝士自己的事，没有人在等它。
 EVENT_MEMORY_ORGANIZING: Final = "memory_organizing"
-#: 记忆树被改动了（新增/修改/删除，或会话里写的那一版被平台盖了回来）。同样是
-#: 芝士自己的事：一条记忆是 agent 写下的一份观察，没有人在等它，所以谁也不点。
-#: 改动本身收进 `detail`，按树的归属分别说进项目总览 / 本人的私聊。
+#: 一条记忆被改动了（新建/修改/删除），一次改动一条。同样是芝士自己的事：一条
+#: 记忆是 agent 写下的一份观察，没有人在等它，所以谁也不点。改动本身收进
+#: `detail`；项目共享的说进写它的那段对话，私人的说进本人的私聊。
 EVENT_MEMORY_CHANGED: Final = "memory_changed"
 #: Someone edited a message the room's agent had already read; the agent is told,
 #: and the members read the same line in 现场.

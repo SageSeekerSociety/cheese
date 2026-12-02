@@ -13,7 +13,11 @@ from typing import Any
 from app.core.config import settings
 from app.core.db import async_session_factory
 from app.core.device_failures import DeviceCallError
-from app.core.sandbox_auth import bind_resource_token, token_agent_handle
+from app.core.sandbox_auth import (
+    bind_resource_token,
+    scoped_token_claims,
+    token_agent_handle,
+)
 from app.core.sentences import say
 from app.domain.agent import execution, private_chat, session_restore
 from app.domain.agent.admission import SESSION_MEMORY_ENV, session_memory_max
@@ -35,6 +39,7 @@ from app.domain.agent_session import attachment as attachments
 from app.domain.agent_session.models import (
     CONVERSATION_ON,
     CONVERSATION_ON_SESSION_HOST,
+    LAUNCH_ISSUED_AT,
     ON_SESSION_HOST,
     STARTED_CONVERSATION,
 )
@@ -484,6 +489,9 @@ class CentralChannel(DeviceChannel):
         # session's calls carry again after each turn rewrites it.
         # ``scratch``: a 支线, whose work stays on the machine and never
         # reaches the project (`routes/execution.py`).
+        # When the credential this launch starts with was issued: binding it
+        # below issues a new one, later still (`LAUNCH_ISSUED_AT`).
+        launch_issued_at = (scoped_token_claims(token) or {}).get("iat")
         token = bind_resource_token(
             token,
             str(resource),
@@ -587,6 +595,7 @@ class CentralChannel(DeviceChannel):
             "session_id": str(session_id),
             # What this computer is now, kept with what runs there.
             ON_SESSION_HOST: center == settings.agent_session_device_id,
+            LAUNCH_ISSUED_AT: launch_issued_at,
         }
         if runtime_factory is not None:
             location["runtime"] = runtime_factory(resource)

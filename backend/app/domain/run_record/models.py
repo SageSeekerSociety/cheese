@@ -29,6 +29,11 @@ from app.domain.conversation.models import Conversation  # noqa: F401
 #: 一条运行记录留多久。过了就删：要查更早的事，看日志和告警。
 RETENTION = timedelta(days=30)
 
+#: `meta` 上的这个键说这条记录是谁的私人记忆改动（值是那个人的 handle）。它只
+#: 落在本人的私聊里，只给本人在那间私聊的现场里看：管理后台和平台项目的运行记录
+#: 入口整条排除它（`admin`、`turns`）。
+PRIVATE_RECORD_META_KEY = "private_owner"
+
 
 class RunRecord(UuidPk, Timestamps, Base):
     __tablename__ = "run_records"

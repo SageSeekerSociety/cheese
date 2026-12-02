@@ -346,10 +346,12 @@ useCommands(() => {
               {{ e.scope === 'private' ? 'mdi-account-outline' : 'mdi-source-repository' }}
             </v-icon>
             <div class="flex-grow-1">
-              <div class="memory-card__content">{{ e.content }}</div>
+              <div class="memory-card__desc">{{ e.description || e.name }}</div>
+              <div v-if="e.body" class="memory-card__content">{{ e.body }}</div>
+              <!-- copy: needs product sign-off -->
               <div class="t-meta c-muted mt-1">
-                {{ e.scope === 'private' ? t('project.docs.memoryUser') : t('project.docs.memoryProject') }} ·
-                {{ relTime(e.created_at) }}
+                {{ t(`project.docs.memoryType.${e.type}`) }} · {{ t(`project.docs.memoryScope.${e.scope}`) }} ·
+                {{ relTime(e.updated_at) }}
               </div>
             </div>
             <BaseButton
@@ -503,6 +505,14 @@ useCommands(() => {
 .cv-measure .memory-card,
 .cv-measure .weekly-card {
   content-visibility: visible;
+}
+/* 一条记忆先读它的描述（索引里读到的也是这一行），正文在下面。 */
+.memory-card__desc {
+  margin-bottom: 2px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.55;
+  color: var(--ink);
 }
 .memory-card__content {
   font-size: 0.9rem;

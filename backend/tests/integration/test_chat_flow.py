@@ -4,7 +4,7 @@ import asyncio
 import uuid
 
 from app.core.config import settings
-from app.domain.memory.files import INDEX_NAME, MemoryFileScope, prompt_path
+from app.domain.memory.files import Memory, MemoryFileScope, MemoryType
 from app.domain.memory.files_store import MemoryFileStore
 from app.domain.memory.writers import MemoryWriter
 from tests.integration.conftest import (
@@ -182,12 +182,13 @@ def test_a_persons_doc_edit_is_told_to_the_tasks_agent(client):
 
 
 def test_the_index_is_carried_and_the_bodies_are_not(client, stub_hooks):
-    """What a turn opens with, end to end: `MEMORY.md` is there, the files it
-    points at are not. A prompt that looks complete is one nobody reads a file
-    from — which is why the index carries hooks rather than bodies, and why the
-    agent has to open them itself with the tools it already has.
+    """What a turn opens with, end to end: the shared memory's index is there,
+    the bodies it lists are not. A prompt that looks complete is one nobody
+    reads a memory from — which is why the index carries one line per memory
+    rather than its body, and why the agent opens a body itself with
+    `cheese_memory`.
 
-    Nobody's private index is in a shared room's turn, the speaker's
+    Nobody's private memory is in a shared room's turn, the speaker's
     included: the room's session goes on to answer the next person who speaks,
     and what it read for one would still be in reach (`turn_speakers`)."""
     project_id, topic_id = _create_project_and_thread(client)
@@ -196,42 +197,41 @@ def test_the_index_is_carried_and_the_bodies_are_not(client, stub_hooks):
         async with client.test_factory() as session:
             store = MemoryFileStore(session)
 
-            async def put(scope, owner: str | None, path: str, content: str) -> None:
-                await store.write(
+            async def put(scope, owner: str | None, name: str, line: str, body: str):
+                await store.create(
                     project_id=uuid.UUID(project_id),
                     scope=scope,
                     owner_handle=owner,
-                    path=path,
-                    content=content,
-                    updated_by="cheese",
-                    expected_version=None,
+                    memory=Memory(
+                        name=name,
+                        type=MemoryType.feedback,
+                        description=line,
+                        body=body,
+                    ),
+                    by="cheese",
                     writer=MemoryWriter.panel,
                 )
 
             await put(
                 MemoryFileScope.team,
                 None,
-                INDEX_NAME,
-                "- [回答先给结论](answer-first.md) — 索引里那句钩子\n",
-            )
-            await put(
-                MemoryFileScope.team,
-                None,
-                "answer-first.md",
-                "---\nname: answer-first\ndescription: 回答先给结论\ntype: feedback\n"
-                "---\n\n正文里才有的那句话\n",
+                "answer-first",
+                "索引里那一句",
+                "正文里才有的那句话",
             )
             await put(
                 MemoryFileScope.private,
                 "user-1",
-                INDEX_NAME,
-                "- [这人懂 Go](knows-go.md) — 说话这个人的索引钩子\n",
+                "knows-go",
+                "说话这个人的那一句",
+                "说话这个人的正文",
             )
             await put(
                 MemoryFileScope.private,
                 "bob",
-                INDEX_NAME,
-                "- [别人](elsewhere.md) — 没说话那个人的索引钩子\n",
+                "elsewhere",
+                "没说话那个人的那一句",
+                "没说话那个人的正文",
             )
             await session.commit()
 
@@ -243,12 +243,16 @@ def test_the_index_is_carried_and_the_bodies_are_not(client, stub_hooks):
 
     assert stub_hooks.last_system_prompt is not None
     prompt = stub_hooks.told
-    assert "索引里那句钩子" in prompt
+    assert "索引里那一句" in prompt
     assert "正文里才有的那句话" not in prompt
-    assert prompt_path(f"private/user-1/{INDEX_NAME}") not in prompt
-    assert "说话这个人的索引钩子" not in prompt
-    assert "没说话那个人的索引钩子" not in prompt
-    assert prompt_path(f"private/bob/{INDEX_NAME}") not in prompt
+    for absent in (
+        "knows-go",
+        "说话这个人的那一句",
+        "说话这个人的正文",
+        "没说话那个人的那一句",
+        "没说话那个人的正文",
+    ):
+        assert absent not in prompt
 
 
 def test_empty_content_rejected(client):

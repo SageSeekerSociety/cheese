@@ -1278,73 +1278,19 @@ def test_the_guard_admits_only_reads_of_the_builds_own_output(tmp_path, machine)
         assert _guard(session.target, call) == "deny", tool
 
 
-def test_the_guard_admits_file_tools_on_the_sessions_memory_and_nothing_past_it(
-    tmp_path, machine
-):
-    """The memory tree is the session's own, on this host; the plugin hands
-    the build its path spelled out, and the guard lets exactly that through."""
-    session = Session(tmp_path / "guarded", machine)
-    memory = session.root / "home/.cheese/memory"
-    (memory / "team").mkdir(parents=True)
-    (memory / "team/link").symlink_to(tmp_path)
-    target = json.loads(session.target.read_text())
-    session.target.write_text(json.dumps({**target, "central_memory": str(memory)}))
-    for tool in ("Read", "Write", "Edit"):
-        call = {"tool_name": tool, "tool_input": {"file_path": f"{memory}/team/a.md"}}
-        assert _guard(session.target, call) == "allow", tool
-    for path in (
-        f"{memory}/../execution.json",
-        f"{memory}/team/link/elsewhere",
-        session.central / "a.txt",
-    ):
-        call = {"tool_name": "Write", "tool_input": {"file_path": str(path)}}
-        assert _guard(session.target, call) == "deny", path
-    for tool in ("Glob", "Grep"):
-        call = {"tool_name": tool, "tool_input": {"path": f"{memory}/team"}}
-        assert _guard(session.target, call) == "deny", tool
-
-
-def test_the_guard_admits_no_memory_path_that_leads_somewhere_else_in_the_tree(
-    tmp_path, machine
-):
-    """Whose memory a file tool touches is read off the path it names
-    (`memory.files.private_owner`). A `team/` path that is a link into
-    somebody's `private/` would hand that person's memory to everyone who
-    reads the call, so a path inside the tree is admitted only when it is the
-    very file it names."""
-    session = Session(tmp_path / "guarded", machine)
-    memory = session.root / "home/.cheese/memory"
-    (memory / "team").mkdir(parents=True)
-    (memory / "private/alice").mkdir(parents=True)
-    (memory / "private/alice/note.md").write_text("alice-private")
-    (memory / "team/alias.md").symlink_to(memory / "private/alice/note.md")
-    (memory / "team/notes").symlink_to(memory / "private/alice")
-    target = json.loads(session.target.read_text())
-    session.target.write_text(json.dumps({**target, "central_memory": str(memory)}))
-    for path in (f"{memory}/team/alias.md", f"{memory}/team/notes/note.md"):
-        for tool in ("Read", "Write", "Edit"):
-            call = {"tool_name": tool, "tool_input": {"file_path": path}}
-            assert _guard(session.target, call) == "deny", (tool, path)
-    call = {
-        "tool_name": "Read",
-        "tool_input": {"file_path": f"{memory}/private/alice/note.md"},
-    }
-    assert _guard(session.target, call) == "allow"
-
-
 @LINUX_NAMESPACES
 def test_a_session_cannot_open_another_seats_tree_by_any_path(tmp_path):
-    """Two seats of one room work for two people at once. Each seat's memory
-    tree holds the private memory of the person its turn answers; a process
+    """Two seats of one room work for two people at once. Each seat holds
+    what its turns were told about the person they answer; a process
     the session starts cannot open the other seat's tree, whatever path it
     names, and still reads its own."""
     seats = tmp_path / "room/.cheese/seats"
     for seat, owner in (("for-alice", "alice"), ("for-bob", "bob")):
-        note = seats / seat / "remote-session/memory/private" / owner / "note.md"
+        note = seats / seat / "remote-session/notes" / owner / "note.md"
         note.parent.mkdir(parents=True)
         note.write_text(f"{owner}-private\n")
-    alices = seats / "for-alice/remote-session/memory/private/alice/note.md"
-    bobs = seats / "for-bob/remote-session/memory/private/bob/note.md"
+    alices = seats / "for-alice/remote-session/notes/alice/note.md"
+    bobs = seats / "for-bob/remote-session/notes/bob/note.md"
     _, done = _enter(
         tmp_path,
         "/executor/owner/project",
@@ -1389,8 +1335,8 @@ def _own_session_on_a_shared_machine(
     own_login = logins / "claude-login"
     tmps = tmp_path.resolve() / "var-tmp/cheese-1000"
     private = {
-        seats / "mine/remote-session/memory/private/note.md": "mine",
-        seats / "theirs/remote-session/memory/private/note.md": "their seat",
+        seats / "mine/remote-session/notes/note.md": "mine",
+        seats / "theirs/remote-session/notes/note.md": "their seat",
         homes / "project/theirs/.claude/projects/transcript.jsonl": "their room",
         own_state / "journal.db": "my journal",
         runners / "project/mine/claude/theirs/journal.db": "their journal",
@@ -1523,8 +1469,8 @@ def _without_user_namespaces(tmp_path, monkeypatch):
 def test_a_members_own_claude_code_reads_only_its_own_seat_room_runner_and_login(
     tmp_path, monkeypatch
 ):
-    """A seat's memory tree holds the private memory of the person its turn
-    answers, a runner's journal what its session's tools read of it, and a
+    """A seat holds what its turns were told about the people they answered,
+    a runner's journal what its session's tools read of it, and a
     login the subscription another teammate signs in with; the machine
     owner's home holds their own keys, documents and Python. The build, and a
     platform command it runs, read their own seat, room, runner, temporary

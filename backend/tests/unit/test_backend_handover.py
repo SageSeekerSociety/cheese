@@ -20,7 +20,6 @@ import dataclasses
 import time
 import uuid
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import text
@@ -313,7 +312,6 @@ async def test_session_output_lands_once_through_the_backend_that_took_over():
         incoming.report_to(
             room_reader(events=consume),
             unread=lambda _topic: None,
-            memory=AsyncMock(),
         )
         recovered = await incoming.recover()
         assert [ref.topic_id for ref in recovered] == [room.topic]

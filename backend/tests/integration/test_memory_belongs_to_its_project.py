@@ -11,22 +11,16 @@ tests pin the rules that replaced that:
 - a memory is pruned by someone the listing would show it to, and a refused
   prune answers exactly what an unknown id answers.
 
-The memory itself is the file tree (``memory_files``, see
+The memory itself is one row per memory (``memory_files``, see
 ``docs/manual/dev/memory.md``): a project has one shared scope (``team``) and
-每个项目成员有一份自己的（``private/<handle>``）。写入方（agent 的文件工具、
-以及 `cheese_remember` 的替代者）在会话机上，所以这里直接用平台自己的写入口
-（``MemoryFileStore``）种树——旧的条目池已经没有写入方，种不出东西来。
+每个项目成员有一份自己的（``private``）。这里直接用平台自己的写入口
+（``MemoryFileStore``）种下记忆。
 """
 
 import asyncio
 import uuid
 
-from app.domain.memory.files import (
-    INDEX_NAME,
-    MemoryFile,
-    MemoryFileScope,
-    MemoryType,
-)
+from app.domain.memory.files import Memory, MemoryFileScope, MemoryType
 from app.domain.memory.files_store import MemoryFileStore
 from app.domain.memory.writers import MemoryWriter
 from tests.conftest import seed_user
@@ -48,45 +42,25 @@ def _as(handle: str) -> dict[str, str]:
 def _remember(
     client, project_id: str, scope: MemoryFileScope, owner: str | None, memories: dict
 ) -> None:
-    """Write ``path → body`` into that scope, index line included.
-
-    索引也要写：删一条记忆要连索引里那一行一起删，而「一起删了没有」是这些用例
-    看得见的事（`MemoryFileStore.forget`）。
-    """
+    """Write ``name → body`` into that scope."""
 
     async def _write() -> None:
         async with client.test_factory() as s:
             store = MemoryFileStore(s)
-            project = uuid.UUID(project_id)
-            lines = []
-            for path, body in memories.items():
-                memory = MemoryFile(
-                    name=path[: -len(".md")],
-                    description="一条记忆",
-                    type=MemoryType.project,
-                    body=body,
-                )
-                await store.write(
-                    project_id=project,
+            for name, body in memories.items():
+                await store.create(
+                    project_id=uuid.UUID(project_id),
                     scope=scope,
                     owner_handle=owner,
-                    path=path,
-                    content=memory.text(),
-                    updated_by="cheese",
-                    expected_version=None,
+                    memory=Memory(
+                        name=name,
+                        type=MemoryType.project,
+                        description="一条记忆",
+                        body=body,
+                    ),
+                    by="cheese",
                     writer=MemoryWriter.panel,
                 )
-                lines.append(memory.index_line(path))
-            await store.write(
-                project_id=project,
-                scope=scope,
-                owner_handle=owner,
-                path=INDEX_NAME,
-                content="\n".join(lines) + "\n",
-                updated_by="cheese",
-                expected_version=None,
-                writer=MemoryWriter.panel,
-            )
             await s.commit()
 
     asyncio.run(_write())
@@ -100,15 +74,12 @@ def _remember_private(client, project_id: str, person: str, memories: dict) -> N
     _remember(client, project_id, MemoryFileScope.private, person, memories)
 
 
-def _index_lines(client, project_id: str, scope: MemoryFileScope, owner: str | None):
-    """那个作用域的索引现在长什么样——删一条之后要读的那个东西。"""
+def _index(client, project_id: str, scope: MemoryFileScope, owner: str | None):
+    """那个作用域下一轮注入的索引——删一条之后要读的那个东西。"""
 
     async def _read() -> str:
         async with client.test_factory() as s:
-            return (
-                await MemoryFileStore(s).index_text(uuid.UUID(project_id), scope, owner)
-                or ""
-            )
+            return await MemoryFileStore(s).index(uuid.UUID(project_id), scope, owner)
 
     return asyncio.run(_read())
 
@@ -121,12 +92,12 @@ def _list(client, project_id: str, headers: dict, **params):
 
 def _contents(response) -> set[str]:
     assert response.status_code == 200, response.text
-    return {e["content"] for e in response.json()["data"]["data"]}
+    return {e["body"] for e in response.json()["data"]["data"]}
 
 
 def _id_of(client, project_id: str, handle: str, content: str, **params) -> str:
     rows = _list(client, project_id, _as(handle), **params).json()["data"]["data"]
-    return next(e["id"] for e in rows if e["content"] == content)
+    return next(e["id"] for e in rows if e["body"] == content)
 
 
 def _project_with_memory(client) -> str:
@@ -134,13 +105,11 @@ def _project_with_memory(client) -> str:
     shares and one thing each of them keeps for themselves."""
     project_id = new_project(client, owner="alice")["id"]
     join_project_team(client, project_id, "bob")
-    _remember_team(
-        client, project_id, {"deploy-steps.md": "部署脚本在 deploy/deploy.sh"}
-    )
+    _remember_team(client, project_id, {"deploy-steps": "部署脚本在 deploy/deploy.sh"})
     _remember_private(
-        client, project_id, "alice", {"answer-first.md": "alice 要结论在最前面"}
+        client, project_id, "alice", {"answer-first": "alice 要结论在最前面"}
     )
-    _remember_private(client, project_id, "bob", {"weekend.md": "bob 周末不看消息"})
+    _remember_private(client, project_id, "bob", {"weekend": "bob 周末不看消息"})
     return project_id
 
 
@@ -227,32 +196,16 @@ def test_a_note_of_someones_own_is_pruned_by_that_person_alone(client):
     )
 
 
-def test_pruning_a_memory_takes_its_index_line_with_it(client):
-    """剪一条记忆剪的是「文件 + 索引里那一行」。
-
-    只删文件的话，下一轮注入的索引里还挂着一条指向不存在文件的指针——读起来像
-    「这条记忆在」。所以这一页用 `MemoryFileStore.forget`，这条用例盯的就是那一行。
-    """
+def test_a_pruned_memory_is_gone_from_the_next_index(client):
+    """剪掉的那一条，下一轮注入的索引里就没有了：留着一行指向不在的记忆，读起来
+    像「这条记忆在」。"""
     project_id = _project_with_memory(client)
-    assert "deploy-steps.md" in _index_lines(
-        client, project_id, MemoryFileScope.team, None
-    )
+    assert "deploy-steps" in _index(client, project_id, MemoryFileScope.team, None)
 
     entry = _id_of(client, project_id, "bob", "部署脚本在 deploy/deploy.sh")
     assert client.delete(f"/memory/{entry}", headers=_as("bob")).status_code == 200
 
-    index = _index_lines(client, project_id, MemoryFileScope.team, None)
-    assert "deploy-steps.md" not in index
-
-
-def test_the_index_is_not_a_memory(client):
-    """`MEMORY.md` 是「有哪些条」的目录，不是一条记忆。"""
-    project_id = _project_with_memory(client)
-
-    rows = _list(client, project_id, _as("alice"), user_handle="alice").json()["data"][
-        "data"
-    ]
-    assert {e["path"] for e in rows} == {"deploy-steps.md", "answer-first.md"}
+    assert "deploy-steps" not in _index(client, project_id, MemoryFileScope.team, None)
 
 
 def _project_credential(client, project_id: str, steward: str) -> str:
@@ -275,12 +228,12 @@ def _project_credential(client, project_id: str, steward: str) -> str:
 def test_the_projects_agent_reads_its_own_projects_memory_and_no_other(client):
     project_id = _project_with_memory(client)
     other_id = new_project(client, name="Q", owner="carol")["id"]
-    _remember_team(client, other_id, {"q.md": "Q 的事"})
+    _remember_team(client, other_id, {"q": "Q 的事"})
     token = _project_credential(client, project_id, "alice")
 
     listed = _list(client, project_id, {"Authorization": f"Bearer {token}"})
     assert _contents(listed) == {"部署脚本在 deploy/deploy.sh"}
-    assert {"updated_at", "path"} <= set(listed.json()["data"]["data"][0])
+    assert {"updated_at", "name"} <= set(listed.json()["data"]["data"][0])
     assert (
         _list(client, other_id, {"Authorization": f"Bearer {token}"}).status_code == 403
     )

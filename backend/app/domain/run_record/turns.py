@@ -58,6 +58,7 @@ from sqlalchemy import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.run_record.admin import WINDOWS
+from app.domain.run_record.models import PRIVATE_RECORD_META_KEY
 from app.domain.run_record.repository import RunRecordRepository
 
 #: 一轮一行（`agent.models.AgentTurn`，表 `agent_turns`）。只读这四列。
@@ -294,6 +295,8 @@ async def of_turn(session: AsyncSession, turn_id: uuid.UUID) -> dict[str, Any] |
                 "at": record.created_at.isoformat(),
             }
             for record in records
+            # 一个人的私人记忆改动只给本人在他的私聊里看（`admin.not_private`）。
+            if PRIVATE_RECORD_META_KEY not in (record.meta or {})
         ],
     }
 

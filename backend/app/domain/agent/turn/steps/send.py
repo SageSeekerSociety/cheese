@@ -10,13 +10,16 @@ from typing import Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.auth.audience import seats_only
 from app.core.sentences import exception_text, say
 from app.domain.agent.harness import SessionRef
 from app.domain.agent.nonce import new_nonce
 from app.domain.agent.platform_notices import (
     delivery_checking_notice,
 )
+from app.domain.agent.queries import memory_launch
 from app.domain.agent.service import AgentEvent, AgentResult
+from app.domain.agent.session_host.sessions import keeps_memory
 from app.domain.agent.turn.state.live import HookWorkState, LiveWork
 from app.domain.agent.turn.steps.prepared import PreparedSend
 from app.domain.agent.turn.store.intervals import note_turn_context
@@ -28,9 +31,11 @@ from app.domain.agent.turn.store.session_inputs import (
 )
 from app.domain.delivery.input_identity import (
     InputEffects,
+    InputIdentity,
     InputOutcomeUnconfirmed,
     InputRegistrar,
 )
+from app.domain.memory import grants
 from app.domain.notice_meta import (
     EVENT_PROMPT_REPLAYED,
     EVENT_TURN_QUEUED,
@@ -40,6 +45,7 @@ from app.domain.notice_meta import (
     notice,
 )
 from app.domain.prompts import SessionOpening, opening_changes
+from app.domain.topic.models import Topic
 
 logger = logging.getLogger(__name__)
 _SESSION_ROUTES_KEPT = 512
@@ -117,6 +123,59 @@ class SendEffects:
     open_interval: IntervalOpening
     retire_failed: FailedRetirement
     stamp_delivery: DeliveryStamp
+
+
+@dataclass(frozen=True, slots=True)
+class _GrantingRegistrar:
+    """The turn's input registrar, which first issues the turn's memory grant
+    (`memory.grants.issue`).
+
+    The grant is issued here — once the seat's session is up and before its
+    input leaves — because only then is it known which launch of the seat and
+    which host the input goes to: a cold start registers a new runner and may
+    place the session elsewhere, and `cheese_memory` refuses a call from any
+    other launch or host (`queries.memory_grant_for_call`). An input that
+    never left takes its grant back with it."""
+
+    inner: InputRegistrar
+    sessions: async_sessionmaker[AsyncSession]
+    prepared: PreparedSend
+
+    async def __call__(self, identity: InputIdentity) -> None:
+        prepared = self.prepared
+        if keeps_memory(identity.harness):
+            async with self.sessions() as session:
+                launch, host = await memory_launch(
+                    session,
+                    conversation_id=identity.conversation_id,
+                    acting=identity.recipient_handle,
+                    instance_handle=prepared.agent_handle,
+                    harness=identity.harness,
+                )
+                room = await session.get(Topic, prepared.room_id)
+                await grants.issue(
+                    session,
+                    work_id=identity.work_id,
+                    project_id=identity.project_id,
+                    conversation_id=identity.conversation_id,
+                    agent_handle=identity.recipient_handle,
+                    harness=identity.harness,
+                    launch=launch,
+                    host_id=host,
+                    # A private chat or a private channel reads its shared
+                    # memory only (#3830); a task or 支线 inherits its room's.
+                    allow_team_write=not seats_only(room),
+                    private_for=prepared.private_for,
+                    speakers=prepared.speakers,
+                )
+                await session.commit()
+        await self.inner(identity)
+
+    async def withdraw(self, identity: InputIdentity) -> None:
+        await self.inner.withdraw(identity)
+        async with self.sessions() as session:
+            await grants.withdraw(session, identity.work_id)
+            await session.commit()
 
 
 async def send_prepared(
@@ -317,9 +376,13 @@ async def send_prepared(
             work_id=turn_id,
             images=turn_images or None,
             on_mark=_register_work,
-            register_input=effects.register_input(
-                input_effects,
-                fence_delivery=delivery_id is not None,
+            register_input=_GrantingRegistrar(
+                effects.register_input(
+                    input_effects,
+                    fence_delivery=delivery_id is not None,
+                ),
+                sessions,
+                prepared,
             ),
             owes_reply=summoned
             or (platform_turn and not is_resume and prepared.answers_the_platform),

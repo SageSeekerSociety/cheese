@@ -78,7 +78,7 @@ steps:
   - label: 记忆说明
     check: 记忆（memory）
     cat: memory
-    desc: 记忆怎么写、写什么、写在哪。只对会把记忆对账回平台的骨架注入。
+    desc: 记忆怎么写、写什么、写在哪。只对记得住房间记忆、手里有 `cheese_memory` 的骨架注入。
     link: /dev/memory#layers
   - label: 项目技能
     check: 项目技能
@@ -139,10 +139,10 @@ steps:
     desc: 当前任务的实况文档。
     tip: 同样限 6000 字（`TOPIC_DOC_CHAR_BUDGET`）。
   - label: 记忆索引
-    check: 你的记忆
+    check: 项目共享记忆（team）的索引
     cat: memory
-    desc: 只有索引：`team/MEMORY.md` 加本轮说话那个人的 `private/<handle>/MEMORY.md`。正文在会话目录的文件里，芝士要用时自己读。
-    tip: 索引 200 行 / 25KB 是注入预算，超了照样写，注入时截断并带一句警告。
+    desc: 只有 team 的索引，平台按记忆现拼，一行一条。私聊里那个人的 private 索引不在这里，单独一块给会话。正文芝士要用时用 `cheese_memory` 读。
+    tip: 索引 200 行 / 25KB 是注入预算，超了照样写，注入时只列最近改过的那几条，末尾一句说还有几条、怎么翻页。
     link: /dev/memory#scopes
   - label: 运行环境
     check: 运行环境
@@ -298,7 +298,7 @@ then:
 3. 写作规则：先写结论、不反驳没人说过的话、不写推理过程和修辞、写短。聊天、文档、记忆、PR 说明都按它写。
 4. 写给人读的文档先加载 `cheese-docs` 技能；房间里怎么说话（`skill_library/chat.md` 的全文，私聊再补 `private_chat.md`）。
 5. 实况文档给谁看、建议怎么组织、怎么改（`skill_library/doc_form.md`），只在任务里有。
-6. 记忆说明，只给会把记忆对账回平台的骨架；紧跟着是什么时候提议存一项项目技能，每个骨架都有（见[技能](/dev/skills#proposals)）。
+6. 记忆说明，只给记得住房间记忆的骨架（手里有 `cheese_memory`）；紧跟着是什么时候提议存一项项目技能，每个骨架都有（见[技能](/dev/skills#proposals)）。
 7. 这个 AI 队友的专家角色。
 
 几乎每轮都用得上的规矩才放进系统提示词；只有某类任务才用的（写长文档、交付流程、邮件、定时）做成技能，用到才读，见[技能](/dev/skills)。

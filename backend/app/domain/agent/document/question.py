@@ -550,9 +550,9 @@ async def surroundings(
         overview = await pointed_overview(db, asked.project_id)
         if overview is not None and overview.id != asked.document_id:
             goals = overview.content
-        index = await memory_index(db, asked.project_id, speaker=None)
-        if not index.is_empty():
-            memory = "\n\n".join(section.text for section in index.sections)
+        # Only the project's shared memory: a person's private memory is never
+        # read for an answer others may read.
+        memory = (await memory_index(db, asked.project_id)).team.strip() or None
     return Surroundings(content, messages, goals, memory, machine, label=label)
 
 

@@ -46,7 +46,6 @@ from app.domain.agent.turn.intake.context import (
     TurnBail,
     TurnContext,
     _Machines,
-    _MemoryBooks,
     _proposal_frames,  # noqa: F401  (re-exported)
     carried_skills,  # noqa: F401  (re-exported; the branch's test imports it here)
     human_private_owner,  # noqa: F401  (re-exported)
@@ -72,7 +71,6 @@ class TurnPreparation:
         sessions: async_sessionmaker[AsyncSession],
         *,
         compute: _Machines,
-        memory: _MemoryBooks,
         base_prompt: str,
         model_options: ModelOptions,
         refuse: Callable[[str], BaseError],
@@ -81,7 +79,6 @@ class TurnPreparation:
     ) -> None:
         self.sessions = sessions
         self.compute = compute
-        self.memory = memory
         self.base_prompt = base_prompt
         self.model_options = model_options
         self.refuse = refuse
