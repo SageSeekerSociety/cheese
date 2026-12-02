@@ -1934,7 +1934,10 @@ PLATFORM_TOOLS = ToolTable(
                         "owner": _MEMORY_OWNER,
                         "type": _MEMORY_TYPE,
                         "cursor": _text("上一页返回的 next_cursor"),
-                        "limit": {"type": "integer", "description": "一页几条，最多 100"},
+                        "limit": {
+                            "type": "integer",
+                            "description": "一页几条，最多 100",
+                        },
                     },
                     ["scope"],
                 ),
@@ -5772,7 +5775,9 @@ def _say_room_memory(args: dict, data: dict) -> str:
     if action == "delete":
         return f"已从{whose}删掉 `{data['deleted']}`。"
     if not data.get("changed"):
-        return f"{whose} `{data['name']}` 内容没有变化，仍是 version {data['version']}。"
+        return (
+            f"{whose} `{data['name']}` 内容没有变化，仍是 version {data['version']}。"
+        )
     done = "记下" if action == "create" else "改好"
     return f"已在{whose}{done} `{data['name']}`，现在是 version {data['version']}。"
 
@@ -5886,10 +5891,10 @@ def _say_project_search(args, data, env) -> str:
 
 def _say_memory_read(args, data, env) -> str:
     rows = (data or {}).get("data") if isinstance(data, dict) else data
-    name = args["name"].strip().removeprefix("team/")
+    name = args["name"].strip().removeprefix("team/").removesuffix(".md")
     for row in rows or []:
-        if row.get("path") == name and name != "index.md":
-            return row.get("content") or ""
+        if row.get("name") == name:
+            return f"{row.get('description') or ''}\n\n{row.get('body') or ''}".strip()
     return "没有这一条记忆。"
 
 
