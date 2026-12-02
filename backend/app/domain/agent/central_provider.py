@@ -636,6 +636,15 @@ class CentralChannel(DeviceChannel):
             restoring = None
             restore_from = None
             not_restored = None
+            # Every turn prepares the session again, and a session process
+            # already running on this host keeps the credential it started
+            # with: the launch recorded on this host stands until the session
+            # is placed on another one (`LAUNCH_ISSUED_AT`).
+            recorded = (row.runtime_location or {}) if row is not None else {}
+            if recorded.get("device_id") == center and isinstance(
+                recorded.get(LAUNCH_ISSUED_AT), int
+            ):
+                location[LAUNCH_ISSUED_AT] = recorded[LAUNCH_ISSUED_AT]
             if move is not None:
                 # Where the conversation was until the session has started
                 # here (`session_move`).

@@ -8,6 +8,7 @@ hydration and actual model recall are outside this fixture.
 """
 
 import json
+import time
 import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -23,6 +24,8 @@ from app.domain.agent.central_provider import CentralChannel
 from app.domain.agent.device_provider import DeviceChannel
 from app.domain.agent.harness import SessionRef, harness_for
 from app.domain.agent.harness.claude_code import ClaudeLaunch
+from app.core.sandbox_auth import scoped_token_claims
+from app.domain.agent_session.models import LAUNCH_ISSUED_AT, AgentSession
 from app.domain.agent_session.services import AgentSessionService
 from app.domain.device.supply import Supply
 from app.domain.device.wiring import sql_device_service
@@ -377,3 +380,59 @@ async def test_a_room_that_switched_harness_is_claimed_by_one_channel(
     runtime = sessions(central)
     assert client.portal.call(runtime.recover) == []
     central.restore_screens.assert_awaited_once_with([(project, topic, "center")])
+
+
+async def _launch_recorded(client, topic, agent):
+    async with client.test_factory() as db:
+        row = await db.scalar(
+            select(AgentSession).where(
+                AgentSession.conversation_id == topic,
+                AgentSession.agent_handle == agent,
+            )
+        )
+        return (row.runtime_location or {}).get(LAUNCH_ISSUED_AT)
+
+
+@pytest.mark.anyio
+async def test_a_later_turn_on_the_same_host_keeps_the_launch_its_process_started_with(
+    client, room, monkeypatch
+):
+    """Every turn prepares the session again, but the process already running
+    on the session host keeps the credential it was started with: the launch
+    the platform holds its memory calls to is still that one, so they are not
+    refused. Placed on another host, the session is a new launch there."""
+    project, topic = room
+    central = channel(client, monkeypatch, executors=("hands-a",))
+    await _on_the_room(client, topic, "hands-a")
+
+    _open(central, project, topic, "ada")
+    first = central._ensure_screen.await_args.kwargs["token"]
+    started = (scoped_token_claims(first) or {})["iat"]
+    time.sleep(1.1)
+    _open(central, project, topic, "ada")
+    on_the_same_host = await _launch_recorded(client, topic, "ada")
+
+    async with client.test_factory() as db:
+        before = await AgentSessionService(db).place(
+            topic, "ada", harness=harness_for(None)
+        )
+        assert before is not None
+        await remember_place(
+            db,
+            conversation_id=topic,
+            agent_handle="ada",
+            environment=before.lease,
+            runtime_location={
+                "device_id": "center-two",
+                "resource_id": before.resource_id,
+                "channel": before.channel,
+            },
+            harness=harness_for(None),
+        )
+        await db.commit()
+    time.sleep(1.1)
+    _open(central, project, topic, "ada")
+    on_another_host = await _launch_recorded(client, topic, "ada")
+
+    assert on_the_same_host is not None and on_the_same_host <= started
+    assert on_another_host is not None and on_another_host > started
