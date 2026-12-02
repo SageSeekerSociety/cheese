@@ -231,11 +231,6 @@ class MemoryFileRecord(UuidPk, Timestamps, Base):
             "owner_handle",
             text("updated_at DESC"),
         ),
-        CheckConstraint(
-            "memory_type IN ('user', 'feedback', 'project', 'reference',"
-            " 'communication')",
-            name="ck_memory_files_memory_type",
-        ),
         # `files.TYPES_IN_SCOPE`, held by the database too.
         CheckConstraint(
             "(scope = 'team' AND memory_type IN ('feedback', 'project', 'reference'))"
@@ -258,7 +253,13 @@ class MemoryFileRecord(UuidPk, Timestamps, Base):
     # kebab-case；新建限 64 字符（`files.NAME_MAX`），切换前留下的可以到 200。
     name: Mapped[str] = mapped_column(String(200))
     memory_type: Mapped[MemoryType] = mapped_column(
-        Enum(MemoryType, native_enum=False, length=16, create_constraint=False)
+        Enum(
+            MemoryType,
+            native_enum=False,
+            length=16,
+            create_constraint=True,
+            name="ck_memory_files_memory_type",
+        )
     )
     # 新写入限 120 字符（`files.DESCRIPTION_MAX`）；列宽容纳切换前留下的。
     description: Mapped[str] = mapped_column(String(200))
