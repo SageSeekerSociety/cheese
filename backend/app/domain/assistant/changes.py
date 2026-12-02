@@ -91,6 +91,17 @@ async def of_work(db: AsyncSession, work: str) -> list[AssistantChange]:
     return list(rows.scalars())
 
 
+async def read_again(db: AsyncSession, rows: Sequence[AssistantChange]) -> None:
+    """Load these changes again as they stand now, over what was read of
+    them earlier in this transaction: a kind's ``apply`` that took a lock
+    reads what was committed before it got it."""
+    await db.execute(
+        select(AssistantChange)
+        .where(AssistantChange.id.in_([row.id for row in rows]))
+        .execution_options(populate_existing=True)
+    )
+
+
 async def undone_of(db: AsyncSession, user_id: int, ids: list[int]) -> dict[int, list]:
     """What is undone now of these changes of the person's: a kept answer
     carries its changes as they were told, before anything was undone."""

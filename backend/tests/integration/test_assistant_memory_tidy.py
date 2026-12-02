@@ -15,13 +15,22 @@ from sqlalchemy import select, update
 
 from app.domain.assistant import memory as assistant_memory
 from app.domain.assistant import memory_tidy
-from app.domain.assistant.models import AssistantMessage, AssistantRules
+from app.domain.assistant.models import (
+    AssistantChange,
+    AssistantMessage,
+    AssistantRules,
+)
 from app.domain.gateway_chat import Completion, GatewayCallError, Usage
 from app.domain.memory.models import MemoryFileRecord
 from app.domain.memory.writers import MemoryWriter
 from app.domain.usage.models import ResourceUsage
 from tests.integration.test_assistant import _ledger_user
-from tests.integration.test_assistant_memory import _auth
+from tests.integration.test_assistant_memory import (
+    _acting,
+    _auth,
+    _call,
+    _last_card,
+)
 
 MEMORIES = [
     ("formal-to-teachers", "给老师写东西用书面语", "feedback", "不用「哈」「呀」。"),
@@ -597,3 +606,111 @@ def test_a_tidy_is_the_persons_alone(client):
     r = client.post(f"/assistant/memory/tidies/{event['id']}/undo", headers=bob)
     assert r.status_code == 404
     assert "zotero" in _rows(client)
+
+
+def test_a_tidy_is_not_undone_while_memory_is_off(client):
+    """Turned off, nothing is added to memory, an undo of a tidy included."""
+    _tidy_with_all_three(client)
+    me = _auth(client, "alice")
+    [event] = client.get("/assistant/memory/tidies", headers=me).json()["data"]["items"]
+    client.put("/assistant/memory", json={"enabled": False}, headers=me)
+
+    r = client.post(f"/assistant/memory/tidies/{event['id']}/undo", headers=me)
+
+    assert r.status_code == 400, r.text
+    assert "defense-date" not in _rows(client)
+
+
+def _card(client, handle: str, **fields) -> int:
+    """芝士 changes the person's memory in an answer; the card it leaves."""
+    r = _call(client, _acting(client, handle), **fields)
+    assert r.status_code == 200, r.text
+    return _last_card(client)
+
+
+def test_what_the_person_undid_on_a_card_is_not_done_again(client):
+    """The person told 芝士 to delete a memory and then undid that on the
+    answer's card: the undo is their later word, so the tidy does not read
+    the message again and delete the memory a second time."""
+    user_id = _seed(client)
+    me = _auth(client, "alice")
+    card = _card(
+        client,
+        "alice",
+        action="delete",
+        name="weekly-report",
+        expected_version=_rows(client)["weekly-report"].version,
+    )
+    r = client.post(f"/assistant/changes/{card}/undo", json={}, headers=me)
+    assert r.status_code == 200, r.text
+    _said(
+        client,
+        "alice",
+        ("user", "删掉 weekly-report 这条记忆"),
+        ("assistant", "已忘记。"),
+        parts={"edits": [{"id": card, "kind": "memory"}]},
+    )
+
+    def answer(prompt):
+        if "删掉 weekly-report" not in prompt:
+            return {"create": [], "update": [], "delete": []}
+        return {"delete": [{"entry_id": _ids(prompt)["weekly-report"]}]}
+
+    model = _Model(answer)
+    _tidy(client, user_id, model)
+
+    assert "删掉 weekly-report" not in model.prompts[0]
+    assert "weekly-report" in _rows(client)
+
+
+def test_a_card_undone_while_the_model_thinks_keeps_the_tidy_out(client):
+    """The tidy read a message whose card the person undid while the model
+    was thinking: what it would take from that message is what they took
+    back, so nothing of the tidy is written."""
+    user_id = _seed(client, memories=[])
+    card = _card(
+        client,
+        "alice",
+        action="create",
+        name="weekly-3",
+        description="周报按三段写",
+        type="feedback",
+        body="完成、问题、计划。",
+    )
+    [said, _] = _said(
+        client,
+        "alice",
+        ("user", "记住：我的周报按三段写"),
+        ("assistant", "已记住。"),
+        parts={"edits": [{"id": card, "kind": "memory"}]},
+    )
+
+    async def undo_card():
+        async with client.test_factory() as db:
+            await db.execute(
+                update(AssistantChange)
+                .where(AssistantChange.id == card)
+                .values(undone=["memory"])
+            )
+            await db.commit()
+
+    answer = {
+        "create": [
+            {
+                "name": "weekly-report-sections",
+                "type": "feedback",
+                "description": "周报按三段写",
+                "body": "他的周报分三段。",
+                "sources": [
+                    {
+                        "kind": "assistant_message",
+                        "id": said,
+                        "quote": "我的周报按三段写",
+                    }
+                ],
+            }
+        ]
+    }
+
+    assert _tidy(client, user_id, _Model(answer, meanwhile=undo_card)) == "conflict"
+    assert "weekly-report-sections" not in _rows(client)

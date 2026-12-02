@@ -19,11 +19,18 @@ tidy stopped (``TidyCursor``), in the order the messages were written; it
 starts afresh from the moment memory was turned back on or cleared, so what
 was said while it was off, or before it was cleared, is never taken in.
 
+**What the person undid stays undone.** A message whose answer changed their
+memory, a change they then undid on its card, is not read
+(``undone_on_card``): the undo is the later word, and the message read again
+would only redo what they took back. One undone while the model thinks keeps
+the whole tidy out, as a memory moved meanwhile does.
+
 **A tidy is written whole or not at all.** It reads the memories with their
 row and version; when it writes, under a lock on the person's rules, it
 checks memory is still on, that nobody turned it off and on or cleared it
-meanwhile (the read position is the one it read), and that every memory it
-changes is still the row and version it read. Any of those moved: nothing is
+meanwhile (the read position is the one it read), that no message it read
+has had its answer's change undone since, and that every memory it changes
+is still the row and version it read. Any of those moved: nothing is
 written, and the next tidy starts from what is there.
 
 **A tidy can be undone whole.** Every change it writes is kept under one
@@ -56,14 +63,16 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import aliased
 
 from app.core import model_roles
-from app.core.errors import ConflictError, NotFoundError
+from app.core.errors import BadRequestError, ConflictError, NotFoundError
 from app.core.obs import scrub_secrets
 from app.core.sentences import say
 from app.domain.assistant import gate
 from app.domain.assistant import memory as assistant_memory
 from app.domain.assistant.models import (
+    AssistantChange,
     AssistantConversation,
     AssistantMessage,
     AssistantRules,
@@ -171,6 +180,46 @@ _OWN_WORDS = AssistantMessage.role == "user"
 _IN_CONVERSATION = AssistantConversation.id == AssistantMessage.conversation_id
 
 
+async def undone_on_card(session: AsyncSession, user_id: int) -> set[uuid.UUID]:
+    """The person's messages whose answer changed their memory, a change they
+    then undid on its card (``AssistantChange.undone``; redone, it counts no
+    longer). An answer carries its cards in its ``parts``; the message it
+    answers is the one just before it, when that is the person's own."""
+    cards = (
+        await session.scalars(
+            select(AssistantChange.id).where(
+                AssistantChange.user_id == user_id,
+                AssistantChange.kind == assistant_memory.CARD,
+                func.jsonb_array_length(AssistantChange.undone) > 0,
+            )
+        )
+    ).all()
+    if not cards:
+        return set()
+    answer = aliased(AssistantMessage)
+    asked = aliased(AssistantMessage)
+    rows = await session.execute(
+        select(asked.id, asked.role)
+        .select_from(answer)
+        .join(AssistantConversation, AssistantConversation.id == answer.conversation_id)
+        .join(
+            asked,
+            and_(
+                asked.conversation_id == answer.conversation_id,
+                asked.seq < answer.seq,
+            ),
+        )
+        .where(
+            AssistantConversation.user_id == user_id,
+            answer.role == "assistant",
+            or_(*(answer.parts["edits"].contains([{"id": card}]) for card in cards)),
+        )
+        .distinct(answer.id)
+        .order_by(answer.id, asked.seq.desc())
+    )
+    return {message_id for message_id, role in rows.all() if role == "user"}
+
+
 async def read_words(
     session: AsyncSession,
     user_id: int,
@@ -182,6 +231,7 @@ async def read_words(
     """What the person said since ``cursor``, up to the dream's budget for one
     scope (``PROMPT_TRANSCRIPT_MAX``); ``backlog`` when more is left."""
     batch = Batch()
+    undone = await undone_on_card(session, user_id)
     titles: dict[uuid.UUID, str] = {}
     lines: dict[uuid.UUID, list[Line]] = {}
     used = 0
@@ -209,7 +259,7 @@ async def read_words(
         for message, title in rows:
             text = scrub_secrets(message.text or "").strip()[: dream.MSG_MAX_CHARS]
             key = (message.created_at, message.id)
-            if text:
+            if text and message.id not in undone:
                 line = Line(
                     str(message.id),
                     handle,
@@ -424,6 +474,7 @@ async def _write(
     plan: dream.DreamPlan | None,
     moved_to: TidyCursor,
     snapshot: list[dream.SnapshotEntry],
+    fed: list[dream.FedMessage],
 ) -> str:
     """Write the plan (None: nothing) and move the read position, in one
     transaction; or nothing of either. What happened, in a word."""
@@ -431,6 +482,12 @@ async def _write(
     if isinstance(held, str):
         await session.rollback()
         return held
+    # A card undone while the model thought: what it took from that message
+    # is what the person took back. The next tidy reads the rest again.
+    if {m.block_id for m in fed} & await undone_on_card(session, user_id):
+        await session.rollback()
+        logger.info("memory tidy dropped user=%s: a card was undone", user_id)
+        return "conflict"
     store = MemoryFileStore(session)
     writer = MemoryWriter.assistant_tidy
     scope = assistant_memory.SCOPE
@@ -540,7 +597,7 @@ async def tidy(
         cutoff_at=cursor.cutoff_at,
     )
     if not batch.fed and len(entries) < AT_LEAST:
-        result = await _write(session, user_id, handle, read, None, after, [])
+        result = await _write(session, user_id, handle, read, None, after, [], [])
         return "small" if result == "nothing" else result
     if chat is None:
         chat = await gate.gatekeeper(session)
@@ -592,7 +649,9 @@ async def tidy(
         logger.info("memory tidy refused user=%s: %s", user_id, exc)
         await _keep_cursor(session, user_id, read, after)
         return "refused"
-    result = await _write(session, user_id, handle, read, plan, after, snapshot)
+    result = await _write(
+        session, user_id, handle, read, plan, after, snapshot, batch.fed
+    )
     if result == "unusable":
         await _unusable(session, user_id, read, cursor, after)
         return "refused"
@@ -719,7 +778,9 @@ async def events(
     ]
 
 
-async def undo(session: AsyncSession, handle: str, event_id: uuid.UUID) -> int:
+async def undo(
+    session: AsyncSession, user_id: int, handle: str, event_id: uuid.UUID
+) -> int:
     """Put back everything one tidy of the person's changed, as it was before
     it; how many memories. The caller commits.
 
@@ -727,7 +788,13 @@ async def undo(session: AsyncSession, handle: str, event_id: uuid.UUID) -> int:
     must still be the row and version it left (none edited since, none
     deleted and made again under its name), and every one it deleted must
     still be gone. Anything else is a conflict, and nothing is put back. A
-    tidy that is not the person's is not found."""
+    tidy that is not the person's is not found.
+
+    Like every write to the person's memory it holds their rules until it
+    commits, and reads the tidy after taking them: refused while memory is
+    off, and a clear that came first has taken the tidy's history with it."""
+    if not await gate.memory_on(session, user_id, lock=True):
+        raise BadRequestError(say("assistantMemoryOffNoUndo"))
     changes = (
         await session.scalars(
             select(MemoryFileChange)
