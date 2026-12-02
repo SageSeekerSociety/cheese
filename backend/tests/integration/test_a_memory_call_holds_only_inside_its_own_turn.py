@@ -10,7 +10,13 @@ these were never red against main: they are first-version behaviour tests.
 
 import pytest
 
-from app.core.sandbox_auth import for_a_machine, mint_environment_credential
+from app.core import credentials
+from app.core.credentials import Kind
+from app.core.sandbox_auth import (
+    for_a_machine,
+    mint_environment_credential,
+    scoped_token_claims,
+)
 from app.domain.agent.harness.channel import mint_session_token
 from app.domain.room_task.progress import RUN_HEADER
 from tests.integration.conftest import post_project, session_auth_headers
@@ -76,6 +82,28 @@ def test_a_call_from_another_launch_of_the_seat_is_refused(client, tmp_path):
 
     assert other.status_code == 403, other.text
     assert unnamed.status_code == 403, unnamed.text
+
+
+def test_a_credential_from_an_earlier_launch_of_the_seat_is_refused(client, tmp_path):
+    """Whoever kept the credential an earlier launch of the seat was handed —
+    the computer the session has since left — cannot call with it, even
+    naming the run this turn was handed to."""
+    _, room = _room(client)
+    turn = open_turn(client, tmp_path, room, author="alice")
+    try:
+        current = turn.headers()
+        claims = scoped_token_claims(current["Authorization"].removeprefix("Bearer "))
+        assert claims is not None
+        earlier = credentials.mint(
+            Kind.AGENT, {**claims, "iat": claims["iat"] - 3600}
+        )
+        refused = _read(turn, {**current, "Authorization": f"Bearer {earlier}"})
+        taken = _read(turn, current)
+    finally:
+        turn.finish()
+
+    assert refused.status_code == 403, refused.text
+    assert taken.status_code == 200, taken.text
 
 
 def test_a_call_after_the_session_moved_to_another_host_is_refused(client, tmp_path):

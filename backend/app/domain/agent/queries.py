@@ -37,7 +37,7 @@ from app.domain.agent.turn_speakers import talk_notes_for
 from app.domain.agent_instance.adapters import named_teammate
 from app.domain.agent_instance.models import AgentInstance
 from app.domain.agent_instance.services import AgentInstanceService, ResolvedAgent
-from app.domain.agent_session.models import AgentSession
+from app.domain.agent_session.models import LAUNCH_ISSUED_AT, AgentSession
 from app.domain.block.models import BlockKind
 from app.domain.block.repositories import BlockRepository
 from app.domain.block.schemas import BlockOut
@@ -521,12 +521,33 @@ async def memory_launch(
     return (launch_id(harness, epoch) if epoch else ""), str(host)
 
 
+async def _launch_issued_at(
+    session: AsyncSession,
+    *,
+    conversation_id: uuid.UUID,
+    instance_handle: str,
+    harness: str,
+) -> int | None:
+    """这个座位当前这一次启动拿到的凭证是什么时候签的（`LAUNCH_ISSUED_AT`）；
+    没记下就是 None，什么都调不动。"""
+    location = await session.scalar(
+        select(AgentSession.runtime_location).where(
+            AgentSession.conversation_id == conversation_id,
+            AgentSession.agent_handle == instance_handle,
+            AgentSession.harness == harness,
+        )
+    )
+    issued = (location or {}).get(LAUNCH_ISSUED_AT)
+    return issued if isinstance(issued, int) else None
+
+
 async def memory_grant_for_call(
     session: AsyncSession,
     *,
     conversation_id: uuid.UUID,
     agent_handle: str,
     run: str | None,
+    credential_issued_at: int | None,
 ) -> ActiveGrant:
     """``agent_handle`` 在这段对话里调 `cheese_memory` 凭的授权；凭不上就拒。
 
@@ -535,7 +556,9 @@ async def memory_grant_for_call(
     一次启动（``run`` 是它的 runner 给这次 run 起的名字，``harness/epoch/seq``，
     前两段要和授权上的 ``launch_id`` 一样），并且会话此刻还在签发时的那台主机上。
     一个座位上一次启动的进程拿着同一张凭证来调，对不上启动；会话搬了主机，对不
-    上主机。"""
+    上主机。``run`` 是会话自己报的，所以凭证本身也要是这一次启动之后签的
+    （``credential_issued_at`` 不早于座位上记的 `LAUNCH_ISSUED_AT`）：早先一次
+    启动的凭证还在谁手里，报一个对得上的 ``run`` 也调不动。"""
     rows = await grants.candidates(session, conversation_id, agent_handle)
     open_turns: dict[uuid.UUID, str] = {}
     if rows:
@@ -571,7 +594,19 @@ async def memory_grant_for_call(
             instance_handle=instance,
             harness=row.harness,
         )
-        if row.host_id and host == row.host_id:
+        launched = await _launch_issued_at(
+            session,
+            conversation_id=conversation_id,
+            instance_handle=instance,
+            harness=row.harness,
+        )
+        if (
+            row.host_id
+            and host == row.host_id
+            and launched is not None
+            and credential_issued_at is not None
+            and credential_issued_at >= launched
+        ):
             kept.append(row)
     if not kept:
         # i18n-exempt: returned to the agent's tool call as the reason

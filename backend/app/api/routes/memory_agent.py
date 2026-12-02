@@ -59,8 +59,9 @@ class MemoryAgentIn(BaseModel):
     call_id: str | None = Field(None, max_length=128)
 
 
-def _session_agent(request: Request, topic_id: uuid.UUID) -> str:
-    """这张凭证是这段对话里一个会话的，返回它署的 agent；不是就 403。"""
+def _session_agent(request: Request, topic_id: uuid.UUID) -> tuple[str, int | None]:
+    """这张凭证是这段对话里一个会话的，返回它署的 agent 和它签发的时刻；不是就
+    403。"""
     claims = scoped_token_claims(credentials.presented(request.headers))
     if (
         claims is None
@@ -73,7 +74,8 @@ def _session_agent(request: Request, topic_id: uuid.UUID) -> str:
     ):
         # i18n-exempt: returned to the agent's tool call as the reason
         raise ForbiddenError("记忆工具只收这段对话里会话自己的凭证")
-    return claims["a"]
+    issued = claims.get("iat")
+    return claims["a"], issued if isinstance(issued, int) else None
 
 
 @router.post("/{topic_id}/memory/agent", include_in_schema=False)
@@ -87,12 +89,13 @@ async def memory_agent(
 ) -> dict:
     """`cheese_memory` 的五个动词。回答里总带 ``resolved_scope`` 和
     ``resolved_owner``（team 是 null）：平台解析出的这次调用实际落在谁的记忆上。"""
-    agent = _session_agent(request, topic_id)
+    agent, issued_at = _session_agent(request, topic_id)
     grant = await memory_grant_for_call(
         db,
         conversation_id=at.place.conversation_id,
         agent_handle=agent,
         run=run,
+        credential_issued_at=issued_at,
     )
 
     async def people() -> dict[str, str]:

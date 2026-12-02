@@ -9,6 +9,7 @@ and keeps working until the test ends the turn (`OpenTurn.finish`).
 """
 
 import threading
+import time
 import uuid
 from dataclasses import dataclass
 
@@ -17,6 +18,7 @@ from app.domain.agent.chat import ChatService
 from app.domain.agent.compute import ComputePool
 from app.domain.agent.harness import CLAUDE_CODE
 from app.domain.agent.harness.channel import mint_session_token
+from app.domain.agent_session.models import LAUNCH_ISSUED_AT
 from app.domain.memory.files import Memory, MemoryFileScope, MemoryType
 from app.domain.memory.files_store import MemoryFileStore
 from app.domain.memory.writers import MemoryWriter
@@ -48,6 +50,8 @@ class HeldScreen(StubChannel):
                     "device_id": self.device,
                     "channel": self.name,
                     "resource_id": str(session.conversation_id),
+                    # The credential this launch starts with is issued now.
+                    LAUNCH_ISSUED_AT: int(time.time()),
                 },
             )
             await db.commit()
