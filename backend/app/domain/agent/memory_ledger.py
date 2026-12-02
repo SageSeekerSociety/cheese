@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core import alerting, model_roles
 from app.core.errors import NotFoundError
+from app.core.sentences import say
 from app.domain.agent.dream_transcript import Batch, collect, private_chat_owners
 from app.domain.agent.dream_usage import drain_dream_spend, record_dream_usage
 from app.domain.agent.gateway import LlmGateway
@@ -162,7 +163,7 @@ class DreamRunner:
         async with self._sessions() as session:
             project = await ProjectService(session).get(project_id)
             if project is None:
-                raise NotFoundError("Project not found")
+                raise NotFoundError(say("projectNotFound"))
             if project.root_topic_id is None:
                 return {"status": "not_due", "reason": "项目没有根房间"}
             root_topic_id = project.root_topic_id

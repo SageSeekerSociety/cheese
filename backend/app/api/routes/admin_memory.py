@@ -36,11 +36,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel
 
 from app.api.admin_deps import PlatformAdminDep
 from app.api.deps import get_chat_service
 from app.api.request_deps import DbSession
-from app.api.response import ok
+from app.api.response import ok, typed_response
 from app.api.write_access import PLATFORM_ADMIN
 from app.core.background import spawn
 from app.core.config import settings
@@ -181,13 +182,37 @@ async def memory_body_reads(
     )
 
 
-@router.get("/dream/projects/{project_id}")
+class DreamRunOut(BaseModel):
+    id: str
+    status: str
+    tokens_at_start: int
+    started_at: str
+    finished_at: str | None
+    summary: str
+    files_changed: list
+
+
+class DreamOverviewOut(BaseModel):
+    last_dream_at: str | None
+    claimed_at: str | None
+    #: team 那一份的游标（`dream.ScopeCursor.to_json()`），没整理过是 null。
+    team: dict | None
+    #: private 那几份只给数（`dream._cursor_overview`）。
+    private: dict
+    runs: list[DreamRunOut]
+
+
+class DreamStartedOut(BaseModel):
+    started: bool
+
+
+@router.get("/dream/projects/{project_id}", **typed_response(DreamOverviewOut))
 async def dream_overview(project_id: uuid.UUID, admin: PlatformAdminDep, db: DbSession):
     """这个项目的整理账本和最近十场整理的记录。"""
     return ok(await dream.overview(db, project_id))
 
 
-@router.post("/dream/projects/{project_id}/run")
+@router.post("/dream/projects/{project_id}/run", **typed_response(DreamStartedOut))
 async def run_dream_now(
     project_id: uuid.UUID,
     admin: PlatformAdminDep,

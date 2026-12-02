@@ -796,6 +796,7 @@ def check_answer(
 
     def guarded(entry: SnapshotEntry) -> None:
         if entry.type is MemoryType.communication:
+            # i18n-exempt: read by the platform's alert and log, not by a member
             raise DreamRefused("communication 只读")
 
     deletes: list[SnapshotEntry] = []
@@ -855,6 +856,7 @@ def check_answer(
         except ValueError as exc:
             raise DreamAnswerError("bad_type") from exc
         if kind not in allowed:
+            # i18n-exempt: read by the platform's alert and log, not by a member
             raise DreamRefused(f"{scope.value} 的整理不新建 {kind.value}")
         if name in names or any(c.name == name for c in creates):
             raise DreamAnswerError("create_name_taken")
@@ -876,6 +878,7 @@ def check_answer(
         )
 
     if removal_refused(len(deletes), len(snapshot)):
+        # i18n-exempt: read by the platform's alert and log, not by a member
         raise DreamRefused(f"要删 {len(deletes)} 条（共 {len(snapshot)} 条）")
     summary = parsed.get("summary")
     return DreamPlan(

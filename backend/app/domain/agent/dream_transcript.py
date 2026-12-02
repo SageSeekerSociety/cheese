@@ -45,7 +45,7 @@ from app.domain.memory.dream import (
 )
 from app.domain.memory.dream_prompt import Conversation, Line, line_text
 from app.domain.room_task.place import PlaceResolver
-from app.domain.topic.models import Topic, is_private_chat
+from app.domain.topic.models import Topic, is_private_chat, private_chat
 from app.domain.topic_membership.services import TopicMemberService
 
 #: 显示在房间里的那些（和 `block.indexed_rows.SHOWN_ROWS` 同一条判据）。
@@ -94,7 +94,7 @@ async def private_chat_owners(
         await session.scalars(
             select(Topic).where(
                 Topic.project_id == project_id,
-                Topic.is_private.is_(True),
+                private_chat(),
                 Topic.deleted_at.is_(None),
             )
         )
