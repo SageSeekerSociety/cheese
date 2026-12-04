@@ -52,6 +52,55 @@ const UPGRADE_TURN_FAILED: Block = {
   },
 }
 
+/** 队友之前的对话没能接着说，这次从新对话开始（`conversation_not_carried`）：频道里居中一行，按原因措辞。 */
+function notCarried(key: string, content: string): Block {
+  return {
+    id: `catalog-${key}`,
+    conversation_id: 'demo',
+    kind: 'event',
+    author_type: 'platform',
+    author: 'system',
+    content,
+    created_at: new Date('2026-11-28T10:05:00+08:00').toISOString(),
+    shown_as: 'happening',
+    meta: {
+      event_type: 'conversation_not_carried',
+      severity: 'info',
+      who: 'platform',
+      seat: 'cheese',
+      i18n: { content: { key, params: { agent: '<@cheese>' } } },
+    },
+  }
+}
+
+const NOT_CARRIED_REOPENED = notCarried(
+  'conversationNotCarriedReopened',
+  '重新打开后，<@cheese>之前的对话没能接上，这次从新对话开始。之前的消息都还在，它会自己查看'
+)
+
+const NOT_CARRIED_TOO_LARGE = notCarried(
+  'conversationNotCarriedTooLarge',
+  '<@cheese>换到另一台电脑上运行，之前的对话太长，没能带过去，这次从新对话开始。之前的消息都还在，它会自己查看'
+)
+
+const CONVERSATION_NOT_CARRIED: Block = {
+  id: 'catalog-conversation-not-carried',
+  conversation_id: 'demo',
+  kind: 'event',
+  author_type: 'platform',
+  author: 'system',
+  content: '<@cheese>换到另一台电脑上运行，之前的对话没能带过去，这次从新对话开始。之前的消息都还在，它会自己查看',
+  created_at: new Date('2026-11-28T10:05:00+08:00').toISOString(),
+  shown_as: 'happening',
+  meta: {
+    event_type: 'conversation_not_carried',
+    severity: 'info',
+    who: 'platform',
+    seat: 'cheese',
+    i18n: { content: { key: 'conversationNotCarried', params: { agent: '<@cheese>' } } },
+  },
+}
+
 /** AI 队友的运行程序正在下载到一个人自己的电脑上（`executor_install`）：同一行原地更新。 */
 function installLine(state: string, key: string, content: string, params: Record<string, unknown>): Block {
   return {
@@ -168,6 +217,35 @@ const REQUEST_REFUSED = failureLine('refused', '这次没做完', {
     detail_label: { key: 'labelDetails', params: {} },
   },
 })
+
+const MEMBER_QUOTA_WORDS =
+  'API Error: 400 litellm.BadRequestError: AnthropicException - {"error":"本月成员额度已用完，无法继续使用组织付费资源，请申请临时额度或调整成员额度后重试。"}'
+
+const MEMBER_QUOTA = failureLine('member-quota', '这次没做完：平台在模型服务商的本月额度已用完', {
+  retryable: true,
+  code: 'member_quota_exhausted',
+  detail: `这次请求本身没有问题，平台管理员已收到通知。稍后点「重试」就能接着做。\n\n服务原话：\n${MEMBER_QUOTA_WORDS}`,
+  detail_label: '详细说明',
+  i18n: {
+    content: { key: 'turnFailedMemberQuota', params: {} },
+    detail_label: { key: 'labelDetails', params: {} },
+  },
+})
+
+const OWN_MEMBER_QUOTA = failureLine(
+  'own-member-quota',
+  '这次没做完：你们接入的 Moark 本月额度用完了。你们在 Moark 上的管理员调高额度后点「重试」，或者在项目设置的「AI 队友」里换一个。',
+  {
+    retryable: true,
+    code: 'own_out_of_credit',
+    detail: MEMBER_QUOTA_WORDS,
+    detail_label: '服务原话',
+    i18n: {
+      content: { key: 'turnFailedOwnMemberQuota', params: { service: 'Moark' } },
+      detail_label: { key: 'labelServiceWords', params: {} },
+    },
+  }
+)
 
 const TURN_STOPPED = failureLine('stopped', '这次没做完，已停下', {
   event_type: 'turn_timeout',
@@ -378,10 +456,40 @@ export const CONVERSATION_ENTRIES: CatalogEntry[] = [
         expectSelector: '[data-testid="platform-notice"]',
       },
       {
+        name: '没做完：平台在模型服务商的本月额度已用完',
+        note: '模型服务商以 400 拒收、原话说平台的本月成员额度用完：说是平台在服务商那边的额度，平台管理员已收到通知，不说请求无效；带「重试」，稍后重试就能接着做。',
+        props: failureNotice(MEMBER_QUOTA),
+        expect: '平台在模型服务商的本月额度已用完',
+      },
+      {
+        name: '没做完：接入的模型连接本月额度用完',
+        note: '项目自己接入的服务以同一句 400 拒收：额度是团队自己的，说出是哪一个、由他们在那边的管理员调高；不说平台管理员已收到通知；带「重试」和「去 AI 队友设置」。',
+        props: failureNotice(OWN_MEMBER_QUOTA),
+        expect: '你们接入的 Moark 本月额度用完了',
+      },
+      {
         name: '没做完，已停下',
         note: '一轮很久没有任何输出、平台把它停下了：这是平台的问题，不说模型出错；带「重试」，同时告警给运维。',
         props: failureNotice(TURN_STOPPED),
         expect: '这次没做完，已停下',
+      },
+      {
+        name: '换到另一台电脑：从新对话开始',
+        note: '运行队友的电脑换了一台，之前的对话不能或没能在新电脑上接着说：居中一行说清它从新对话开始、之前的消息都在。',
+        props: upgradeNotice(CONVERSATION_NOT_CARRIED),
+        expect: '这次从新对话开始',
+      },
+      {
+        name: '换到另一台电脑：对话太长',
+        note: '之前的对话超过能在新电脑上恢复的大小：同一行，说明是因为太长。',
+        props: upgradeNotice(NOT_CARRIED_TOO_LARGE),
+        expect: '之前的对话太长',
+      },
+      {
+        name: '重新打开后接不上之前的对话',
+        note: '归档又取消归档的频道，各位队友接着归档前的对话；接不上时说一行。',
+        props: upgradeNotice(NOT_CARRIED_REOPENED),
+        expect: '重新打开后',
       },
       {
         name: '运行程序下载中',

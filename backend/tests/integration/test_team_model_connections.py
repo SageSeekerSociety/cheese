@@ -9,12 +9,14 @@ from sqlalchemy import select
 
 from app.core.config import settings
 from app.domain.agent_instance import account_connections
+from app.domain.agent_instance.models import PersonalModelResource
 from app.domain.agent_instance.own.ownership import connection_of, owned_instance
-from app.domain.device.models import DeviceClaudeLoginRow
+from app.domain.device.models import DeviceClaudeLoginRow, ModelCredentialHost
 from app.domain.device.supply import Supply
 from app.domain.device.wiring import sql_device_service
 from app.domain.project.models import Project
 from app.domain.team.models import TeamUserRelation
+from app.domain.team.services import team_service
 from app.domain.user.models import User
 from tests.integration.conftest import (
     join_project_team,
@@ -90,9 +92,13 @@ def setup_team(client):
                 team_id=p.team_id,
                 supply=Supply.self_hosted,
             )
+            # The connection record its login is stored on; its token is
+            # issued later, by the tests that dial with it.
+            db.add(ModelCredentialHost(id=device.device_id, name=device.name))
+            await db.flush()
             login = DeviceClaudeLoginRow(
                 team_id=p.team_id,
-                device_id=device.device_id,
+                host_id=device.device_id,
                 local_id="default",
                 installed=True,
                 logged_in=True,
@@ -498,3 +504,72 @@ def test_one_connection_and_model_on_one_device_is_added_once(client, service):
     twin = add("sonnet")
     assert twin.status_code in (400, 422), twin.text
     assert "agentIdenticalExists" in twin.text or "名字和配置都一样" in twin.text
+
+
+# The one name a subscription's computer goes by on 「模型」.
+
+
+def _listed_computer(client, team, who: str, login_id: str) -> str:
+    listed = client.get(path(team), headers=session_auth_headers(who)).json()
+    (row,) = [c for c in listed["connections"] if c["id"] == login_id]
+    return row["device_name"]
+
+
+def test_a_subscription_on_a_team_device_goes_by_its_devices_page_name(client):
+    _, team, device, login = setup_team(client)
+
+    async def connected_under_another_name():
+        async with client.test_factory() as db:
+            (await db.get(ModelCredentialHost, device)).name = "lab-mac-01"
+            await db.commit()
+
+    client.portal.call(connected_under_another_name)
+
+    assert _listed_computer(client, team, "carol", login) == "Team executor"
+
+
+def test_every_member_sees_the_name_of_a_personal_subscriptions_computer(client):
+    """Carol's own subscription, on a computer connected only for it and
+    added to the shared team: the team's other members read the computer's
+    name, as she does, not an id."""
+    _, team, _, _ = setup_team(client)
+
+    async def carols_subscription():
+        async with client.test_factory() as db:
+            carol = await db.scalar(select(User).where(User.username == "carol"))
+            personal = await team_service(db).ensure_personal_team(carol.id)
+            db.add(ModelCredentialHost(id="carols-host", name="Carol's MacBook"))
+            await db.flush()
+            login = DeviceClaudeLoginRow(
+                team_id=personal.id,
+                owner_user_id=carol.id,
+                host_id="carols-host",
+                local_id="default",
+                installed=True,
+                logged_in=True,
+                auth_method="claude.ai",
+                subscription_type="pro",
+                checked_at=datetime.now(UTC),
+                allowed_models=["sonnet"],
+            )
+            db.add(login)
+            await db.flush()
+            db.add(PersonalModelResource(team_id=team, login_id=login.id))
+            await db.commit()
+            return login.id
+
+    login = client.portal.call(carols_subscription)
+
+    for who in ("carol", "bob", "alice"):
+        assert _listed_computer(client, team, who, login) == "Carol's MacBook", who
+
+
+def test_a_subscription_has_no_revoke_now(client):
+    _, team, _, login = setup_team(client)
+
+    response = client.post(
+        f"/connector/teams/{team}/claude-logins/{login}/revoke-now",
+        headers=session_auth_headers("alice"),
+    )
+
+    assert response.status_code in (404, 405), response.text

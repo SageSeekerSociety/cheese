@@ -11,7 +11,11 @@ adds what its sandbox needs, so it is never asked.
 
 import json
 import logging
+import re
+import shlex
 
+from app.core import sentences
+from app.core.device_programs import PLATFORM_PYTHON
 from app.domain.device.repository import Device
 from app.domain.device.service import DeviceService
 from app.domain.device.supply import Supply
@@ -24,7 +28,9 @@ async def ask(hub, device_id: str, program: str) -> tuple[bool, dict | None] | N
     for its owner about why (``{"key", "params"}``, the `apiError` catalog's).
     None when the machine gave no answer to read, which records nothing.
     Raises what ``hub.exec`` raises when the machine is not there."""
-    result = await hub.exec(device_id, ["python3", "-"], stdin=program, timeout=90)
+    result = await hub.exec(
+        device_id, [PLATFORM_PYTHON, "-"], stdin=program, timeout=90
+    )
     try:
         answer = json.loads(str(result.get("stdout") or "").strip().splitlines()[-1])
     except (ValueError, IndexError):
@@ -62,12 +68,69 @@ def status(check) -> dict | None:
     been asked yet."""
     if check is None:
         return None
+    said = _sentence(check.reason)
     return {
         "isolates": check.isolates,
         # The sentence for its owner, rendered in their language.
-        "reason": _sentence(check.reason),
+        "reason": said,
+        "command": fix_command(said),
         "checked_at": check.checked_at.isoformat(),
     }
+
+
+def for_connector(check) -> dict | None:
+    """What the machine last said, for `cheesehost link connect` to print
+    after it connects: the sentence in English, which is what the command
+    line speaks, and the command that fixes it."""
+    if check is None:
+        return None
+    said = _sentence(check.reason)
+    return {
+        "isolates": check.isolates,
+        "reason": sentences.render(said, "en") if said else None,
+        "command": fix_command(said),
+        "checked_at": check.checked_at.isoformat(),
+    }
+
+
+# A profile name as `cheesehost --profile` takes it (`config.ProfilePath`).
+_PROFILE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+_SYSCTL = (
+    "echo {} | sudo tee /etc/sysctl.d/90-cheese-userns.conf && sudo sysctl --system"
+)
+
+
+def fix_command(said: dict | None) -> str | None:
+    """The one command that, run on the machine, removes what it said stops
+    the sandbox; None where no command does (Windows, a Mac without
+    `sandbox-exec`, an error the machine reported as it was).
+
+    The account and profile are the connector's own (`bootstrap
+    .connector_identity`). They come from the machine and the command is
+    copied into a root shell there, perhaps by an administrator who is not
+    its owner, so the account is shell-quoted and a profile that is not one
+    `cheesehost` accepts is left out."""
+    if not said:
+        return None
+    params = said.get("params") or {}
+    profile = str(params.get("profile") or "")
+    cheesehost = (
+        f"--profile {profile} "
+        if _PROFILE.fullmatch(profile) and profile != "default"
+        else ""
+    )
+    match said.get("key"):
+        case "sandboxAppArmor":
+            user = params.get("user")
+            account = f" --user {shlex.quote(str(user))}" if user else ""
+            return f'sudo "$(command -v cheesehost)" {cheesehost}sandbox allow{account}'
+        case "sandboxNotPlaced":
+            return f"cheesehost {cheesehost}link connect"
+        case "sandboxUsernsCloneOff":
+            return _SYSCTL.format("kernel.unprivileged_userns_clone=1")
+        case "sandboxUserNamespacesOff":
+            return _SYSCTL.format("user.max_user_namespaces=15000")
+    return None
 
 
 def _sentence(reason: str | None) -> dict | None:

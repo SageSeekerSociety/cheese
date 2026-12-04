@@ -210,6 +210,18 @@ class AssistantRules(Timestamps, Base):
     memory_tidied_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    #: Where the tidy has read the person's own words up to
+    #: (``memory_tidy.TidyCursor``): ``{"cursor": [created_at, id] | null,
+    #: "pending_backlog": bool, "unusable": int, "cutoff_at": iso}``. NULL is
+    #: a person who had neither rules nor a conversation when the tidy began
+    #: reading conversations, so all of theirs are read.
+    memory_tidy_cursor: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    #: When the person last cleared that memory (``assistant.memory.clear``):
+    #: an answer still being written then is kept without its memory's words
+    #: (``assistant.memory.kept``).
+    memory_cleared_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class AssistantGateCheck(Base):

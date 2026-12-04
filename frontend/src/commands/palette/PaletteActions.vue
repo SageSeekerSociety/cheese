@@ -40,16 +40,22 @@ const emit = defineEmits<{
     >
       <v-icon :icon="action.icon" size="16" class="palette__icon" />
       <span class="palette__title">{{ action.title }}</span>
+      <span v-if="action.value" class="palette__value">{{ action.value }}</span>
+      <v-icon v-if="action.children" icon="mdi-chevron-right" size="16" class="palette__icon" />
     </div>
   </div>
 </template>
 
 <style scoped>
 .palette__actions {
-  position: absolute;
-  right: 10px;
-  bottom: 44px;
+  position: relative;
+  grid-area: 1 / 1;
+  align-self: end;
+  justify-self: end;
   width: 260px;
+  max-height: calc(64vh - 52px);
+  margin: 8px 10px 44px 0;
+  overflow-y: auto;
   padding: 4px;
   border: 1px solid var(--line-2);
   border-radius: var(--radius-md);
@@ -82,11 +88,22 @@ const emit = defineEmits<{
 .palette__action--danger {
   color: var(--danger-ink);
 }
+.palette__value {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .palette__icon {
   flex: none;
   color: var(--muted);
 }
 .palette__title {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

@@ -83,10 +83,15 @@ export const TOOL_LABELS: Record<string, string> = {
   cheese_library: 'toolLabels.cheeseLibrary',
   cheese_problem: 'toolLabels.cheeseProblem',
   cheese_inbox: 'toolLabels.cheeseInbox',
-  'cheese_memory.save': 'toolLabels.cheeseMemory',
-  'cheese_memory.read': 'toolLabels.cheeseMemory',
-  'cheese_memory.forget': 'toolLabels.cheeseMemory',
+  // 文档芝士读项目共享记忆的那一个动词。
   'cheese_memory.project': 'toolLabels.cheeseMemoryProject',
+  // 房间和个人芝士的 `cheese_memory` 是同样五个动词：一步就叫「记忆」，做了什么、
+  // 动的是哪一条写在后面（`toolPreview`）。
+  'cheese_memory.list': 'toolLabels.cheeseMemoryStep',
+  'cheese_memory.read': 'toolLabels.cheeseMemoryStep',
+  'cheese_memory.create': 'toolLabels.cheeseMemoryStep',
+  'cheese_memory.update': 'toolLabels.cheeseMemoryStep',
+  'cheese_memory.delete': 'toolLabels.cheeseMemoryStep',
   'cheese_library.read': 'toolLabels.cheeseLibraryRead',
   'cheese_doc.set': 'toolLabels.cheeseDocSet',
   'cheese_doc.get': 'toolLabels.cheeseDocGet',
@@ -325,6 +330,28 @@ export function toolLabel(name: string, args?: unknown): string {
   const short = name.replace(MCP_PREFIX, '')
   const key: string | undefined = TOOL_LABELS[toolKey(short, args)] ?? TOOL_LABELS[short]
   return key === undefined ? short : t(key)
+}
+
+/** 记忆的一步，动词后面那一截：做了什么、动的是哪一条。 */
+const MEMORY_STEPS: Record<string, string> = {
+  'cheese_memory.read': 'toolLabels.memoryStepRead',
+  'cheese_memory.create': 'toolLabels.memoryStepCreate',
+  'cheese_memory.update': 'toolLabels.memoryStepUpdate',
+  'cheese_memory.delete': 'toolLabels.memoryStepDelete',
+}
+
+/** 现场一步里跟在动词后面的那一截。后端给的 `preview` 是参数里的一截原文（记忆
+ *  那一步是名字，翻一页是 `team` / `private`）；记忆的动词都叫「记忆」，所以这里把
+ *  做了什么也写进去。参数不是这个形状的（别人的私人记忆，名字的位置上是后端换进去
+ *  的那句话；演示里只写了一句话）就照 `preview` 原样给。 */
+export function toolPreview(part: { name?: string; action?: string; input?: unknown; preview?: string }): string {
+  const key = part.action || toolKey(part.name ?? '', part.input)
+  const input = (part.input !== null && typeof part.input === 'object' ? part.input : {}) as Record<string, unknown>
+  if (key === 'cheese_memory.list' && (input.scope === 'team' || input.scope === 'private'))
+    return t(input.scope === 'team' ? 'toolLabels.memoryStepListTeam' : 'toolLabels.memoryStepListPrivate')
+  const step = MEMORY_STEPS[key]
+  if (step && typeof input.name === 'string' && input.name) return t(step, { name: input.name })
+  return part.preview ?? ''
 }
 
 // ---- 现场圆点分级: platform action (solid) vs plain work (faint) ----

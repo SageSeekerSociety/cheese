@@ -35,24 +35,16 @@ def _room(client, owner: str = "owner") -> tuple[str, str]:
     return project_id, room.json()["data"]["id"]
 
 
-_MEMORY = """---
-name: answer-first
-description: 回答先给结论
-type: feedback
----
-
-有结论就先说结论，理由跟在后面。
-"""
-
-
 def test_a_new_memory_under_a_taken_name_is_refused_in_english(client):
     alice = session_auth_headers("alice")
     project = post_project(client, json={"name": "记忆"}, headers=alice)
     body = {
         "project_id": project.json()["data"]["id"],
         "scope": "team",
-        "path": "answer-first.md",
-        "content": _MEMORY,
+        "name": "answer-first",
+        "type": "feedback",
+        "description": "回答先给结论",
+        "body": "有结论就先说结论，理由跟在后面。",
     }
     assert client.put("/memory/files", json=body, headers=alice).status_code == 200
 
@@ -61,12 +53,12 @@ def test_a_new_memory_under_a_taken_name_is_refused_in_english(client):
     assert r.status_code == 409, r.text
     error = r.json()["error"]
     assert error["message"] == (
-        "answer-first.md 的这一版已经改不动了：它已经存在（现在是第 1 版）。"
+        "answer-first 的这一版已经改不动了：它已经存在（现在是第 1 版）。"
         "重读一次，把改动并进去，再写。"
     )
     assert error["i18n"]["key"] == "memoryFileVersionConflict"
     assert _english(error) == (
-        "This version of answer-first.md can no longer be changed: it already "
+        "This version of answer-first can no longer be changed: it already "
         "exists (now at version 1). Read it again, merge your changes in, then write."
     )
 

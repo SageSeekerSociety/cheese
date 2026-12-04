@@ -7,12 +7,17 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import Compute from './Compute.vue'
 
-import { listTeamDevices, renameMyDevice, unbindMyDevice } from '@/api'
+import { checkSandbox, listTeamDevices, renameMyDevice, unbindMyDevice } from '@/api'
 import i18n, { setLocale } from '@/i18n'
 import { teamDataInjectionKey } from '@/keys'
 
 const { confirm } = vi.hoisted(() => ({ confirm: vi.fn() }))
-vi.mock('@/api', () => ({ listTeamDevices: vi.fn(), renameMyDevice: vi.fn(), unbindMyDevice: vi.fn() }))
+vi.mock('@/api', () => ({
+  checkSandbox: vi.fn(),
+  listTeamDevices: vi.fn(),
+  renameMyDevice: vi.fn(),
+  unbindMyDevice: vi.fn(),
+}))
 vi.mock('@/lib/desktop', () => ({
   desktopBridge: () => null,
   requestConnecting: vi.fn(),
@@ -42,6 +47,7 @@ beforeEach(() => {
   setLocale('zh-CN')
   vi.mocked(listTeamDevices).mockResolvedValue({ devices: [device], can_manage: true })
   confirm.mockReturnValue({ wait: async () => true })
+  vi.mocked(checkSandbox).mockResolvedValue(null)
 })
 afterEach(() => {
   cleanup()
@@ -113,4 +119,61 @@ it('members can see the team device but cannot change its enrollment', async () 
   expect(view.queryByRole('button', { name: '重命名' })).toBeNull()
   expect(view.queryByRole('button', { name: '移除' })).toBeNull()
   expect(view.queryByRole('button', { name: '添加设备' })).toBeNull()
+})
+
+// A machine says whether it can give a session a sandbox as it connects. After its owner runs
+// `cheesehost sandbox allow`, opening the devices page has the server ask it again, as the
+// command tells them, instead of the old answer standing until the connector reconnects (#5472).
+it('opening the devices page has each online machine asked again whether it can give a sandbox', async () => {
+  const away = { ...device, device_id: 'away-computer', name: 'Away computer', online: false }
+  vi.mocked(listTeamDevices).mockResolvedValue({ devices: [device, away], can_manage: true })
+  const view = mount()
+  await view.findByText('Lab computer')
+  await waitFor(() => expect(checkSandbox).toHaveBeenCalledWith('team-computer'))
+  expect(checkSandbox).not.toHaveBeenCalledWith('away-computer')
+})
+
+it('a member who cannot manage the devices does not ask the machines', async () => {
+  vi.mocked(listTeamDevices).mockResolvedValue({ devices: [device], can_manage: false })
+  const view = mount()
+  await view.findByText('Lab computer')
+  expect(checkSandbox).not.toHaveBeenCalled()
+})
+
+const refused = {
+  isolates: false,
+  reason: { key: 'sandboxAppArmor', params: { user: 'alice', profile: 'team-7' } },
+  command: 'sudo "$(command -v cheesehost)" --profile team-7 sandbox allow --user alice',
+  checked_at: '2026-11-30T08:00:00Z',
+}
+
+/** The element whose whole text is `text`, however it is split into spans. */
+function wholeText(text: string) {
+  return (_: string, element: Element | null) =>
+    element?.textContent?.trim() === text && ![...element.children].some((child) => child.textContent?.trim() === text)
+}
+
+it('a machine that cannot give a sandbox says why and what to run, and 重新检查 replaces the answer in place', async () => {
+  vi.mocked(listTeamDevices).mockResolvedValue({ devices: [{ ...device, sandbox: refused }], can_manage: true })
+  vi.mocked(checkSandbox)
+    .mockResolvedValueOnce(refused)
+    .mockResolvedValueOnce({ ...refused, isolates: true, reason: null, command: null })
+  const view = mount()
+  await view.findByText('沙箱不可用')
+  expect(view.getByText(wholeText(refused.command))).toBeTruthy()
+  expect(view.getByText(/系统的 AppArmor 策略阻止了启用沙箱模式/)).toBeTruthy()
+  await waitFor(() => expect(checkSandbox).toHaveBeenCalledTimes(1))
+  await fireEvent.click(view.getByRole('button', { name: '重新检查' }))
+  await waitFor(() => expect(view.queryByText('沙箱不可用')).toBeNull())
+  expect(view.queryByText(wholeText(refused.command))).toBeNull()
+})
+
+it('a Windows machine is told why, with no command to copy', async () => {
+  const windows = { ...refused, reason: { key: 'sandboxNoneOnWindows', params: { system: 'win32' } }, command: null }
+  vi.mocked(listTeamDevices).mockResolvedValue({ devices: [{ ...device, sandbox: windows }], can_manage: true })
+  vi.mocked(checkSandbox).mockResolvedValue(windows)
+  const view = mount()
+  await view.findByText(/Windows 还不支持沙箱模式/)
+  expect(view.queryByRole('button', { name: /复制命令/ })).toBeNull()
+  expect(view.queryByRole('button', { name: '重新检查' })).toBeNull()
 })

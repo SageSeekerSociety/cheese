@@ -40,13 +40,6 @@ class DeviceRow(Base):
     cloud_control_private: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="false", nullable=False
     )
-    # The SHA-256 digest of the durable device token (`user.tokens.digest_token`).
-    # The token itself is handed to the machine once, when it is minted
-    # (`DeviceService.issue_token`), and stored nowhere: a read of this table
-    # cannot act as a device. None until then.
-    token_digest: Mapped[str | None] = mapped_column(
-        String(64), nullable=True, unique=True, index=True
-    )
     # Enrollment provenance; device management is authorized by team_id.
     team_id: Mapped[int] = mapped_column(
         BigInteger,
@@ -150,7 +143,7 @@ def _login_record_id(context) -> str:
     given = context.get_current_parameters()
     # ``local_id``'s own default is not applied yet when this one runs.
     if (given.get("local_id") or FIRST_LOGIN) == FIRST_LOGIN:
-        return given.get("device_id") or uuid.uuid4().hex
+        return given.get("host_id") or uuid.uuid4().hex
     return uuid.uuid4().hex
 
 
@@ -177,6 +170,19 @@ class DeviceClaudeLoginRow(Base):
         nullable=True,
         index=True,
     )
+    # Who logged it in: the person whose ticket registered it
+    # (`agent.credential_login.register`), the subscription's owner. Unlike
+    # ``owner_user_id``, set on a team connection too. None for a login
+    # registered before this was kept whose owner could not be inferred.
+    logged_in_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey(
+            "user.id",
+            ondelete="SET NULL",
+            name="fk_claude_logins_logged_in_by_user_id_user",
+        ),
+        nullable=True,
+        index=True,
+    )
     host_id: Mapped[str | None] = mapped_column(
         ForeignKey(
             "model_credential_hosts.id",
@@ -191,20 +197,12 @@ class DeviceClaudeLoginRow(Base):
     )
     __table_args__ = (
         UniqueConstraint(
-            "device_id", "local_id", name="uq_claude_logins_device_id_local_id"
+            "host_id", "local_id", name="uq_claude_logins_host_id_local_id"
         ),
     )
 
     id: Mapped[str] = mapped_column(
         String(64), primary_key=True, default=_login_record_id
-    )
-    device_id: Mapped[str | None] = mapped_column(
-        ForeignKey(
-            "device.device_id",
-            ondelete="SET NULL",
-            name="fk_claude_logins_device_id_device",
-        ),
-        nullable=True,
     )
     # What the machine calls it: the name of its directory there
     # (`login_kind.FIRST_LOGIN` for the first one).
@@ -237,21 +235,46 @@ class DeviceClaudeLoginRow(Base):
         DateTime(timezone=True), nullable=True
     )
 
-    @property
-    def transport_id(self) -> str:
-        return self.host_id or self.device_id or ""
+    # When it was registered, or the machine last reported it logged in; None
+    # for a login its owner removed, and for one neither has happened to since
+    # this was kept. A login keeps a credential host for a while after it
+    # (`credential_host.HOLD`).
+    confirmed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class ModelCredentialHost(Base):
-    """A model-process connection, with no execution-device enrollment."""
+    """A connector's connection to the platform: the machine's identity and
+    the one token it dials with. Every enrolled device holding a token has
+    one with its own id, token and name (written with it,
+    `SqlDeviceRepository`); a computer
+    connected only for subscription logins has one and no device. A device's
+    is created when its token is issued. The logins
+    stored there point at it (``DeviceClaudeLoginRow.host_id``)."""
 
     __tablename__ = "model_credential_hosts"
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    # The digest of the token the host connects with, as on ``DeviceRow``.
+    # The SHA-256 digest of the one token the connector dials with
+    # (`user.tokens.digest_token`). The token itself is handed to the machine
+    # once, when it is minted (`DeviceService.issue_token`,
+    # `agent.credential_login.register`), and stored nowhere: a read of this
+    # table cannot act as a machine.
     token_digest: Mapped[str | None] = mapped_column(
         String(64), nullable=True, unique=True, index=True
     )
     name: Mapped[str] = mapped_column(String(255))
+    # The digest ``token_digest`` held before the platform revoked the host,
+    # its last login removed and nothing else using it (`credential_host`).
+    # ``token_digest`` is cleared then, so nothing connects with that token
+    # again; this lets its connector be told it was revoked, not unknown.
+    revoked_token_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Set when a removal left the host kept by something other than an
+    # enrollment or a login in use, so it is checked again as its machine
+    # answers (`credential_host`).
+    release_wanted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class DeviceSandboxRow(Base):

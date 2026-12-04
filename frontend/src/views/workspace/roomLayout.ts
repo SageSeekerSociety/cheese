@@ -23,24 +23,40 @@
 // 终端是一块（`TERMINAL_BLOCK`），一次显示一个，显示哪一个由工作面板挑。
 //
 // 任务页还有第二种摆法「编辑器」（页头上的开关，`kind` 为 'editor'，摆法另记一份）：同一件任务，
-// 文件是主角。左边一栏是任务的文件树和改过的文件（`NAVIGATOR`，宽度自己记着，和「文件」那一格里
-// 的树同宽）；中间是打开的文件，概览、现场、改动、预览打开时也进中间这一格，成为能关的页签（不
-// 常摆着，`opened` 记着打开了哪几样）；终端在中间下面那一格；对话在右边一栏，宽度自己记着。三块
-// 各自能藏起来（页头右边那三颗，`editorParts`），记在这台设备上。两种摆法里同一个 id 的那几块是
-// 同一个实例：对话、打开的文件、终端换摆法时不重挂。
+// 文件是主角。布局区里只有四块：左边一栏是任务的文件树、搜索和改过的文件（`NAVIGATOR`，宽度
+// 自己记着，和「文件」那一格里的树同宽）；中间一块（`EDITOR_CENTRE`）；中间下面一块
+// （`EDITOR_BOTTOM`，高度自己记着）；对话在右边一栏，宽度自己记着。中间和下面那两块各画自己的
+// 一排页签（工作面板画，`components/work/editorTabs.ts`）：中间是打开的文件、改动、概览、预览和
+// 从对话里打开的产出，下面是终端和「现场」。不管从哪里打开一样东西（命令面板、对话里的链接、
+// 「审阅」），在编辑器里它都成为这两排里的一个页签，不在这四块之外另开一格；只有「在旁边打开」
+// 的一份工作文件是读者自己要的并排，单开在中间旁边。左栏、下面、对话三块各自能藏起来（页头
+// 右边那三颗，`editorParts`），记在这台设备上。两种摆法里对话、打开的文件、终端是同一个实例，
+// 换摆法时不重挂。
 //
 // 放大（页签栏或标题栏上的 ⤢）是布局层的；对话因此看不见的这段时间里有了新回复，那颗还原按钮
 // 上带一个点（对话这一块的信号）。挪过摆法之后，「恢复默认摆法」在页头 ⋯ 和命令面板里。
+//
+// 「对话」那一种摆法和频道页上带标题栏的每一块都能「弹出成浮窗」（标题栏上那一颗，布局层的），
+// 浮在页面上、能拖能改大小，「停靠回去」回到它默认的位置；浮着的那一块记在摆法里。它不占对话
+// 旁边的位置，所以不让开概览，也不挤走概览：概览摆在对话旁边时打开一块浮着的，概览留着；页头上
+// 它那一颗照样按下，再点一下照样关掉它（关掉的浮窗下次打开还浮在原处）。
 import type { ComputedRef, Ref } from 'vue'
 import type { LayoutNode } from '@/components/layout-area'
 import type { WorkLayout, WorkTabMeta } from '@/components/work/workLayout'
 import type { PagePanel, PagePanels, PagePanelsHandle } from '@/layouts/pagePanels'
 
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, shallowRef, watch } from 'vue'
 
 import { useCommands } from '@/commands'
 import { TASK_FILE_TREE_WIDTH } from '@/components/panels/taskFileTreeWidth'
-import { NAVIGATOR, TERMINAL_BLOCK, workPaneId } from '@/components/work/workLayout'
+import {
+  EDITOR_BOTTOM,
+  EDITOR_CENTRE,
+  editorCellOf,
+  NAVIGATOR,
+  TERMINAL_BLOCK,
+  workPaneId,
+} from '@/components/work/workLayout'
 import { t } from '@/i18n'
 import { storageGetJson, storageSetJson } from '@/lib/browserStorage'
 
@@ -48,10 +64,6 @@ import { storageGetJson, storageSetJson } from '@/lib/browserStorage'
 export const CONVERSATION = 'conversation'
 /** 工作面板那几格同属的一组。 */
 export const WORK_GROUP = 'work'
-/** 编辑器那一种摆法：中间那一格里的一组（打开的文件，和打开在中间的概览之类）。 */
-export const CENTRE_GROUP = 'centre'
-/** 编辑器那一种摆法：中间下面那一格里的终端。 */
-export const TERMINAL_GROUP = 'terminals'
 
 /** 编辑器那一种摆法里三块各自在不在屏幕上（页头右边那三颗）。 */
 export interface EditorParts {
@@ -63,6 +75,8 @@ export type EditorPart = keyof EditorParts
 const PARTS_KEY = 'cheesex.editorParts'
 /** 编辑器里右边那一栏对话的宽度：拖过就记住。 */
 const CONVERSATION_WIDTH = { initial: 400, min: 320, max: 640, storageKey: 'cheesex.editorConversationWidth' }
+/** 编辑器里中间下面那一块（终端、现场）的高度：拖过就记住。 */
+const EDITOR_BOTTOM_HEIGHT = { initial: 240, min: 120, max: 640, storageKey: 'cheesex.editorBottomHeight' }
 
 /** 「对话」那一种摆法里从对话打开的一份产出（文件、文档、技能）：一次一份，开在预览下面。 */
 export const OPENED_GROUP = 'opened'
@@ -83,6 +97,10 @@ function mainKind(key: string): boolean {
 }
 /** 频道页的概览：一栏窄的目录，拖过就记住。 */
 const OVERVIEW_WIDTH = { initial: 316, min: 260, max: 480, storageKey: 'cheesex.channelOverviewWidth' }
+/** 频道页的对话最窄多宽。 */
+const CHANNEL_CONVERSATION_MIN = 340
+/** 频道页的主区至少这么宽，进来时概览就开着：放得下最窄的对话加概览那一栏。 */
+export const CHANNEL_OVERVIEW_FITS = CHANNEL_CONVERSATION_MIN + OVERVIEW_WIDTH.initial
 /** 频道页对话右边那一处：支线的列表或一条支线，或在频道里打开的一件任务。 */
 export const TALK_GROUP = 'talk'
 /** 频道页再往右那一处：文件的列表或打开的一份文件，或例行事务。 */
@@ -171,45 +189,25 @@ export function useRoomLayout(
     editorParts[part] = !editorParts[part]
     storageSetJson(PARTS_KEY, { ...editorParts })
   }
-  /** 编辑器里打开在中间的那几格固定的（概览、现场、改动、预览），按打开的先后。 */
-  const opened = ref<string[]>([])
-  /** 固定的那几格（不是打开的文件、终端，也不是「文件」那一格）：编辑器里打开时才进中间。 */
-  const onDemand = (tab: RoomWorkTab) => !tab.transient && !tab.closable && !tab.spawns && !tab.terminal
-
   function editorSpec(): PagePanels {
     const hidden = opts.workHidden()
-    const work: PagePanel[] = opts.tabs().flatMap((tab): PagePanel[] => {
-      const base: PagePanel = {
+    // 「在旁边打开」的一份工作文件：中间那一块旁边单开的一格，读者自己要的并排。
+    const beside: PagePanel[] = opts
+      .tabs()
+      .filter((tab) => tab.beside)
+      .map((tab) => ({
         id: tab.key,
         title: tab.title,
         icon: tab.icon,
-        faint: tab.faint,
         hint: tab.hint,
-        signal: tab.signal,
         temporary: tab.temporary,
         alwaysRender: tab.alwaysRender,
+        transient: true,
+        beside: EDITOR_CENTRE,
+        closable: true,
+        minWidth: 360,
         hidden,
-      }
-      if (tab.terminal) {
-        return [
-          {
-            ...base,
-            spawns: tab.spawns,
-            transient: tab.transient,
-            closable: !!tab.transient,
-            group: TERMINAL_GROUP,
-            below: 'code',
-            hidden: hidden || !editorParts.terminal,
-          },
-        ]
-      }
-      // 打开的文件那一格：只有它一格时不画页签栏，打开了别的（概览、改动……）才出现。
-      if (tab.key === 'code') return [{ ...base, group: CENTRE_GROUP, stripWhenShared: true, minWidth: 360 }]
-      if (onDemand(tab)) {
-        return opened.value.includes(tab.key) ? [{ ...base, group: CENTRE_GROUP, transient: true, closable: true }] : []
-      }
-      return [{ ...base, group: CENTRE_GROUP, transient: tab.transient, beside: tab.beside, closable: true }]
-    })
+      }))
     return {
       key: 'editor',
       panels: [
@@ -220,7 +218,17 @@ export function useRoomLayout(
           width: TASK_FILE_TREE_WIDTH,
           hidden: hidden || !editorParts.left,
         },
-        ...work,
+        // 中间和下面两块各自画自己的一排页签（工作面板画的），布局区不给它们页签栏。
+        { id: EDITOR_CENTRE, bare: true, minWidth: 360, hidden },
+        {
+          id: EDITOR_BOTTOM,
+          title: t('work.task.form.terminal'),
+          bare: true,
+          alwaysRender: true,
+          height: EDITOR_BOTTOM_HEIGHT,
+          hidden: hidden || !editorParts.terminal,
+        },
+        ...beside,
         {
           id: CONVERSATION,
           title: t('work.room.tabs.chat'),
@@ -235,25 +243,48 @@ export function useRoomLayout(
       ],
       arrangement: {
         direction: 'row',
-        children: [{ panels: [NAVIGATOR] }, { panels: ['code'] }, { panels: [CONVERSATION] }],
+        children: [
+          { panels: [NAVIGATOR] },
+          { direction: 'column', children: [{ panels: [EDITOR_CENTRE] }, { panels: [EDITOR_BOTTOM] }] },
+          { panels: [CONVERSATION] },
+        ],
       },
       onActivated: (id) => id !== CONVERSATION && opts.onActivated(id),
-      onClose: (id) => {
-        opened.value = opened.value.filter((key) => key !== id)
-        opts.onClose(id)
-      },
+      onClose: opts.onClose,
       onKeep: opts.onKeep,
       onSpawn: opts.onSpawn,
     }
   }
 
   // ---- 任务页「对话」那一种摆法，和频道页 ----
-  const chat = reactive<{ overview: boolean; open: string[] }>({ overview: true, open: [] })
+  /**
+   * 读者开着的：概览开没开、别的几块（按打开的先后），和对话旁边那一处此刻归谁（`front`）：概览
+   * 和摆在那里的块只能有一方在，后打开的那一方在前。浮着的块不占那一处，不算哪一方。
+   */
+  const chat = reactive<{ overview: boolean; open: string[]; front: 'overview' | 'blocks' }>({
+    overview: true,
+    open: [],
+    front: 'overview',
+  })
+  /** 此刻浮在页面上的那几块（布局区里的 id）；外壳交回来之前是空的。 */
+  const floatingIds = shallowRef<ReadonlySet<string>>(new Set())
+  /** 一样浮着时它那一块在布局区里的 id（改动、现场有两处，浮着的是其中一处）。 */
+  function floatingCellIn(ids: ReadonlySet<string>, key: string): string | undefined {
+    const block = key.startsWith('terminal:') ? TERMINAL_BLOCK : key
+    return [block, SIDE_PREFIX + block].find((id) => ids.has(id))
+  }
+  const floatingCell = (key: string) => floatingCellIn(floatingIds.value, key)
+  const floats = (key: string) => floatingCell(key) !== undefined
+  // 停靠回去的一块回到对话旁边：和刚打开它一样，那一处归它。
+  watch(floatingIds, (now, before) => {
+    if (chat.open.some((key) => floatingCellIn(before, key) && !floatingCellIn(now, key))) chat.front = 'blocks'
+  })
   watch(
     () => opts.scope?.(),
     () => {
       chat.overview = true
       chat.open = []
+      chat.front = 'overview'
     }
   )
   /** 工作面板此刻有的那几样，加上终端那一块（有终端可开时）。 */
@@ -285,30 +316,39 @@ export function useRoomLayout(
   const chatBlocks = computed<ChatBlocks>(() => {
     if (opts.workHidden()) return { overview: false, open: [] }
     const keys = present()
-    return chat.overview
-      ? { overview: true, open: [] }
-      : { overview: false, open: chat.open.filter((k) => keys.has(k)) }
+    const open = chat.open.filter((key) => keys.has(key))
+    const beside = open.filter((key) => !floats(key))
+    const overviewBeside = !floats('overview')
+    // 对话旁边那一处归概览时摆在那里的块让开；归那几块时概览让开，它们都关掉了概览就回来。
+    const overview = chat.overview && (!overviewBeside || chat.front === 'overview' || beside.length === 0)
+    const blocksYield = chat.overview && overviewBeside && chat.front === 'overview'
+    return { overview, open: open.filter((key) => floats(key) || !blocksYield) }
   })
-  /** 对话右边那一栏里有东西：改动、现场去窄栏。 */
-  const mainOpen = computed(() => chatBlocks.value.open.some(mainKind))
-  /** 工作面板的一样此刻摆在布局区里的哪一块（只有「对话」那一种摆法里两者不同）。 */
+  /** 对话右边那一栏里有东西（浮着的不算）：改动、现场去窄栏。 */
+  const mainOpen = computed(() => chatBlocks.value.open.some((key) => mainKind(key) && !floats(key)))
+  /** 工作面板的一样此刻摆在布局区里的哪一块（「对话」那一种摆法和编辑器里两者不同）。 */
   function cellOf(key: string): string {
-    if (opts.kind() !== 'task') return key
+    const kind = opts.kind()
+    if (kind === 'editor') return editorCellOf(key)
+    if (kind !== 'task') return key
     if (key.startsWith('terminal:')) return TERMINAL_BLOCK
-    return SIDE_KINDS.includes(key) && mainOpen.value ? SIDE_PREFIX + key : key
+    if (!SIDE_KINDS.includes(key)) return key
+    return floatingCell(key) ?? (mainOpen.value ? SIDE_PREFIX + key : key)
   }
   /** 布局区里的一块装的是工作面板的哪一样。 */
   const contentOf = (id: string) => (id.startsWith(SIDE_PREFIX) ? id.slice(SIDE_PREFIX.length) : id)
   /**
-   * 「对话」那一种摆法和频道页上显示一块：概览让开别的，别的让开概览。频道页上一处一次一样：
-   * 换下去的是一件任务或一份文件时，它随之关掉。
+   * 「对话」那一种摆法和频道页上显示一块：概览让开别的，别的让开概览；浮着的一块（或浮着的概览）
+   * 不占对话旁边的位置，谁也不让。频道页上一处一次一样：换下去的是一件任务或一份文件时，它随之关掉。
    */
   function openBlock(key: string) {
-    if (key === 'overview') chat.overview = true
-    else if (opts.kind() === 'room') {
+    if (key === 'overview') {
+      chat.overview = true
+      chat.front = 'overview'
+    } else if (opts.kind() === 'room') {
       const place = placeOf(key)
       if (!place || !present().has(key)) return
-      chat.overview = false
+      if (!floats(key)) chat.front = 'blocks'
       const before = chat.open.find((one) => placeOf(one) === place)
       if (before === key) return
       const rest = chat.open.filter((one) => one !== before)
@@ -318,29 +358,31 @@ export function useRoomLayout(
     } else {
       const block = key.startsWith('terminal:') ? TERMINAL_BLOCK : key
       if (block !== TERMINAL_BLOCK && !present().has(block)) return
-      chat.overview = false
+      if (!floats(block)) chat.front = 'blocks'
       if (!chat.open.includes(block)) chat.open = [...chat.open, block]
     }
   }
   /**
    * 关掉一块（标题栏上的 ✕、页头上再点一下开着的那一颗）。工作面板先听到（它此刻在看的那一样
-   * 换成还开着的一块）；关的是概览时，它让开的那几块回来。一块都不剩时对话占满：工作面板那一侧
-   * 收起来，下一次打开从概览开始。
+   * 换成还开着的一块）；关的是概览时，它让开的那几块回来。屏幕上一块都不剩时对话占满：工作面板
+   * 那一侧收起来，下一次打开从概览开始（让开了的概览不因此回来）。
    */
   function closeBlock(key: string) {
     opts.onClose(key)
+    const overviewWasShown = chatBlocks.value.overview
     if (key === 'overview') chat.overview = false
     else chat.open = chat.open.filter((one) => one !== key)
-    const keys = present()
-    if (chat.overview || chat.open.some((one) => keys.has(one))) return
+    const left = chatBlocks.value
+    if (left.open.length || (left.overview && overviewWasShown)) return
     chat.overview = true
     chat.open = []
+    chat.front = 'overview'
     opts.hide.run()
   }
 
   function chatSpec(): PagePanels {
     const shown = chatBlocks.value
-    const inSight = (key: string) => (shown.overview ? key === 'overview' : shown.open.includes(key))
+    const inSight = (key: string) => (key === 'overview' ? shown.overview : shown.open.includes(key))
     const block = (tab: RoomWorkTab, id: string, hidden: boolean): PagePanel => ({
       id,
       title: tab.title,
@@ -360,9 +402,10 @@ export function useRoomLayout(
         return [{ ...block(tab, tab.key, !inSight(tab.key)), transient: true, group: OPENED_GROUP, below: 'preview' }]
       }
       if (SIDE_KINDS.includes(tab.key)) {
+        const here = cellOf(tab.key)
         return [
-          block(tab, tab.key, !(inSight(tab.key) && !mainOpen.value)),
-          { ...block(tab, SIDE_PREFIX + tab.key, !(inSight(tab.key) && mainOpen.value)), width: SIDE_WIDTH },
+          block(tab, tab.key, !(inSight(tab.key) && here === tab.key)),
+          { ...block(tab, SIDE_PREFIX + tab.key, !(inSight(tab.key) && here !== tab.key)), width: SIDE_WIDTH },
         ]
       }
       return [block(tab, tab.key, !inSight(tab.key))]
@@ -419,7 +462,7 @@ export function useRoomLayout(
   /** 频道页：概览一栏窄的目录，右边两处各显示一样（见文件头）。 */
   function channelSpec(): PagePanels {
     const shown = chatBlocks.value
-    const inSight = (key: string) => (shown.overview ? key === 'overview' : shown.open.includes(key))
+    const inSight = (key: string) => (key === 'overview' ? shown.overview : shown.open.includes(key))
     const work: PagePanel[] = opts.tabs().map((tab): PagePanel => {
       const base: PagePanel = {
         id: tab.key,
@@ -450,7 +493,7 @@ export function useRoomLayout(
           id: CONVERSATION,
           title: t('work.room.tabs.chat'),
           icon: 'mdi-message-outline',
-          minWidth: 340,
+          minWidth: CHANNEL_CONVERSATION_MIN,
           stripWhenShared: true,
           signal: chatNews.value ? { kind: 'dot' } : undefined,
         },
@@ -534,20 +577,29 @@ export function useRoomLayout(
   }
 
   const panels = usePanels(spec)
+  // 只在那几块真的变了时换：页面每交一次，外壳那边的集合都是新的，而摆法又跟着它交。
+  watch(
+    () => [...panels.floating.value].sort().join('\n'),
+    (ids) => (floatingIds.value = new Set(ids ? ids.split('\n') : [])),
+    { immediate: true, flush: 'sync' }
+  )
 
   /**
-   * 编辑器里要显示一格固定的：先把它摆进中间（打开了才有它那一块），再翻到它。「对话」那一种摆法里
-   * 打开它那一块（概览让开，或别的让开概览）。
+   * 显示一样。「对话」那一种摆法和频道页里打开它那一块（概览让开，或别的让开概览）。编辑器里
+   * 它落在中间或下面那一块（工作面板定哪一样落在哪），这里只把那一块摆出来：下面那一块藏着时
+   * 摆回来。
    */
   function show(key: string) {
     const kind = opts.kind()
-    if (kind === 'editor' && !opened.value.includes(key)) {
-      const tab = opts.tabs().find((one) => one.key === key)
-      if (tab && onDemand(tab)) opened.value = [...opened.value, key]
-    }
     if (kind === 'task' || kind === 'room') {
       openBlock(key)
       return void panels.show(cellOf(key))
+    }
+    if (kind === 'editor') {
+      const cell = editorCellOf(key)
+      if (cell === EDITOR_BOTTOM && !editorParts.terminal) toggleEditorPart('terminal')
+      if (cell === NAVIGATOR && !editorParts.left) toggleEditorPart('left')
+      return void panels.show(cell)
     }
     // 终端那一块只在「对话」那一种摆法里有。
     if (key !== TERMINAL_BLOCK) panels.show(key)
@@ -595,7 +647,7 @@ export function useRoomLayout(
     const reset = panels.rearranged.value
       ? [{ id: 'room.resetLayout', title: t('shell.layout.reset'), icon: 'mdi-restore', run: () => panels.reset() }]
       : []
-    const front = opts.tabs().find((tab) => workLayout.value?.visible.has(tab.key))
+    const front = opts.tabs().find((tab) => panels.visible.value.has(cellOf(tab.key)))
     if (!front && !maximizedNow.value) return reset
     const restore = !!maximizedNow.value
     return [

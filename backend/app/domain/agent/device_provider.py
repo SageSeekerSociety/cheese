@@ -26,11 +26,12 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core.config import settings
 from app.core.sentences import NoticeText, say
-from app.domain.agent import machine_launcher, screen_identity
+from app.domain.agent import device_link, machine_launcher, screen_identity
 from app.domain.agent.device_hub import (
     RECONNECT_GRACE_S,
     DeviceCallError,
     DeviceHub,
+    DeviceNotReady,
     DeviceOffline,
     HubScreen,
     device_hub,
@@ -45,12 +46,19 @@ from app.domain.agent.harness.claude_code import (
     DEVICE_TUNNEL_PROBE,
     resident_release,
 )
-from app.domain.agent.launch import ExecutorPlan, MachinePlace, MachinePlan
+from app.domain.agent.launch import (
+    ExecutorPlan,
+    MachineLaunch,
+    MachinePlace,
+    MachinePlan,
+)
 from app.domain.agent.machine_address import device_api_base
 from app.domain.agent.place import (
     CHECKOUT_DIR,
     OWN_KEY,
+    PLATFORM_PYTHON,
     SANDBOXES_DIR,
+    WORK_DIR,
     launcher_path,
     machine_root,
     seat_dir,
@@ -103,7 +111,7 @@ async def _false() -> bool:
 # connector's `uninstall` are all naming one directory.
 DEVICE_ROOT = machine_root()
 DEVICE_HOME_ROOT = f"{DEVICE_ROOT}/home"
-DEVICE_WORK_ROOT = f"{DEVICE_ROOT}/work"
+DEVICE_WORK_ROOT = f"{DEVICE_ROOT}/{WORK_DIR}"
 # Where a PROJECT's rooms share the packages they install, on the machine they
 # share. Per project rather than per room because every room of a project
 # installs the same lockfile, while a room's home is its own — and uv and pnpm
@@ -185,6 +193,13 @@ async def environment_status(
         [
             "sh",
             "-c",
+            # The environment is run on the platform's Python, so a machine
+            # without one is answered for whether a runner is there yet or not:
+            # the shell stops here first, in the words of a connector that
+            # could not place it, or of one from before it placed any
+            # (`device_hub_rpc._platform_python_unknown`), and no restart is
+            # marked for a runner that could not start.
+            f": {PLATFORM_PYTHON}; "
             f'release="$(cat "{sandbox}" 2>/dev/null)"; export HOME="{home}"; '
             # The runner finds the room's status under `Path.home()`, which on
             # Windows is USERPROFILE and not HOME. Exported as HOME alone, a
@@ -198,7 +213,7 @@ async def environment_status(
             f'else set -- {candidates}; fi; for candidate in "$@"; do '
             'if [ -f "$candidate" ]; then '
             f"CHEESE_STATUS_WAIT={int(wait_ready)} CHEESE_SANDBOXED=${{release:+1}} "
-            f'python3 "$candidate" {action} || exit $?; '
+            f'{PLATFORM_PYTHON} "$candidate" {action} || exit $?; '
             "CHEESE_ENVIRONMENT_RAN=1; break; fi; done; "
             'if [ -z "$CHEESE_ENVIRONMENT_RAN" ]; then '
             "printf '%s' '{\"state\":\"pending\"}'; fi; " + reset_marker,
@@ -206,8 +221,28 @@ async def environment_status(
         timeout=10,
     )
     if result.get("exit") != 0:
+        stopped = [
+            line.split("CHEESE_PYTHON: ", 1)[1]
+            for line in str(result.get("stderr") or "").splitlines()
+            if "CHEESE_PYTHON: " in line
+        ]
+        if stopped:
+            # Why the connector has no Python of the platform's
+            # (`CHEESE_NO_PYTHON`), in its words: the machine's own failure,
+            # which the page and the room are told as it is.
+            raise DeviceNotReady(stopped[-1])
         raise ScreenSetupError(say("screenSetupStateUnreadable"))
     return json.loads(result.get("stdout") or '{"state":"pending"}')
+
+
+def unconfined(target: dict | None) -> bool:
+    """Whether the process started with ``target`` was kept from nothing on its
+    machine: a member's own Claude Code (``local``) whose session held the
+    machine whole. A target says so either way (`owner_provider`); one from
+    before it said, which only says ``local``, started unconfined, as every
+    member's own did then."""
+    target = target or {}
+    return bool(target.get("local")) and target.get("whole_machine", True) is not False
 
 
 def _another_session(running: dict | None, wanted: dict | None) -> bool:
@@ -222,6 +257,47 @@ def _another_session(running: dict | None, wanted: dict | None) -> bool:
 def _launcher_command(topic_id: uuid.UUID, seat: str = "") -> list[str]:
     """What a screen runs: the launcher file `_ship_launcher` wrote for this seat."""
     return ["bash", "-lc", f'exec bash "{launcher_path(topic_id, seat)}"']
+
+
+def screen_launch_env(
+    place: MachinePlace,
+    holes: MachineLaunch,
+    model_env: dict[str, str],
+    *,
+    token: str,
+    agent_configuration: str,
+) -> tuple[list[str], dict[str, str]]:
+    """The command and environment a screen is opened with, from where it runs
+    (``place``), what the harness launches there (``holes``) and the model's
+    environment (``screen_model_env``). ``CHEESE_AGENT_CONFIG`` in it is what
+    the running process is compared against (``screen_identity``).
+
+    Apart from ``_ensure_screen`` so that a test launching a real session takes
+    this environment as a device gets it, rather than merging the parts itself.
+    """
+    command, env = machine_launcher.screen_launch(place, holes, token=token)
+    env.update(model_env)
+    if place.execution_target is not None:
+        # The assigned executor already owns the checkout and its environment.
+        for name in (
+            "CHEESE_GIT_BRANCH",
+            "CHEESE_BRANCH_URL",
+            "CHEESE_ENVIRONMENT",
+            "CHEESE_PREVIEW_URL",
+            "CHEESE_PREVIEW_UP",
+        ):
+            env.pop(name, None)
+    # The machine reports its environment back, so this is the one value
+    # both sides of the seam can be asked for. Exported for every harness,
+    # not only the ones with an executor: a screen adopted after a backend
+    # restart is re-read from here, and one that came back without it read
+    # as a configuration change on its next turn, every turn.
+    env["CHEESE_AGENT_CONFIG"] = screen_identity.launch_identity(
+        agent_configuration=agent_configuration,
+        harness_contract=holes.contract,
+        execution_target=place.execution_target,
+    )
+    return command, env
 
 
 class DeviceChannel(Channel):
@@ -379,6 +455,13 @@ class DeviceChannel(Channel):
 
     # --- device / screen resolution ----------------------------------------
 
+    async def grant_holds(self, session: SessionRef) -> bool:
+        """Whether the processes this session runs still hold what they were
+        started with, asked before each input reaches one (`room.sessions`).
+        A session the platform runs is kept as every one is, so nothing it was
+        started with can be taken back; a member's own can (`OwnerChannel`)."""
+        return True
+
     async def _retire_screen(
         self, screen: HubScreen, *, topic_id: uuid.UUID, reason: str
     ) -> None:
@@ -497,7 +580,16 @@ class DeviceChannel(Channel):
             execution_token=execution_token,
             seat=seat,
         )
-        transfer = f'mkdir -p "{DEVICE_ROOT}/launch" && cat > "{path}" && ' + transfer
+        # The launch it ships runs the platform's programs on the connector's
+        # Python (`place.PLATFORM_PYTHON`): named first, so a connector with
+        # none is not sent a launch that would end at once. The hub holds the
+        # command back from one that has not said it has one
+        # (`device_hub.calls.exec`); one reached through an older connection
+        # owner says so in the shell's own words (`device_hub_rpc`).
+        transfer = (
+            f": {PLATFORM_PYTHON} && "
+            f'mkdir -p "{DEVICE_ROOT}/launch" && cat > "{path}" && ' + transfer
+        )
         started = time.monotonic()
         try:
             result = await self._hub.exec(
@@ -592,6 +684,12 @@ class DeviceChannel(Channel):
             execution_token=execution_token,
             seat=seat,
         )
+        # A live screen is asserted again after this (`reassert_screen`), and a
+        # connector that lost it starts it again from its launcher, which runs
+        # on the platform's Python. So the platform's Python is named first, as
+        # in the launcher's own shipment: a connector without one stops here
+        # and says why, and no screen is asserted on it.
+        transfer = f": {PLATFORM_PYTHON} && " + transfer
         try:
             result = await self._hub.exec(
                 device_id,
@@ -670,7 +768,7 @@ class DeviceChannel(Channel):
         async def execute(function, *args):
             result = await self._hub.exec(
                 screen.device_id,
-                ["python3", "-"],
+                [device_link.PYTHON, "-"],
                 stdin=resident_release.script(function, *args),
                 timeout=40,
             )
@@ -980,35 +1078,22 @@ class DeviceChannel(Channel):
         ):
             mark("screen_settled")
             return existing
-        holes = launch.on(place)
-        command, screen_env = machine_launcher.screen_launch(place, holes, token=token)
-        screen_env.update(model_env)
-        if execution_target is not None:
-            # The assigned executor already owns the checkout and its environment.
-            for name in (
-                "CHEESE_GIT_BRANCH",
-                "CHEESE_BRANCH_URL",
-                "CHEESE_ENVIRONMENT",
-                "CHEESE_PREVIEW_URL",
-                "CHEESE_PREVIEW_UP",
-            ):
-                screen_env.pop(name, None)
-        configuration = screen_identity.launch_identity(
+        command, screen_env = screen_launch_env(
+            place,
+            launch.on(place),
+            model_env,
+            token=token,
             agent_configuration=agent_configuration,
-            harness_contract=holes.contract,
-            execution_target=execution_target,
         )
-        # The machine reports its environment back, so this is the one value
-        # both sides of the seam can be asked for. Exported for every harness,
-        # not only the ones with an executor: a screen adopted after a backend
-        # restart is re-read from here, and one that came back without it read
-        # as a configuration change on its next turn, every turn.
-        screen_env["CHEESE_AGENT_CONFIG"] = configuration
+        configuration = screen_env["CHEESE_AGENT_CONFIG"]
         # Whether this turn leaves the screen running what it would be started
         # with today, so the next send to it may skip all of this
         # (``screen_ledger``). A relaunch or a release put off for running work
         # leaves it behind.
         settled = True
+        # What the screen is recorded as started with: this launch's target,
+        # unless the process kept running is not this launch's.
+        recorded = execution_target
         if existing is not None and existing.agent_configuration != configuration:
             # Asked only now: what a session was started with is not fully
             # known until the harness has been asked. Closing the session ends
@@ -1019,7 +1104,18 @@ class DeviceChannel(Channel):
             # so refusing turns until it ends is not waiting. A runner that
             # cannot be asked has nothing left running to lose.
             status = await self._runner(device_id, place.state, "ping")
-            if status is not None and (status.get("working") or status.get("tasks")):
+            # Except a process started holding the machine whole that holds it
+            # no longer (`owner_provider._holds_machine`): nothing on the
+            # machine is kept from it, so the revocation cannot wait for its
+            # work, and the next input goes to a process that is kept.
+            revoked = unconfined(existing.execution_target) and not unconfined(
+                execution_target
+            )
+            if (
+                not revoked
+                and status is not None
+                and (status.get("working") or status.get("tasks"))
+            ):
                 logger.info(
                     "device_screen_relaunch_deferred topic=%s sid=%s working=%s "
                     "tasks=%s",
@@ -1028,8 +1124,13 @@ class DeviceChannel(Channel):
                     bool(status.get("working")),
                     sorted((status.get("tasks") or {}).values()),
                 )
-                # Still what the running process was started with.
+                # Still what the running process was started with: its
+                # configuration, and what it may reach on the machine, which
+                # the launch recorded for it says (`unconfined`).
                 screen_env["CHEESE_AGENT_CONFIG"] = existing.agent_configuration
+                recorded = existing.execution_target
+                if recorded is not None:
+                    screen_env["CHEESE_EXECUTION_TARGET"] = json.dumps(recorded)
                 settled = False
             else:
                 await self._retire_screen(
@@ -1140,11 +1241,11 @@ class DeviceChannel(Channel):
             # reaches the running process). It stays as the reuse gate's truth.
             await self._hub.reassert_screen(existing, command=command, env=screen_env)
             mark("screen_reasserted")
-            existing.execution_target = execution_target
+            existing.execution_target = recorded
             updated = self._hub.update_screen(
                 existing.sid,
                 resource_id=existing.resource_id,
-                execution_target=execution_target,
+                execution_target=recorded,
             )
             if inspect.isawaitable(updated):
                 existing = await updated
@@ -1203,11 +1304,24 @@ class DeviceChannel(Channel):
         一间房里的两个队友各有一条会话，可能坐在两台机器上。
         """
 
-        await TopicService(db).get_or_404(session.topic_id)
+        room = await TopicService(db).get_or_404(session.topic_id)
         place = await AgentSessionService(db).place(
             session.topic_id, session.agent_handle, harness=session.harness
         )
-        host = place.machine if place else settings.agent_session_device_id
+        # A place in an older generation of the room is no place: the room was
+        # reopened, and its session starts where a new one would. The old
+        # place is where its conversation is, not where it runs
+        # (`session_move`).
+        if place is not None and place.resource_id != str(room.resource_id or room.id):
+            place = None
+        # A place another channel recorded is not this one's: a member's own
+        # login ran the session on their computer, and the project's model
+        # does not run there (`central_provider._center`).
+        host = (
+            place.machine
+            if place and place.channel == self.name
+            else settings.agent_session_device_id
+        )
         if not host:
             logger.error("session_host_unconfigured topic=%s", session.topic_id)
             raise ScreenSetupError(say("screenSessionMachineNotReady"))

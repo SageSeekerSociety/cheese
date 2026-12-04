@@ -58,8 +58,10 @@ import re
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import model_roles
@@ -413,18 +415,69 @@ async def save_rules(
     return row
 
 
-async def set_memory(session: AsyncSession, user_id: int, on: bool) -> AssistantRules:
+async def _own_rules(session: AsyncSession, user_id: int) -> AssistantRules:
+    """The person's stored rules, made with the defaults when there are none,
+    and locked until the caller commits: whatever else touches their memory
+    (a write of their 芝士, the tidy, turning memory off, clearing it) takes
+    this row first, so they happen one after another. Made by an insert that
+    yields to one made meanwhile: a row two callers both added would make
+    the second one fail."""
+    await session.execute(
+        insert(AssistantRules)
+        .values(user_id=user_id, ask=list(DEFAULT_ASK), allow_text="", ask_text="")
+        .on_conflict_do_nothing(index_elements=[AssistantRules.user_id])
+    )
+    row = await session.get(
+        AssistantRules, user_id, with_for_update=True, populate_existing=True
+    )
+    assert row is not None
+    return row
+
+
+async def memory_on(session: AsyncSession, user_id: int, *, lock: bool) -> bool:
+    """Whether the person's 芝士 may use their memory now. ``lock`` holds
+    their rules row (made if they have none) until the caller commits: a
+    write made under it cannot land after memory was turned off or cleared
+    (both take the row first)."""
+    if lock:
+        return bool((await _own_rules(session, user_id)).memory)
+    return bool((await rules_of(session, user_id)).memory)
+
+
+async def set_memory(
+    session: AsyncSession, user_id: int, on: bool, *, now: datetime
+) -> AssistantRules:
     """Whether the person's 芝士 uses and keeps a memory of them; the caller
-    commits."""
-    row = await session.get(AssistantRules, user_id)
-    if row is None:
-        row = AssistantRules(
-            user_id=user_id, ask=list(DEFAULT_ASK), allow_text="", ask_text=""
-        )
-        session.add(row)
+    commits. Turned back on, the tidy reads their conversations from ``now``:
+    what they said while it was off is not taken into memory afterwards."""
+    row = await _own_rules(session, user_id)
+    if on and row.memory is False:
+        row.memory_tidy_cursor = tidy_cursor_from(now)
     row.memory = on
     await session.flush()
     return row
+
+
+def tidy_cursor_from(now: datetime) -> dict:
+    """Where the tidy reads a person's conversations from, when it is to read
+    nothing said before ``now`` (``memory_tidy.TidyCursor``)."""
+    return {"cursor": None, "pending_backlog": False, "cutoff_at": now.isoformat()}
+
+
+async def memory_cleared(session: AsyncSession, user_id: int, now: datetime) -> None:
+    """The person cleared their memory at ``now``: the tidy reads their
+    conversations from then on, and an answer still being written then is
+    kept without its memory's words. The caller commits."""
+    row = await _own_rules(session, user_id)
+    row.memory_tidy_cursor = tidy_cursor_from(now)
+    row.memory_cleared_at = now
+    await session.flush()
+
+
+async def memory_cleared_at(session: AsyncSession, user_id: int) -> datetime | None:
+    """When the person last cleared their memory, holding their rules until
+    the caller commits: a clear after this waits for it."""
+    return (await _own_rules(session, user_id)).memory_cleared_at
 
 
 async def recent(

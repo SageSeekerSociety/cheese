@@ -3,10 +3,13 @@ import type { Block } from '../../cx_types'
 
 import { computed, onUnmounted, ref } from 'vue'
 
+import { parseDiffLines } from '../../lib/diff'
 import { noticeText } from '../../lib/noticeText'
-import { displayRecord, recordParts } from '../../lib/sessionRecords'
-import { toolLabel } from '../../lib/toolLabels'
+import { displayRecord, keepScrubMarks, recordParts } from '../../lib/sessionRecords'
+import { toolLabel, toolPreview } from '../../lib/toolLabels'
 import MarkdownView from '../common/MarkdownView.vue'
+
+import ChangesDiff from './ChangesDiff.vue'
 
 import { t } from '@/i18n'
 
@@ -30,6 +33,9 @@ const emit = defineEmits<{ (e: 'settle'): void }>()
 function settleArrival(e: AnimationEvent) {
   if (e.animationName.startsWith('site-arrive')) emit('settle')
 }
+// 原始记录里的正文和思考逐字显示，不当 Markdown 渲染：记录里的字就是读的人要核对的东西，
+// 渲染会吃掉其中的记号。凭据清洗留下的 `***` 就是一例，渲染后成了空的粗斜体，看不见了。
+// 思考只在原始记录里出现，所以总是逐字。
 const parts = computed(() => recordParts(props.block).filter((p) => props.raw || p.kind !== 'thinking'))
 const json = computed(() =>
   props.block.meta?.before_launch
@@ -58,6 +64,12 @@ const exchange = computed(() => {
   if (kind === 'done') return t('work.room.site.exchange.done', { name })
   return t('work.room.site.exchange.asked', { name })
 })
+// 芝士改了一条记忆：那一行说改了哪一条，改动本身（字段 diff）收在下面，点开看。
+const memoryDiff = computed(() =>
+  !props.block.meta?.record && props.block.meta?.event_type === 'memory_changed' && props.block.meta?.detail
+    ? parseDiffLines(String(props.block.meta.detail))
+    : null
+)
 const images = ref<Record<string, string>>({})
 const imageError = ref(false)
 const long = (text = '') => text.length > 900 || text.split('\n').length > 12
@@ -93,6 +105,10 @@ onUnmounted(() => Object.values(images.value).forEach((url) => URL.revokeObjectU
     <p v-else-if="!block.meta?.record" class="record-row__status">
       {{ block.meta?.before_launch ? t('work.room.site.beforeLaunch') : platformText }}
     </p>
+    <details v-if="memoryDiff" class="record-row__detail">
+      <summary>{{ noticeText(block, 'detail_label') }}</summary>
+      <ChangesDiff :lines="memoryDiff" inline />
+    </details>
     <details v-if="!block.meta?.record && block.meta?.error">
       <summary>{{ t('work.room.site.fullOutput') }}</summary>
       <pre>{{ block.meta.error }}</pre>
@@ -100,12 +116,12 @@ onUnmounted(() => Object.values(images.value).forEach((url) => URL.revokeObjectU
     <template v-for="(part, index) in parts" :key="index">
       <details v-if="part.kind === 'thinking'" class="record-row__thinking">
         <summary>{{ t(part.text ? 'work.room.site.thinking' : 'work.room.site.noThinking') }}</summary>
-        <MarkdownView v-if="part.text" :source="part.text" as="chat" />
+        <pre v-if="part.text">{{ part.text }}</pre>
       </details>
       <details v-else-if="part.kind === 'tool'" class="record-row__tool" :class="{ 'record-row--failed': part.failed }">
         <summary>
           <strong>{{ part.action ? toolLabel(part.action) : toolLabel(part.name || '', part.input) }}</strong>
-          <span>{{ part.preview }}</span>
+          <span>{{ toolPreview(part) }}</span>
           <span v-if="part.failed">{{ t('work.room.site.failed') }}</span>
         </summary>
         <pre>{{
@@ -159,11 +175,15 @@ onUnmounted(() => Object.values(images.value).forEach((url) => URL.revokeObjectU
           <summary>
             {{ t('work.room.site.expandAll', { count: part.text?.split('\n').length }) }}
           </summary>
-          <div class="record-row__prose"><MarkdownView :source="part.text || ''" as="chat" /></div>
+          <pre v-if="raw">{{ part.text }}</pre>
+          <div v-else class="record-row__prose">
+            <MarkdownView :source="keepScrubMarks(part.text || '')" as="chat" />
+          </div>
         </details>
         <pre class="record-row__preview">{{ head(part.text) }}</pre>
       </template>
-      <MarkdownView v-else-if="part.kind === 'text'" :source="part.text || ''" as="chat" />
+      <pre v-else-if="part.kind === 'text' && raw">{{ part.text }}</pre>
+      <MarkdownView v-else-if="part.kind === 'text'" :source="keepScrubMarks(part.text || '')" as="chat" />
       <p v-else-if="part.kind === 'status'" class="record-row__status">
         {{ t(`work.room.site.status.${part.label}`) }} {{ part.text }}
       </p>

@@ -8,13 +8,25 @@ environment, its sandbox, the work lease and the platform tools are a central
 session's. Nothing runs on the platform's session host and nothing goes
 through the metering proxy.
 
-The owner's machine has no forwarded project view and no namespace of its own
-(both are Linux's, and the session host here may be a Mac or a Windows PC).
-So when the environment is on that same machine the session sees the project
-where the executor holds it; when it is elsewhere, the session works in a
-directory of its own holding a copy of the project's instructions, skills,
-rules and agents, and its paths are rewritten to the executor's on their way
-there (`client.prepare`).
+The owner's machine has no forwarded project view (that is Linux's, and the
+session host here may be a Mac or a Windows PC). So when the environment is
+on that same machine the session sees the project where the executor holds
+it; when it is elsewhere, the session works in a directory of its own holding
+a copy of the project's instructions, skills, rules and agents, and its paths
+are rewritten to the executor's on their way there (`client.prepare`).
+
+That machine — an enrolled team device or a bare credential host — may hold
+other members' seats and other logins, as a team's one server logged in to
+one subscription holds every member's teammate. So on Linux and macOS the
+session is kept to its own room, seat, runner state and login there, as a
+central session is on the session host (`namespace._keep_own`), unless the
+session itself holds that machine whole: its execution environment is that
+machine, self-hosted, which only an administrator of the device's team can
+choose and which gives the session everything on the machine
+(`agent.environment`). Then nothing on the machine is kept from it, and it
+runs as the machine's own. Which teammate owns the connection does not enter
+into it; where its credential is does. A connection sealed on the platform
+runs on the session host instead, isolated as every central session is.
 
 Which machine runs the session: the one holding the model connection the
 agent was added with, and no other — a subscription's login never leaves the
@@ -32,14 +44,22 @@ session runs on the deployment's session host like the project's own agents
 import asyncio
 import hashlib
 import logging
+import uuid
 from contextlib import asynccontextmanager
 
+from app.core.config import settings
 from app.core.db import async_session_factory
+from app.core.device_failures import DeviceCallError
 from app.core.errors import BaseError
 from app.core.sentences import say
+from app.domain.agent import private_chat
 from app.domain.agent.central_provider import CentralChannel
+from app.domain.agent.device_hub import DeviceOffline
+from app.domain.agent.device_provider import unconfined
+from app.domain.agent.environment import SelfHosted, environment_now, self_hosts
 from app.domain.agent.harness import SessionRef
 from app.domain.agent.harness.channel import Placement, ScreenSetupError
+from app.domain.agent.machine_address import device_api_base
 from app.domain.agent.place import (
     OWN_KEY,
     OWN_LOGIN_ID,
@@ -48,6 +68,7 @@ from app.domain.agent.place import (
     OWN_MODEL_BASE_URL,
     OWN_MODEL_KEY,
 )
+from app.domain.agent.platform_failure_session_start import classify_session_start
 from app.domain.agent_instance import account_connections
 from app.domain.agent_instance.models import AgentInstance
 from app.domain.agent_instance.own import (
@@ -55,10 +76,16 @@ from app.domain.agent_instance.own import (
     owned_instance,
     unusable,
 )
+from app.domain.agent_session.models import AgentSession
+from app.domain.agent_session.services import AgentSessionService
+from app.domain.conversation.services import room_of
 from app.domain.device.login_kind import ConnectionKind
 from app.domain.device.models import DeviceClaudeLoginRow
 from app.domain.project.reads import load_project
+from app.domain.room_task.models import Task
 from app.domain.topic.services import TopicService
+from app.domain.topic_membership.services import TopicMemberService
+from app.domain.user.services import user_by_handle
 
 logger = logging.getLogger(__name__)
 
@@ -99,12 +126,185 @@ class OwnerChannel(CentralChannel):
         # The machine holding its connection, as this turn resolved it.
         return precheck.machine
 
-    def _deferred_target(self, target: dict, *, apart: bool) -> dict:
-        # No forwarded view and no namespace on the owner's machine: the
+    async def _deferred_target(
+        self, target: dict, *, session: SessionRef, center: str, apart: bool
+    ) -> dict:
+        # No forwarded view on the owner's machine: the
         # session sees the project at the executor's own path when the
         # executor is on this machine, and in a directory of its own when it
-        # is on another (`apart`) or not yet leased.
-        return {**target, "local": True, **({"apart": True} if apart else {})}
+        # is on another (`apart`) or not yet leased. Part of the target, so a
+        # session idle when its environment moves onto or off its machine
+        # starts again kept or not (`screen_identity.launch_identity`).
+        whole = await self._holds_machine(session, target["session_id"], center)
+        return {
+            **target,
+            "local": True,
+            **({"apart": True} if apart else {}),
+            # Said either way: a target that does not say was launched before
+            # a member's own could be kept, unconfined (`device_provider`).
+            "whole_machine": whole,
+            # The machine it is started on: what a process started holding it
+            # asks about before each of its turns (`claude_code.grant`).
+            "machine": center,
+        }
+
+    async def _scratch(
+        self,
+        project_id: uuid.UUID,
+        resource: uuid.UUID,
+        *,
+        session: SessionRef,
+        session_id: uuid.UUID,
+        center: str,
+    ) -> tuple[dict, dict]:
+        """A private chat's scratch is the bounded container a chat with a
+        project's agent has, on the platform's session host, and this session
+        runs on its owner's computer: it reaches the container through the
+        platform (`private_chat.relay_targets`). Nothing of the computer is
+        the scratch, so a computer with no container runtime, or one with no
+        sandbox at all, has the same scratch as any other."""
+        host = settings.agent_session_device_id
+        if not host or not self._hub.is_online(host):
+            raise ScreenSetupError(say("screenCentralMachineOffline"))
+        async with (self._session_factory or async_session_factory)() as db:
+            api = await device_api_base(db, center, settings.connector_public_base)
+            host_api = await device_api_base(db, host, settings.connector_public_base)
+            # Whose chat this is: the person in it, who need not be the agent's
+            # owner (any member of the project may talk with it). The bound on
+            # containers is that person's, so one member opening chats never
+            # takes another's scratch (`private.make_room`).
+            # A chat whose roster is not its two seats any more (one was
+            # revoked) has nobody else in it to count against: its agent's
+            # owner, whose subscription runs it, is the one.
+            seats = await TopicMemberService(db).private_seats(session.conversation_id)
+            person = await user_by_handle(db, seats[0]) if seats else None
+            owned = await owned_by_session(db, project_id, session.agent_handle)
+        if person is not None:
+            member = person.id
+        elif owned is not None:
+            member = owned.owner_user_id
+        else:
+            raise ScreenSetupError(say("screenAgentIdentityMissing"))
+        return private_chat.relay_targets(
+            project_id,
+            resource,
+            session_id=session_id,
+            conversation_id=session.conversation_id,
+            member=member,
+            machine=center,
+            api=api,
+            host_api=host_api,
+        )
+
+    async def _ready_scratch(
+        self,
+        scratch: dict,
+        *,
+        session: SessionRef,
+        project_id: uuid.UUID,
+        agent_handle: str,
+        token: str,
+    ) -> None:
+        """The container started on the session host before the session is,
+        with what a session there would give it: the platform's address as
+        that host reaches it, and this session's credential for the `cheese`
+        commands run in it. Nothing else of the session's environment goes."""
+        env = {
+            "CHEESE_API": scratch["api"],
+            "CHEESE_TOKEN": token,
+            "CHEESE_PROJECT": str(project_id),
+            "CHEESE_TOPIC": str(session.conversation_id),
+            "CHEESE_AUTHOR": agent_handle,
+        }
+        try:
+            taken = await private_chat.ensure_relay(scratch, env, hub=self._hub)
+        except (RuntimeError, DeviceCallError, DeviceOffline) as error:
+            failure = classify_session_start(str(error))
+            raise ScreenSetupError(
+                failure.content, failure_code=failure.code, log=str(error)
+            ) from error
+        if taken:
+            logger.info(
+                "private_scratch_made_room member=%s taken=%s",
+                scratch.get("member"),
+                ",".join(taken),
+            )
+
+    async def _holds_machine(
+        self, session: SessionRef, session_id: str, machine: str
+    ) -> bool:
+        """Whether the session holds ``machine`` whole (`holds_machine`)."""
+        async with (self._session_factory or async_session_factory)() as db:
+            row = await AgentSessionService(db).by_id(uuid.UUID(session_id))
+            whole = row is not None and await holds_machine(db, row, machine)
+            await db.commit()
+        return whole
+
+    async def grant_holds(self, session: SessionRef) -> bool:
+        """Whether every process of this session that nothing on its machine
+        is kept from still holds that machine whole; one that does not is
+        stopped here, and False says the input must go to a process started
+        again, kept.
+
+        Asked where every input reaches a process (`room.sessions._submit`),
+        about the processes of the session the input is for and no other: a
+        process of another seat in the same conversation is asked about at
+        that seat's own inputs, and its runner asks before each of its turns
+        (`claude_code.grant`), so a seat neither waits on nor answers for a
+        machine it does not run on. A screen whose session row is gone is
+        that row's seat's (``agent_handle``). The processes are found under
+        the conversation they run for, a task's own and not its room's.
+
+        A process the platform holds no record of — none of this seat's
+        screens is known, its machine reconnecting, or its unconfined
+        screen's target names no session — may be one started before its
+        runner asked before each turn, and nothing here can tell whether it
+        holds its machine: it is given no input (False) until it is started
+        again. A kept screen that names no session, a private chat's scratch
+        container, holds nothing it could lose and takes its input."""
+        revoked = []
+        known = False
+        async with (self._session_factory or async_session_factory)() as db:
+            for screen in self._hub.screens_for_topic(session.conversation_id):
+                target = screen.execution_target or {}
+                if not target.get("session_id"):
+                    # A target that names no session: a private chat's
+                    # scratch container, kept from the machine and so known
+                    # to hold nothing it could lose, or a member's own from a
+                    # release before targets named their session.
+                    if screen.agent_handle == session.agent_handle:
+                        known = True
+                        if unconfined(target):
+                            revoked.append(screen)
+                    continue
+                row = await AgentSessionService(db).by_id(
+                    uuid.UUID(str(target["session_id"]))
+                )
+                handle = row.agent_handle if row is not None else screen.agent_handle
+                if handle != session.agent_handle:
+                    continue
+                known = True
+                if not unconfined(target):
+                    continue
+                if row is None or not await holds_machine(db, row, screen.device_id):
+                    revoked.append(screen)
+            await db.commit()
+        for screen in revoked:
+            logger.info(
+                "unconfined_process_stopped conversation=%s device=%s sid=%s",
+                session.conversation_id,
+                screen.device_id,
+                screen.sid,
+            )
+            try:
+                await self._retire_screen(
+                    screen, topic_id=session.conversation_id, reason="grant_revoked"
+                )
+            except DeviceOffline:
+                # It cannot be reached, so nothing reaches it either; the
+                # next input after it is back is asked again.
+                pass
+        return known and not revoked
 
     @asynccontextmanager
     async def prepare_session(self, **kwargs):
@@ -235,6 +435,33 @@ class AccountChannel(CentralChannel):
                 f"{prepared.env.get('CHEESE_AGENT_CONFIG', '')}:{identity}".encode()
             ).hexdigest()
             yield prepared
+
+
+async def holds_machine(db, row: AgentSession, machine: str) -> bool:
+    """Whether the session ``row`` holds ``machine`` whole: its execution
+    environment is that machine, self-hosted, and the machine is still one
+    the project's tools may run on unconfined, as the executor asks before
+    running them there (`session_work`). Then it is given everything there,
+    and nothing there is kept from its own Claude Code either. A machine
+    unbound since keeps its logins under the same id (a credential host), so
+    the id alone grants nothing. Asking writes nothing: a session with no
+    environment of its own yet is answered by the default its first tool call
+    would take, and keeps following that default until then."""
+    room_id = await room_of(db, row.conversation_id)
+    topic = await TopicService(db).get_or_404(room_id)
+    project = await load_project(db, topic.project_id)
+    task = (
+        await db.get(Task, row.conversation_id)
+        if row.conversation_id != room_id
+        else None
+    )
+    environment = await environment_now(db, row, topic, task, project)
+    return (
+        isinstance(environment, SelfHosted)
+        and environment.device_id == machine
+        and project is not None
+        and await self_hosts(db, machine, project.id)
+    )
 
 
 async def owner_is_away(db, instance_id, hub) -> bool:

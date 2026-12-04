@@ -45,6 +45,7 @@ ROOM_TOOLS = frozenset(
         "cheese_run_records",
         "cheese_routine",
         "cheese_skill",
+        "cheese_memory",
         "platform_request",
         "Read",
         "Write",
@@ -60,8 +61,8 @@ ROOM_TOOLS = frozenset(
 #: The channel's main line: it talks with the members and coordinates the
 #: channel's tasks, so it holds what that takes and none of the tools that do
 #: the work — that is a task's. It reads files and looks things up (`Read`,
-#: `Bash`) to write a clear task, and writes only its memory (`Write`, `Edit`,
-#: held to `~/.cheese/memory/` by the platform). `cheese_doc` reads and edits
+#: `Bash`) to write a clear task, writes no file, and keeps the project's
+#: memory with the memory tool (`cheese_memory`). `cheese_doc` reads and edits
 #: the project's goals, which its opening shows. `cheese_find` finds what was
 #: said weeks ago or in another channel, which a session living for weeks needs.
 #: `cheese_hand_in` hands the project's work in to its 题目 for the member who
@@ -85,12 +86,11 @@ MAIN_LINE_TOOLS = frozenset(
         "cheese_web",
         "cheese_help",
         "cheese_session.status",
+        "cheese_memory",
         "platform_request",
         "Skill",
         "Read",
         "Bash",
-        "Write",
-        "Edit",
     }
 )
 
@@ -152,9 +152,9 @@ def _has_doc(facts: Facts) -> bool:
 
 
 def _memory_synced(facts: Facts) -> bool:
-    """这一轮的骨架会把记忆文件同步回平台（Claude Code）"""
+    """这一轮的骨架记得住项目记忆，手里有记忆工具（Claude Code）"""
     # The memory rules follow the harness this turn runs: one that does not
-    # sync the tree back would read them and think it writes project memory.
+    # hold the memory tool would read them and look for a tool it lacks.
     return facts.memory_synced
 
 
@@ -258,7 +258,12 @@ MAIN_LINE_OPENING = frozenset(
 
 
 def _room(
-    kind: Kind, skills: tuple[str, ...], memory: str, *, cold: bool = True
+    kind: Kind,
+    skills: tuple[str, ...],
+    memory: str,
+    *,
+    generation: int,
+    cold: bool = True,
 ) -> Profile:
     return Profile(
         kind=kind,
@@ -268,6 +273,7 @@ def _room(
         opening=ROOM_OPENING,
         notice="notices/publication",
         reminders=_ROOM_REMINDERS,
+        generation=generation,
         compacts_when_cold=cold,
     )
 
@@ -285,19 +291,30 @@ PROFILES: dict[Kind, Profile] = {
         reply_held=False,
         answers_the_platform=True,
         narrowed=True,
-        writes="memory",
         effort="high",
         # 1: the main line coordinates tasks instead of doing the work (#5287);
         # a main line started before that copies its own earlier turns.
-        generation=1,
+        # 2: memory is kept with the memory tool, not as files the session
+        # writes; one started before that writes files nobody reads.
+        generation=2,
         compacts_when_cold=True,
     ),
-    Kind.task: _room(Kind.task, ("chat", CARRIED), "memory/multi_person", cold=False),
-    Kind.thread: _room(Kind.thread, ("chat", CARRIED), "memory/multi_person"),
+    # Generation 1 of the three: memory is kept with the memory tool, not as
+    # files the session writes; one started before that writes files nobody
+    # reads.
+    Kind.task: _room(
+        Kind.task, ("chat", CARRIED), "memory/multi_person", generation=1, cold=False
+    ),
+    Kind.thread: _room(
+        Kind.thread, ("chat", CARRIED), "memory/multi_person", generation=1
+    ),
     # 私聊是名册两席的房间（结论 19），所以它先拿房间那份发布契约，private-chat
     # 只补私聊独有的那几条。
     Kind.private: _room(
-        Kind.private, ("chat", CARRIED, "private-chat"), "memory/private_chat"
+        Kind.private,
+        ("chat", CARRIED, "private-chat"),
+        "memory/private_chat",
+        generation=1,
     ),
     Kind.document: Profile(
         kind=Kind.document,
@@ -326,12 +343,6 @@ PROFILES: dict[Kind, Profile] = {
             Include("personal/computer", needs=("computer",)),
         ),
         tools=PERSONAL_TOOLS,
-    ),
-    Kind.dream_team: Profile(
-        kind=Kind.dream_team, system=(Include("dream/team"),), tools=frozenset()
-    ),
-    Kind.dream_private: Profile(
-        kind=Kind.dream_private, system=(Include("dream/private"),), tools=frozenset()
     ),
     Kind.situation: Profile(
         kind=Kind.situation,

@@ -9,30 +9,24 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-# A `timeout` named as another implementation, built on the real one, that
-# lacks the behaviour TIMEOUT_VARIANT names: "no-forward" drops TERM sent to
-# it, "no-kill" ignores --kill-after, "wrong-status" exits 1 where the real one
-# exits 124 or 137, and "renamed" lacks nothing.
+# A `timeout` named as another implementation, built on the real one. With
+# TIMEOUT_VARIANT "late-start" it ignores TERM sent to it during its first
+# 0.3s, standing in for a real `timeout` that a TERM sent the moment its
+# command is up can miss; "renamed" changes nothing else.
 VARIANT_TIMEOUT = r"""#!/usr/bin/env bash
 if [[ "$1" == --version ]]; then
   printf 'timeout (uutils coreutils) 0.10.0\n'
   exit 0
 fi
-if [[ "$TIMEOUT_VARIANT" == no-kill && "$1" == --kill-after=* ]]; then shift; fi
-if [[ "$TIMEOUT_VARIANT" == no-forward ]]; then
-  trap ':' TERM
-else
-  trap 'kill -TERM "$child" 2>/dev/null' TERM
-fi
+trap ':' TERM
 "$REAL_TIMEOUT" "$@" <&0 &
 child=$!
+if [[ "$TIMEOUT_VARIANT" == late-start ]]; then
+  "$TEST_PYTHON" -c 'import time; time.sleep(0.3)'
+fi
+trap 'kill -TERM "$child" 2>/dev/null' TERM
 while wait "$child" 2>/dev/null; kill -0 "$child" 2>/dev/null; do :; done
 wait "$child"
-status=$?
-if [[ "$TIMEOUT_VARIANT" == wrong-status ]] && (( status == 124 || status == 137 )); then
-  exit 1
-fi
-exit "$status"
 """
 HTTP_503 = (
     " snapshots Pulling \n"
@@ -419,8 +413,8 @@ fi
                 self.assert_no_start(calls)
 
     def test_a_timeout_with_the_needed_behaviours_runs_the_pull_whatever_it_is(self):
-        # #5118: a timeout that forwards TERM, kills after the grace and exits
-        # 124/137 runs the pull, whichever implementation it reports.
+        # #5118: the pull runs whichever implementation `timeout --version`
+        # reports; nothing gates it on a vendor's name.
         result, calls = self.run_start(
             [(0, " forgejo Pulled\n")], timeout_variant="renamed"
         )
@@ -432,18 +426,20 @@ fi
             self.docker_actions(calls, "up"), [["up", "-d", "--pull", "never"]]
         )
 
-    def test_a_timeout_lacking_a_needed_behaviour_stops_before_pulling_naming_it(self):
-        for variant, named in (
-            ("no-forward", "forwards TERM to its command"),
-            ("no-kill", "sends KILL after the --kill-after grace"),
-            ("wrong-status", "exits 124 on timeout and 137 after KILL"),
-        ):
-            with self.subTest(variant=variant):
-                result, calls = self.run_start([(0, "")], timeout_variant=variant)
-                self.assertEqual(result.returncode, 2, result.stderr)
-                self.assertIn(named, result.stderr)
-                self.assertEqual(self.docker_actions(calls, "pull"), [], calls)
-                self.assert_no_start(calls)
+    def test_a_timeout_slow_to_take_signals_at_start_still_runs_the_pull(self):
+        # A real `timeout`, GNU or uutils, can lose a TERM sent the moment its
+        # command is up. Nothing the pull does sends one then, so such a
+        # timeout runs the pull like any other.
+        result, calls = self.run_start(
+            [(0, " forgejo Pulled\n")], timeout_variant="late-start"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.docker_actions(calls, "pull"), [["pull", "--policy", "missing"]]
+        )
+        self.assertEqual(
+            self.docker_actions(calls, "up"), [["up", "-d", "--pull", "never"]]
+        )
 
     def test_cached_images_still_use_missing_policy_and_never_pull_on_start(self):
         result, calls = self.run_start([(0, "")])

@@ -15,7 +15,7 @@ import type { Component } from 'vue'
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 
-import i18n, { localeReady } from '@/i18n'
+import i18n, { loadPlatformSentences, localeReady } from '@/i18n'
 import vuetify from '@/plugins/vuetify'
 import { applyResolvedTheme } from '@/theme'
 
@@ -60,4 +60,7 @@ void localeReady.then(async () => {
     .use(createPinia())
     .use(demoRouter())
     .mount('#app')
+  // 画面里有后端说的那类话（设备说的不能放沙箱的原因），和 main.ts 一样挂载后取，
+  // 不然预览站上永远是空的。
+  void loadPlatformSentences()
 })

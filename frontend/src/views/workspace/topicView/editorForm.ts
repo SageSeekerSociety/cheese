@@ -18,6 +18,12 @@ export type TaskForm = 'chat' | 'editor'
 
 const KEY = 'cheesex.taskForm.'
 
+/** 这件任务下一次打开时摆成这一种（从别处进来，已经知道读者要哪一种）。 */
+export function chooseTaskForm(taskId: string, form: TaskForm) {
+  if (form === 'editor') storageSet(KEY + taskId, form)
+  else storageRemove(KEY + taskId)
+}
+
 export function useTaskForm(opts: {
   taskId: () => string | null | undefined
   /** 这一刻有得选：桌面上，页面的几块由外壳并排摆开。 */
@@ -40,9 +46,7 @@ export function useTaskForm(opts: {
   function choose(form: TaskForm) {
     chosen.value = form
     const id = opts.taskId()
-    if (!id) return
-    if (form === 'editor') storageSet(KEY + id, form)
-    else storageRemove(KEY + id)
+    if (id) chooseTaskForm(id, form)
   }
 
   const onScreen = ref(true)
@@ -81,4 +85,24 @@ export function useTaskForm(opts: {
   onBeforeUnmount(putBack)
 
   return { chosen, editor, choose }
+}
+
+/**
+ * 在任务页上任何地方按 Ctrl+Shift+F（macOS 上 ⌘⇧F）：搜这件任务的文件（`run`：换到编辑器、摆出左栏、
+ * 翻到「搜索」）。按在捕获阶段接住：焦点在编辑器或终端里时也是这一下，不先让它们吃掉。
+ */
+export function useSearchShortcut(opts: { enabled: () => boolean; run: () => void }) {
+  const onScreen = ref(true)
+  onActivated(() => (onScreen.value = true))
+  onDeactivated(() => (onScreen.value = false))
+  function onKeydown(event: KeyboardEvent) {
+    if (!onScreen.value || !opts.enabled()) return
+    if (!(event.ctrlKey || event.metaKey) || !event.shiftKey || event.altKey) return
+    if (event.code !== 'KeyF' && event.key.toLowerCase() !== 'f') return
+    event.preventDefault()
+    event.stopPropagation()
+    opts.run()
+  }
+  window.addEventListener('keydown', onKeydown, { capture: true })
+  onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, { capture: true }))
 }

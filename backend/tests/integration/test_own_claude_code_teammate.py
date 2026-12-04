@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 import pytest
 from sqlalchemy import select
 
+from app.api.deps import get_chat_service
 from app.core.sandbox_auth import mint_scoped_token
 from app.domain.agent.harness.claude_code import owner_login
 from app.domain.agent_instance.models import OwnAgent
@@ -19,6 +20,7 @@ from tests.integration.conftest import (
     new_project,
     open_task,
     post_message,
+    room_socket,
     session_auth_headers,
 )
 from tests.support.devices import enrollment_team, place_in_project_team
@@ -29,6 +31,7 @@ def _log_in_claude_code(client, handle: str, machine: str = "", **login) -> str:
     one model connection, named by the machine."""
 
     login.setdefault("auth_method", "claude.ai")
+    model = login.pop("model", None) or "sonnet"
 
     async def run():
         async with client.test_factory() as db:
@@ -41,15 +44,16 @@ def _log_in_claude_code(client, handle: str, machine: str = "", **login) -> str:
                 supply=Supply.self_hosted,
                 team_id=await enrollment_team(devices, user.id),
             )
+            await devices.issue_token(device.device_id)
             db.add(
                 DeviceClaudeLoginRow(
                     team_id=device.team_id,
                     owner_user_id=user.id,
-                    device_id=device.device_id,
+                    host_id=device.device_id,
                     installed=True,
                     logged_in=True,
                     checked_at=datetime.now(UTC),
-                    allowed_models=[login.get("model") or "sonnet"],
+                    allowed_models=[model],
                     **login,
                 )
             )
@@ -59,15 +63,15 @@ def _log_in_claude_code(client, handle: str, machine: str = "", **login) -> str:
     return asyncio.run(run())
 
 
-def _add(client, project_id, handle: str, connection: str):
+def _add(client, project_id, handle: str, connection: str, model: str = "sonnet"):
     # These roster scenarios enroll the fixture device in the project's team.
     async def setup():
         async with client.test_factory() as db:
             row = await db.get(DeviceClaudeLoginRow, connection)
             if row is None:
-                return "sonnet", "missing"
+                return model, "missing"
             await place_in_project_team(
-                sql_device_service(db), row.device_id, uuid.UUID(project_id)
+                sql_device_service(db), row.host_id, uuid.UUID(project_id)
             )
             # 这份连接跟着机器归队：`logins(team_id)` 认的是**登录行**的 team_id，
             # 只把机器挪过去，连接还在原来那个团队名下，加队友时就看不着它。
@@ -76,7 +80,7 @@ def _add(client, project_id, handle: str, connection: str):
             team = await db.get(Project, uuid.UUID(project_id))
             row.team_id = team.team_id
             await db.commit()
-            return "sonnet", row.device_id
+            return model, row.host_id
 
     model, device = client.portal.call(setup)
     return client.post(
@@ -816,3 +820,32 @@ def test_a_routine_can_use_the_rooms_personal_agent(client):
 
     assert refused.status_code == 200, refused.text
     assert len(_rules_in(client, project_id, room_id, "alice")) == 1
+
+
+def test_called_in_a_channel_it_hears_a_model_the_project_does_not_list(
+    client, stub_hooks
+):
+    """Its model is its owner's login's, not the project's catalogue: a
+    model the login runs and the project lists nowhere still answers."""
+    project, room = _project_with_bob(client)
+    login = _log_in_claude_code(client, "alice", model="haiku")
+    added = _add(client, project, "alice", login, model="haiku")
+    assert added.status_code == 200, added.text
+    seat = _own_row(_members(client, project, "alice"), "alice")["handle"]
+    seated = client.post(
+        f"/topics/{room}/members",
+        json={"handle": seat, "role": "member", "actor": "alice"},
+        headers=session_auth_headers("alice"),
+    )
+    assert seated.status_code == 200, seated.text
+    # Where a member's own Claude Code runs: this test's one stub machine.
+    client.app.dependency_overrides[get_chat_service]()._compute._owned[
+        ("claude-code", False)
+    ] = stub_hooks.runtime
+
+    with room_socket(client, room, "alice") as ws:
+        post_message(client, room, "alice", {"content": f"<@{seat}> 只回复一个字"})
+        while (frame := ws.receive_json())["type"] not in ("done", "error"):
+            pass
+    assert frame["type"] == "done", frame
+    assert "只回复一个字" in (stub_hooks.last_prompt or "")

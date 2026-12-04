@@ -27,7 +27,7 @@ from tests.support.seat_channel import SeatChannel
 
 
 def hear(runtime, reader) -> None:
-    runtime.report_to(reader, unread=lambda _topic: None, memory=AsyncMock())
+    runtime.report_to(reader, unread=lambda _topic: None)
 
 
 @pytest.mark.anyio
@@ -300,6 +300,7 @@ async def test_a_codex_that_did_not_start_says_one_sentence_and_keeps_its_stderr
             agent_user_id=1,
             agent_handle="a",
             token="t",
+            retired=None,
             env={
                 "CHEESE_EXECUTION_TARGET": json.dumps(
                     {"kind": "device", "mcp_servers": []}

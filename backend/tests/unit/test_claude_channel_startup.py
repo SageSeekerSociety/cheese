@@ -50,6 +50,11 @@ class Host:
     refusal = ""
     refused: StartRefused | None = None
 
+    async def grant_holds(self, session) -> bool:
+        """A session the platform runs is kept as every one is: nothing it
+        was started with can be taken back (`DeviceChannel.grant_holds`)."""
+        return True
+
     def __init__(self, root: Path, command: str | None, *, before=None):
         self.home = root / "home"
         (self.home / ".claude").mkdir(parents=True)
@@ -95,6 +100,7 @@ class Host:
             agent_user_id=1,
             agent_handle=AGENT,
             token=token,
+            retired=None,
             env={
                 **(env or {}),
                 "CHEESE_RESOURCE_ID": str(TOPIC),

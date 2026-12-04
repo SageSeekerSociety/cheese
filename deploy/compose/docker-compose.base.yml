@@ -1,7 +1,7 @@
 # Unified app-tier stack — backend + frontend, deploy-by-sha.
 #
-# This is the SHARED core for every environment. On its own it is the dev/prod
-# (RUC) shape: the stateless app tier only, connecting to an EXTERNAL Postgres
+# This is the SHARED core for every environment. On its own it is the dev
+# shape: the stateless app tier only, connecting to an EXTERNAL Postgres
 # and Redis via the box's own backend/.env (DATABASE_URL / REDIS_URL) — the
 # standard "hybrid" pattern (containerize the app, keep the stateful DB external).
 #
@@ -150,9 +150,7 @@ services:
     labels:
       li.zhifei.cheese.room-cleanup: "true"
     # Default is the current-path image by sha. Override BACKEND_IMAGE for an env
-    # pinned to a different release/path — e.g. prod (RUC) runs the v0.16.4 release,
-    # whose image is under the pre-rename path `cheese-backend-py/*`. prod deploys
-    # RELEASES (not main commits), so it stays on its release image until the next.
+    # pinned to a different release/path (box-local ~/ops/deploy.env).
     image: ${BACKEND_IMAGE:-ghcr.io/sageseekersociety/cheese/backend:${IMAGE_TAG:-main}}
     env_file:
       - ${BACKEND_ENV_FILE:-/home/nictheboy/cheese-backend-py/backend/.env}
@@ -209,7 +207,7 @@ services:
       - COLLAB_SECRET=${COLLAB_SECRET:-}
       - COLLAB_INTERNAL_URL=http://collab:8902
       # Uploads live OUTSIDE any release/image, on a host path bind-mounted below,
-      # so deploys never touch them (the 赛题 PDFs on prod).
+      # so deploys never touch them (the 赛题 PDFs among them).
       - STORAGE_LOCAL_PATH=/data/uploads
       # The image's app user has HOME=/nonexistent; git needs a writable,
       # PERSISTENT home. Backed by a host path so its global config and the
@@ -321,8 +319,9 @@ services:
       - VITE_API_BASE_URL=${VITE_API_BASE_URL:-/api}
       - VITE_NEW_API_BASE_URL=${VITE_NEW_API_BASE_URL:-/api}
       - VITE_AI_API_BASE_URL=${VITE_AI_API_BASE_URL:-/api}
-      # prod (RUC) needs its WS-edge override (https://119pve.ghg.org.cn) because
-      # the cheese.ruc.edu.cn edge strips WebSocket Upgrade; set per box.
+      # An origin behind an edge that strips WebSocket Upgrade (the
+      # cheese.ruc.edu.cn edge does) needs a WS-edge override such as
+      # https://119pve.ghg.org.cn; set per box.
       - VITE_CONNECTOR_WS_BASE=${VITE_CONNECTOR_WS_BASE:-}
       # Where this nginx forwards /api and /connector. The default is the
       # compose backend. A box that deploys without downtime sets it (in

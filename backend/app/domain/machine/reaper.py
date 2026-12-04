@@ -31,6 +31,7 @@ from app.core.errors import ValidationError
 from app.core.sentences import say
 from app.domain.agent_session import attachment as attachments
 from app.domain.agent_session.models import AgentSession
+from app.domain.device.disconnect import disconnect_once_committed
 from app.domain.device.service import DeviceService
 from app.domain.device.supply import Supply
 from app.domain.environment import services as environment_rows
@@ -195,12 +196,14 @@ def _as_ai_status(value: object) -> AiStatus:
 
 class _Hub(Protocol):
     """Typing-only stand-in for the device hub: the sweep asks it whether a
-    host's connector is up, the pool whether one is on its way back. Declared
+    host's connector is up, the pool whether one is on its way back, and a
+    host it forgets is hung up on. Declared
     rather than imported so this module stays below ``agent`` in the domain
     layering."""
 
     def is_online(self, device_id: str) -> bool: ...
     def reconnecting(self, device_id: str) -> bool: ...
+    async def disconnect_device(self, device_id: str) -> None: ...
 
 
 class PoolSweep:
@@ -884,6 +887,9 @@ class PoolSweep:
             - timedelta(seconds=settings.microcloud_reconcile_interval_s),
         )
         for host in hosts:
+            # The provider is asked with no transaction open: one host forgotten
+            # just before took its machine's `device` row with it (#5507).
+            await self._session.commit()
             try:
                 if host.status not in GONE:
                     await self.refresh(host)
@@ -922,6 +928,7 @@ class PoolSweep:
                 await self._devices.delete_platform_provisioned(
                     host.device_id, actor_user_id=device.owner_user_id
                 )
+                disconnect_once_committed(self._session, self._hub, host.device_id)
         if (
             host.failed_at is not None
             and datetime.now(UTC) - host.failed_at < PROVIDER_ERROR_WINDOW

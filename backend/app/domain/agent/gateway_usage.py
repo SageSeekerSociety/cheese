@@ -46,6 +46,7 @@ from app.core.errors import GatewayUnavailableError, NotFoundError, ValidationEr
 from app.domain.agent import gateway_catalog
 from app.domain.agent.gateway import LlmGateway
 from app.domain.agent.gateway_spend import Charge, charge_new_spend, settle
+from app.domain.agent.harness.claude_code import AGENT_ENV
 from app.domain.agent.model_catalog import (
     Scene,
     catalog,
@@ -274,6 +275,8 @@ def _own_model_kwargs(agent, acting_agent, environment) -> dict:
             ).encode()
             + b":own-login-v1"
         ).hexdigest(),
+        # Which agent this is under whichever seat it acts (`runner.AGENT_ENV`).
+        AGENT_ENV: str(agent.instance_id),
     }
     if model:
         env["ANTHROPIC_MODEL"] = model
@@ -439,6 +442,10 @@ async def _model_kwargs(
         "model": model,
         "env": {
             "CHEESE_AGENT_CONFIG": config_hash,
+            # Which agent this is under whichever seat it acts: a seat the
+            # same agent had before gives its conversation to the one it has
+            # now (`runner.adopt_room_transcripts`).
+            AGENT_ENV: str(agent.instance_id),
             "CLAUDE_CODE_GATEWAY_HINT_HEADERS": "1",
             # The bound model, so Claude Code builds the system prompt and
             # self-description for the model the turn actually runs on.

@@ -40,7 +40,6 @@
     "nameLabel": "设备名称",
     "namePlaceholder": "例如：andy-macbook",
     "approve": "批准接入",
-    "done": "设备已连接",
     "bound": "设备「{name}」已接入团队",
     "finishing": "命令行里的 {command} 会接着完成接入，设备随即保持在线、接受任务",
     "viewDevices": "查看设备",
@@ -88,6 +87,17 @@
     "memoryHint": "对话里说「记住……」，或它自己判断重要时，会写进这里",
     "memoryUser": "个人记忆",
     "memoryProject": "项目记忆",
+    "memoryType": {
+      "user": "关于你",
+      "feedback": "做法",
+      "project": "项目",
+      "reference": "外部入口",
+      "communication": "沟通"
+    },
+    "memoryScope": {
+      "team": "项目共享",
+      "private": "私人"
+    },
     "memoryDelete": "删除这条记忆",
     "memoryDeleteTitle": "删除这条记忆？",
     "memoryDeleteBody": "删除后{name}不再记得它，30 天内可在「最近改动」里恢复。",
@@ -109,6 +119,7 @@
       "turn": "对话中",
       "dream_team": "整理",
       "dream_private": "整理",
+      "assistant_tidy": "整理",
       "panel": "手动",
       "restore": "恢复",
       "skill": "并入项目方法",

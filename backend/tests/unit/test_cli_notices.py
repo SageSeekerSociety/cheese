@@ -266,6 +266,57 @@ def test_a_request_refused_as_invalid_is_not_offered_again(said):
     assert said in meta["detail"]
 
 
+def test_a_spent_member_quota_is_told_as_a_quota_and_offers_a_retry():
+    """The provider refuses the call with status 400 because the platform's
+    monthly allowance in its organisation there is spent. Nothing in the
+    conversation is wrong, so the card must not say the request was invalid,
+    and a retry is offered: it goes through once another route serves the
+    model or the allowance is back. Seen on dev."""
+    from app.domain.agent.resumable_failures import classify
+    from app.domain.agent.turn.state.notices import _turn_failure_notice
+
+    said = (
+        "API Error: 400 litellm.BadRequestError: AnthropicException - "
+        '{"error":"本月成员额度已用完，无法继续使用组织付费资源，'
+        '请申请临时额度或调整成员额度后重试。"}'
+    )
+    line, meta = _turn_failure_notice(said, None)
+    assert meta.get("code") == "member_quota_exhausted"
+    assert meta.get("retryable") is True
+    assert "额度" in str(line)
+    assert "无效请求" not in meta["detail"]
+    assert said in meta["detail"]
+    # No wait the platform could name refills it, so the platform does not
+    # start it again by itself; the retry is the person's.
+    assert classify(said) is None
+
+
+def test_a_spent_member_quota_on_the_projects_own_connection_is_the_teams():
+    """The same refusal from a provider the project's people connected
+    themselves: the allowance is the team's, so the card names their
+    connection and their administrator there, keeps the retry and the way to
+    the settings, and does not say the platform's administrators were told
+    (they were not: the platform does not carry an own connection)."""
+    from app.domain.agent.turn.state.notices import (
+        OWN_OUT_OF_CREDIT_CODE,
+        _turn_failure_notice,
+        platform_side_cause,
+    )
+
+    said = (
+        "API Error: 400 litellm.BadRequestError: AnthropicException - "
+        '{"error":"本月成员额度已用完，无法继续使用组织付费资源，'
+        '请申请临时额度或调整成员额度后重试。"}'
+    )
+    line, meta = _turn_failure_notice(said, None, own=True, service="Moark")
+    assert "Moark" in str(line)
+    assert "平台" not in str(line) and "平台" not in str(meta.get("detail"))
+    assert meta.get("code") == OWN_OUT_OF_CREDIT_CODE
+    assert meta.get("retryable") is True
+    assert said in meta["detail"]
+    assert platform_side_cause(said, own=True) is None
+
+
 def test_a_failure_the_platform_cannot_place_still_offers_a_retry():
     from app.domain.agent.turn.state.notices import _turn_failure_notice
 

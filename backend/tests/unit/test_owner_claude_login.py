@@ -9,6 +9,7 @@ login and nothing else.
 """
 
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -18,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from app.core.device_failures import LinkInterrupted
 from app.domain.agent.harness.claude_code import owner_login
 from app.domain.agent.harness.claude_code.device_launch import CLAUDE_PINNED_VERSION
 from app.domain.agent.place import (
@@ -30,7 +32,6 @@ from app.domain.device.models import DeviceClaudeLoginRow, DeviceRow
 from app.domain.device.supply import Supply
 from app.domain.device.wiring import sql_device_service
 from app.domain.user.models import User
-from app.domain.user.tokens import digest_token
 from tests.support.devices import enrollment_team
 
 pytestmark = pytest.mark.skipif(
@@ -244,29 +245,31 @@ class _Hub:
 
 
 async def _device(factory, supply: Supply) -> str:
-    device_id = uuid.uuid4().hex[:12]
+    """A machine enrolled as each kind is: a person's through the device flow,
+    a cloud machine by the platform with a bootstrap token."""
+    suffix = uuid.uuid4().hex[:12]
     async with factory() as session:
         owner = User(
-            username=f"u{device_id}",
-            email=f"{device_id}@example.io",
+            username=f"u{suffix}",
+            email=f"{suffix}@example.io",
             created_at=datetime.now(UTC),
             updated_at=datetime.now(UTC),
         )
         session.add(owner)
         await session.flush()
-        session.add(
-            DeviceRow(
-                team_id=await enrollment_team(sql_device_service(session), owner.id),
-                device_id=device_id,
-                name="laptop",
-                token_digest=digest_token(f"tok-{device_id}"),
-                owner_user_id=owner.id,
-                created_at=datetime.now(UTC),
-                supply=supply,
-            )
+        devices = sql_device_service(session)
+        device = await devices.approve(
+            await devices.start("laptop"),
+            owner_user_id=owner.id,
+            team_id=await enrollment_team(devices, owner.id),
+            supply=supply,
         )
+        if supply is Supply.cloud:
+            await devices.bootstrap_token(device.device_id)
+        else:
+            await devices.issue_token(device.device_id)
         await session.commit()
-    return device_id
+    return device.device_id
 
 
 async def test_a_persons_machine_is_asked_as_it_connects_and_the_answer_kept(
@@ -278,7 +281,7 @@ async def test_a_persons_machine_is_asked_as_it_connects_and_the_answer_kept(
         db.add(
             DeviceClaudeLoginRow(
                 id=device,
-                device_id=device,
+                host_id=device,
                 team_id=enrolled.team_id,
                 installed=False,
                 logged_in=False,
@@ -303,3 +306,24 @@ async def test_a_cloud_machine_carries_no_ones_login_and_is_not_asked(db_factory
     hub = _Hub(_one_login({"loggedIn": True}))
     await owner_login.refresh_on_connect(db_factory, hub, device)
     assert hub.asked == []
+
+
+class _DroppingHub(_Hub):
+    async def exec(self, device_id, argv, *, stdin, timeout):
+        self.asked.append(device_id)
+        raise LinkInterrupted(device_id)
+
+
+async def test_a_machine_that_drops_its_link_mid_check_is_one_info_line(
+    db_factory, caplog
+):
+    device = await _device(db_factory, Supply.self_hosted)
+    hub = _DroppingHub({})
+    with caplog.at_level(logging.DEBUG, logger=owner_login.logger.name):
+        await owner_login.refresh_on_connect(db_factory, hub, device)
+
+    said = [r for r in caplog.records if r.name == owner_login.logger.name]
+    assert hub.asked == [device]
+    assert [r.levelno for r in said] == [logging.INFO], "one info line, no warning"
+    assert device in said[0].getMessage()
+    assert said[0].exc_info is None, "an expected disconnect carries no traceback"

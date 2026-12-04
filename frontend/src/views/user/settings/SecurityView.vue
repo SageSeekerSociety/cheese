@@ -216,30 +216,18 @@
       </v-card>
     </v-dialog>
 
-    <!-- Closing the account: the username typed out, so a stray click does nothing -->
-    <v-dialog v-model="showCloseAccount" :max-width="DIALOG_WIDTH.sm" @after-leave="typedUsername = ''">
-      <v-card :title="t('account.security.closeDialogTitle')">
-        <v-form @submit.prevent="submitClose">
-          <v-card-text class="pt-2">
-            <p class="t-body mb-4">{{ t('account.security.closeDialogBody', { username }) }}</p>
-            <v-text-field
-              id="security-close-username"
-              v-model="typedUsername"
-              autocomplete="off"
-              :label="t('account.security.closeUsernameLabel')"
-            />
-            <p v-if="closeError" class="setup__error" role="alert">{{ closeError }}</p>
-          </v-card-text>
-          <v-card-actions>
-            <v-spacer />
-            <BaseButton kind="ghost" @click="showCloseAccount = false">{{ t('account.cancel') }}</BaseButton>
-            <BaseButton kind="danger" type="submit" :disabled="!usernameMatches" :loading="closingAccount">
-              {{ t('account.security.closeConfirm') }}
-            </BaseButton>
-          </v-card-actions>
-        </v-form>
-      </v-card>
-    </v-dialog>
+    <!-- Closing the account: what it stops listed first, the username typed out, so a stray click does nothing -->
+    <CloseAccountDialog
+      v-model="showCloseAccount"
+      :username="username"
+      :preview="closePreview"
+      :loading="closePreviewLoading"
+      :failed="closePreviewFailed"
+      :closing="closingAccount"
+      :error="closeError"
+      @confirm="emit('close-account', $event)"
+      @retry="emit('retry-close-preview')"
+    />
 
     <!-- Turning on two-step verification, and showing new backup codes -->
     <v-dialog v-model="showTotp" max-width="480" persistent>
@@ -332,12 +320,13 @@
 
 <script setup lang="ts">
 import type { OAuthConnectionInfo } from '@/cx_types'
-import type { PasskeyInfo, SessionInfo } from '@/types/apiUsers'
+import type { ClosePreview, PasskeyInfo, SessionInfo } from '@/types/apiUsers'
 
 import { computed, ref } from 'vue'
 
 import { REGEX_PASSWORD } from '@/utils/form'
 
+import CloseAccountDialog from '@/components/account/CloseAccountDialog.vue'
 import PasswordField from '@/components/account/PasswordField.vue'
 import BaseButton from '@/components/base/BaseButton.vue'
 import { DIALOG_WIDTH } from '@/components/base/dialogSize'
@@ -352,7 +341,7 @@ const githubExpired = (conn: OAuthConnectionInfo) => ownGithub(conn, true).state
 /** Which half of turning two-step verification on is shown. */
 export type SetupStep = 'qr' | 'verify' | 'backup'
 
-const props = defineProps<{
+defineProps<{
   /** The signed-in account's username: what closing it asks to be typed. */
   username: string
   closingAccount: boolean
@@ -385,6 +374,11 @@ const props = defineProps<{
   backupCodes: string[]
   /** Why the server refused to close the account, kept in the dialog until it closes. */
   closeError: string
+  /** What closing would stop and which teams hold it, read as the dialog opens. */
+  closePreview: ClosePreview | null
+  closePreviewLoading: boolean
+  /** The preview could not be read; closing stays disabled until it is. */
+  closePreviewFailed: boolean
 }>()
 
 const emit = defineEmits<{
@@ -403,6 +397,7 @@ const emit = defineEmits<{
   'sign-out-others': []
   copy: [text: string]
   'close-account': [username: string]
+  'retry-close-preview': []
 }>()
 
 // Which dialog is open, and how far the two-step setup has got, are the
@@ -412,15 +407,6 @@ const showTotp = defineModel<boolean>('showTotp', { required: true })
 const setupStep = defineModel<SetupStep>('setupStep', { required: true })
 const verificationCode = defineModel<string>('verificationCode', { required: true })
 const showCloseAccount = defineModel<boolean>('showCloseAccount', { required: true })
-
-const typedUsername = ref('')
-const usernameMatches = computed(
-  () => !!props.username && typedUsername.value.trim().toLowerCase() === props.username.toLowerCase()
-)
-
-function submitClose() {
-  if (usernameMatches.value) emit('close-account', typedUsername.value.trim())
-}
 
 // The change-password fields, their form, and the code being typed are this
 // side's; only what is sent up leaves them.

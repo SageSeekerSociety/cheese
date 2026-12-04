@@ -110,8 +110,8 @@ async def test_a_main_line_started_under_the_current_rules_goes_on(client, tmp_p
 
 
 async def test_a_kind_whose_rules_did_not_change_goes_on(client):
-    """Sessions recorded before generations were counted are generation 0, the
-    generation every kind but the main line is still at: none of them restart."""
+    """Sessions recorded before generations were counted are generation 0, and
+    a kind still at generation 0 (the document 芝士's) does not restart them."""
 
     async def run():
         factory = client.test_request_factory
@@ -136,9 +136,10 @@ async def test_a_kind_whose_rules_did_not_change_goes_on(client):
                 conversation,
                 "cheese",
                 harness="claude-code",
-                generation=PROFILES[Kind.task].generation,
+                generation=PROFILES[Kind.document].generation,
             )
 
+    assert PROFILES[Kind.document].generation == 0
     found = client.portal.call(run)
     assert (found.resume, found.retired) == (_OLD, None)
 

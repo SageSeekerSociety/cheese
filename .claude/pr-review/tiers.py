@@ -154,7 +154,6 @@ HIGH_RISK = (
 )
 #: The production deploy chain — identical to orchestrator_autoaccept.PROD_DEPLOY.
 PROD_DEPLOY = (
-    ".github/workflows/deploy-prod.yml",
     ".github/workflows/deploy.yml",
     "deploy/deploy.sh",
     "deploy/deploy-docker.sh",
@@ -638,7 +637,7 @@ def self_test():
         ("backend/app/auth/caller.py", "A"),
         ("deploy/metering-proxy/billing_addon.py", "A"),
         ("frontend/src/i18n/messages/en/ask.json", "A"),
-        ("deploy/deploy-prod.yml", "A"),
+        ("deploy/deploy-docker.sh", "A"),
         ("backend/app/domain/review/pr_text.py", "B"),
         ("backend/tests/unit/test_pr_text_trailers.py", "C"),
         ("backend/test_x.py", "C"),  # test_ prefix

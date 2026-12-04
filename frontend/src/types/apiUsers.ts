@@ -164,3 +164,48 @@ export interface OAuthBindUserRequest {
   username: string
   password: string
 }
+
+// What closing the account would do (`GET /users/me/close-preview`), read
+// before the person confirms: the teams that hold it, and what it stops.
+export interface CloseBlockingTeam {
+  id: number
+  handle: string | null
+  name: string
+  has_other_members: boolean
+  pending_invitations: number
+  open_to_join: boolean
+}
+
+export interface ClosePreviewTeam {
+  id: number
+  name: string
+  personal: boolean
+}
+
+export interface ClosePreviewAssistant {
+  id: string
+  name: string
+  project: string
+  team: string
+  team_personal: boolean
+}
+
+export interface ClosePreviewConnection {
+  id: string
+  name: string | null
+  kind: 'subscription' | 'api_key' | 'model_service'
+  subscription_type: string | null
+  model: string | null
+  key_last4: string | null
+  /** False: a team's connection that this person logged in. */
+  personal: boolean
+  logged_in_by_you: boolean
+  teams: ClosePreviewTeam[]
+  assistants: ClosePreviewAssistant[]
+}
+
+export interface ClosePreview {
+  blocking_teams: CloseBlockingTeam[]
+  model_connections: ClosePreviewConnection[]
+  computers: { id: string; name: string }[]
+}

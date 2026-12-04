@@ -2,7 +2,6 @@
   "env": {
     "sandbox": "沙箱",
     "sandboxHint": "只看得到自己的工作目录和本项目的包缓存，看不到别的 AI 队友的工作",
-    "sandboxOf": "沙箱 · {spec}",
     "selfHosted": "指定一台设备",
     "selfHostedHint": "一定要用某台电脑时选它：直接在那台电脑上跑，不隔离，看得到并能操作整台电脑",
     "noDeviceOfMine": "你没有可指定的设备，只有设备所在团队的管理员能指定",
@@ -11,7 +10,7 @@
     "removedDevice": "已移出的电脑",
     "online": "在线",
     "offline": "离线",
-    "edit": "改",
+    "edit": "更改",
     "cancel": "取消",
     "submit": "使用这个环境",
     "sessionHeading": "{name} 的环境",

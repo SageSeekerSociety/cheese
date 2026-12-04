@@ -1,5 +1,6 @@
 import type { Page, User } from '@/types'
 import type {
+  ClosePreview,
   GetAnswerListResponse,
   GetPasskeysResponse,
   GetQuestionListResponse,
@@ -151,6 +152,10 @@ export namespace UserApi {
 
   export const deleteRealNameInfo = (userId: number, sudoTicket: string) =>
     axiosMutation({ url: `/users/${userId}/identity`, method: 'DELETE', data: { sudoTicket } }, true)
+
+  /** What closing the account would stop, and which teams hold it; changes nothing. */
+  export const getClosePreview = () =>
+    axiosRequest<ClosePreview>({ url: '/users/me/close-preview', method: 'GET' }, true)
 
   /** Close the signed-in account for good, after the person typed their username. */
   export const closeAccount = (username: string, sudoTicket: string) =>

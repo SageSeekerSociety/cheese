@@ -37,6 +37,7 @@ from app.core.errors import (
 )
 from app.domain.agent import environment
 from app.domain.agent_session import attachment as attachments
+from app.domain.device.disconnect import disconnect_once_committed
 from app.domain.device.models import DeviceRow
 from app.domain.device.supply import Supply
 from app.domain.device.wiring import sql_device_service
@@ -204,7 +205,32 @@ class HostPool(PoolSweep):
                 await self._session.refresh(host)
                 await self._session.refresh(home)
             if _still_moving(host) and host.released_at is None:
+                # MicroCloud is asked with no transaction open: held through
+                # the call, the holder's lock and every row this turn read
+                # (its machine's `device` row among them) kept a migration on
+                # those tables waiting (#5507). The holder is taken again
+                # after, and a home that moved meanwhile is placed afresh.
+                await self._session.commit()
                 await self.refresh(host)
+                await self._session.commit()
+                holder = await self._lock_holder(holder_id)
+                again = await self._repo.current_home(environment_id)
+                if (
+                    again is None
+                    or again.id != home.id
+                    or again.stopped_at is not None
+                    or again.frozen_at is not None
+                    or again.thaw_wanted_at is not None
+                ):
+                    return await self.place(
+                        environment_id,
+                        actor=actor,
+                        resource_id=resource_id,
+                        whole_machine=whole_machine,
+                    )
+                # Still there, so its host is too (the home's foreign key).
+                home = again
+                await self._session.refresh(host)
             # Every tool call of the session comes through here: a sandbox that
             # is where it was is answered without the pool. One whose host
             # stopped answering is moved off it instead: the sweep gives such a
@@ -1050,6 +1076,8 @@ class HostPool(PoolSweep):
             await self._devices.delete_platform_provisioned(
                 device.device_id, actor_user_id=owner.id
             )
+            # The bootstrap may have got as far as starting its connector.
+            disconnect_once_committed(self._session, self._hub, device.device_id)
             return await self._repo.mark_enroll_failed(host, error=reason)
         logger.info(
             "enrolled host %s as device %s: %s",

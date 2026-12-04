@@ -212,6 +212,7 @@ async def test_gateway_disabled_does_not_require_a_virtual_key(
         "ANTHROPIC_MODEL",
         "CLAUDE_CODE_SUBAGENT_MODEL",
         "CHEESE_MODEL_AGENTS",
+        "CHEESE_AGENT_INSTANCE",
     }
 
 
@@ -641,6 +642,7 @@ async def test_a_project_on_the_gateway_stays_there_when_the_subscription_arrive
         "ANTHROPIC_MODEL",
         "CLAUDE_CODE_SUBAGENT_MODEL",
         "CHEESE_MODEL_AGENTS",
+        "CHEESE_AGENT_INSTANCE",
     }
     assert kwargs["model"] == app_settings.agent_model
     assert fake.minted == []  # the key is swapped in per request by /llm
@@ -672,6 +674,7 @@ async def test_subscription_route_follows_the_capability_not_the_backend_name(
         "ANTHROPIC_MODEL",
         "CLAUDE_CODE_SUBAGENT_MODEL",
         "CHEESE_MODEL_AGENTS",
+        "CHEESE_AGENT_INSTANCE",
     }
     assert kwargs["model"] == "claude-sonnet-5"
 
@@ -709,6 +712,7 @@ async def test_a_turn_on_a_machine_is_metered_by_the_subscription_proxy(
         "ANTHROPIC_MODEL",
         "CLAUDE_CODE_SUBAGENT_MODEL",
         "CHEESE_MODEL_AGENTS",
+        "CHEESE_AGENT_INSTANCE",
     }
     assert fake.minted == []  # no gateway key is minted for it
 
@@ -756,6 +760,9 @@ async def test_a_turn_runs_as_its_agent_and_an_ongoing_turn_keeps_its_snapshot(
     assert (
         current["env"]["CHEESE_AGENT_CONFIG"] != following["env"]["CHEESE_AGENT_CONFIG"]
     )
+    # The session is told which agent it is, whichever seat it acts under: a
+    # seat the agent had before gives it its conversation (`runner`).
+    assert current["env"]["CHEESE_AGENT_INSTANCE"] == str(agent.id)
     repeated, _ = await svc._model_kwargs(
         pid, _on_a_machine(), tid, agent=edited, acting_agent="reviewer"
     )

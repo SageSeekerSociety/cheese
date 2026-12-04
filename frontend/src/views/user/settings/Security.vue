@@ -14,6 +14,9 @@
     :username="currentUserName ?? ''"
     :closing-account="closingAccount"
     :close-error="closeError"
+    :close-preview="closePreview"
+    :close-preview-loading="closePreviewLoading"
+    :close-preview-failed="closePreviewFailed"
     :web-authn-supported="webAuthnSupported"
     :passkeys="passkeys"
     :adding-passkey="addingPasskey"
@@ -48,12 +51,13 @@
     @sign-out-others="handleSignOutOthers"
     @copy="copy"
     @close-account="handleCloseAccount"
+    @retry-close-preview="loadClosePreview"
   />
 </template>
 
 <script setup lang="ts">
 import type { OAuthConnectionInfo } from '@/cx_types'
-import type { PasskeyInfo, SessionInfo } from '@/types/apiUsers'
+import type { ClosePreview, PasskeyInfo, SessionInfo } from '@/types/apiUsers'
 import type { SetupStep } from './SecurityView.vue'
 
 import { onMounted, ref, watch } from 'vue'
@@ -419,7 +423,37 @@ const handleSignOutOthers = async () => {
 const showCloseAccount = ref(false)
 const closingAccount = ref(false)
 const closeError = ref('')
-watch(showCloseAccount, () => (closeError.value = ''))
+// What closing would stop, read each time the dialog opens: the list is what
+// the closing does at that moment, so an old copy is not shown.
+const closePreview = ref<ClosePreview | null>(null)
+const closePreviewLoading = ref(false)
+const closePreviewFailed = ref(false)
+let previewRead = 0
+
+async function loadClosePreview() {
+  const read = ++previewRead
+  closePreviewLoading.value = true
+  closePreviewFailed.value = false
+  try {
+    const preview = await UserApi.getClosePreview()
+    if (read === previewRead) closePreview.value = preview
+  } catch {
+    if (read === previewRead) closePreviewFailed.value = true
+  } finally {
+    if (read === previewRead) closePreviewLoading.value = false
+  }
+}
+
+watch(showCloseAccount, (open) => {
+  closeError.value = ''
+  closePreview.value = null
+  if (open) {
+    void loadClosePreview()
+    return
+  }
+  previewRead++
+  closePreviewLoading.value = false
+})
 
 const handleCloseAccount = async (username: string) => {
   closingAccount.value = true

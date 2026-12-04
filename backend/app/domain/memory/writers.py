@@ -16,7 +16,7 @@ class MemoryWriter(enum.StrEnum):
     知道的正是这一层。
     """
 
-    #: 一轮对话结束（或开场）时，会话里改过的记忆对账收回来（`session.apply_tree`）。
+    #: 一轮对话里，芝士调用 `cheese_memory` 写下的。
     turn = "turn"
     #: 整理（dream）里 team 那一轮。
     dream_team = "dream_team"
@@ -28,8 +28,9 @@ class MemoryWriter(enum.StrEnum):
     restore = "restore"
     #: 一个项目方法被确认保存，它并进去的那几条 team 记忆随之删掉。
     skill = "skill"
-    #: 旧记忆表一次性搬进这棵树（`migration_service`）。
+    #: 旧记忆表一次性搬进来（`migration_service`）。
     migration = "migration"
-    #: 一个人自己的芝士改 personal 记忆。personal 不在任何项目里，所以改动记录
-    #: 不收它（`files_store._record`）；这一项在，是为了每条写入路都得点名自己。
+    #: 一个人自己的芝士改 personal 记忆。
     assistant = "assistant"
+    #: 个人芝士的后台整理（`assistant.memory_tidy`）。
+    assistant_tidy = "assistant_tidy"

@@ -84,8 +84,14 @@ class _Devices:
         return None
 
 
+class _Session:
+    async def commit(self) -> None:
+        pass
+
+
 def _service(repo, client) -> HostPool:
     service = HostPool.__new__(HostPool)
+    service._session = _Session()  # type: ignore[attr-defined]
     service._repo = repo  # type: ignore[attr-defined]
     service._client = client  # type: ignore[attr-defined]
     service._devices = _Devices()  # type: ignore[attr-defined]
@@ -164,6 +170,7 @@ async def test_a_provider_outage_does_not_stop_the_refresh_sweep():
             ]
 
     service = HostPool.__new__(HostPool)
+    service._session = _Session()  # type: ignore[attr-defined]
     service._repo = _Repo()  # type: ignore[attr-defined]
     seen: list[str] = []
 

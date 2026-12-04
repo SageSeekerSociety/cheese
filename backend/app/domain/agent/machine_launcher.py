@@ -2,7 +2,7 @@
 
 A device launcher is one shell script, and two different things are written in
 it. One is this platform on somebody else's machine — where the session's home
-and workdir are, the ``cheese`` CLI on PATH, the tunnel and the preview helper,
+and workdir are, the ``cheese`` CLI in it, the tunnel and the preview helper,
 and the supervisor that owns them and the agent process. The other is one harness: which
 binary, which version, which config files, how a conversation resumes.
 
@@ -16,7 +16,9 @@ WHEN they run, because that is the only thing this side knows about them:
 
 ``configure``   after ``cheese-environment.py`` is on disk: the harness's own
                 config files, written before anything can read them.
-``credentials`` after the platform CLI is on PATH.
+``credentials`` after the platform CLI is on disk. Like everything else the
+                launch runs, and the session it starts, it runs on the
+                machine's own search path, never on the room's ``.cheese``.
 ``prepare``     after ``cd`` into the workdir: find the binary, check its
                 version, decide what resuming means, and leave the command in a
                 shell variable.
@@ -46,7 +48,7 @@ from app.domain.agent import (
     toolchain,
 )
 from app.domain.agent.launch import MachineLaunch, MachinePlace
-from app.domain.agent.place import machine_root, seat_name
+from app.domain.agent.place import PLATFORM_PYTHON, machine_root, seat_name
 from app.domain.agent.resource_cleanup import SESSION_TMP
 
 # The launcher below spells the platform's own directory literally, because the
@@ -92,7 +94,8 @@ from app.domain.agent.resource_cleanup import SESSION_TMP
 # last launch, so this script HAD started a helper; it simply did not outlive
 # the tmux window that ran the script, whose process group is torn down —
 # SIGHUP — the moment the script returns.
-CHEESE_TUNNEL_UP = """#!/bin/sh
+CHEESE_TUNNEL_UP = (
+    """#!/bin/sh
 # $1: this seat's directory, as the launcher builds it. Everything that says
 # WHICH teammate the traffic is (--token-file below) or which process is this
 # seat's is per seat, because a room may seat more than one agent. One shared
@@ -101,23 +104,26 @@ CHEESE_TUNNEL_UP = """#!/bin/sh
 # file last — the other one's model silently replaced by that teammate's.
 # The helper's CODE stays one file in the room's `.cheese`: it holds nothing.
 SEATD="${1:-$HOME/.cheese}"
+: """
+    + PLATFORM_PYTHON
+    + """
 PIDF="$SEATD/cheese-tunnel.pid"
 PORTF="$SEATD/cheese-tunnel.port"
 LOG="$SEATD/cheese-tunnel.log"
 NEWF="$PORTF.new.$$"
 # Start a helper on port $1 and wait for it. Exit 0: it is alive and wrote its
 # port file. 3: it exited, which is how a failed bind looks. 1: timed out.
-# The wait runs in python3, NOT with bash's /dev/tcp: this script is invoked as
-# `sh`, and dash has no /dev/tcp. python3 is not an extra dependency here; the
-# helper itself is written in it.
+# The wait runs in Python, NOT with bash's /dev/tcp: this script is invoked as
+# `sh`, and dash has no /dev/tcp. Python is not an extra dependency here; the
+# helper itself is written in it. Both run on the platform's (above).
 start_helper() {
   rm -f "$NEWF"
-  nohup python3 "$HOME/.cheese/cheese-tunnel.py" \\
+  nohup "$CHEESE_PYTHON" "$HOME/.cheese/cheese-tunnel.py" \\
     --port "$1" --port-file "$NEWF" --url "$CHEESE_TUNNEL_URL" \\
     --token-file "$SEATD/cheese-tunnel.token" \\
     >>"$LOG" 2>&1 &
   NEWPID=$!
-  python3 - "$NEWPID" "$NEWF" <<'WAITPY'
+  "$CHEESE_PYTHON" - "$NEWPID" "$NEWF" <<'WAITPY'
 import os, sys, time
 
 pid, path = int(sys.argv[1]), sys.argv[2]
@@ -167,6 +173,7 @@ mv "$NEWF" "$PORTF"
 echo "$NEWPID" > "$PIDF"
 echo "$PORT $NEWPID"
 """
+)
 
 
 # Brings 运行环境预览's helper up, and does nothing at all until an agent has asked
@@ -184,7 +191,8 @@ echo "$PORT $NEWPID"
 # blocked on the tunnel being up. The one caller that needs it up — `cheese serve`
 # declaring the preview — waits on the BACKEND side, where the helper's arrival is
 # actually observable.
-CHEESE_PREVIEW_UP = """#!/bin/sh
+CHEESE_PREVIEW_UP = (
+    """#!/bin/sh
 # $1, optional: the port.
 # `cheese serve`
 # passes it and nothing else does, which is what keeps the file layout of the
@@ -206,7 +214,12 @@ if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
   fi
   kill "$PID" 2>/dev/null || true
 fi
-python3 "$HOME/.cheese/cheese-preview.py" \\
+# The helper is the platform's, on its Python, checked here before it is
+# started in the background, where a missing one would go unsaid.
+: """
+    + PLATFORM_PYTHON
+    + """
+"$CHEESE_PYTHON" "$HOME/.cheese/cheese-preview.py" \\
   --url "$CHEESE_PREVIEW_URL" \\
   --token-file "$HOME/.cheese/cheese-preview.token" \\
   --port-file "$PORTF" \\
@@ -214,6 +227,7 @@ python3 "$HOME/.cheese/cheese-preview.py" \\
 echo $! > "$PIDF"
 printf '%s\\n' "$WANT" > "$STAMPF"
 """
+)
 
 
 def toolchain_fetcher() -> str:
@@ -358,16 +372,21 @@ export PATH="$CHEESE_TOOLCHAIN/bin:$PATH"
 # keeps using it, and ours is only there for a machine that has none.
 export PATH="$PATH:{toolchain.node_path()}"
 export TYPST_FONT_PATHS="$CHEESE_TOOLCHAIN/fonts/{fonts_pin}"
-if [ -n "${{CHEESE_API:-}}" ]; then
-  cat > "$HOME/.cheese/cheese-toolchain" <<'TOOLCHAIN'
+# The fetch runs as the machine's owner, so it is written to, and run from, the
+# machine's toolchain directory, which no room's sandbox can write (it is shown
+# read-only there), never the room's `$HOME/.cheese`. Written aside and moved
+# into place, so a launch beside this one runs the whole of one or the other.
+if [ -n "${{CHEESE_API:-}}" ] && mkdir -p "$CHEESE_TOOLCHAIN" 2>/dev/null; then
+  cat > "$CHEESE_TOOLCHAIN/.fetch.$$" <<'TOOLCHAIN'
 {fetcher}TOOLCHAIN
-  chmod +x "$HOME/.cheese/cheese-toolchain"
+  chmod +x "$CHEESE_TOOLCHAIN/.fetch.$$"
+  mv -f "$CHEESE_TOOLCHAIN/.fetch.$$" "$CHEESE_TOOLCHAIN/.fetch"
   # `( cmd & )` — a double fork, and the parentheses are the whole point.
   # The fetch belongs to the machine rather than the session that first needed it.
   # The inner `&` runs it beyond the short-lived subshell, and `nohup` keeps it
   # independent of the terminal. It can finish or stop with the machine without
   # sending either outcome to a room.
-  ( nohup "$HOME/.cheese/cheese-toolchain" </dev/null >/dev/null 2>&1 & )
+  ( nohup "$CHEESE_TOOLCHAIN/.fetch" </dev/null >/dev/null 2>&1 & )
 fi
 """
 
@@ -537,8 +556,56 @@ def launch_script(
     # answers. The room's agent inherits a different environment, built on the
     # machine by the executor (`bootstrap.prepared`), which applies the same
     # policy there; this one is the launch's own share of it.
-    mirror_env = package_mirrors.shell(package_mirrors.configuration(settings))
+    #
+    # The store is named only once it exists (`CSLIVE`): until then the
+    # variable still holds the backend's literal `$HOME`, a path no program
+    # should make.
+    mirror_env = package_mirrors.shell(
+        package_mirrors.configuration(settings), '"${CSLIVE:+$CS}"'
+    )
     return f"""set -e
+# The search path this script and the session it starts run on, built here
+# and never inherited: the PATH a connector is started with is its owner's
+# (Homebrew, nix, pyenv, a `.venv/bin`, entries relative to the working
+# directory), and any of it may lead into a place a room's sandbox can write,
+# while all of this runs outside that sandbox as the machine's owner. First the
+# directories the connector names (`CHEESE_RUNTIME_PATH`), kept only where they
+# are under its own `runtime` (it links a tmux it found elsewhere into one of
+# those, `terminal.exposeTmux`, and its Python where the system has none new
+# enough, `devenv`), and those it places its other programs in (git, tmux,
+# bubblewrap); then the system's own. Those are NixOS's system
+# profile where there is one, `/usr/local` where it exists outside macOS
+# (root's, by the FHS; Homebrew's on a Mac), and `/usr/bin`, `/bin`,
+# `/usr/sbin`, `/sbin`. Nothing is looked up until this path is whole: whether
+# this is a Mac is read off its files. The connector runs on the same path
+# (`runtimepath.Path`). Windows has no sandbox for a room, so nothing there is kept
+# apart and its launch keeps the connector's PATH, where the connector put the
+# Python and the Git Bash it placed.
+if [ "${{OS:-}}" != Windows_NT ]; then
+  _cheese_runtime="$HOME/${{CHEESE_PROFILE_ROOT:-.cheese}}/runtime"
+  PATH=/usr/bin:/bin:/usr/sbin:/sbin
+  if [ ! -d /System/Library/CoreServices ] && [ ! -x /usr/bin/sw_vers ]; then
+    [ ! -d /usr/local/bin ] || PATH="/usr/local/bin:$PATH"
+    [ ! -d /usr/local/sbin ] || PATH="/usr/local/sbin:$PATH"
+  fi
+  [ ! -d /run/current-system/sw/bin ] || PATH="/run/current-system/sw/bin:$PATH"
+  PATH="$_cheese_runtime/git/bin:$_cheese_runtime/tmux/bin:$_cheese_runtime/bubblewrap:$PATH"
+  _cheese_front=""
+  _cheese_ifs="$IFS"
+  IFS=:
+  set -f
+  for _cheese_dir in ${{CHEESE_RUNTIME_PATH:-}}; do
+    case "$_cheese_dir" in
+      */../* | */..) ;;
+      "$_cheese_runtime"/*) _cheese_front="${{_cheese_front:+$_cheese_front:}}$_cheese_dir" ;;
+    esac
+  done
+  set +f
+  IFS="$_cheese_ifs"
+  PATH="${{_cheese_front:+$_cheese_front:}}$PATH"
+  export PATH
+  unset _cheese_runtime _cheese_front _cheese_ifs _cheese_dir
+fi
 # A session the platform capped runs in a systemd scope of its own, under that
 # cap (#1544). tmux puts each pane in a scope under the user manager, outside
 # the connector's unit, so a limit on the connector reaches no session; without
@@ -566,14 +633,32 @@ fi
 # POSIX-only from here: the connector's tmux joins argv with spaces and
 # re-parses through /bin/sh (dash on Debian/Ubuntu) — bashisms die silently.
 REAL_HOME="$HOME"
-# The connector's own programs first, as on its own PATH (the Python it placed,
-# the tmux it found): this script runs in a login shell, and macOS's login
-# profile (path_helper) puts /usr/bin back in front, where python3 is 3.9.
-[ -z "${{CHEESE_RUNTIME_PATH:-}}" ] || export PATH="$CHEESE_RUNTIME_PATH:$PATH"
+# The search path built above, before anything is put in front of it: the
+# Keychain lookup (`device_launch._OWN_LOGIN_CREDENTIALS`) runs on it alone.
+REAL_PATH="$PATH"
+# The platform's own programs here (the runner, the executor's client, the
+# hooks, the helpers below) run on the Python the connector placed, by path:
+# the `python3` a search path finds is the owner's, may sit in a home this
+# session is kept from, or in the room's home. A machine with none placed
+# starts nothing.
+: {PLATFORM_PYTHON}
+# The commands that start on it name the variable, not its value: they are
+# read as shell again (the supervisor's `eval`, the runner's `sh -c`), and a
+# path holding a `$` or a quote would otherwise be read as more than a path.
+export CHEESE_PYTHON
+# The machine's own search path, before anything is put in front of it: the
+# Keychain lookup (`device_launch._OWN_LOGIN_CREDENTIALS`) runs on it alone.
+REAL_PATH="$PATH"
 # Bash exposes this clock without spawning date. Other shells skip diagnostics.
 # Append across relaunches; only phase names and timestamps enter this file.
+# The same marks of THIS launch also travel to the runner in its environment
+# (`CHEESE_LAUNCH_MARKS`), which reports them to the platform's log with its own
+# (`claude_code.runner.Runner.launch_timing`): the file is the room's and keeps
+# every launch, this variable is reset here and holds only this one.
+CHEESE_LAUNCH_MARKS=""
 cheese_launch_phase() {{
   [ -n "${{EPOCHREALTIME:-}}" ] || return 0
+  export CHEESE_LAUNCH_MARKS="${{CHEESE_LAUNCH_MARKS:-}}$EPOCHREALTIME $1;"
   [ -d "$REAL_HOME/${{CHEESE_PROFILE_ROOT:-.cheese}}/launch" ] || return 0
   printf '%s %s\\n' "$EPOCHREALTIME" "$1" \\
     >> "$REAL_HOME/${{CHEESE_PROFILE_ROOT:-.cheese}}/launch/$CHEESE_TOPIC.timing" 2>/dev/null || :
@@ -649,6 +734,9 @@ fi
 # every account's, so the rooms sit under a directory only this one owns;
 # one somebody else made, or a link, leaves the session on the system default.
 # Short, because programs make sockets in TMPDIR and a path stops at 108 bytes.
+# The session is kept to its own room's among them, as to its own room
+# (`remote_execution/namespace._keep_only`, `CHEESE_TMPS_ROOT`).
+unset CHEESE_TMPS_ROOT
 TB="{SESSION_TMP}/cheese-$(id -u)"
 TD="$TB/${{CH##*/}}"
 # Not on Windows, where Git Bash's `/var/tmp` sits inside its own install and
@@ -656,7 +744,7 @@ TD="$TB/${{CH##*/}}"
 if [ "${{OS:-}}" != Windows_NT ] \
     && mkdir -p -m 700 "$TB" 2>/dev/null && [ ! -L "$TB" ] && [ -O "$TB" ] \
     && mkdir -p "$TD" 2>/dev/null; then
-  export TMPDIR="$TD"
+  export TMPDIR="$TD" CHEESE_TMPS_ROOT="$TB"
 fi
 # With the stores redirected above, the copies these tools left in the room's
 # own HOME are read by nothing. Reclaim them — a room created before the store
@@ -741,7 +829,15 @@ cp "$HOME/.cheese/gh" "$HOME/.cheese/fj"
 chmod +x "$HOME/.cheese/gh" "$HOME/.cheese/fj"
 cat > "$HOME/.cheese/cheese-tunnel.py" <<'TUNNELPY'
 {tunnel_helper}TUNNELPY
-export PATH="$HOME/.cheese:$PATH"
+# Nothing that runs outside the room's sandbox — this script, which runs as the
+# machine's owner, and the session it starts, Claude Code and whatever it runs
+# on the host — looks a program up in the room's `$HOME/.cheese`: the sandbox
+# can write it, and a `cat`, `git` or `python3` put there would run as the
+# owner. The room's commands find the platform's CLIs in the executor's release
+# (`bootstrap.prepared`), inside the sandbox. A hole that puts a directory in
+# front of the session's PATH alone, one no room can write, adds it to
+# `SESSION_PATH`.
+SESSION_PATH=""
 {toolchain}cheese_launch_phase files_written
 {credentials}\
 # The tunnel helper, the one way a launch that rides the meter reaches it.
@@ -790,12 +886,12 @@ cd "$CHEESE_WORK"
 if [ -n "${{TMUX:-}}" ]; then
   CHEESE_TMUX_SOCK="${{TMUX%%,*}}"
   SESSION="$(tmux -S "$CHEESE_TMUX_SOCK" display-message -p -t "$TMUX_PANE" '#S')"
-  python3 -c 'import json,sys; json.dump(sys.argv[1:], open(sys.argv[3], "w"))' \\
+  "$CHEESE_PYTHON" -c 'import json,sys; json.dump(sys.argv[1:], open(sys.argv[3], "w"))' \\
     "$CHEESE_TMUX_SOCK" "$SESSION" "$HOME/.cheese/environment-session.json"
 fi
 ENVIRONMENT_CMD=""
 if [ -n "${{CHEESE_ENVIRONMENT:-}}" ]; then
-  ENVIRONMENT_CMD="python3 \\"$HOME/.cheese/cheese-environment.py\\" "
+  ENVIRONMENT_CMD="\\"\\$CHEESE_PYTHON\\" \\"$HOME/.cheese/cheese-environment.py\\" "
 fi
 AGENT_PID=""
 TUNNEL_PID=""
@@ -824,6 +920,8 @@ if [ -n "${{CHEESE_PREVIEW_URL:-}}" ]; then
 fi
 # Preserve input before POSIX sh redirects an asynchronous command's fd 0.
 exec 3<&0
+# What remains here runs only built-ins, so from now on PATH is the session's.
+export PATH="${{SESSION_PATH:+$SESSION_PATH:}}$PATH"
 eval "exec $ENVIRONMENT_CMD{command}" <&3 3<&- &
 AGENT_PID=$!
 RESULT=0

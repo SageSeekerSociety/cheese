@@ -3,7 +3,9 @@
 import asyncio
 import json
 import os
+import runpy
 import subprocess
+import sys
 import uuid
 from pathlib import Path
 
@@ -274,3 +276,154 @@ def test_a_container_docker_would_not_create_says_why(case, tmp_path, monkeypatc
     assert said.splitlines()[-1] in str(refused.value)
     assert "status 125" in str(refused.value)
     assert classify_session_start(str(refused.value)).content == sentence
+
+
+# A docker that keeps its containers in a JSON file: enough of `container
+# inspect`, `ps --filter label=...` and `rm --force` for what the session host
+# does to a member's containers, so a test reads which containers are left.
+_FAKE_DOCKER = r"""#!/usr/bin/env python3
+import json, os, sys
+path = os.environ["FAKE_DOCKER_STATE"]
+containers = json.load(open(path))
+args = sys.argv[1:]
+if args[:2] == ["container", "inspect"]:
+    found = [c for c in containers if c["name"] == args[-1]]
+    if not found:
+        sys.exit("Error: No such object: " + args[-1])
+    labels = found[0]["labels"]
+    print(json.dumps([{"Config": {"Labels": labels}, "State": {"Running": True},
+                       "HostConfig": {"NetworkMode": "cheese-private-chats"}}]))
+elif args[0] == "ps":
+    key, value = args[args.index("--filter") + 1].split("=", 1)[1].split("=", 1)
+    for c in containers:
+        if c["labels"].get(key) == value:
+            print(c["created"] + "\t" + c["name"])
+elif args[:2] == ["rm", "--force"]:
+    json.dump([c for c in containers if c["name"] != args[2]], open(path, "w"))
+else:
+    sys.exit("unsupported: " + " ".join(args))
+"""
+
+
+@pytest.fixture
+def fake_docker(tmp_path, monkeypatch):
+    bin_dir = tmp_path / "docker-bin"
+    bin_dir.mkdir()
+    (bin_dir / "docker").write_text(_FAKE_DOCKER)
+    (bin_dir / "docker").chmod(0o755)
+    state = tmp_path / "containers.json"
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_DOCKER_STATE", str(state))
+
+    def holding(*containers):
+        state.write_text(json.dumps(list(containers)))
+
+    def left():
+        return sorted(c["name"] for c in json.loads(state.read_text()))
+
+    return holding, left
+
+
+def _members_container(topic, member, created):
+    return {
+        "name": f"cheese-private-{topic.hex}",
+        "created": created,
+        "labels": {
+            "com.cheese.private-chat": str(topic),
+            "com.cheese.private-member": str(member),
+        },
+    }
+
+
+def test_a_members_new_chat_takes_the_place_of_their_oldest_container(fake_docker):
+    """One member keeps at most three containers on the session host: a new
+    chat's makes the oldest of theirs go. Another member's, and the host's own
+    private chats', are never touched."""
+    from app.domain.agent.harness.claude_code.remote_execution import private
+
+    holding, left = fake_docker
+    oldest, middle, newest, theirs = (uuid.uuid4() for _ in range(4))
+    hosts_own = uuid.uuid4()
+    holding(
+        _members_container(middle, 7, "2026-11-29 10:00:00 +0000 UTC"),
+        _members_container(oldest, 7, "2026-11-28 10:00:00 +0000 UTC"),
+        _members_container(newest, 7, "2026-11-29 11:00:00 +0000 UTC"),
+        _members_container(theirs, 8, "2026-11-01 10:00:00 +0000 UTC"),
+        {
+            "name": f"cheese-private-{hosts_own.hex}",
+            "created": "2026-10-01 10:00:00 +0000 UTC",
+            "labels": {"com.cheese.private-chat": str(hosts_own)},
+        },
+    )
+    chat = uuid.uuid4()
+    config = {**private.target(chat), "member": "7"}
+
+    taken = private.make_room(config, 3)
+
+    assert taken == [f"cheese-private-{oldest.hex}"]
+    assert left() == sorted(
+        f"cheese-private-{topic.hex}" for topic in (middle, newest, theirs, hosts_own)
+    )
+
+
+def test_a_chat_that_has_its_container_takes_nothing(fake_docker):
+    from app.domain.agent.harness.claude_code.remote_execution import private
+
+    holding, left = fake_docker
+    chats = [uuid.uuid4() for _ in range(4)]
+    holding(
+        *(
+            _members_container(chat, 7, f"2026-11-2{index} 10:00:00 +0000 UTC")
+            for index, chat in enumerate(chats)
+        )
+    )
+    config = {**private.target(chats[0]), "member": "7"}
+
+    assert private.make_room(config, 3) == []
+    assert len(left()) == 4
+
+
+def test_the_session_host_releases_a_relayed_chats_container_with_its_room(
+    tmp_path, fake_docker, monkeypatch
+):
+    """No session runs on the session host for a member's own private chat,
+    so no launcher leaves the target there: the program that starts the
+    container does, where the room's cleanup on that host reads it. Releasing
+    the room there removes the container; the member's computer, whose copy
+    says ``relayed``, removes nothing."""
+    from app.domain.agent import resource_cleanup as cleanup
+    from app.domain.agent.harness.claude_code.remote_execution import launch
+
+    holding, left = fake_docker
+    project, resource = uuid.uuid4(), uuid.uuid4()
+    monkeypatch.setattr(settings, "agent_session_device_id", "session-host")
+    session, scratch = private_chat.relay_targets(
+        project,
+        resource,
+        session_id=uuid.uuid4(),
+        conversation_id=resource,
+        member=7,
+        machine="bobs-laptop",
+        api="https://cheese.example",
+        host_api="http://session-host.internal",
+    )
+    holding(_members_container(resource, 7, "2026-11-29 10:00:00 +0000 UTC"))
+    # Up to where it starts the container, which this docker does not do.
+    subprocess.run(
+        [sys.executable, "-"],
+        input=launch.relay_script(scratch, {}, cap=3),
+        env={**os.environ, "HOME": str(tmp_path)},
+        capture_output=True,
+        text=True,
+    )
+    home = Path(on_machine(scratch["home"], tmp_path))
+
+    found = cleanup.target_and_marker(home, str(resource))
+    assert found is not None
+    released = runpy.run_path(str(cleanup.private_helper(home, found[1])))
+    released["release"](found[0])
+    assert left() == []
+
+    holding(_members_container(resource, 7, "2026-11-29 10:00:00 +0000 UTC"))
+    released["release"](session)
+    assert len(left()) == 1

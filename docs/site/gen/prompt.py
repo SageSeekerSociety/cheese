@@ -46,10 +46,11 @@ LABELS = {
     Kind.private: "私聊",
     Kind.document: "文档里的芝士",
     Kind.personal: "个人芝士",
-    Kind.dream_team: "整理项目记忆",
-    Kind.dream_private: "整理个人记忆",
     Kind.situation: "写项目现状",
 }
+
+#: One line of a rendered memory index (`memory.index.line_of`).
+MEMORY_LINE = "- `build-with-npm-ci` (feedback) — 构建用 npm ci，不要用 npm install"
 
 #: The facts every kind is shown with: every switch on.
 FACTS = Facts(
@@ -63,7 +64,7 @@ VALUES = {
         "answer": piece("document/answer_thread"),
         "machine": piece("document/no_machine"),
         "goals": "要做成：把推荐算法做成一个能演示的原型。",
-        "memory": "- [构建用 npm ci](build.md) — 不要用 npm install",
+        "memory": MEMORY_LINE,
     },
     Kind.personal: {"computer": True},
 }
@@ -108,12 +109,14 @@ class _Week:
 
 
 class _Index:
-    def __init__(self, sections):
-        self.sections = [types.SimpleNamespace(**s) for s in sections]
-        self.warnings: list[str] = []
+    """The team index the opening carries (`memory.files_store.MemoryIndex`)."""
+
+    def __init__(self, team: str, notes: list[str] | None = None):
+        self.team = team
+        self.notes = notes or []
 
     def is_empty(self) -> bool:
-        return not any(s.text.strip() for s in self.sections)
+        return not self.team.strip() and not self.notes
 
 
 OPENING = dict(
@@ -140,7 +143,7 @@ OPENING = dict(
     overview_doc="要做成：把推荐算法做成一个能演示的原型。时间：11 月 15 日中期答辩前。这阶段不做：线上部署。",
     overview_doc_id=uuid.UUID("00000000-0000-4000-8000-000000000001"),
     doc="目标：本周内跑通推荐流程。当前：数据已就位，模型还在调。",
-    memory=_Index([{"label": "项目共享（team）", "prefix": "team", "text": "- [构建用 npm ci](build.md) — 不要用 npm install"}]),
+    memory=_Index(f"{MEMORY_LINE}\n"),
     keeps_memory=True,
     environment=["- 这台机器：内存 4GB、2 核。"],
 )

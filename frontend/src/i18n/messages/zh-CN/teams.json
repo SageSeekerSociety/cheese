@@ -11,12 +11,24 @@
     "connectHere": "接入这台电脑",
     "cliHint": "其他电脑：安装连接器后，在那台电脑的终端运行命令，并在批准时选择这个团队。",
     "remove": "移除",
-    "removeConfirm": "移除「{name}」？此接入将失效，团队不再使用它。",
+    "removeConfirm": "移除「{name}」？团队将不再用它运行任务。",
     "downloadDesktop": "下载桌面端",
     "rename": "重命名",
     "renameTitle": "重命名设备",
     "offlineSince": "离线 · 上次在线 {time}",
-    "ownershipPersonal": "你名下的设备，只有你自己可以管理"
+    "ownershipPersonal": "你名下的设备，只有你自己可以管理",
+    "sandbox": {
+      "title": "无法以沙箱模式使用这台设备",
+      "consequence": "AI 队友默认不会在这台设备上工作；环境选「指定一台设备」时仍可运行。",
+      "unavailable": "沙箱不可用",
+      "copy": "复制命令",
+      "copied": "已复制",
+      "recheck": "重新检查",
+      "checking": "检查中…",
+      "recheckFailed": "检查失败",
+      "ok": "沙箱模式可用",
+      "okHint": "AI 队友可以在这台设备上工作"
+    }
   },
   "members": {
     "invite": "邀请成员",

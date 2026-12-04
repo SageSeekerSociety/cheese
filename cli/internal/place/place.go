@@ -69,3 +69,7 @@ const FirstClaudeLogin = "default"
 // ClaudeKeychain holds a migrated login's security command. It retains the
 // Keychain item shared with sessions started before the files moved.
 const ClaudeKeychain = "keychain"
+
+// Runtime is the directory under CurrentRoot the connector places its own
+// programs in (`devenv`), which no room's sandbox can write.
+const Runtime = "runtime"

@@ -581,52 +581,6 @@ async def test_admission_refuses_by_name_when_it_cannot_resolve_a_model(
     assert body["reason_kind"] == "binding"
 
 
-def _open_dream(client, pid: str) -> None:
-    """A memory consolidation of ``pid`` running now."""
-    from app.domain.memory import dream
-
-    async def run():
-        async with client.test_factory() as session:
-            await dream.open_run(session, uuid.UUID(pid), tokens_at_start=1)
-            await session.commit()
-
-    client.portal.call(run)
-
-
-def test_a_call_from_the_overview_while_the_project_dreams_is_the_rooms(
-    client, monkeypatch
-):
-    """The dream holds no seat in any room: its calls are made by the backend
-    on the dream key itself. So a call made in the overview while a dream runs
-    is that room's own turn, on the rooms' key, like a call from any room."""
-    from app.domain.agent.chat import ChatService
-
-    async def gateway_key(
-        self,
-        project_id,
-        *,
-        dream=False,
-        task_id=None,
-        credit_owner_handle=None,
-        machine_conversation_id=None,
-        budget_target=None,
-    ):
-        return "dream-key" if dream else "room-key"
-
-    monkeypatch.setattr(ChatService, "project_gateway_key", gateway_key)
-    project = post_project(client, json={"name": "P"}).json()["data"]
-    pid, root = project["id"], project["root_topic_id"]
-
-    _open_dream(client, pid)
-    token = mint_scoped_token(project_id=pid, topic_id=root)
-    supply = client.post(
-        "/llm/admission",
-        headers={"Authorization": f"Bearer {SANDBOX_TOKEN}"},
-        json={"session": token},
-    ).json()["data"]["supply"]
-    assert (supply.get("kind"), supply["key"]) == (None, "room-key")
-
-
 def test_a_credential_an_execution_machine_holds_calls_no_model(
     client, _pool, _project_key
 ):

@@ -65,41 +65,42 @@ async def register(db, ticket: str, transport_token: str, computer_name: str):
     if await db.get(DeviceClaudeLoginRow, claims["id"]) is not None:
         raise ConflictError(say("modelLoginAuthorizationUsed"))
     digest = digest_token(transport_token) if transport_token else None
-    device = (
-        await db.scalar(select(DeviceRow).where(DeviceRow.token_digest == digest))
-        if digest
-        else None
-    )
+    # Locked until the login is in: a host whose last login is being removed
+    # right now (`device.credential_host.release`) is either revoked first, and
+    # then no longer found by its digest here, or sees this login and stays.
     host = (
         await db.scalar(
-            select(ModelCredentialHost).where(
-                ModelCredentialHost.token_digest == digest
-            )
+            select(ModelCredentialHost)
+            .where(ModelCredentialHost.token_digest == digest)
+            .with_for_update()
         )
         if digest
         else None
     )
+    # An enrolled machine's connection record has the device's id.
+    device = await db.get(DeviceRow, host.id) if host else None
     # The machine keeps the token it came with; a computer that came with none
     # (or one nobody knows) is given its own, here, once.
-    token = transport_token if (device or host) else secrets.token_urlsafe(48)
+    token = transport_token if host else secrets.token_urlsafe(48)
     if host is None:
         host = ModelCredentialHost(
-            id=device.device_id if device else uuid.uuid4().hex,
-            token_digest=digest_token(token),
-            name=device.name if device else computer_name,
+            id=uuid.uuid4().hex, token_digest=digest_token(token), name=computer_name
         )
         db.add(host)
         await db.flush()
     row = DeviceClaudeLoginRow(
         id=claims["id"],
         local_id=claims["id"],
-        device_id=device.device_id if device else None,
         host_id=host.id,
         team_id=claims["team"],
         owner_user_id=claims.get("owner"),
+        logged_in_by_user_id=claims["user"],
         installed=False,
         logged_in=False,
         checked_at=datetime.now(UTC),
+        # Its owner is signing it in now: it keeps its host meanwhile
+        # (`device.credential_host.HOLD`).
+        confirmed_at=datetime.now(UTC),
         allowed_models=["opus", "sonnet", "haiku"],
     )
     db.add(row)
@@ -107,20 +108,17 @@ async def register(db, ticket: str, transport_token: str, computer_name: str):
     return dict(
         login_id=row.local_id,
         token=token,
-        device_id=row.transport_id,
+        device_id=row.host_id,
         credential_host=device is None,
     )
 
 
 async def refresh(db, token: str) -> bool:
-    digest = digest_token(token)
-    device = await db.scalar(
-        select(DeviceRow.device_id).where(DeviceRow.token_digest == digest)
+    target = await db.scalar(
+        select(ModelCredentialHost.id).where(
+            ModelCredentialHost.token_digest == digest_token(token)
+        )
     )
-    host = await db.scalar(
-        select(ModelCredentialHost.id).where(ModelCredentialHost.token_digest == digest)
-    )
-    target = device or host
     if not target:
         raise UnauthorizedError(say("modelLoginConnectionUnknown"))
     await db.commit()

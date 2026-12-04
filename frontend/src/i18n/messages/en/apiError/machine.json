@@ -5,6 +5,7 @@
   "cloudVmBusy": "Cloud capacity is tight right now, so no VM sandbox can be prepared. Try again later. Chat and platform tools still work.",
   "cloudVmKeepsFailing": "Preparing the VM sandbox failed: the cloud couldn't provide capacity {failures} times within {minutes} minutes, so it is now tried once every {probe} minutes. Chat and platform tools still work.",
   "deviceApproveSignIn": "Sign in to approve a device",
+  "deviceCredentialUnknown": "This machine's credential isn't valid",
   "deviceManageSignIn": "Sign in to manage your devices",
   "deviceNotFound": "This device doesn't exist",
   "deviceNotInProject": "This device doesn't belong to this project",
@@ -43,6 +44,7 @@
   "unarchiveBeforeEnvironmentChange": "Unarchive the channel before changing its environment",
   "warmMachineLinkExpired": "The environment's connection has expired. Try again later",
   "workComputerJustSwitched": "The environment was just switched. Refresh and try again",
+  "environmentOldProcessNotStopped": "The machine did not confirm that this agent's running process stopped, so the environment was not changed. Try again shortly",
   "workComputerPreparing": "The environment is still being prepared. Chat and platform tools are still available",
   "specTeamDevices": "Team devices",
   "specTeamDevicesAbout": "The environment runs on devices the team has connected, free of charge. A team admin connects them under Devices in the team's settings.",
@@ -51,6 +53,8 @@
   "deviceCodeSpent": "This device code is no longer valid. Run cheesehost auth login on the machine again",
   "deviceTokenNotReplaced": "Only a machine the platform opened can be given a new token. A member enrolled this one",
   "modelPathNotProxied": "The model proxy forwards only model calls ({path} is not one)",
-  "taskMachinePreparing": "The task's environment is being prepared. Save again shortly",
-  "taskMachinePrepareFailed": "Saving failed: the task's environment could not be prepared. Try again later"
+  "taskMachinePreparing": "The task's environment is being prepared. Try again once it is ready",
+  "taskMachinePrepareFailed": "The task's environment could not be prepared. Try again later",
+  "connectorStillUpdating": "Cheese on this computer is updating; try again shortly",
+  "claudeLoginNotAnswered": "This computer could not answer the login check (exit code {code}); its logins stay as last checked"
 }

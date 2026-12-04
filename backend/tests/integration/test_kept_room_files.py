@@ -32,7 +32,7 @@ from sqlalchemy import select
 import scripts.retained_files as retained_files
 from app.core.config import settings
 from app.core.storage import S3StorageBackend
-from app.domain.agent import device_storage
+from app.domain.agent import device_link, device_storage
 from app.domain.agent_session import attachment as attachments
 from app.domain.agent_session.models import AgentSession
 from app.domain.agent_session.services import AgentSessionService
@@ -72,6 +72,23 @@ class Bucket:
                 assert path.split("/", 1)[0] == Bucket.NAME, path
                 return path.split("/", 1)[1]
 
+            def _listing(self, query):
+                """ListObjectsV2, in one page."""
+                prefix = query.get("prefix", [""])[0]
+                keys = "".join(
+                    f"<Contents><Key>{key}</Key><Size>{len(body)}</Size></Contents>"
+                    for key, body in sorted(bucket.objects.items())
+                    if key.startswith(prefix)
+                )
+                self._answer(
+                    200,
+                    (
+                        "<ListBucketResult><Name>private</Name>"
+                        f"<Prefix>{prefix}</Prefix><IsTruncated>false</IsTruncated>"
+                        f"{keys}</ListBucketResult>"
+                    ).encode(),
+                )
+
             def _answer(self, status, body=b"", headers=()):
                 self.send_response(status)
                 for name, value in headers:
@@ -100,6 +117,9 @@ class Bucket:
                 )
 
             def do_GET(self):
+                query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                if "list-type" in query:
+                    return self._listing(query)
                 body = bucket.objects.get(self._key())
                 self._answer(404) if body is None else self._answer(200, body)
 
@@ -141,8 +161,8 @@ class Machine:
         return []
 
     async def exec(self, device_id, argv, *, stdin=None, timeout=60, env=None, **_):
-        self.ran.append(argv[2] if argv[:2] == ["python3", "-"] else argv[0])
-        if argv[:2] == ["python3", "-"]:
+        self.ran.append(argv[2] if argv[:2] == [device_link.PYTHON, "-"] else argv[0])
+        if argv[:2] == [device_link.PYTHON, "-"]:
             argv = [sys.executable, "-", *argv[2:]]
         done = await asyncio.to_thread(
             subprocess.run,

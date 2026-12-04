@@ -43,13 +43,6 @@ vi.mock('@/api/spaces', () => ({
 
 vi.mock('vuetify-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
-// 「我的进度」里的项目：从这道题开出来的项目。
-const listProjectsForTask = vi.fn()
-vi.mock('@/api', async (original) => ({
-  ...(await original<object>()),
-  listProjectsForTask: (...a: unknown[]) => listProjectsForTask(...a),
-}))
-
 vi.mock('@/composables/usePageTitle', () => ({
   usePageTitle: () => ({ setDynamicTitle: vi.fn(), clearDynamicTitle: vi.fn() }),
 }))
@@ -215,7 +208,6 @@ describe('题目详情', () => {
   beforeEach(() => {
     setLocale('zh-CN')
     setActivePinia(createPinia())
-    listProjectsForTask.mockResolvedValue({ data: [] })
     // 默认是「路人」：非出题人、非管理员。
     AccountService.user = null
     listSubmissions.mockImplementation(async () => ({ submissions: [], page: {} }))
@@ -688,18 +680,32 @@ describe('题目详情', () => {
   })
 
   it('没领这道题：右栏不列从它来的项目', async () => {
-    await mount()
+    const { container } = await mount({ myProject: { id: 'p-1', name: '红黑树小组的项目' } })
 
-    expect(listProjectsForTask).not.toHaveBeenCalled()
+    expect(container.querySelectorAll('.ts .ts__project')).toHaveLength(0)
   })
 
-  it('领了这道题：已经开出来的项目点得进去，右栏没有第二条新建项目的路', async () => {
-    listProjectsForTask.mockResolvedValue({ data: [{ id: 'p-1', name: '红黑树小组的项目' }] })
+  it('领了这道题：「我的进度」只列我这一份开出来的项目，点得进去，没有第二条新建项目的路', async () => {
     const { container } = await mount({ myProject: { id: 'p-1', name: '红黑树小组的项目' } }, APPROVED_ME)
 
-    await waitFor(() => expect(hrefs(container)).toContain('/projects/p-1'))
-    const side = container.querySelector('.ts')!
-    expect(side.textContent).not.toContain('新建项目')
+    // 只此一个：这道题别人开的项目（名字也都是题目名）不出现在我的进度里。
+    const links = await waitFor(() => {
+      const found = [...container.querySelectorAll<HTMLAnchorElement>('.ts .ts__project')]
+      expect(found).toHaveLength(1)
+      return found
+    })
+    expect(links[0].getAttribute('href')).toBe('/projects/p-1')
+    expect(links[0].textContent?.trim()).toBe('红黑树小组的项目')
+    expect(container.querySelector('.ts')!.textContent).not.toContain('新建项目')
+  })
+
+  it('报名还在等批：「我的进度」不列项目', async () => {
+    const { container } = await mount(
+      { myProject: { id: 'p-1', name: '红黑树小组的项目' } },
+      { hasParticipation: true, identities: [{ id: 11, type: 'USER', approved: 'NONE' }] }
+    )
+
+    expect(container.querySelectorAll('.ts .ts__project')).toHaveLength(0)
   })
 
   it.each([

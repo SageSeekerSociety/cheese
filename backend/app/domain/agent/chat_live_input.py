@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 from app.domain.agent.harness.lines import live_input_lines
 from app.domain.agent.input_registration import input_registrar
 from app.domain.agent.prompt import live_inputs, model_images
+from app.domain.agent.queries import widen_memory_grant
 from app.domain.agent.room.system_prompt import session_kind
 from app.domain.agent.turn.intake.rooms import _is_dm
 from app.domain.agent.turn.state.inputs import _pending_input_blocks
@@ -37,6 +38,7 @@ from app.domain.delivery.input_identity import (
 from app.domain.delivery.mention import BY_PERSON
 from app.domain.delivery.models import Delivery
 from app.domain.identity.handles import recipient_seat
+from app.domain.memory import grants
 from app.domain.notice_meta import EVENT_ROUTINE_RUN
 from app.domain.prompts import (
     Kind,
@@ -127,6 +129,7 @@ class LiveInput:
             ),
             probe_unread=True,
         )
+        widened: tuple[uuid.UUID, tuple[str, ...]] | None = None
         try:
             # Read the room's status, then deliver with no transaction open: a
             # row lock held across the device call queues every writer of the
@@ -172,6 +175,10 @@ class LiveInput:
             if archived:
                 delivered = False
             else:
+                # The person cutting in becomes one this turn answers: their
+                # `communication` notes open to its `cheese_memory` before the
+                # words go in, and close again if the words never arrive.
+                widened = await self._widen_memory(topic_id, seat_agent, author)
                 # 话说给在干活的那个座位：同房间另一个 agent 也在干活时，不带
                 # 座位就是把话猜进别人的会话里。
                 delivered = await self._compute.steer(
@@ -190,14 +197,44 @@ class LiveInput:
                 topic_id,
                 exc.identity.input_id,
             )
+            await self._narrow_memory(widened)
             return InputReconciliationPending(exc.identity, exc.accepted)
         except Exception:  # pre-send failure may queue a fallback
             logger.exception("merge into running session failed (topic=%s)", topic_id)
             delivered = False
         if not delivered:
+            await self._narrow_memory(widened)
             return False
         await record_read(self._sessions, reader=acting, block_ids=user_block_ids)
         return True
+
+    async def _widen_memory(
+        self, topic_id: uuid.UUID, seat_agent: str, author: str
+    ) -> tuple[uuid.UUID, tuple[str, ...]] | None:
+        """Add ``author`` to the memory grant of the work the seat is running
+        (`queries.widen_memory_grant`); returns what was added, for
+        `_narrow_memory` to take back."""
+        work = self._compute.work_in_flight(topic_id, seat_agent)
+        if work is None:
+            return None
+        async with self._sessions() as session:
+            added = await widen_memory_grant(
+                session, work_id=work, instance_handle=seat_agent, author=author
+            )
+            await session.commit()
+        return (work, added) if added else None
+
+    async def _narrow_memory(
+        self, widened: tuple[uuid.UUID, tuple[str, ...]] | None
+    ) -> None:
+        """The cut-in words did not arrive: take back what `_widen_memory`
+        added for them."""
+        if widened is None:
+            return
+        work, added = widened
+        async with self._sessions() as session:
+            await grants.narrow(session, work, added)
+            await session.commit()
 
     def work_in_flight(self, topic_id: uuid.UUID) -> uuid.UUID | None:
         """The work the session in this topic is doing right now, if one is."""

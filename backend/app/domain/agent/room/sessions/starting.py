@@ -23,7 +23,7 @@ from app.domain.agent.harness import SessionRef
 from app.domain.agent.harness.channel import Placement, mint_session_token
 from app.domain.agent.place import seat_key
 from app.domain.agent.room import sessions as pkg
-from app.domain.agent.room.sessions.records import Live, _home
+from app.domain.agent.room.sessions.records import AGENT_CONFIG, Live, _home
 from app.domain.agent.room.stopwatch import Stopwatch
 from app.domain.agent.session_host.contract import (
     EFFORT_ENV,
@@ -34,6 +34,7 @@ from app.domain.agent.session_host.contract import (
     SessionSpec,
 )
 from app.domain.agent.session_host.contract import SessionRef as CoreRef
+from app.domain.agent.session_host.sessions import keeps_memory
 from app.domain.project_skill.service import session_skill_files
 from app.domain.prompts import NoticeType, notice_template
 
@@ -51,11 +52,13 @@ async def ensure(
     needs_place: bool = True,
     keeps_nothing: bool = False,
     phases: dict[str, float] | None = None,
+    notes: dict[str, object] | None = None,
 ) -> Live:
     """The seat's session, started where the room's placement puts it if it
     has to be. ``keeps_nothing``: a 支线's session, whose work stays on the
     machine and never reaches the project. ``phases``, when given, receives
-    how long each step took (`send` logs it)."""
+    how long each step took (`send` logs it), and ``notes`` whether this
+    started the session's process (``cold``)."""
     mark = Stopwatch(phases)
     seat = svc._seat_of(session)
     if svc._draining(seat):
@@ -111,6 +114,16 @@ async def ensure(
         scratch=keeps_nothing,
     ) as prepared:
         ref = CoreRef(svc.harness, _home(placed["state"]))
+        if prepared.retired is not None:
+            # The conversation stayed on the computer this session left: the
+            # start begins a new one, and never takes that one up.
+            resume_token, retired_token = None, prepared.retired
+        # Only a channel that restores a conversation hands one over.
+        restoring = getattr(prepared, "restoring", None)
+        if restoring is not None:
+            # It goes on with the conversation the platform rebuilt, which
+            # its runner lays down first.
+            resume_token = restoring.token
         launched_env = dict(prepared.env)
         # The teammate's thinking effort, said to the harness as a setting.
         effort = launched_env.pop(EFFORT_ENV, None)
@@ -120,6 +133,10 @@ async def ensure(
             gone_after_s=pkg.RUNNER_GONE_S,
             resume_token=resume_token,
             retired_token=retired_token,
+            # Its conversation stayed on the computer it left: a runner still
+            # here from an earlier stay is on an older one.
+            fresh=prepared.retired is not None,
+            restore=restoring.restore if restoring is not None else None,
             model_settings=ModelSettings(effort=effort),
             env={
                 **launched_env,
@@ -138,6 +155,9 @@ async def ensure(
                 # 开着看）。写进环境是唯一一处决定——`sandbox/cheese` 按它挑
                 # 清单、也按它放行，三个骨架都不各自判断。
                 **({"CHEESE_COMPACT_TOOL": "1"} if settings.agent_compact_tool else {}),
+                # 房间记忆工具 `cheese_memory` 只给记得住房间记忆的 harness：
+                # `sandbox/cheese` 按这一句挑清单、也按它放行。
+                **({"CHEESE_KEEPS_MEMORY": "1"} if keeps_memory(svc.harness) else {}),
             },
             acting=prepared.agent_handle,
             skills=session_skill_files(session.project_id),
@@ -162,6 +182,27 @@ async def ensure(
         mark("ensure_prepare")
         status = await svc.host.start(ref, spec, access)
         mark("ensure_start")
+        if restoring is not None:
+            # Up on another conversation: its runner could not lay the
+            # rebuild down, and began a new one.
+            restoring.missed = status.conversation != restoring.token
+        # What the platform started it on: the conversation its runner speaks
+        # for from here (`Channel.record_started`). Only a channel that keeps
+        # a place has one to record it in.
+        record = getattr(svc.channel, "record_started", None)
+        if record is not None:
+            await record(
+                session,
+                status.conversation,
+                offered=spec.resume_token,
+                retired=spec.retired_token,
+            )
+        if notes is not None:
+            notes["cold"] = status.started
+            if status.started:
+                # The launch this turn started, as its runner's launch lines
+                # name it (``session_launch_timing ... launch=``).
+                notes["launch"] = status.launch
     attached = await svc._attach(
         Live(
             session,
@@ -170,6 +211,13 @@ async def ensure(
             status.conversation,
         )
     )
+    # What it was started with, for `agent.prewarm` to compare with what a
+    # turn would start it with now (`RoomSessions.started_with`).
+    configured = (env or {}).get(AGENT_CONFIG)
+    if configured is None:
+        svc.configured.pop(seat, None)
+    else:
+        svc.configured[seat] = configured
     mark("ensure_attach")
     # Compared with what it would be started with now: up to date, or a
     # relaunch the channel owes (``prewarm_due``). A runner another release

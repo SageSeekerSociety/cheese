@@ -7,7 +7,7 @@
 team 记忆的人都读得到；某个人 private 的改动只有他本人，管理员也不例外
 （`routes/memory_files._readable`）。门在路由上，和读记忆文件的那一道是同一个函数。
 
-**恢复是一次普通的写入。** 把那一次改动之前的正文按当前版本写回去（`write`，
+**恢复是一次普通的写入。** 把那一次改动之前的那一版按当前版本写回去（`put`，
 `writer=restore`），于是它和别的写入走同一道上限、同一道冲突判据，也同样留下一条
 新的记录——恢复本身也是能被再撤销的一次改动。
 """
@@ -23,12 +23,8 @@ from app.core.db import SessionFactory
 from app.core.errors import ValidationError
 from app.core.sentences import say
 from app.domain.day_windows import utc_now
-from app.domain.memory.files import (
-    INDEX_NAME,
-    MemoryFileScope,
-    parse_index,
-)
-from app.domain.memory.files_store import MemoryFileStore
+from app.domain.memory.files import MemoryFileError, MemoryFileScope, parse_snapshot
+from app.domain.memory.files_store import MemoryFileLimit, MemoryFileStore
 from app.domain.memory.models import MemoryFileChange, MemoryFileRecord
 from app.domain.memory.writers import MemoryWriter
 
@@ -93,11 +89,11 @@ async def change(
 
 
 def diff_of(row: MemoryFileChange) -> str:
-    """这一次改动的统一 diff（改之前 → 改之后），给面板画。"""
+    """这一次改动的统一 diff（改之前 → 改之后），给面板和运行记录画。"""
     old = (row.before or "").splitlines(keepends=True)
     new = (row.after or "").splitlines(keepends=True)
     return "".join(
-        unified_diff(old, new, fromfile=row.path, tofile=row.path, n=1, lineterm="\n")
+        unified_diff(old, new, fromfile=row.name, tofile=row.name, n=1, lineterm="\n")
     )
 
 
@@ -107,93 +103,40 @@ async def restore(
     """把这条记忆写回这一次改动之前的样子。调用方已判过 ``by`` 写得动这个作用域。
 
     这一次是新建的（改之前什么都没有）不恢复：撤销一次新建就是删掉它，那是面板
-    上本来就有的删除。
-
-    恢复一条被删掉的记忆时，索引里指着它的那一行也一起补回来（被删时 `forget`
-    把那一行一并拿掉了）：只回来一个文件、索引里没有它，下一轮注入的索引里就没
-    有这条记忆，芝士读不到它，等于没恢复。补回来的是原来那一行，一字不改
-    （`_removed_index_line`）。
+    上本来就有的删除。恢复和别的写入走同一道判据（`MemoryFileStore.put`）：改之前
+    那一版如果今天已经写不进去（超长、类型不属于这个作用域、像凭据），就不恢复，
+    说清为什么。
     """
     if row.before is None:
-        raise ValidationError(say("memoryChangeWasCreation", path=row.path))
+        raise ValidationError(say("memoryChangeWasCreation", path=row.name))
+    try:
+        memory = parse_snapshot(row.before, name=row.name)
+    except MemoryFileError as exc:
+        raise MemoryFileLimit(row.name, str(exc)) from exc
     store = MemoryFileStore(session)
     owner = row.owner_handle or None
     current = await store.get(
-        row.project_id, row.scope, owner, row.path, for_update=True
+        row.project_id, row.scope, owner, row.name, for_update=True
     )
-    if current is not None and current.content == row.before:
+    if current is not None and current.memory() == memory:
         return current
-    written = await store.write(
+    written = await store.put(
         project_id=row.project_id,
         scope=row.scope,
         owner_handle=owner,
-        path=row.path,
-        content=row.before,
-        updated_by=by,
+        memory=memory,
         expected_version=None if current is None else current.version,
+        by=by,
         writer=MemoryWriter.restore,
+        provenance={
+            "source_kind": "restore",
+            "actor_handle": by,
+            "recorded_at": utc_now().isoformat(),
+            "restored_change": str(row.id),
+        },
     )
-    if row.path != INDEX_NAME:
-        await _point_index_at(session, store, row, by=by)
-    return written
-
-
-async def _point_index_at(
-    session: AsyncSession, store: MemoryFileStore, row: MemoryFileChange, *, by: str
-) -> None:
-    """把删掉 ``row.path`` 时从索引里拿掉的那一行补回末尾；索引里已经有指向它的
-    行，或者它被删时索引里本来就没有它，什么都不补。"""
-    owner = row.owner_handle or None
-    index = await store.get(
-        row.project_id, row.scope, owner, INDEX_NAME, for_update=True
-    )
-    text = index.content if index is not None else ""
-    if any(entry.path == row.path for entry in parse_index(text)):
-        return
-    line = await _removed_index_line(session, row)
-    if line is None:
-        return
-    if text and not text.endswith("\n"):
-        text += "\n"
-    await store.write(
-        project_id=row.project_id,
-        scope=row.scope,
-        owner_handle=owner,
-        path=INDEX_NAME,
-        content=f"{text}{line}\n",
-        updated_by=by,
-        expected_version=None if index is None else index.version,
-        writer=MemoryWriter.restore,
-    )
-
-
-async def _removed_index_line(
-    session: AsyncSession, row: MemoryFileChange
-) -> str | None:
-    """删掉 ``row`` 那条记忆的那一次改动里、从索引拿掉的指向它的那一行，原样。
-
-    同一次改动（一次对账、一轮整理、面板上的一次删除）写下的每一行带同一个
-    `event_id`，删文件和改索引是其中的两行，谁先谁后取决于写它的那条路：对账和
-    整理先把改过的文件（索引在内）写完再删，面板先删再改索引。所以按 id 配，不
-    按时间。不从记忆正文重新生成那一行：那一行的标题是写它的人挑的，重新生成的
-    未必是原样，也未必放得进一行的上限。
-    """
-    edits = await session.scalars(
-        select(MemoryFileChange).where(
-            MemoryFileChange.event_id == row.event_id,
-            MemoryFileChange.project_id == row.project_id,
-            MemoryFileChange.scope == row.scope,
-            MemoryFileChange.owner_handle == row.owner_handle,
-            MemoryFileChange.path == INDEX_NAME,
-        )
-    )
-    for edit in edits:
-        if any(entry.path == row.path for entry in parse_index(edit.after or "")):
-            continue
-        for line in (edit.before or "").splitlines():
-            if any(entry.path == row.path for entry in parse_index(line)):
-                return line
-    return None
+    assert written.row is not None
+    return written.row
 
 
 async def purge_expired(sessions: SessionFactory) -> int:

@@ -42,7 +42,9 @@ const choices = computed(() =>
           : c.name ||
             c.service_host ||
             (c.kind === 'subscription'
-              ? t('account.modelConnections.subscription', { plan: c.plan ?? '' })
+              ? c.plan
+                ? t('account.modelConnections.subscription', { plan: c.plan })
+                : t('account.modelConnections.subscriptionNoPlan')
               : t('account.modelConnections.apiKey')),
     }))
 )
@@ -69,6 +71,9 @@ function create() {
         item-value="id"
         :label="t('work.projectSettings.ownAgents.connection')"
       />
+      <p v-if="connection?.kind === 'subscription' && connection.machine_name" class="t-body c-muted">
+        {{ t('account.modelConnections.needsOnline', { computer: connection.machine_name }) }}
+      </p>
       <v-select
         v-model="model"
         autocomplete="off"

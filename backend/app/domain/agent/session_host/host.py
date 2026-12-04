@@ -383,7 +383,7 @@ class SessionHost:
 
     async def send(
         self, ref: SessionRef, prompt: Prompt, *, work_id: uuid.UUID
-    ) -> None:
+    ) -> dict[str, float | bool]:
         return await speaking.send(self, ref, prompt, work_id=work_id)
 
     async def steer(
@@ -440,9 +440,6 @@ class SessionHost:
                 continue
             found[uuid.UUID(str(work))] = frame
         return found
-
-    async def memory(self, ref: SessionRef, request: dict) -> dict | None:
-        return await control.memory(self, ref, request)
 
     async def control(self, ref: SessionRef, request: dict) -> dict:
         return await control.control(self, ref, request)

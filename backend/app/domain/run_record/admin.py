@@ -3,6 +3,9 @@
 一种事一行：报错按它的指纹认（同一处代码、同一种异常），别的按那句话认（数字抹
 掉，「前面还有 2 个」和「前面还有 3 个」是同一种事）。每行说它出了几次、涉及几个
 项目、第一次和最近一次是什么时候，再加一条 24 段的小柱图看它是一阵还是一直在。
+
+一个人的私人记忆改动（`models.PRIVATE_RECORD_META_KEY`）不在这里：它只给本人在
+他的私聊里看，总览、详情、按正文和 meta 搜都整条排除它。
 """
 
 from dataclasses import dataclass, field
@@ -12,7 +15,7 @@ from sqlalchemy import String, Text, Uuid, cast, column, func, select, table
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.conversation.models import Conversation
-from app.domain.run_record.models import RunRecord
+from app.domain.run_record.models import PRIVATE_RECORD_META_KEY, RunRecord
 
 #: 报错：平台自己的（不属于任何对话），和对话里没跑完的那几轮（搬出对话的历史）。
 ERRORS = (
@@ -31,6 +34,11 @@ WINDOWS = {
 }
 #: 项目叫什么：只读这两列，不为它把项目领域拉进来。
 _projects = table("projects", column("id", Uuid), column("name", String))
+
+
+def not_private():
+    """不是哪个人的私人记忆改动的那些记录。"""
+    return RunRecord.meta[PRIVATE_RECORD_META_KEY].as_string().is_(None)
 
 
 def _key():
@@ -53,7 +61,7 @@ class Group:
 
 
 def _filters(since: datetime, group: str, query: str | None):
-    where = [RunRecord.created_at >= since]
+    where = [RunRecord.created_at >= since, not_private()]
     if group == "errors":
         where.append(RunRecord.kind.in_(ERRORS))
     elif group == "recovered":
@@ -162,6 +170,7 @@ async def detail(
         RunRecord.created_at >= since,
         RunRecord.kind == kind,
         _key() == key,
+        not_private(),
     )
     newest = await session.scalar(
         select(RunRecord).where(*match).order_by(RunRecord.created_at.desc()).limit(1)

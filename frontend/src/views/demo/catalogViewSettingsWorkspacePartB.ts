@@ -8,6 +8,8 @@
 import type { CatalogEntry, CatalogNeed } from './catalog'
 
 import {
+  CLOSE_PREVIEW,
+  CLOSE_PREVIEW_BLOCKED,
   DEVICE_TEAMS,
   MODEL_CONNECTIONS,
   MODEL_HELD,
@@ -149,13 +151,31 @@ export const VIEW_SETTINGS_WORKSPACE_ENTRIES_B: CatalogEntry[] = [
         get note() {
           return t('catalog.securityView.s10.note')
         },
-        props: {
-          showCloseAccount: true,
-          closeError:
-            '这个账号是团队「数据结构课题组」唯一的所有者，这些团队里还有其他成员，或者别人还能进来（有待接受的邀请，或加入不需要审批）。先把所有权转让给其他成员，或取消邀请并开启「加入需要审批」，才能注销',
+        props: { showCloseAccount: true, closePreview: CLOSE_PREVIEW },
+        expect: '由你登录，数据组要重新登录一份才能继续用',
+        expectSelector: '.cad-item__warn',
+      },
+      {
+        get name() {
+          return t('catalog.securityView.s11.name')
         },
-        expect: '先把所有权转让给其他成员',
-        expectSelector: '#security-close-username',
+        get note() {
+          return t('catalog.securityView.s11.note')
+        },
+        props: { showCloseAccount: true, closePreview: CLOSE_PREVIEW_BLOCKED },
+        expect: '你还是这些团队唯一的所有者，先处理好才能注销',
+        expectSelector: '.cad-team',
+      },
+      {
+        get name() {
+          return t('catalog.securityView.s12.name')
+        },
+        get note() {
+          return t('catalog.securityView.s12.note')
+        },
+        props: { showCloseAccount: true, closePreviewFailed: true },
+        expect: '无法读取注销后会停用的内容，稍后重试',
+        expectSelector: '.base-load-error',
       },
     ],
   },
@@ -181,6 +201,7 @@ export const VIEW_SETTINGS_WORKSPACE_ENTRIES_B: CatalogEntry[] = [
             kind: 'subscription',
             name: 'Lab Max',
             plan: 'Max',
+            machine_name: 'Lab MacBook',
             allowed_models: ['sonnet', 'opus'],
           },
           { id: 'api-demo', kind: 'api_key', name: 'Research API', allowed_models: ['sonnet'] },
@@ -245,8 +266,8 @@ export const VIEW_SETTINGS_WORKSPACE_ENTRIES_B: CatalogEntry[] = [
         get note() {
           return t('catalog.modelConnectionsView.s2.note')
         },
-        props: { connections: [{ ...MODEL_CONNECTIONS[2], logged_in: false, revoking: true }] },
-        expect: '解除中',
+        props: { connections: [MODEL_CONNECTIONS[2]] },
+        expect: '离线',
         expectSelector: '.mc-state--pending',
       },
       {

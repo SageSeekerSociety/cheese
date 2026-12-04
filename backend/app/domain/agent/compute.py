@@ -34,7 +34,6 @@ if TYPE_CHECKING:
     from app.domain.agent.harness import SessionRef
     from app.domain.agent.room.reads import RoomReader
     from app.domain.agent.room.sessions import (
-        MemoryConsumer,
         QuietListener,
         RoomSessions,
         UnreadProbe,
@@ -258,17 +257,14 @@ class ComputePool:
         reader: "RoomReader",
         *,
         unread: "UnreadProbe",
-        memory: "MemoryConsumer",
         quiet: "QuietListener | None" = None,
     ) -> None:
         """Hand every harness's sessions the room's books: where the room hears
         what its sessions say and do (``RoomReader``), where it says what it
-        sent that is still unread, where 「记忆该对账了」 goes — before an
-        input and after a turn, for every harness: one whose sessions keep no
-        memory files answers ``memory`` with None — and who brings a seat that
-        went quiet up to date."""
+        sent that is still unread, and who brings a seat that went quiet up to
+        date."""
         for runtime in self._runtimes():
-            runtime.report_to(reader, unread=unread, memory=memory, quiet=quiet)
+            runtime.report_to(reader, unread=unread, quiet=quiet)
 
     def seat_runtime(
         self, topic_id: uuid.UUID, agent_handle: str
@@ -276,27 +272,15 @@ class ComputePool:
         """The backend holding this seat's session, if this process holds it."""
         return self._owners.get((topic_id, agent_handle))
 
-    async def memory(self, session: "SessionRef", request: dict) -> dict | None:
-        """Relay a memory reconciliation to whichever runtime holds this seat.
-
-        ``None`` means «这个座位现在没有能对账的会话» — no live session, or a
-        harness whose sessions keep no memory files. Both are ordinary answers,
-        not failures.
-        """
-        owner = self._owners.get((session.topic_id, session.agent_handle))
-        candidates = (
-            [owner]
-            if owner is not None
-            else [
-                runtime
-                for runtime in self._runtimes()
-                if runtime.holds(session.conversation_id, session.agent_handle)
-            ]
-        )
-        for runtime in candidates:
-            answer = await runtime.memory(session, request)
-            if answer is not None:
-                return answer
+    def holder(
+        self, conversation_id: uuid.UUID, agent_handle: str
+    ) -> "RoomSessions | None":
+        """The backend with a session on this conversation's seat that this
+        process can still reach, on whichever harness; None when there is
+        none."""
+        for runtime in self._runtimes():
+            if runtime.holds(conversation_id, agent_handle):
+                return runtime
         return None
 
     def session_controls(self, topic_id: uuid.UUID) -> "RoomSessions | None":

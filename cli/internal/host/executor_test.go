@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -193,4 +194,104 @@ func executionCallFixture(t *testing.T) link.Msg {
 		t.Fatalf("%s is not a link.Msg: %v", path, err)
 	}
 	return m
+}
+
+// runOverTheLink sends one execution.run to a connector and gathers its
+// answer: the bytes of every execution.data frame, the frames' largest size,
+// and the execution.result's error.
+func runOverTheLink(t *testing.T, id string, command []string, input string) (string, int, string) {
+	t.Helper()
+	server := hostOnAFakeServer(t, nil)
+	server.send(t, link.Msg{T: "execution.run", ID: id, Command: command, Stdin: input, Timeout: 30})
+	var got bytes.Buffer
+	largest := 0
+	deadline := time.After(20 * time.Second)
+	for {
+		select {
+		case message := <-server.in:
+			if message.ID != id {
+				continue
+			}
+			switch message.T {
+			case "execution.data":
+				chunk, err := base64.StdEncoding.DecodeString(message.Data)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(chunk) > largest {
+					largest = len(chunk)
+				}
+				got.Write(chunk)
+			case "execution.result":
+				return got.String(), largest, message.Error
+			}
+		case <-deadline:
+			t.Fatalf("no execution.result for %q", id)
+		}
+	}
+}
+
+// A program the server runs (execution.run) answers with everything it
+// printed, however large: a private chat's executor read through `docker
+// exec` hands back a file of several MiB, which the one-shot exec's 1 MiB cap
+// would clip.
+func TestProgramAnswerArrivesWholeAndInBoundedFrames(t *testing.T) {
+	// Echo the request back, then three MiB more.
+	script := `cat; head -c 3145728 /dev/zero | tr '\0' x`
+	got, largest, failure := runOverTheLink(t, "whole", []string{"sh", "-c", script}, `{"method":"ping"}`)
+	if failure != "" {
+		t.Fatal(failure)
+	}
+	if largest > programChunk {
+		t.Errorf("oversized frame: %d", largest)
+	}
+	want := `{"method":"ping"}` + strings.Repeat("x", 3<<20)
+	if got != want {
+		t.Fatalf("answer corrupted or truncated: %d bytes, want %d", len(got), len(want))
+	}
+}
+
+// A program that fails says why, by its exit status and the end of its
+// stderr, however much it printed first.
+func TestProgramFailureCarriesItsStatusAndTheEndOfItsStderr(t *testing.T) {
+	script := `echo partial; head -c 10000 /dev/zero | tr '\0' e >&2; echo "the reason" >&2; exit 75`
+	_, _, failure := runOverTheLink(t, "failing", []string{"sh", "-c", script}, "")
+	if !strings.HasPrefix(failure, "exit status 75: ") {
+		t.Fatalf("the exit status is lost: %q", failure)
+	}
+	if !strings.HasSuffix(failure, "the reason") {
+		t.Fatalf("the reason is lost: %q", failure)
+	}
+	if len(failure) > programStderrTail+64 {
+		t.Fatalf("stderr is not bounded: %d bytes", len(failure))
+	}
+}
+
+// A cancelled program ends with everything it started: a call the server gave
+// up on (`exec.cancel`) leaves no process of it behind on the machine.
+func TestACancelledProgramLeavesNothingRunning(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "survived")
+	server := hostOnAFakeServer(t, nil)
+	// A shell around a child, as `sh -c '… docker exec …'` is.
+	server.send(t, link.Msg{
+		T:       "execution.run",
+		ID:      "cancelled",
+		Command: []string{"sh", "-c", `sh -c 'sleep 2; touch "$1"' sh "$1"; true`, "sh", marker},
+		Timeout: 30,
+	})
+	time.Sleep(300 * time.Millisecond)
+	server.send(t, link.Msg{T: "exec.cancel", ID: "cancelled"})
+	deadline := time.After(10 * time.Second)
+	for done := false; !done; {
+		select {
+		case message := <-server.in:
+			done = message.T == "execution.result" && message.ID == "cancelled"
+		case <-deadline:
+			t.Fatal("no execution.result after the cancel")
+		}
+	}
+	time.Sleep(3 * time.Second)
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("a process the cancelled program started ran on after the cancel")
+	}
 }

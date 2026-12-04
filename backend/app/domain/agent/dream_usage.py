@@ -3,10 +3,10 @@
 Consolidating a project's memory is work inside the project, so the project's
 team pays for it like any other turn there, and its usage says it was the
 dream. Each of its passes is one call the backend makes on the project's dream
-key (`memory_ledger._dream_scope`); right after them, the dream key's new spend
-is drained as the dream's (`DREAM_KIND`). No room turn reads that key, so none
-can take the dream's spend as its own. The consolidation trigger leaves that
-kind out of "this project wrote a lot" (`memory/dream.py`).
+key (`memory_ledger.DreamRunner._dream_scope`); right after them, the dream
+key's new spend is drained as the dream's (`DREAM_KIND`). No room turn reads
+that key, so none can take the dream's spend as its own. The consolidation
+trigger leaves that kind out of "this project wrote a lot" (`memory/dream.py`).
 """
 
 import uuid

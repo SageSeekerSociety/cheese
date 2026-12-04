@@ -42,6 +42,7 @@ covers:
 - 镜像流水线只在 `deploy/gateway/` 变了的时候重建网关，否则复用上一版镜像、打成当前 commit 的 tag。构建过程会跑适配与时序测试，不发真实请求。
 - 发布走 **Release gateway** 工作流（`main` 上、镜像构建成功的完整 SHA），不断流，做法见[发布不断流](#release)。凭据从 `$HOME/gateway/compose/.env` 读，每次发布的配置存进 `$HOME/gateway/releases/`。
 - 调用方找的是 `gateway-netns` 占着的地址，后面是 HAProxy：沙箱和计量代理走 `172.17.0.1:4000`（docker0 网桥地址，容器够得着、局域网够不着），后端走应用网络上的别名 `http://litellm:4000`。两个 LiteLLM 实例 `litellm-blue`、`litellm-green` 不发布端口，也不在应用网络上。
+- **管理写只认后端**：改路由、价格、凭据、key、预算、网关设置的请求，HAProxy 只放行从应用网络来的（后端），宿主机自己在应用网络上的地址除外；从 `172.17.0.1:4000` 或别的网络来的只能调模型（`/v1/messages`、`/v1/chat/completions` 等，清单在 `gateway-proxy.cfg`）和读，别的写一律 403。放行的是调模型的路径而不是拦管理路径：固定版本的 LiteLLM 有整组管理路由要到第一次被请求才注册（`litellm/proxy/_lazy_features.py`），每次升级还会多出新的。应用网络的网段和宿主机在其上的地址由发布从 docker 读出（`GATEWAY_APP_SUBNET`、`GATEWAY_APP_HOST`）。沙箱要用清单外的模型接口，就把路径加进清单。
 
 ## 发布不断流 {#release}
 
@@ -125,6 +126,8 @@ Dockerfile 从上游镜像的 digest 派生，打补丁前先核对被改文件�
 
 在管理页加。`deploy/gateway/config.yaml` 不声明任何模型：网关路由的每一个模型，连同只用来计价、从不路由的那几个，都是网关数据库里的一行（`STORE_MODEL_IN_DB` 打开），改模型、改价格都不用发布。管理员增删改停运行时模型，每次写都记审计（谁做的），写成功后刷新目录，模型立刻可选。数据库因此是模型与价格唯一的来源，定时备份见 `deploy/gateway/README.md`。
 
+**路由只在管理页改**，或者用它背后的后台接口（`/admin/gateway/...`，`backend/app/api/routes/admin_models.py`），两者都记审计。master key 是后端用来做这些写的，不是给人或智能体改路由的：HAProxy 拒绝后端以外的管理写（见[独立的一摞](#stack)），进到网关容器或后端容器里、或者直接写网关数据库，HAProxy 看不见，由一个每 5 分钟的时钟补上：它读网关里每条数据库路由行的创建和最后修改时间（网关的 `/cheese/route-rows`，`deploy/gateway/route_rows.py`；LiteLLM 只在企业版 `/model/info` 里给这两个时间），跟 `gateway_admin_audit` 同一时刻的记录对，对不上的行在告警渠道点名（`gateway_route_audit.py`）。它看不见整行被删掉的，看不见直接改库又没动 `updated_at` 的，也看不见绕过去改了之后、在时钟判它之前又被管理页存过一次的（一行只留最后一次修改时间）。管理页缺哪个键，就先给管理页加上，不绕过去直接写网关。
+
 一行的上游凭据写成 `os.environ/<变量名>`（例如 `os.environ/ZHIPU_API_KEY`），LiteLLM 对数据库行同样从网关的环境里解析它，所以这些变量仍放在网关的 `.env` 里，凭据本身不进数据库。
 
 `model_info` 里平台自己的键，网关原样透传：
@@ -189,7 +192,7 @@ Dockerfile 从上游镜像的 digest 派生，打补丁前先核对被改文件�
 
 人民币标价的模型，价格用人民币价除以「7.1 人民币/美元」这个既有约定折算，是估算而不是实时汇率。Kimi K3 走原生 Messages 端点 `https://api.moonshot.cn/anthropic`，它那一行引用的 `MOONSHOT_API_KEY` 要在网关 `.env` 里。
 
-Kimi 的缓存档位只在请求顶层的 `cache_control` 里读，消息里的标记它忽略，不写就是 5 分钟（[上下文缓存](https://platform.kimi.com/docs/guide/context-caching)：「`cache_control` 只在请求顶层生效，消息体内的同名标记会被忽略」）。Claude Code 只在消息里打标记，所以 Kimi 官方那一行要在 `model_info` 里写 `cheese_cache_ttl: "1h"`，否则对话停五分钟（等人回话就不止）缓存就全丢。一小时档的写入是五分钟档的两倍价（kimi-k3 每百万 ¥40 对 ¥20），那一行要有 `cache_creation_1h` 的价；命中价不变，命中按原档免费续期。档位在首次写入时锁定，两档的缓存互不相通，所以改档后已有的五分钟缓存不会变成一小时。管理页没有这个键的开关，用 `PATCH /model/{id}/update` 只带 `model_info` 写（合并写入，页面以后改这一行不会冲掉它）。GLM 系列必须用 `anthropic/` 前缀而不是 `openai/`：调用方说的是 Anthropic 协议，被 `openai/` 前缀一转，LiteLLM 会翻成 OpenAI Responses API——智谱那条路是 404。
+Kimi 的缓存档位只在请求顶层的 `cache_control` 里读，消息里的标记它忽略，不写就是 5 分钟（[上下文缓存](https://platform.kimi.com/docs/guide/context-caching)：「`cache_control` 只在请求顶层生效，消息体内的同名标记会被忽略」）。Claude Code 只在消息里打标记，所以 Kimi 官方那一行要在 `model_info` 里写 `cheese_cache_ttl: "1h"`，否则对话停五分钟（等人回话就不止）缓存就全丢。一小时档的写入是五分钟档的两倍价（kimi-k3 每百万 ¥40 对 ¥20），那一行要有 `cache_creation_1h` 的价；命中价不变，命中按原档免费续期。档位在首次写入时锁定，两档的缓存互不相通，所以改档后已有的五分钟缓存不会变成一小时。管理页还没有这个键的开关：要改，先给管理页加上（`gateway_models`，写 `model_info` 要用合并写入，页面以后改这一行才不会冲掉它）。GLM 系列必须用 `anthropic/` 前缀而不是 `openai/`：调用方说的是 Anthropic 协议，被 `openai/` 前缀一转，LiteLLM 会翻成 OpenAI Responses API——智谱那条路是 404。
 
 ## 上线前：跑一遍一致性套件 {#conformance}
 
@@ -218,9 +221,9 @@ GATEWAY_KEY=<项目 key> python3 backend/scripts/gateway_conformance.py \
 
 ### 免费、订阅与中转：同一个模型挂多条供给 {#supply-rows}
 
-一个模型组可以有多行（多个 deployment），路由器按 `litellm_params.order` 从小往大用：先用最小 `order` 里健康的，任何错误（配额用完的 429 在内，上下文超长与内容审查除外）都在同一个请求里落到下一档；只有所有带 `order` 的行都不健康时，才会使用没写 `order` 的行。被 429 的行冷却约 5 秒后重试。
+一个模型组可以有多行（多个 deployment），路由器按 `litellm_params.order` 从小往大用：先用最小 `order` 里健康的，任何错误（配额用完的 429 在内，上下文超长与内容审查除外）都在同一个请求里落到下一档；只有所有带 `order` 的行都不健康时，才会使用没写 `order` 的行。被 429 的行冷却多久，路由器按这个顺序取：这一行自己配的 `cooldown_time`；上游回的 `Retry-After`；都没有就是默认的约 5 秒。订阅类上游（如 OpenCode Go）把用量上限的 `Retry-After` 写到额度重置的那一刻，所以这样的行一冷可能就是几周，同一订阅下的几行冷却到同一刻；这是对的，到点前去试也只会再被拒。要看一行还要冷多久，读网关 Redis 里的 `deployment:<部署 id>:cooldown`（`timestamp` 加 `cooldown_time`）。
 
-供应商账户没钱的行（DeepSeek 的 400 `Insufficient Balance`、智谱的 `[1113]`、火山方舟的 `SetLimitExceeded`、Moonshot 停用的账户、OpenAI 的 `insufficient_quota` 等，`provider_credit.py` 里一份判断）冷却 10 分钟，到点后由一个请求再试一次账户，充值后不用动网关；路由器自己对 400 不冷却、对 429 只冷却约 5 秒。冷却期间请求直接走同组的其他行。撞上没钱的行、而同组还有只是暂时忙的行时，调用方收到 429 和那一行的 Retry-After，Claude Code 重试时就落到它上面；整组都没钱时，调用方收到 402，消息以 `cheese_upstream_credit_exhausted` 开头，Claude Code 不重试，后端据此在房间里说「这次没做完：调用的模型出错了」，并告警管理员。网关在响应头 `x-cheese-upstream-out-of-credit` 里点名每一条没钱的行，计量代理逐条报给后端的错误收集，后端按行告警管理员。
+供应商账户没钱的行（DeepSeek 的 400 `Insufficient Balance`、智谱的 `[1113]`、火山方舟的 `SetLimitExceeded`、Moonshot 停用的账户、OpenAI 的 `insufficient_quota`、Moark（模力方舟）的 400「本月成员额度已用完，无法继续使用组织付费资源」等，`provider_credit.py` 里一份判断）冷却 10 分钟，到点后由一个请求再试一次账户，充值或调高额度后不用动网关；路由器自己对 400 不冷却，对没带 `Retry-After` 的 429 只冷却约 5 秒。Moark 这句的意思是：平台是 Moark 上一个组织的成员，组织分给它的本月额度用完了；回应里没有错误码，只能认这句话。冷却期间请求直接走同组的其他行。撞上没钱的行、而同组还有只是暂时忙的行时，调用方收到 429 和那一行的 Retry-After，Claude Code 重试时就落到它上面；整组都没钱时，调用方收到 402，消息以 `cheese_upstream_credit_exhausted` 开头，Claude Code 不重试，后端据此在房间里说「这次没做完：调用的模型出错了」，并告警管理员。网关在响应头 `x-cheese-upstream-out-of-credit` 里点名每一条没钱的行，计量代理逐条报给后端的错误收集，后端按行告警管理员。
 
 新发现可用的免费供给就接入；同一个模型的供给按免费、已购买的订阅额度、按量付费 API 的顺序设置 `order`。`deepseek-flash` 的自建供给（人大）排在最前面，免费供给接在它之后、官方按量付费 API 之前。人大那份只列不带日期的别名，版本核实不了，所以菜单名不写日期版本。
 

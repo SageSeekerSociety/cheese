@@ -60,6 +60,7 @@ from app.core.errors import (
 )
 from app.core.sentences import say
 from app.domain import skill_market
+from app.domain.agent import device_link
 from app.domain.agent.device_hub import DeviceCallError, device_hub
 from app.domain.device.supply import Supply
 from app.domain.device.wiring import sql_device_service
@@ -232,7 +233,7 @@ def _scan_argv(device: Any, project_id: uuid.UUID | None) -> list[str]:
     private homes to protect.
     """
     return [
-        "python3",
+        device_link.PYTHON,
         "-",
         str(project_id) if project_id else "",
         "1" if device.supply is Supply.self_hosted else "",
@@ -320,9 +321,11 @@ async def set_machine_skill_roots(
         if not path.startswith("/") or "\n" in path or "\r" in path:
             raise UnprocessableEntityError(say("skillRootNotAbsolute"))
         roots.append(path)
+    # Not held open while the machine writes (`_scan_now`).
+    await db.commit()
     written = await device_hub.exec(
         device_id,
-        ["python3", "-", *roots],
+        [device_link.PYTHON, "-", *roots],
         stdin=scan.set_program(),
         timeout=SCAN_TIMEOUT_S,
     )
@@ -344,7 +347,12 @@ async def _scan_now(
     session homes to look in, because it cannot guess and must not list another
     project's. argv[2] tells it whether to read its own agent homes at all —
     ``_scan_argv`` decides that from the machine's ``supply``.
+
+    The caller's read ends before the machine runs the scan, which takes up to
+    ``SCAN_TIMEOUT_S``: a transaction left open meanwhile holds its lock on
+    the machine's row in ``device`` (#5507).
     """
+    await db.commit()
     result = await device_hub.exec(
         device_id,
         _scan_argv(device, project_id),
@@ -396,6 +404,8 @@ async def fetch_machine_skill(
     actor, user_id = await _require_actor(resolver)
     device = await _require_owned_device(db, user_id, device_id)
     await _require_project(resolver, actor, body.project_id)
+    # Not held open while GitHub and then the machine are asked (`_scan_now`).
+    await db.commit()
     address = normalize_skill_url(body.url)
     reads = (
         await read_github_many(address, keep_name=True)
@@ -408,11 +418,12 @@ async def fetch_machine_skill(
     plan = _install_plan(reads)
     if not body.confirm:
         return {"landed": False, "plan": plan}
+    await db.commit()
     for read in reads:
         files = _landed_files(read)
         written = await device_hub.exec(
             device_id,
-            ["python3", "-"],
+            [device_link.PYTHON, "-"],
             stdin=scan.land_program(read.name, files),
             timeout=SCAN_TIMEOUT_S,
         )

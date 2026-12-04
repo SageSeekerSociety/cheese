@@ -72,11 +72,12 @@ async def _own_agent_and_laptop(factory, project_id, topic_id):
                 team_id=await enrollment_team(devices, alice.id),
             )
         ).device_id
+        await devices.issue_token(laptop)
         db.add(
             DeviceClaudeLoginRow(
                 team_id=(await db.get(Project, project_id)).team_id,
                 allowed_models=["sonnet"],
-                device_id=laptop,
+                host_id=laptop,
                 installed=True,
                 logged_in=True,
                 auth_method="claude.ai",

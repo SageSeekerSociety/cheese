@@ -46,6 +46,7 @@
       </div>
 
       <p class="settings-card__desc">{{ t('account.modelConnections.loginHint') }}</p>
+      <p class="settings-card__desc">{{ t('account.modelConnections.storedOnComputer') }}</p>
       <p v-if="loginCommand" class="settings-card__desc mc-command">
         {{ t('account.modelConnections.loginTerminal') }}<code>{{ loginCommand }}</code>
       </p>
@@ -84,18 +85,15 @@
             <span class="mc-sum__device">{{ c.device_name }}</span>
           </span>
           <!-- A subscription is used on the computer that holds it, so it is ready only while that computer is online. -->
-          <span class="mc-state" :class="c.revoking || !c.online ? 'mc-state--pending' : 'mc-state--ok'">{{
-            c.revoking
-              ? t('account.modelConnections.revoking')
-              : c.online
-                ? t('account.modelConnections.ready')
-                : t('account.devices.offline')
+          <span class="mc-state" :class="c.online ? 'mc-state--ok' : 'mc-state--pending'">{{
+            c.online ? t('account.modelConnections.ready') : t('account.devices.offline')
           }}</span>
         </button>
         <Transition name="mc-body">
           <div v-if="isOpen(c.id)" :id="`${uid}-${c.id}`" class="mc-body">
             <div class="mc-body__inner">
               <div class="mc-body__pad">
+                <p class="mc-note">{{ t('account.modelConnections.needsOnline', { computer: c.device_name }) }}</p>
                 <p v-if="c.owner_name" class="mc-note">{{ t('account.modelConnections.personalHint') }}</p>
                 <dl class="mc-spec">
                   <template v-if="c.owner_name"
@@ -106,15 +104,8 @@
                     ><dt>{{ t('account.modelConnections.loginAccount') }}</dt>
                     <dd>{{ [c.account_email, c.account_org].filter(Boolean).join(' · ') }}</dd></template
                   >
-                  <dt>{{ t('account.modelConnections.storedOn') }}</dt>
-                  <dd>
-                    {{ c.device_name }} ·
-                    <span :class="c.online ? 'c-ok' : 'mc-muted'">{{
-                      c.online ? t('account.devices.online') : t('account.devices.offline')
-                    }}</span>
-                  </dd>
                   <!-- Whoever can edit the models reads them in the field below instead. -->
-                  <template v-if="!(c.can_manage && !c.revoking)"
+                  <template v-if="!c.can_manage"
                     ><dt>{{ t('account.modelConnections.models') }}</dt>
                     <dd>{{ c.allowed_models.join('、') }}</dd></template
                   >
@@ -123,10 +114,7 @@
                   <dt>{{ t('account.modelConnections.lastUsed') }}</dt>
                   <dd>{{ c.last_used_at ? relTime(c.last_used_at) : t('account.modelConnections.neverUsed') }}</dd>
                 </dl>
-                <p v-if="c.revoking" class="mc-note">
-                  {{ t('account.modelConnections.revokingHint', { device: c.device_name }) }}
-                </p>
-                <div v-if="c.can_manage && !c.revoking" class="mc-models">
+                <div v-if="c.can_manage" class="mc-models">
                   <v-combobox
                     v-model="modelDraft[c.id]"
                     autocomplete="off"
@@ -145,9 +133,9 @@
                     >{{ t('account.modelConnections.saveModels') }}</BaseButton
                   >
                 </div>
-                <div v-if="(c.can_manage && !c.revoking) || c.can_remove" class="mc-actions">
+                <div v-if="c.can_manage || c.can_remove" class="mc-actions">
                   <BaseButton
-                    v-if="c.can_manage && !c.revoking"
+                    v-if="c.can_manage"
                     kind="secondary"
                     size="sm"
                     :disabled="!c.online"
@@ -157,7 +145,7 @@
                   >
                     {{ t('account.modelConnections.recheck') }}
                   </BaseButton>
-                  <template v-if="c.can_manage && !c.revoking">
+                  <template v-if="c.can_manage">
                     <BaseButton kind="ghost" size="sm" @click="openRename(c.id, c.name, true)">
                       {{ t('account.modelConnections.rename') }}
                     </BaseButton>
@@ -305,7 +293,7 @@
       @update:model-value="removing = null"
       @confirm="confirmRemove"
     >
-      {{ t('account.modelConnections.removeBody', { device: removing?.device_name ?? '' }) }}
+      {{ t('account.modelConnections.removeBody') }}
     </ConfirmDialog>
 
     <ConfirmDialog
@@ -564,6 +552,7 @@ function saveRename() {
 // 订阅档位按厂商的写法首字母大写（max → Max）。
 function kindLabel(c: ModelConnection): string {
   const plan = c.subscription_type ?? ''
+  if (!plan) return t('account.modelConnections.subscriptionNoPlan')
   return t('account.modelConnections.subscription', { plan: plan.charAt(0).toUpperCase() + plan.slice(1) })
 }
 
@@ -831,10 +820,6 @@ watch(
   min-width: 0;
   margin: 0;
   overflow-wrap: anywhere;
-}
-
-.mc-muted {
-  color: var(--muted);
 }
 
 .mc-note {

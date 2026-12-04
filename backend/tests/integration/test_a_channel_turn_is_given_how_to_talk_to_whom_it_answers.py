@@ -14,7 +14,7 @@ from app.domain.agent.chat import ChatService
 from app.domain.agent.compute import ComputePool
 from app.domain.agent.turn.store.session_inputs import forget_opening
 from app.domain.agent_session.models import AgentSession
-from app.domain.memory.files import INDEX_NAME, MemoryFileScope
+from app.domain.memory.files import Memory, MemoryFileScope, MemoryType
 from app.domain.memory.files_store import MemoryFileStore
 from app.domain.memory.writers import MemoryWriter
 from app.domain.notification.preferences import local_time
@@ -41,31 +41,26 @@ def _db(client, fn):
     return client.portal.call(go)
 
 
-def _note(name: str, body: str) -> str:
-    return (
-        f"---\nname: {name}\ndescription: {body}\ntype: communication\n---\n\n{body}\n"
-    )
-
-
 def _write(client, project: str, owner: str, name: str, body: str) -> None:
+    """``owner`` keeps (or rewrites) one `communication` note named ``name``."""
+
     async def write(session):
         store = MemoryFileStore(session)
-        for path, content in (
-            (f"{name}.md", _note(name, body)),
-            (INDEX_NAME, f"- [{name}]({name}.md) — {body}\n"),
-        ):
-            rows = await store.list(uuid.UUID(project), MemoryFileScope.private, owner)
-            held = {row.path: row.version for row in rows}
-            await store.write(
-                project_id=uuid.UUID(project),
-                scope=MemoryFileScope.private,
-                owner_handle=owner,
-                path=path,
-                content=content,
-                updated_by=owner,
-                expected_version=held.get(path),
-                writer=MemoryWriter.panel,
-            )
+        held = await store.get(uuid.UUID(project), MemoryFileScope.private, owner, name)
+        await store.put(
+            project_id=uuid.UUID(project),
+            scope=MemoryFileScope.private,
+            owner_handle=owner,
+            memory=Memory(
+                name=name,
+                type=MemoryType.communication,
+                description=body,
+                body=body,
+            ),
+            expected_version=held.version if held else None,
+            by=owner,
+            writer=MemoryWriter.panel,
+        )
 
     _db(client, write)
 

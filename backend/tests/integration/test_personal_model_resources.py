@@ -183,7 +183,6 @@ def test_subscription_login_registers_without_any_device_and_keeps_its_own_team(
             assert await db.get(DeviceRow, login["device_id"]) is None
             row = await db.get(DeviceClaudeLoginRow, login["login_id"])
             assert row.team_id == team
-            assert row.device_id is None
             await owner_login.remember(
                 db,
                 login["device_id"],
@@ -205,13 +204,13 @@ def test_subscription_login_registers_without_any_device_and_keeps_its_own_team(
         "connections"
     ]
     row = next(c for c in listed if c["id"] == login["login_id"])
-    assert row["device_name"] == login["device_id"]
-    assert "Private laptop" not in str(row)
+    # The computer goes by its own name to every member of the team.
+    assert row["device_name"] == "Private laptop"
     # Which Claude account the team's own subscription is, the team sees.
     assert row["account_email"] == "team-seat@example.com"
 
 
-def test_personal_subscription_in_another_team_hides_computer_name_and_keeps_team_when_device_moves(
+def test_personal_subscription_in_another_team_names_its_computer_and_keeps_team_when_device_moves(
     client,
 ):
     _, team, device, _ = setup_team(client)
@@ -273,13 +272,15 @@ def test_personal_subscription_in_another_team_hides_computer_name_and_keeps_tea
             await db.commit()
             row = await db.get(DeviceClaudeLoginRow, login, populate_existing=True)
             assert row.team_id == home
-            assert row.transport_id == device
+            assert row.host_id == device
 
     client.portal.call(forget_device)
     listed = client.get(path(team), headers=session_auth_headers("bob")).json()[
         "connections"
     ]
-    assert next(c for c in listed if c["id"] == login)["device_name"] == device
+    # Its computer is no team device any more and goes by the name it was
+    # connected under, to the team's other members as well.
+    assert next(c for c in listed if c["id"] == login)["device_name"] == "Team executor"
 
 
 def test_a_personal_subscription_names_its_claude_account_only_to_its_owner(client):

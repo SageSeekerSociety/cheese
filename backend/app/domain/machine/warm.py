@@ -14,6 +14,7 @@ from app.core.db import SessionFactory
 from app.core.errors import ValidationError
 from app.core.sentences import say
 from app.domain.agent.device_hub import device_hub
+from app.domain.device.disconnect import disconnect_once_committed
 from app.domain.device.models import DeviceRow
 from app.domain.device.supply import Supply
 from app.domain.device.wiring import sql_device_service
@@ -584,6 +585,7 @@ class WarmPoolService:
                 await self.devices.delete_platform_provisioned(
                     row.device_id, actor_user_id=device.owner_user_id
                 )
+                disconnect_once_committed(self.session, device_hub, row.device_id)
         row.state = "deleted"
         row.bootstrap_key = None
         await self.session.commit()

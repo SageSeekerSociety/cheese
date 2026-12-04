@@ -11,7 +11,8 @@
 //
 // 回车做一条结果最直接的那件事（打开、执行、定位消息）。Tab 列出对它还能做的事
 // （复制链接、重命名……），手机上没有 Tab，长按一行升起同一份清单。
-import type { MenuCommand } from '@/commands'
+import type { Command, MenuCommand } from '@/commands'
+import type { MenuAction } from '@/components/common/menuAction'
 import type { ResultRow } from './results'
 
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -178,8 +179,17 @@ function choose(item: ResultRow, newTab = false) {
   if (item.to) void router.push(item.to)
 }
 
-async function runAction(action: MenuCommand) {
+async function runAction(action: Command) {
   const row = acting.value?.row
+  // 带下一层的（「通知」）：清单换成那一层，面板和这一条都留着。
+  if (action.children && row) {
+    acting.value = {
+      row,
+      actions: action.children.map((child) => ({ ...child, icon: child.icon ?? (child.checked ? 'mdi-check' : '') })),
+    }
+    actSelected.value = 0
+    return
+  }
   acting.value = null
   // 进到一个项目里搜：面板留着，换个范围接着打字。
   if (action.id === 'palette.scope' && row?.scope) {
@@ -202,15 +212,19 @@ async function runAction(action: MenuCommand) {
   if (action.to) void router.push(action.to)
 }
 
-// 长按（`PaletteResults` 认出来的）升起的那一份，和桌面上的清单是同一批事。
+// 长按（`PaletteResults` 认出来的）升起的那一份，和桌面上的清单是同一批事。下一层
+// （「通知」）由面板自己就地换，那一层里选中的同样走 runAction。
+function sheetActionOf(action: Command): MenuAction {
+  return {
+    ...menuActionOf(action),
+    children: action.children?.map(sheetActionOf),
+    onSelect: action.children ? undefined : () => void runAction(action),
+  }
+}
 watch(sheetOpen, (open) => {
   if (!open && !paletteAsk.value) acting.value = null
 })
-const sheetActions = computed(() =>
-  sheetOpen.value && acting.value
-    ? acting.value.actions.map((action) => ({ ...menuActionOf(action), onSelect: () => void runAction(action) }))
-    : []
-)
+const sheetActions = computed(() => (sheetOpen.value && acting.value ? acting.value.actions.map(sheetActionOf) : []))
 
 // ---- 在面板里问一句 --------------------------------------------------------
 
@@ -305,44 +319,46 @@ const activeDescendant = computed(() =>
       <div v-if="paletteOpen" class="palette-layer" :class="{ 'palette-layer--page': !mdAndUp }">
         <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- clicking outside closes the palette; Escape closes it too, once it has cleared the query, the action list or ask mode -->
         <div v-if="mdAndUp" class="palette-scrim" @click="close" />
-        <div class="palette" role="dialog" aria-modal="true" :aria-label="t('navigation.palette.open')">
-          <PaletteInput
-            ref="bar"
-            v-model:input="input"
-            v-model:ask-text="askText"
-            :md-and-up="mdAndUp"
-            :ask="paletteAsk"
-            :scope-name="scopeName"
-            :searching="searching"
-            :expanded="rows.length > 0"
-            :active-descendant="activeDescendant"
-            @close="close"
-            @keydown="onKeydown"
-            @ask-keydown="onAskKeydown"
-            @leave-scope="scope = null"
-          />
-          <PaletteResults
-            v-if="!paletteAsk"
-            :groups="groups"
-            :selected="selected"
-            :input="input"
-            :searching="searching"
-            :md-and-up="mdAndUp"
-            @select="selected = $event"
-            @choose="choose"
-            @contextmenu="onRowContextMenu"
-            @longpress="openSheet"
-            @dismiss="acting && mdAndUp && (acting = null)"
-          />
-          <PaletteFoot
-            v-if="mdAndUp && (paletteAsk || selectedRow)"
-            :asking="!!paletteAsk"
-            :action-title="acting?.actions[actSelected]?.title"
-            :verb="selectedRow ? verbOf(selectedRow) : undefined"
-            :can-search-in="!!selectedRow?.scope"
-            :has-more="hasMore(selectedRow)"
-            :has-target="!!selectedRow?.to"
-          />
+        <div class="palette-frame">
+          <div class="palette" role="dialog" aria-modal="true" :aria-label="t('navigation.palette.open')">
+            <PaletteInput
+              ref="bar"
+              v-model:input="input"
+              v-model:ask-text="askText"
+              :md-and-up="mdAndUp"
+              :ask="paletteAsk"
+              :scope-name="scopeName"
+              :searching="searching"
+              :expanded="rows.length > 0"
+              :active-descendant="activeDescendant"
+              @close="close"
+              @keydown="onKeydown"
+              @ask-keydown="onAskKeydown"
+              @leave-scope="scope = null"
+            />
+            <PaletteResults
+              v-if="!paletteAsk"
+              :groups="groups"
+              :selected="selected"
+              :input="input"
+              :searching="searching"
+              :md-and-up="mdAndUp"
+              @select="selected = $event"
+              @choose="choose"
+              @contextmenu="onRowContextMenu"
+              @longpress="openSheet"
+              @dismiss="acting && mdAndUp && (acting = null)"
+            />
+            <PaletteFoot
+              v-if="mdAndUp && (paletteAsk || selectedRow)"
+              :asking="!!paletteAsk"
+              :action-title="acting?.actions[actSelected]?.title"
+              :verb="selectedRow ? verbOf(selectedRow) : undefined"
+              :can-search-in="!!selectedRow?.scope"
+              :has-more="hasMore(selectedRow)"
+              :has-target="!!selectedRow?.to"
+            />
+          </div>
           <PaletteActions
             v-if="acting && mdAndUp"
             :title="acting.row.title"
@@ -373,11 +389,19 @@ const activeDescendant = computed(() =>
   inset: 0;
   background: var(--overlay);
 }
+/* 面板和它右下角那份操作清单叠在同一格里：清单比面板高时，这一格跟着清单长高，面板
+   随之撑开，清单不会伸到面板外面被裁掉。 */
+.palette-frame {
+  position: relative;
+  display: grid;
+  width: min(640px, calc(100vw - 32px));
+}
 .palette {
   position: relative;
   display: flex;
   flex-direction: column;
-  width: min(640px, calc(100vw - 32px));
+  grid-area: 1 / 1;
+  min-width: 0;
   max-height: 64vh;
   overflow: hidden;
   background: var(--surface);
@@ -391,8 +415,10 @@ const activeDescendant = computed(() =>
 .palette-layer--page {
   padding-top: env(safe-area-inset-top, 0px);
 }
-.palette-layer--page .palette {
+.palette-layer--page .palette-frame {
   width: 100%;
+}
+.palette-layer--page .palette {
   height: calc(var(--app-height, 100dvh) - var(--keyboard-inset, 0px));
   max-height: none;
   border: 0;

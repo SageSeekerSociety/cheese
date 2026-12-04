@@ -129,6 +129,8 @@ export interface PanelChange {
   rows: PanelChangeRow[]
   notes: { key: string; label: string; text: string }[]
   canUndo: boolean
+  /** 这张卡为什么不能再撤销（卡底写这一句），比如它改的记忆之后又被改过。 */
+  noUndo?: string
   /** 一份文件拆出几道题时，这是第几道（卡头写「第 N 道」）。 */
   ordinal?: number
   /** 这一轮也写了、但不是眼前这份的草稿：只给一行，点名字切过去。 */

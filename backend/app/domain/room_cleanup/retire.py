@@ -14,10 +14,9 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.background import spawn
-from app.core.config import settings
 from app.core.db import SessionFactory
 from app.core.device_failures import DeviceOffline
-from app.domain.agent import resource_cleanup
+from app.domain.agent import device_link, resource_cleanup
 from app.domain.agent.device_hub import device_hub
 from app.domain.agent.device_storage import (
     KEEP_ROOM_TIMEOUT_S,
@@ -33,6 +32,7 @@ from app.domain.agent.device_storage import (
 from app.domain.agent.models import AgentTurn
 from app.domain.agent_session.services import AgentSessionService
 from app.domain.conversation.services import of_room
+from app.domain.device.models import ModelCredentialHost
 from app.domain.device.wiring import sql_device_service
 from app.domain.environment import services as environment_rows
 from app.domain.machine.services import HostPool
@@ -96,25 +96,16 @@ async def _remove_deleted_room(session, operation: RoomCleanup) -> None:
     logger.info("deleted room removed operation=%s room=%s", operation.id, room.id)
 
 
-def _keeps_transcripts(entry: dict) -> bool:
-    """Whether this resource's transcripts are kept when its home is removed.
-
-    Every Claude Code session runs on the central session host, so a room's
-    transcripts are in its home there and in no other device's."""
-    return (
-        entry["kind"] == "device"
-        and settings.agent_session_device_id is not None
-        and entry["device_id"] == settings.agent_session_device_id
-    )
-
-
 async def _send_transcripts(operation: RoomCleanup, entry: dict) -> str | None:
     """Send a resource's retained transcripts to the private bucket and check
     the bucket holds them as sent; their key, or None when the machine holds
     none. Raises when they were not kept: the machine's copy is then the only
     one, and must stay."""
     key = transcripts_key(
-        operation.project_id, operation.topic_id, entry["resource_id"]
+        operation.project_id,
+        operation.topic_id,
+        entry["resource_id"],
+        entry["device_id"],
     )
     url = await transcripts_upload_url(key)
     try:
@@ -164,9 +155,22 @@ async def _destroyed(session, entry: dict) -> bool:
     back, and is waited for."""
     if entry["kind"] != "device":
         return False
-    if await sql_device_service(session).get_device(entry["device_id"]) is None:
+    if await _machine_gone(session, entry["device_id"]):
         return True
     return await HostPool(session).destroyed(entry["device_id"], entry["resource_id"])
+
+
+async def _machine_gone(session, device_id: str) -> bool:
+    """Whether nothing can connect as this machine again: it has no device
+    record, and its connection record (`device.models.ModelCredentialHost`)
+    is gone or holds no token. A removed machine keeps that record while the
+    subscription logins on it still use it, connecting as itself with its
+    rooms' homes and transcripts on it, until the platform revokes it
+    (`device.credential_host`), after which it never connects."""
+    if await sql_device_service(session).get_device(device_id) is not None:
+        return False
+    host = await session.get(ModelCredentialHost, device_id)
+    return host is None or host.token_digest is None
 
 
 async def _device_action(
@@ -184,7 +188,7 @@ async def _device_action(
     result = await device_hub.exec(
         device,
         [
-            "python3",
+            device_link.PYTHON,
             "-",
             action,
             str(project),
@@ -266,14 +270,35 @@ async def _inventory(session, operation: RoomCleanup, inventory: dict) -> list[d
             "device_id": center,
             "resource_id": str(operation.resource_id),
         }
+    # A session that moved between machines left the room's home on the one it
+    # left, with what its seats wrote there, the transcripts among it, which
+    # may be their only copy (`resource_cleanup.retain_transcripts`). Every
+    # machine a session of this generation was placed on is treated as one it
+    # is on now: waited for while it is away, passed over once its record is
+    # gone.
+    for former in await AgentSessionService(session).machines_in_room(
+        operation.topic_id, str(operation.resource_id)
+    ):
+        entry = {
+            "kind": "device",
+            "device_id": former,
+            "resource_id": str(operation.resource_id),
+        }
+        if (former, entry["resource_id"]) in entries or await _destroyed(
+            session, entry
+        ):
+            continue
+        if not device_hub.is_online(former) or former not in inventory:
+            # i18n-exempt: the cleanup's pending reason, read by operators
+            raise RuntimeError("a former session machine is offline or not inventoried")
+        entries[(former, entry["resource_id"])] = entry
     for device_id, paths in inventory.items():
         for _kind, project, resource in paths:
             if project == str(operation.project_id) and resource in resource_ids:
-                entries[(device_id, resource)] = {
-                    "kind": "device",
-                    "device_id": device_id,
-                    "resource_id": resource,
-                }
+                entries.setdefault(
+                    (device_id, resource),
+                    {"kind": "device", "device_id": device_id, "resource_id": resource},
+                )
     result = list(entries.values())
     trees = await TaskService(session).list_in_project(operation.project_id)
     own = {
@@ -573,6 +598,8 @@ async def _advance(
         try:
             for entry in operation.resources:
                 if entry["kind"] == "device" and not await _destroyed(session, entry):
+                    # Not held open on the machine's record while it stops (#5507).
+                    await session.commit()
                     await _device_action(
                         entry["device_id"],
                         operation.project_id,
@@ -646,10 +673,12 @@ async def _advance(
     for entry in operation.resources:
         if entry.get("removed"):
             continue
+        answer = None
         if entry["kind"] == "device" and not await _destroyed(session, entry):
             if retry_claim:
                 # A delayed append may have prevented the previous removal.
                 # Reconcile only the recorded old generation, even after reopen.
+                await session.commit()
                 await _device_action(
                     entry["device_id"],
                     operation.project_id,
@@ -670,7 +699,12 @@ async def _advance(
                 entry["resource_id"],
                 "remove",
                 operation.id,
-                operation.topic_id if _keeps_transcripts(entry) else None,
+                # Every machine keeps what transcripts the room's home holds
+                # there: a member's own Claude Code runs on the machine holding
+                # its subscription, a session may have moved between machines
+                # in one generation, and only the machine knows what it holds
+                # (`resource_cleanup.retain_transcripts`).
+                operation.topic_id,
                 keep_url,
             )
             kept = answer.get("kept") if isinstance(answer, dict) else None
@@ -699,7 +733,9 @@ async def _advance(
         # Whether transcripts were kept is recorded with the removal, so their
         # expiry follows what was kept even if the session host changes.
         done: dict[str, object] = {"removed": True}
-        if _keeps_transcripts(entry):
+        if entry["kind"] == "device" and (
+            isinstance(answer, dict) and answer.get("retained")
+        ):
             done["retained"] = True
             done["expires_at"] = (datetime.now(UTC) + TRANSCRIPT_RETENTION).isoformat()
             # Sent now, so the bucket has them from the start; one that fails
@@ -760,6 +796,25 @@ async def _expire_transcripts(session, operation: RoomCleanup) -> None:
     for entry in operation.resources:
         if not entry.get("retained") or entry.get("expired"):
             continue
+        # A machine whose record is gone is never connected to again, and its
+        # copy went with it.
+        gone = await _machine_gone(session, entry["device_id"])
+        if gone and not entry.get("sent"):
+            # Never sent, and now never can be: nothing is left to wait for,
+            # so it ends here, recorded as expired with no key in the bucket.
+            logger.warning(
+                "retained transcripts gone with their machine unsent "
+                "operation=%s resource=%s device=%s",
+                operation.id,
+                entry["resource_id"],
+                entry["device_id"],
+            )
+            operation.resources = [
+                {**item, "expired": True} if item == entry else item
+                for item in operation.resources
+            ]
+            await session.commit()
+            continue
         if not entry.get("sent"):
             # Not in the bucket yet (a send that failed, or a cleanup from
             # before transcripts were sent): sent first. One that fails raises,
@@ -777,14 +832,18 @@ async def _expire_transcripts(session, operation: RoomCleanup) -> None:
             if deadline > datetime.now(UTC):
                 waiting.append(deadline)
                 continue
-        await _device_action(
-            entry["device_id"],
-            operation.project_id,
-            entry["resource_id"],
-            "expire",
-            operation.id,
-            operation.topic_id,
-        )
+        if not gone:
+            # A gone machine's copy went with it; the bucket holds the one it
+            # sent. Not held open on the machine's record meanwhile (#5507).
+            await session.commit()
+            await _device_action(
+                entry["device_id"],
+                operation.project_id,
+                entry["resource_id"],
+                "expire",
+                operation.id,
+                operation.topic_id,
+            )
         operation.resources = [
             {**item, "expired": True} if item == entry else item
             for item in operation.resources

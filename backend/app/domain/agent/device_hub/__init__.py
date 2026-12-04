@@ -64,9 +64,10 @@ sharing the hub's state, not the cross-feature coupling C3 is there to catch.
 """
 
 import asyncio
+import contextlib
 import logging
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from app.domain.agent import connector_build, device_link
@@ -90,7 +91,7 @@ from app.domain.agent.device_hub import (
     streams,
     viewers,
 )
-from app.domain.agent.device_hub.link import DeviceTransport, HubDevice
+from app.domain.agent.device_hub.link import DeviceTransport, HubDevice, Reconnected
 
 # The failures, the screen shape, the call timings and ``offline_headers`` are
 # re-exported from ``device_contract`` — they were written down here, so
@@ -130,6 +131,10 @@ LINK_SILENCE_S = 3 * HEARTBEAT_S
 # answer can change (`connector_build.PUBLISHED_TTL_S`).
 BUILD_CHECK_S = connector_build.PUBLISHED_TTL_S
 
+# How long hanging up on a machine waits for its socket to take the close
+# (`DeviceHub.disconnect_device`); the link is already dropped by then.
+CLOSE_S = 5.0
+
 
 class DeviceHub:
     def __init__(self) -> None:
@@ -168,8 +173,23 @@ class DeviceHub:
     # -- device connection -------------------------------------------------
 
     async def attach_device(
-        self, device_id: str, transport: DeviceTransport, *, name: str = ""
-    ) -> None:
+        self,
+        device_id: str,
+        transport: DeviceTransport,
+        *,
+        name: str = "",
+        admitted: Callable[[], Awaitable[bool]] | None = None,
+    ) -> bool:
+        """Make ``transport`` the machine's link and welcome it; whether it was
+        let stay.
+
+        ``admitted`` is asked once the link is up and before the welcome goes
+        out: a link it turns down is hung up on (``disconnect_device``) and
+        never welcomed. Asked after, a revocation that lands meanwhile is seen
+        either by the question or by its own hang-up, which now finds this
+        link; asked before the welcome, the machine hears nothing until the
+        answer is in, so whoever dialled is never told it is in by a link that
+        is still being decided."""
         device = self._device(device_id)
         if device.transport is not None and device.transport is not transport:
             device.drop_transport(device.transport)
@@ -179,15 +199,59 @@ class DeviceHub:
         device.executor = False
         device.profiles = False
         device.streams = False
+        device.python = False
+        device.runs = False
         if name:
             device.name = name
         device.update_pushed = ""
-        await device.send(device_link.welcome())
+        generation = device.connection_generation
+        if admitted is not None and not await admitted():
+            if device.transport is transport:
+                await self.disconnect_device(device_id)
+            return False
+        try:
+            await device.send(device_link.welcome(), connection=generation)
+        except Reconnected:
+            # Replaced while it was asked about: the newer link is welcomed by
+            # its own attach.
+            pass
+        return True
 
     async def detach_device(self, device_id: str, transport: DeviceTransport) -> None:
         device = self._devices.get(device_id)
         if device is not None:
             device.drop_transport(transport)
+
+    async def disconnect_device(self, device_id: str) -> None:
+        """Hang up on a machine whose token stopped working.
+
+        The connector route checks the token only when the machine dials in;
+        without this, a machine removed while connected stays online, and the
+        hub goes on running commands on it, until its network drops. Its link
+        goes here as any lost link does — what waited on it fails,
+        ``is_online`` says no — and it is not taken for one on its way back: a
+        call to it fails at once rather than waiting out ``RECONNECT_GRACE_S``
+        for a machine that will be turned away when it dials. The socket is
+        closed with 1008, the code a dial with an unknown token is refused
+        with."""
+        device = self._devices.get(device_id)
+        if device is None:
+            return
+        transport = device.transport
+        if transport is not None:
+            device.drop_transport(transport)
+        # Also for a machine whose link was already down: it is not on its way
+        # back either.
+        device.dropped_at = None
+        if transport is None:
+            return
+        # Behind the send lock, as every write to the socket is; the drop has
+        # already ended a write that stalled there. Bounded: a peer that stopped
+        # reading never takes the close frame off the wire (see
+        # ``HubDevice.send``), and whoever revoked the machine is not to wait.
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(CLOSE_S), device.send_lock:
+                await transport.close(1008, "device token revoked")
 
     def is_online(self, device_id: str) -> bool:
         device = self._devices.get(device_id)
@@ -427,6 +491,19 @@ class DeviceHub:
             trace_id=trace_id,
         )
 
+    async def run(
+        self,
+        device_id: str,
+        command: list[str],
+        *,
+        stdin: str,
+        timeout: float = 660,
+        trace_id: str | None = None,
+    ) -> str:
+        return await calls.run(
+            self, device_id, command, stdin=stdin, timeout=timeout, trace_id=trace_id
+        )
+
     # -- streams (server <-> an executor, held open) -----------------------
 
     async def open_executor_stream(
@@ -462,8 +539,13 @@ class DeviceHub:
 
     # -- device -> server (inbound) ----------------------------------------
 
-    async def on_device_message(self, device_id: str, m: dict[str, Any]) -> None:
-        await inbound.on_device_message(self, device_id, m)
+    async def on_device_message(
+        self,
+        device_id: str,
+        m: dict[str, Any],
+        transport: DeviceTransport | None = None,
+    ) -> None:
+        await inbound.on_device_message(self, device_id, m, transport)
 
     def _check_build(self, device: HubDevice) -> None:
         """Ask again, on a connection that stays up, whether the machine's build

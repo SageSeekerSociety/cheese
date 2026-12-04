@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,82 +34,97 @@ type Manager struct {
 	conf string
 }
 
-// wellKnownTmuxDirs are the places tmux actually gets installed, searched after
-// PATH fails.
+// tmuxDirs are the only directories the connector takes a tmux from, in order:
+// the one it placed itself (`devenv`, under its `runtime`), the copy the
+// desktop app ships on a Mac (`<user-config>/cheese/bin`), and the system's own
+// directories it runs everything else on (`runtimepath.System`). The tmux it
+// runs runs as the machine's owner, and so does every command the server sends
+// and every session it starts, which find that same tmux by name. So nothing
+// is taken from the PATH it inherited, Homebrew's or any other directory the
+// owner (or a room's sandbox) may have put a program in; on Linux, where the
+// system has no tmux new enough, `devenv` places one before this looks. Only
+// absolute directories: without a home there is no placed or shipped copy to
+// look for, rather than one looked for relative to the working directory.
 //
-// PATH is not enough for the way this binary usually RUNS. A macOS LaunchAgent
-// (and a systemd unit, for the same reason) inherits the service manager's
-// environment, not a login shell's: on macOS that PATH is
-// /usr/bin:/bin:/usr/sbin:/sbin, which contains no tmux under any package
-// manager. The connector then exits at startup, the machine simply never comes
-// online, and the only evidence is one line in the plist's stderr file — while
-// running the same binary by hand from a shell works perfectly.
-//
-// $HOME is expanded per entry rather than resolved once, so an empty HOME (also
-// possible under a service manager) skips those entries instead of searching /.
-var wellKnownTmuxDirs = []string{
-	"/opt/homebrew/bin",                // homebrew, apple silicon
-	"/usr/local/bin",                   // homebrew, intel — and the usual make-install target
-	"/opt/local/bin",                   // macports
-	"$HOME/.nix-profile/bin",           // nix, single-user
-	"/etc/profiles/per-user/$USER/bin", // nix-darwin / home-manager
-	"/run/current-system/sw/bin",       // nixos
-	"/home/linuxbrew/.linuxbrew/bin",   // linuxbrew
+// PATH is not what is searched: a macOS LaunchAgent and a systemd unit start
+// the connector with the service manager's PATH, not a login shell's, and the
+// connector must find the same tmux either way.
+func tmuxDirs() []string {
+	var dirs []string
+	if root := runtimepath.Root(); filepath.IsAbs(root) {
+		dirs = append(dirs, filepath.Join(root, "tmux", "bin"))
+	}
+	if runtime.GOOS == "darwin" {
+		if base, err := os.UserConfigDir(); err == nil && filepath.IsAbs(base) {
+			dirs = append(dirs, filepath.Join(base, "cheese", "bin"))
+		}
+	}
+	return append(dirs, runtimepath.System()...)
 }
 
-// findTmux prefers a private tmux owned by this installation over whatever the
-// host system happens to have: $CHEESE_TMUX, then <user-config>/cheese/bin/tmux
-// (placed there by an installer), then PATH, then the well-known install dirs
-// above. This keeps the CLI self-contained — a machine without tmux works once
-// the installer drops one in, and a machine with a quirky system tmux is never
-// at its mercy.
+// findTmux is the first tmux in `tmuxDirs` whose file, links followed, is in
+// one of those directories too, or in a store no one writes once it is built
+// (`/nix/store`, where a NixOS or nix-darwin system profile's links lead). A
+// link there to anywhere else would run whatever is at the other end. It
+// answers the file itself, which is what the connector runs and hands on.
 //
 // The error names every place that was searched: the previous message stated
 // one remedy and no evidence, which turned "which tmux is it not seeing?" into
 // a support round-trip.
 func findTmux() (string, error) {
+	dirs := tmuxDirs()
 	var searched []string
-
-	if p := os.Getenv("CHEESE_TMUX"); p != "" {
-		searched = append(searched, p+" ($CHEESE_TMUX)")
-		if _, err := os.Stat(p); err == nil {
-			return p, nil
-		}
-	}
-	if base, err := os.UserConfigDir(); err == nil {
-		p := filepath.Join(base, "cheese", "bin", "tmux")
-		searched = append(searched, p)
-		if _, err := os.Stat(p); err == nil {
-			return p, nil
-		}
-	}
-	if p, err := exec.LookPath("tmux"); err == nil {
-		return p, nil
-	}
-	searched = append(searched, "PATH="+os.Getenv("PATH"))
-
-	for _, dir := range wellKnownTmuxDirs {
-		expanded := os.ExpandEnv(dir)
-		// An unset HOME/USER leaves the variable empty, which would turn
-		// "$HOME/.nix-profile/bin" into "/.nix-profile/bin" — a real path that
-		// nobody installs into. Skip rather than search it.
-		if expanded == dir && strings.Contains(dir, "$") {
+	for _, dir := range dirs {
+		p := filepath.Join(dir, "tmux")
+		if !isProgram(p) {
+			searched = append(searched, p)
 			continue
 		}
-		if strings.HasPrefix(expanded, "/.") || strings.Contains(expanded, "//") {
-			continue
+		real, err := filepath.EvalSymlinks(p)
+		if err == nil && fromTrustedPlace(real, dirs) {
+			return real, nil
 		}
-		p := filepath.Join(expanded, "tmux")
-		searched = append(searched, p)
-		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
-			return p, nil
-		}
+		searched = append(searched, p+" (leads to "+real+", which is not one of these)")
 	}
-
 	return "", fmt.Errorf(
-		"terminal: no tmux found (install one, or place a private copy at "+
-			"<config>/cheese/bin/tmux, or set $CHEESE_TMUX). Looked in: %s",
+		"terminal: no tmux found (on Linux the connector places one; on a Mac, "+
+			"install the desktop app, which ships one). Looked in: %s",
 		strings.Join(searched, ", "))
+}
+
+// immutableStores hold programs that nothing changes once they are built.
+var immutableStores = []string{"/nix/store"}
+
+func fromTrustedPlace(real string, dirs []string) bool {
+	for _, store := range immutableStores {
+		if runtimepath.Within(real, store) {
+			return true
+		}
+	}
+	for _, dir := range dirs {
+		if filepath.Dir(real) == dir {
+			return true
+		}
+		// The directory as it resolves (macOS's /var is /private/var), but
+		// only when it is a directory itself and not a link: a trusted name
+		// that leads elsewhere makes nothing there trusted.
+		if info, err := os.Lstat(dir); err == nil && info.IsDir() && filepath.Dir(real) == resolved(dir) {
+			return true
+		}
+	}
+	return false
+}
+
+// Find is the tmux the connector would run, by the same rules NewManager
+// takes one by (`findTmux`): what `devenv` checks the version of before
+// deciding whether to place the platform's.
+func Find() (string, error) {
+	return findTmux()
+}
+
+func isProgram(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && !info.IsDir() && info.Mode()&0o111 != 0
 }
 
 // Present reports whether a tmux can be found where NewManager will look; the
@@ -125,6 +141,8 @@ func Present() error {
 // screen instead of tearing the server down. Kept for someone to read, not for
 // good: the host closes a screen once it has been dead a while (`Exited`).
 func NewManager() (*Manager, error) {
+	// Everything the connector runs from here on runs on its own search path.
+	runtimepath.Use()
 	bin, err := findTmux()
 	if err != nil {
 		return nil, err
@@ -133,7 +151,9 @@ func NewManager() (*Manager, error) {
 	// screen, the cleanup ending a room's — and the copy the desktop app ships
 	// on a Mac (`~/Library/Application Support/cheese/bin`) is on no PATH a
 	// launchd service has.
-	runtimepath.Put(filepath.Dir(bin))
+	if err := exposeTmux(bin); err != nil {
+		return nil, err
+	}
 	// A STABLE per-user runtime dir — NOT a fresh MkdirTemp each start. The tmux
 	// server daemonizes and outlives the cheese process; a restarted or self-updated
 	// (syscall.Exec) cheese must reconnect to the SAME socket to find and re-adopt the
@@ -151,6 +171,48 @@ func NewManager() (*Manager, error) {
 		return nil, fmt.Errorf("terminal: write config: %w", err)
 	}
 	return &Manager{bin: bin, sock: filepath.Join(dir, "t.sock"), conf: conf}, nil
+}
+
+// exposeTmux makes bin, the tmux file the connector found and runs, the very
+// `tmux` the commands it runs and the sessions it starts find by name. One it
+// placed is put there with its directory, under its own `runtime`. Any other
+// is linked alone into `runtime/found-tmux`, which is put first there: a
+// system directory earlier on the path may hold another tmux, and the desktop
+// app's directory holds more than tmux.
+func exposeTmux(bin string) error {
+	root := runtimepath.Root()
+	if !filepath.IsAbs(root) {
+		// No home, so no directory of the connector's own to hand it on from:
+		// only a tmux the sessions already find first by name will do.
+		if found, err := exec.LookPath("tmux"); err == nil && resolved(found) == bin {
+			return nil
+		}
+		return fmt.Errorf("terminal: no home to hand %s on from, and sessions would find another tmux", bin)
+	}
+	if dir := filepath.Dir(bin); dir == filepath.Join(root, "tmux", "bin") || dir == resolved(filepath.Join(root, "tmux", "bin")) {
+		runtimepath.Put(filepath.Join(root, "tmux", "bin"))
+		return nil
+	}
+	found := filepath.Join(root, "found-tmux")
+	if err := os.MkdirAll(found, 0o700); err != nil {
+		return fmt.Errorf("terminal: %w", err)
+	}
+	link := filepath.Join(found, "tmux")
+	if current, err := os.Readlink(link); err != nil || current != bin {
+		_ = os.Remove(link)
+		if err := os.Symlink(bin, link); err != nil {
+			return fmt.Errorf("terminal: link tmux: %w", err)
+		}
+	}
+	runtimepath.Put(found)
+	return nil
+}
+
+func resolved(path string) string {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		return real
+	}
+	return path
 }
 
 func (m *Manager) tmux(args ...string) *exec.Cmd {

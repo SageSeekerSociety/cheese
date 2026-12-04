@@ -10,7 +10,13 @@ import (
 	"golang.org/x/term"
 )
 
-var enabled = term.IsTerminal(int(os.Stdout.Fd())) && os.Getenv("NO_COLOR") == ""
+var enabled = colorOn(term.IsTerminal(int(os.Stdout.Fd())), os.Getenv("NO_COLOR"))
+
+// colorOn is whether output is painted: only on a terminal, and never with
+// NO_COLOR set to anything (https://no-color.org).
+func colorOn(terminal bool, noColor string) bool {
+	return terminal && noColor == ""
+}
 
 func paint(code, s string) string {
 	if !enabled {

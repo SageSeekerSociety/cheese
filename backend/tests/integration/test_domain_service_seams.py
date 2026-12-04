@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from app.domain.device.models import DeviceRow
+from app.domain.device.models import ModelCredentialHost
 from app.domain.device.supply import Supply
 from app.domain.device.wiring import sql_device_service
 from app.domain.project.services import ProjectService
@@ -201,6 +201,6 @@ async def test_sql_device_service_persists_the_flow_in_the_database(
         assert verified is not None
         assert verified.device_id == device_id
         # 库里留下的只有摘要：拿它当令牌认不出任何设备
-        stored = await session.get(DeviceRow, device_id)
+        stored = await session.get(ModelCredentialHost, device_id)
         assert stored is not None and stored.token_digest not in (None, token)
         assert await service.verify_token(stored.token_digest or "") is None

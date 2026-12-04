@@ -66,7 +66,7 @@ watch(
 )
 
 const updateActiveTabFromRoute = () => {
-  if (route.query.tab && ['members', 'requests', 'invitations'].includes(route.query.tab as string)) {
+  if (route.query.tab && ['members', 'requests', 'invitations', 'join'].includes(route.query.tab as string)) {
     activeTab.value = route.query.tab as string
   }
 

@@ -46,7 +46,6 @@ from app.domain.agent.turn.intake.context import (
     TurnBail,
     TurnContext,
     _Machines,
-    _MemoryBooks,
     _proposal_frames,  # noqa: F401  (re-exported)
     carried_skills,  # noqa: F401  (re-exported; the branch's test imports it here)
     human_private_owner,  # noqa: F401  (re-exported)
@@ -72,7 +71,6 @@ class TurnPreparation:
         sessions: async_sessionmaker[AsyncSession],
         *,
         compute: _Machines,
-        memory: _MemoryBooks,
         base_prompt: str,
         model_options: ModelOptions,
         refuse: Callable[[str], BaseError],
@@ -81,7 +79,6 @@ class TurnPreparation:
     ) -> None:
         self.sessions = sessions
         self.compute = compute
-        self.memory = memory
         self.base_prompt = base_prompt
         self.model_options = model_options
         self.refuse = refuse
@@ -90,7 +87,7 @@ class TurnPreparation:
 
     async def _backend_for(
         self, session, agent, project
-    ) -> tuple[str, RoomSessions | None]:
+    ) -> tuple[str, RoomSessions | None, bool]:
         return await launch.backend_for(self, session, agent, project)
 
     async def _held_blocks(self, session, **kwargs):
@@ -101,7 +98,7 @@ class TurnPreparation:
         return await held_blocks(session, **kwargs)
 
     async def launch_inputs(
-        self, topic_id: uuid.UUID, agent_handle: str, *, acting: str
+        self, topic_id: uuid.UUID, agent_handle: str, *, acting: str | None = None
     ) -> Launch | None:
         return await launch.launch_inputs(self, topic_id, agent_handle, acting=acting)
 

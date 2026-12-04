@@ -1,7 +1,6 @@
 {
   "personOnlyAction": "Only a person can {what}; an AI teammate can only draft and edit",
-  "skillAbsorbsMissing": "There is no team memory {path}. List only team memories that exist in absorbs",
-  "skillAbsorbsTeamOnly": "Only team memories can be absorbed (like team/xxx.md): a project skill is shared by the whole project, so personal preferences stay out: {path}",
+  "skillAbsorbsMissing": "There is no team memory named {path}. List only the names of team memories that exist in absorbs",
   "skillAdd": "add a skill",
   "skillConfirmSave": "confirm and save this skill",
   "skillDecline": "decline a skill {agent} proposed",

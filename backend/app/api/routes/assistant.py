@@ -59,10 +59,12 @@ from app.domain.agent.session_host.contract import (
     SessionSpec,
 )
 from app.domain.agent.session_host.host import SessionHost
-from app.domain.assistant import changes, gate, proposals, refs
+from app.domain.assistant import changes, gate, memory_tidy, proposals, refs
 from app.domain.assistant import memory as assistant_memory
 from app.domain.assistant.permissions import Permission as RoutinePermission
+from app.domain.day_windows import utc_now
 from app.domain.memory.files import MemoryFileError
+from app.domain.memory.writers import MemoryWriter
 from app.domain.project import address
 from app.domain.project.services import ProjectService
 from app.domain.routine import personal as routine_personal
@@ -304,15 +306,23 @@ async def read_earlier(
 async def _messages_out(db, user_id: int, messages) -> list[dict]:
     """Messages as the panel shows them, each kept answer's parts as they
     stand now."""
-    undone = await changes.undone_of(
-        db,
-        user_id,
-        [
-            e["id"]
-            for m in messages
-            for e in (m.parts or {}).get("edits") or []
-            if isinstance(e.get("id"), int)
-        ],
+    edits = [
+        e["id"]
+        for m in messages
+        for e in (m.parts or {}).get("edits") or []
+        if isinstance(e.get("id"), int)
+    ]
+    undone = await changes.undone_of(db, user_id, edits)
+    memories = [
+        e["id"]
+        for m in messages
+        for e in (m.parts or {}).get("edits") or []
+        if isinstance(e.get("id"), int) and e.get("kind") == assistant_memory.CARD
+    ]
+    moved = (
+        await assistant_memory.moved(db, user_id, await _handle(db, user_id), memories)
+        if memories
+        else set()
     )
     drafted = await proposals.now_of(
         db,
@@ -331,7 +341,7 @@ async def _messages_out(db, user_id: int, messages) -> list[dict]:
             "text": m.text,
             "stopped": m.stopped,
             "at": m.created_at.isoformat(),
-            **({"parts": _now(m.parts, undone, drafted)} if m.parts else {}),
+            **({"parts": _now(m.parts, undone, moved, drafted)} if m.parts else {}),
         }
         for m in messages
     ]
@@ -340,15 +350,21 @@ async def _messages_out(db, user_id: int, messages) -> list[dict]:
 def _now(
     parts: dict,
     undone: dict[int, list],
+    moved: set[int],
     drafted: dict[int, tuple[str, dict | None]],
 ) -> dict:
     """A kept answer's parts as they stand now: what is undone of its changes,
-    and whether what it drafted was sent."""
+    which memory cards were overtaken by a later change to their memory, and
+    whether what it drafted was sent."""
     out = dict(parts)
     if parts.get("edits"):
         out["edits"] = [
             {**e, "undone": undone[e["id"]]} if e.get("id") in undone else e
             for e in parts["edits"]
+        ]
+        out["edits"] = [
+            assistant_memory.moved_card(e) if e.get("id") in moved else e
+            for e in out["edits"]
         ]
     if parts.get("proposals"):
         out["proposals"] = [
@@ -749,7 +765,9 @@ class UndoIn(BaseModel):
 
 class UndoneOut(BaseModel):
     """What undoing (or redoing) did: every change of the answer it touched,
-    as it is now, and what the kind of change says about it — a draft's
+    as it is now, with any other answer's change whose card it altered (a
+    memory card of an earlier answer), and what the kind of change says
+    about it — a draft's
     fields put back and its version, or the document written back."""
 
     changes: list[dict]
@@ -995,7 +1013,7 @@ async def put_memory_enabled(
 ) -> dict:
     """Memory on or off. Off keeps what is remembered, neither used nor added
     to."""
-    await gate.set_memory(db, auth.user_id, body.enabled)
+    await gate.set_memory(db, auth.user_id, body.enabled, now=utc_now())
     await db.commit()
     return ok(await _memory_out(db, auth.user_id))
 
@@ -1015,7 +1033,9 @@ async def put_memory_item(
         )
     except MemoryFileError as exc:
         raise BadRequestError(str(exc)) from exc
-    await assistant_memory.save(db, handle, memory, by=handle)
+    await assistant_memory.save(
+        db, handle, memory, by=handle, writer=MemoryWriter.panel
+    )
     await db.commit()
     return ok(await _memory_out(db, auth.user_id))
 
@@ -1027,8 +1047,8 @@ async def delete_memory_item(
     name: Annotated[str, Path()], db: DbSession, auth: AuthUser
 ) -> dict:
     handle = await _handle(db, auth.user_id)
-    before = await assistant_memory.put(
-        db, handle, assistant_memory.path_of(name), None, by=handle
+    before = await assistant_memory.forget(
+        db, handle, name, by=handle, writer=MemoryWriter.panel
     )
     if before is None:
         raise NotFoundError.for_resource("memory", name)
@@ -1038,10 +1058,69 @@ async def delete_memory_item(
 
 @router.delete("/memory", dependencies=[ROUTE_DECIDES], **typed_response(MemoryOut))
 async def clear_memory(db: DbSession, auth: AuthUser) -> dict:
-    """Forget everything the person's 芝士 remembers of them."""
-    await assistant_memory.clear(db, await _handle(db, auth.user_id))
+    """Forget everything the person's 芝士 remembers of them, and the history
+    that could put it back."""
+    await assistant_memory.clear(
+        db, auth.user_id, await _handle(db, auth.user_id), now=utc_now()
+    )
     await db.commit()
     return ok(await _memory_out(db, auth.user_id))
+
+
+class MemoryTidyOut(BaseModel):
+    """One tidy of the person's memory: when, what it made, rewrote and
+    deleted, and whether it was undone."""
+
+    id: str
+    at: str
+    created: list[str]
+    updated: list[str]
+    deleted: list[str]
+    undone: bool
+
+
+class MemoryTidiesOut(BaseModel):
+    items: list[MemoryTidyOut]
+
+
+async def _tidies_out(db, handle: str) -> dict:
+    return {
+        "items": [
+            {
+                "id": str(e.event_id),
+                "at": e.at.isoformat(),
+                "created": e.created,
+                "updated": e.updated,
+                "deleted": e.deleted,
+                "undone": e.undone,
+            }
+            for e in await memory_tidy.events(db, handle, now=utc_now())
+        ]
+    }
+
+
+@router.get("/memory/tidies", **typed_response(MemoryTidiesOut))
+async def get_memory_tidies(db: DbSession, auth: AuthUser) -> dict:
+    """The tidies of the person's memory kept, newest first: theirs alone."""
+    return ok(await _tidies_out(db, await _handle(db, auth.user_id)))
+
+
+@router.post(
+    "/memory/tidies/{event_id}/undo",
+    # What it writes back is the caller's own memory; whose tidy it is the
+    # handler reads from the caller, so another person's is not found.
+    dependencies=[AS_ONESELF],
+    **typed_response(MemoryTidiesOut),
+)
+async def undo_memory_tidy(
+    event_id: Annotated[uuid.UUID, Path()], db: DbSession, auth: AuthUser
+) -> dict:
+    """Put back everything one tidy changed, or nothing when any of it has
+    changed since (409). A tidy not the person's is not found."""
+    handle = await _handle(db, auth.user_id)
+    await memory_tidy.undo(db, auth.user_id, handle, event_id)
+    await db.commit()
+    return ok(await _tidies_out(db, handle))
 
 
 @router.get("/activity", **typed_response(ActivityOut))

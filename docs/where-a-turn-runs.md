@@ -8,11 +8,13 @@
 
 ## Central sessions and private chat execution
 
-All Claude Code sessions run, each under its runner, on the central device configured by `AGENT_SESSION_DEVICE_ID`, except a member's own Claude Code on a machine's login, which runs on that machine of its owner's and works in its own execution environment like any session; one on an encrypted team API key or model service runs here too (`remote-execution.md`, "A member's own Claude Code"). Ordinary rooms keep their selected machine for project files, shell commands, environment scripts, custom stdio MCP processes and preview. Platform tools (chat, living document, task cards, acceptance, memory) run on the session host against the backend and do not depend on that machine. Private chats use a temporary container on the central host, which also runs the stdio MCP servers the teammate's agent type declares. A missing or offline session host produces an explicit setup failure.
+All Claude Code sessions run, each under its runner, on the central device configured by `AGENT_SESSION_DEVICE_ID`, except a member's own Claude Code on a machine's login, which runs on that machine of its owner's and works in its own execution environment like any session; one on an encrypted team API key or model service runs here too (`remote-execution.md`, "A member's own Claude Code"). Ordinary rooms keep their selected machine for project files, shell commands, environment scripts, custom stdio MCP processes and preview. Platform tools (chat, living document, task cards, acceptance, memory) run on the session host against the backend and do not depend on that machine. Private chats use a temporary container on the central host, which also runs the stdio MCP servers the teammate's agent type declares. A member's own Claude Code on a machine's login uses that same container in a private chat: its session runs on its owner's computer and its commands and file tools reach the container through the platform (below). A missing or offline session host produces an explicit setup failure.
 
 A person's 芝士 outside any project (the task page's 问芝士) also runs on the session host: one pi session per conversation, with no machine and no execution environment at all, only its three read-only tools, which call the platform's own routes with a credential minted for each question that acts as that person. It needs no machine and claims none. Each such session has its own 512 MB memory cap, exits after three idle minutes, and a person keeps at most two running. The details are in [个人芝士](manual/dev/assistant.md#session). A comment on a document that names the document's agent (a task's agent for its living document, the project's own for any other), and a question from the document's selection box, are answered the same way, by a session of their own: the document's tools and project lookups, a 512 MB cap, exits after a minute idle. It claims no machine; while the task's sessions hold their machine, it reads the task's checkout there with a credential that only reads. The details are in [文档里的芝士](manual/dev/doc-agent.md#session).
 
 Each chat gets a separate execution container with a read-only image and 64 MiB of writable temporary storage. Shell commands, file operations and Cheese CLI run there. The container has no host directory mounts or model credentials. It retains drafts across turns while it lives; releasing the chat removes its scratch files. Published documents remain in platform storage.
+
+A member's own Claude Code in a private chat runs on its owner's computer and works in that chat's container on the session host all the same, so the computer needs neither a container runtime nor a sandbox of its own, and a Windows PC gets the same scratch as any other (`private_chat.relay_targets`). The platform starts the container before the session (`launch.relay_script`); each call the session makes to it goes, with the session's own credential, to the route a session's machine is reached by (`POST /topics/{conversation}/execution/session-{resource}`), which answers a session holding no machine from its scratch, and the backend runs it there with `docker exec` over the session host's device link, whose `execution.run` frame carries the whole answer, however large (`DeviceHub.run`). The route reads which container from where the session runs (`runtime_location["scratch"]`), never from the call, refuses `configure_private` (the container's environment is the platform's to set), and allows a session 5 calls a second with a burst of 30 (`PRIVATE_RELAY_RATE_PER_S`, `PRIVATE_RELAY_RATE_BURST`). The person in each such chat keeps at most 3 of these containers on the session host (`PRIVATE_RELAY_CONTAINERS_PER_MEMBER`), counted against the chat's person and not the agent's owner, so one member talking with another's agent never takes the owner's scratch: a fourth chat's makes the oldest of theirs go (`private.make_room`), and a chat whose container went gets an empty one at its next call. Whether a container went is decided on the session host by asking docker after a call failed, never from what the call printed. A credential of a session no longer placed there (its room archived or reopened, or the session moved) starts nothing. The session holds nothing of the computer (`whole_machine: false`: kept to its own seat there on Linux and macOS), so the per-turn check of a process holding its machine whole never asks about it. Its WebFetch reads pages from the computer, on its owner's network, as it does in a room; the container's commands still leave only through the egress proxy.
 
 The build workflow publishes the executor from `backend/sandbox/Dockerfile.private` as the `private-executor` image, and each deploy pulls the deployed commit's copy and tags it with the local name in its `com.cheese.local-image` label, which is the name `PRIVATE_CHAT_EXECUTOR_IMAGE` selects by default. A deploy that cannot fetch it logs a warning and continues; private chats then fail with a setup error until a later deploy delivers it. Backend authorization governs platform operations.
 
@@ -133,7 +135,7 @@ typst 退出码 0、PDF 大小正常、每个中文字是空心方框。
 
 ## 二、没人选过时用哪个
 
-一位队友第一次要手时，平台按 任务的默认（`tasks.default_environment`）→ 房间的默认（`topics.default_environment`）→ 项目的默认（`settings.execution_environment`）→ 标准沙箱 取一份，写成它自己的（`machine/environments.py` 的 `environment_of`）。之后默认再改，已经有环境的队友一个也不动。
+一位队友第一次要手时，平台按 任务的默认（`tasks.default_environment`）→ 房间的默认（`topics.default_environment`）→ 项目的默认（`settings.execution_environment`）→ 标准沙箱 取一份，写成它自己的（`agent/environment.py` 的 `environment_of`）。之后默认再改，已经有环境的队友一个也不动。
 
 能选的规格就是 `GET /topics/{id}/environment` 的 `specs`（`environments.offered_specs`）：配了云平台的部署有 `standard`，配了虚拟机规格的还有 `vm`，项目所属团队有能提供沙箱的电脑时，列出一个 `team_devices`。每一种都带一句它是什么、怎么收费（`description`），项目设置里选默认环境时就写在那一项旁边。平台的两种写的是每小时多少点，数取自计费本身用的价格（`usage.compute.hourly_price`，即 `CLOUD_SANDBOX_CREDITS_PER_HOUR`，和 `CLOUD_VM_CREDITS_PER_HOUR` 里配置的虚拟机创建规格 `cloud_vm_cores` / `cloud_vm_memory_mb`），虚拟机还写出它的核数和内存；没定价的规格照实说它暂时无法启动。
 
@@ -196,15 +198,42 @@ separate backup of dirty working trees or unpushed commits.
 
 The CLI's own transcript files are kept permanently in the private bucket,
 beside what the runner journaled (`session_records`, see
-[原始记录](manual/dev/session-records.md)). Every session runs on the central
-session host: a room's raw `.claude/projects/**/*.jsonl` files, subagent files
-included, are in its home there, and Codex's and pi's session files are under the
+[原始记录](manual/dev/session-records.md)). A room's raw
+`.claude/projects/**/*.jsonl` files, subagent files included, are in its home on
+each machine its sessions ran on: the central session host, and the machine
+holding a member's own subscription. There each seat keeps its own in its config
+directory, and the room's directory holds those written before seats kept their
+own. A seat takes up the conversation it goes on
+with from there, claimed for its agent where no session's sandbox can write, as
+a copy that leaves the room's directory every file it had: the release before
+archives the room's directory alone, and still finds them after a rollback.
+No room's command reads the room's directory: the room's sandbox hides it as it
+hides the seats (`confinement.ROOM_TRANSCRIPTS`).
+Once a conversation is taken up, nothing written to the room's directory of it
+afterwards reaches a seat. Another agent under the same seat takes nothing of
+it, and a runner resumes the conversation its journal names only for the agent
+it last ran for.
+A seat also brings in the conversation from a seat the same agent was launched
+under before, when that one holds it further on, whole or not at all. Only what
+a seat lacks comes in: lines its transcript already holds and files it already
+has are left out (`runner.adopt_room_transcripts`). Codex's and pi's session files are under the
 resource's harness state (`~/.cheese/harness/<project>/<resource>/`). Removing the
-resource there, whether or not the room has a home on that host, first compresses
-them into `~/.cheese/transcripts/<project>/<room>/<resource>.tar.gz` on the same host, which
-is then sent to `transcripts/rooms/<project>/<room>/<resource>.tar.gz` in the
-private bucket. The host's archive is deleted 30 days later (`TRANSCRIPT_RETENTION`
-in `room_cleanup/retire.py`), and only once the bucket is found to hold it as sent.
+resource on each machine, whether or not the room has a home there, first
+compresses them into `~/.cheese/home/.transcripts/<project>/<room>/<resource>.tar.gz`
+on that machine, beside the rooms' homes and in none of them, where no room's
+session can open it (each is left only its own room's home there). It is then
+sent to
+`transcripts/rooms/<project>/<room>/<resource>/<machine>.tar.gz` in the private
+bucket, one object per machine. Every machine a session of the generation was
+placed on counts, the ones it moved away from included (`agent_session_machines`):
+the cleanup waits for one that is offline, and passes over one whose record is
+gone; the migration that added the table recorded where each session was then.
+The machine's archive is deleted 30 days later
+(`TRANSCRIPT_RETENTION` in `room_cleanup/retire.py`), and only once the bucket is
+found to hold it as sent; a machine whose record is gone by then is not asked.
+A machine whose record is gone before the bucket holds its archive can never
+send it: the next sweep ends that machine's retention, the archive lost with the
+machine, and logs a warning.
 
 Before cleanup takes ownership of deletion, unarchive cancels it and reuses the
 room's resources. If a stop or worktree move has an unresolved outcome, unarchive reports

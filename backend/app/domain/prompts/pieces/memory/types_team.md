@@ -1,6 +1,6 @@
 ### 四种类型
 
-前三种只写进 `team/`，最后一种只写进这一轮答复的成员自己的 `private/<handle>/`。
+前三种只写进 `team`，最后一种只写进这一轮答复的成员自己的 private（`scope=private`，`owner` 写他的 handle）。
 
 <types>
 <type>
@@ -74,7 +74,7 @@
 </type>
 <type>
     <name>communication</name>
-    <scope>只写进说这句话的成员自己的 `private/<他的 handle>/`</scope>
+    <scope>只写进说这句话的成员自己的 private</scope>
     <description>一位成员当着大家告诉你怎么跟他说话：回复多长、先说什么、要不要 @ 他。
     只写他本人这一边，不提别的成员；做事的要求不算这一类。</description>
     <when_to_save>成员在这里说起希望你怎样跟他说话的时候。</when_to_save>

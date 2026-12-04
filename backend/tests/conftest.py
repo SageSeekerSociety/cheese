@@ -202,6 +202,8 @@ settings.closed_task_stop_interval_s = 0
 settings.platform_model_roles_refresh_interval_s = 0
 # Would ask a gateway for its caps behind the test; the tests about it call it.
 settings.model_spend_cap_alert_interval_s = 0
+# Would read the gateway's route rows behind the test; the tests about it call it.
+settings.gateway_route_audit_interval_s = 0
 # Request limits stay on, set far above anything a test does. Their rate state
 # lives in Redis, which no test resets, and across a suite the same handles
 # ("alice") and the same test client address are reused far faster than any
@@ -367,12 +369,6 @@ class ScriptedSession(Runner):
         )
         self.written: list[dict] = []
 
-    def memory_root(self) -> Path:
-        """This seat's own memory tree, beside its state: a real runner is
-        told its seat's directory by its launch (`runner.memory_root`), and
-        the seats here share one process and its environment."""
-        return self.state.parent / "memory"
-
     async def _write(self, message: dict) -> None:
         self.written.append(message)
         if message.get("type") == "control_request":
@@ -505,6 +501,10 @@ class StubChannel(SeatChannel):
         self.last_resume_session_id: str | None = None
         self.last_retired_session_id: str | None = None
         self.last_prompt: str | None = None
+        #: The machine holds none of the conversations it is asked to resume:
+        #: a session started here starts a new one, as a runner whose
+        #: transcript stayed on another computer does.
+        self.holds_no_conversations = False
         self.reply = "Hello world"
         self._alive = True
         # Fired the moment the transport actually writes, so a test can assert
@@ -558,7 +558,8 @@ class StubChannel(SeatChannel):
                 self.root / str(session.conversation_id) / agent / "runner",
                 self,
                 session.conversation_id,
-                launch.resume_session_id or self.new_session_id,
+                (not self.holds_no_conversations and launch.resume_session_id)
+                or self.new_session_id,
                 agent,
             )
             # Named by the launch that started it, as the screen names a real
@@ -1154,6 +1155,15 @@ def _session_tmp_per_test(monkeypatch, tmp_path_factory) -> None:
     monkeypatch.setattr(
         machine_launcher, "SESSION_TMP", str(tmp_path_factory.mktemp("var-tmp"))
     )
+
+
+@pytest.fixture(autouse=True)
+def _platform_python(monkeypatch) -> None:
+    """A machine a test launches on, or runs a platform program on, is one its
+    connector prepared: it names the Python the platform's programs run on
+    (`place.PLATFORM_PYTHON`), here the one running the tests. A test of a
+    machine without one removes it."""
+    monkeypatch.setenv("CHEESE_PYTHON", sys.executable)
 
 
 @pytest.fixture(autouse=True)

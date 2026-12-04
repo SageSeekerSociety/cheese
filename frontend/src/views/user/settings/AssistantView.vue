@@ -3,7 +3,7 @@
  * 「芝士」设置页的渲染面：只吃 props、只发事件。取数与保存在同目录的 `Assistant.vue`。
  *
  * 五块，自上而下：需要确认（几类勾选，和自己添加的条目），无需确认（自己添加的条目），
- * 记忆（芝士记得的关于你的事：开关、逐条改和删、全部清除），
+ * 记忆（芝士记得的关于你的事：开关、逐条改和删、全部清除，最近的自动整理和整个撤销），
  * 自动化（芝士到时间或在某件事发生时自己做的事，一个列表：什么时候、做什么、现在怎样；
  * 只做一次的做完就不列了，记录留在对话里），
  * 最近的操作（做了的、请人确认过的，请人确认的写原因）。
@@ -11,7 +11,7 @@
 import type {
   AssistantActivityItem,
   AssistantMemory,
-  AssistantMemoryItem,
+  AssistantMemoryTidy,
   AssistantRoutine,
   AssistantRoutineForm,
   AssistantRules,
@@ -19,6 +19,9 @@ import type {
 
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+
+import AssistantMemoryItems from './AssistantMemoryItems.vue'
+import AssistantMemoryTidies from './AssistantMemoryTidies.vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseLoadError from '@/components/base/BaseLoadError.vue'
@@ -30,6 +33,10 @@ import { relTime } from '@/lib/relTime'
 const props = defineProps<{
   rules: AssistantRules | null
   memory: AssistantMemory | null
+  /** 最近的自动整理，新的在前。 */
+  tidies: AssistantMemoryTidy[]
+  /** 上一次整个撤销没成的原因；成了是空串。 */
+  tidyError: string
   routines: AssistantRoutine[]
   recent: AssistantActivityItem[]
   loading: boolean
@@ -49,6 +56,7 @@ const emit = defineEmits<{
   memoryEdit: [name: string, description: string, text: string]
   memoryDelete: [name: string]
   memoryClear: []
+  tidyUndo: [id: string]
   openConversation: [id: string]
   /** 存下一条：`null` 是新建；回来的那句是失败原因，空串是成功。 */
   saveRoutine: [id: string | null, body: AssistantRoutineForm]
@@ -65,20 +73,7 @@ function add(list: 'ask' | 'allow') {
   drafts.value[list] = ''
 }
 
-/** 正在改的那条记忆，和改到一半的两格。 */
-const editing = ref<{ name: string; description: string; text: string } | null>(null)
 const clearing = ref(false)
-
-function edit(item: AssistantMemoryItem) {
-  editing.value = { name: item.name, description: item.description, text: item.text }
-}
-
-function saveEdit() {
-  const now = editing.value
-  if (!now || !now.description.trim() || !now.text.trim()) return
-  emit('memoryEdit', now.name, now.description.trim(), now.text.trim())
-  editing.value = null
-}
 
 function confirmClear() {
   emit('memoryClear')
@@ -362,57 +357,18 @@ function last(r: AssistantRoutine): string {
         <p class="settings-card__desc">
           {{ memory.enabled ? t('account.assistant.memory.desc') : t('account.assistant.memory.off') }}
         </p>
-        <p v-if="!memory.items.length" class="ast__none">{{ t('account.assistant.memory.empty') }}</p>
-        <ul v-else class="ast__recent">
-          <li v-for="item in memory.items" :key="item.name" class="ast__routine">
-            <form v-if="editing?.name === item.name" class="ast__memory-edit" @submit.prevent="saveEdit">
-              <input
-                :id="`ast-memory-${item.name}-description`"
-                v-model="editing.description"
-                class="ast__text"
-                maxlength="150"
-                autocomplete="off"
-                :aria-label="t('account.assistant.memory.description')"
-              />
-              <textarea
-                :id="`ast-memory-${item.name}-text`"
-                v-model="editing.text"
-                class="ast__text ast__textarea"
-                rows="3"
-                maxlength="1000"
-                autocomplete="off"
-                :aria-label="t('account.assistant.memory.text')"
-              />
-              <div class="ast__actions">
-                <BaseButton kind="ghost" size="sm" @click="editing = null">
-                  {{ t('account.assistant.routines.cancel') }}
-                </BaseButton>
-                <BaseButton
-                  kind="secondary"
-                  size="sm"
-                  type="submit"
-                  :disabled="saving || !editing.description.trim() || !editing.text.trim()"
-                >
-                  {{ t('account.assistant.memory.save') }}
-                </BaseButton>
-              </div>
-            </form>
-            <template v-else>
-              <div class="ast__body">
-                <p class="ast__summary">{{ item.description }}</p>
-                <p class="ast__reason ast__memory-text">{{ item.text }}</p>
-              </div>
-              <div class="ast__actions">
-                <BaseButton kind="ghost" size="sm" :disabled="saving" @click="edit(item)">
-                  {{ t('account.assistant.memory.edit') }}
-                </BaseButton>
-                <BaseButton kind="ghost" size="sm" :disabled="saving" @click="emit('memoryDelete', item.name)">
-                  {{ t('account.assistant.items.remove') }}
-                </BaseButton>
-              </div>
-            </template>
-          </li>
-        </ul>
+        <AssistantMemoryItems
+          :items="memory.items"
+          :saving="saving"
+          @edit="(name: string, d: string, text: string) => emit('memoryEdit', name, d, text)"
+          @delete="(name: string) => emit('memoryDelete', name)"
+        />
+        <AssistantMemoryTidies
+          :tidies="tidies"
+          :error="tidyError"
+          :saving="saving"
+          @undo="(id: string) => emit('tidyUndo', id)"
+        />
         <div v-if="memory.items.length" class="ast__memory-foot">
           <BaseButton kind="ghost" size="sm" :disabled="saving" @click="clearing = true">
             {{ t('account.assistant.memory.clear') }}
@@ -815,22 +771,6 @@ function last(r: AssistantRoutine): string {
 
 .ast__memory-head .settings-card__title {
   margin-bottom: 0;
-}
-
-.ast__memory-text {
-  white-space: pre-line;
-  overflow-wrap: anywhere;
-}
-
-.ast__memory-edit {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.ast__textarea {
-  resize: vertical;
 }
 
 .ast__memory-foot {

@@ -11,12 +11,24 @@
     "connectHere": "Enroll this computer",
     "cliHint": "On another computer, install the connector, run this command, and select this team when approving.",
     "remove": "Remove",
-    "removeConfirm": "Remove “{name}”? This enrollment will stop working for the team.",
+    "removeConfirm": "Remove “{name}”? The team will no longer run tasks on it.",
     "downloadDesktop": "Download desktop app",
     "rename": "Rename",
     "renameTitle": "Rename device",
     "offlineSince": "Offline · last online {time}",
-    "ownershipPersonal": "Devices of your own; only you manage them"
+    "ownershipPersonal": "Devices of your own; only you manage them",
+    "sandbox": {
+      "title": "Sandbox mode isn't available on this device",
+      "consequence": "AI teammates won't work on this device by default; they still run here when the environment is \"Use a specific device\".",
+      "unavailable": "Sandbox unavailable",
+      "copy": "Copy command",
+      "copied": "Copied",
+      "recheck": "Check again",
+      "checking": "Checking…",
+      "recheckFailed": "Check failed",
+      "ok": "Sandbox mode is available",
+      "okHint": "AI teammates can work on this device"
+    }
   },
   "members": {
     "invite": "Invite member",

@@ -34,7 +34,7 @@ A row also carries WHERE this conversation's process runs
 environment it is attached to (``app.domain.environment``), of the choice
 that is the agent's own, kept per (conversation, agent) in
 ``agent_environments``; a room, a task or a project holds only the default a
-new agent takes (``machine/environments.environment_of``).
+new agent takes (``agent/environment.environment_of``).
 """
 
 import uuid
@@ -60,14 +60,38 @@ from app.domain.common import Timestamps, UuidPk
 # foreign key resolves in a process that never imports `app.models`.
 from app.domain.conversation.models import Conversation  # noqa: F401
 
+#: The key of a recorded place (``AgentSession.runtime_location``) naming
+#: where the session's conversation is, while the session has been placed away
+#: from it and has not yet started there: a [session host, room generation]
+#: pair (`agent.session_move`).
+CONVERSATION_ON = "conversation_on"
+#: The key of a recorded place naming the conversation the platform started
+#: the session on there (its runner's id at the start). The row's conversation
+#: changes only by what the platform decides: a report from any other runner —
+#: the computer the session left, one left over from an earlier stay — names
+#: nothing the room goes on with (`chat_places`).
+STARTED_CONVERSATION = "started_conversation"
+#: The key of a recorded place saying the session ran on the deployment's
+#: session host there, as it was configured then; and of the same said of the
+#: computer its conversation is on (``CONVERSATION_ON``). A conversation that
+#: ran there was handed every member's content, whatever that computer is now.
+ON_SESSION_HOST = "on_session_host"
+CONVERSATION_ON_SESSION_HOST = "conversation_on_session_host"
+#: The key of a recorded place holding when the credential this launch of the
+#: session was started with was issued (its ``iat``). Every credential the
+#: platform issues the seat after that — bound to a machine, or minted again
+#: for an executor restart — is issued later; one from an earlier launch, kept
+#: by whatever held it then, is issued earlier, and the memory tool refuses it
+#: (`agent.queries.memory_grant_for_call`).
+LAUNCH_ISSUED_AT = "launch_issued_at"
+
 
 @dataclass(frozen=True, slots=True)
 class SessionPlace:
     """一条会话解析出来的地点。
 
-    两件事，一条会话上各占一列，因为它们各自会变：进程可以从一台会话机搬到另一台，
-    而手上那棵工作树不动；工作机器可以换，而进程不动。混成一列的那些年里，"换机器"
-    只能整条一起换，同一个房间的第二个 agent 连开都开不起来。
+    一条会话分别记录进程所在的会话机和工作机器的租约。更换工作机器时，
+    会话进程留在原来的会话机上。
 
     工作机器那一半是**房间**的（一个话题一个容器，2026-09-28 决定，推翻结论 60）：
     ``lease`` 是房间那一项选择落到这条会话上的那一份，同一条会话的每一轮拿到同一个
@@ -173,6 +197,35 @@ class AgentSession(UuidPk, Timestamps, Base):
     environment_notice: Mapped[dict | None] = mapped_column(
         JSONB(none_as_null=True), nullable=True
     )
+
+
+class AgentSessionMachine(Base):
+    """A machine a session of this conversation was placed on, in one
+    generation of its room (``resource_id``): every one, not only the one it
+    is on now.
+
+    A session row holds its current place only (``runtime_location``), and a
+    session that moved between machines leaves what it wrote in the room's
+    home on the machine it left: Claude Code's transcripts among it, which
+    hold what the session was given and may be their only copy. Removing the
+    room's generation keeps those on every machine named here
+    (``room_cleanup.retire._inventory``). Written where a place is remembered
+    (``AgentSessionService.remember_place``); gone with the conversation.
+    """
+
+    __tablename__ = "agent_session_machines"
+
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey(
+            "conversations.id",
+            ondelete="CASCADE",
+            name="fk_agent_session_machines_conversation_id_conversations",
+        ),
+        primary_key=True,
+    )
+    resource_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    device_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    placed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class AgentEnvironment(Base):

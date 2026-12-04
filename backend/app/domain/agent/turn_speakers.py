@@ -22,11 +22,12 @@ from __future__ import annotations
 
 import uuid
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domain.agent_instance.own import owned_instance
+from app.domain.agent_instance.own import Owned, owned_instance
 from app.domain.delivery.models import Delivery
-from app.domain.device.models import DeviceRow
+from app.domain.device.models import DeviceClaudeLoginRow, DeviceRow
 from app.domain.identity.handles import names_a_person
 from app.domain.notice_meta import EVENT_ROUTINE_RUN
 from app.domain.user.services import handles_by_ids, user_by_handle
@@ -43,6 +44,27 @@ async def is_routine_run(session: AsyncSession, delivery_id: uuid.UUID | None) -
     return payload.get("eventType") == EVENT_ROUTINE_RUN
 
 
+async def _reader(session: AsyncSession, owned: Owned) -> int | None:
+    """Who reads the disk of the machine a member's own agent runs its
+    session on (`owner_provider`): the execution machine's owner when that
+    machine is enrolled as one, else whoever logged in the subscription the
+    agent runs on — a computer that only stores subscriptions belongs to
+    nobody else (docs/plans/2026-11-29-execution-machines-and-subscriptions.md
+    §5). None when neither is known: nobody's notes go there."""
+    if owned.device_id is None:
+        return None
+    machine = await session.get(DeviceRow, owned.device_id)
+    if machine is not None:
+        return machine.owner_user_id
+    if owned.login_id is None:
+        return None
+    return await session.scalar(
+        select(DeviceClaudeLoginRow.logged_in_by_user_id).where(
+            DeviceClaudeLoginRow.id == owned.login_id
+        )
+    )
+
+
 async def private_memory_for(
     session: AsyncSession, instance_id: uuid.UUID, *, private_owner: str | None
 ) -> str | None:
@@ -50,21 +72,19 @@ async def private_memory_for(
     private chat (``private_owner``, None in any other place). Only a person has
     one (`names_a_person`).
 
-    A member's own agent whose model connection is on their machine runs its
-    session there (`owner_provider`), and its owner reads that disk: it
-    carries the private memory only of the machine's owner, in their chat.
-    Every other session runs on the platform's session host, kept to its own
-    seat (`remote_execution/namespace._keep_only`)."""
+    A member's own agent whose model connection is on a machine runs its
+    session there (`owner_provider`), where one person reads the disk
+    (`_reader`): it carries the private memory only of that person, in their
+    chat. Every other session runs on the platform's session host, kept
+    to its own seat (`remote_execution/namespace._keep_only`)."""
     if not private_owner or not names_a_person(private_owner):
         return None
     owned = await owned_instance(session, instance_id)
     if owned is None or owned.on_account:
         return private_owner
-    if owned.device_id is None:
-        return None
-    machine = await session.get(DeviceRow, owned.device_id)
+    reader = await _reader(session, owned)
     person = await user_by_handle(session, private_owner)
-    if machine is None or person is None or machine.owner_user_id != person.id:
+    if reader is None or person is None or reader != person.id:
         return None
     return private_owner
 
@@ -74,18 +94,16 @@ async def talk_notes_for(
 ) -> list[str]:
     """In a multi-person place, whose `communication` notes this agent's turn
     carries: the people it answers (``answered``), held to the same machine
-    rule as a private chat (`private_memory_for`) — a session on a member's own
-    machine is read by that member, so it carries only theirs."""
+    rule as a private chat (`private_memory_for`) — a session on a machine
+    is read by the one person who reads its disk, so it carries only theirs."""
     people = list(dict.fromkeys(h for h in answered if names_a_person(h)))
     if not people:
         return []
     owned = await owned_instance(session, instance_id)
     if owned is None or owned.on_account:
         return people
-    if owned.device_id is None:
+    reader = await _reader(session, owned)
+    if reader is None:
         return []
-    machine = await session.get(DeviceRow, owned.device_id)
-    if machine is None or machine.owner_user_id is None:
-        return []
-    owner = await handles_by_ids(session, [machine.owner_user_id])
+    owner = await handles_by_ids(session, [reader])
     return [handle for handle in people if handle in owner]
