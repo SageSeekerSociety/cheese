@@ -203,4 +203,24 @@ describe('空间设置：学情分析', () => {
     await waitFor(() => expect(view.getByTestId('learning-notice')).toBeTruthy())
     expect(view.getByTestId('learning-notice').querySelector('.learning-notice__title')).toBeTruthy()
   })
+
+  // 预览复用的这张卡只有「我已阅读并知悉」一条关掉的路（`persistent`：没有 ✕、Esc 不关、
+  // 点遮罩不关）。预览没接那一步时点了没反应、只能刷新 —— 这条守着它被接上。
+  it('预览里点「我已阅读并知悉」把卡收起来', async () => {
+    reply({ enabled: true })
+    const view = mountPage()
+
+    await waitFor(() => expect(view.getByTestId('learning-notice-preview')).toBeTruthy())
+    await fireEvent.click(view.getByTestId('learning-notice-preview'))
+
+    await waitFor(() => expect(view.getByTestId('learning-notice')).toBeTruthy())
+    const ack = Array.from(view.getByTestId('learning-notice').querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'spaces.learningAnalysis.notice.ack'
+    )
+    expect(ack, '没找到「我已阅读并知悉」').toBeTruthy()
+    await fireEvent.click(ack!)
+
+    // Vuetify 关上时把浮层从「活动中」摘下来（淡出后节点才撤，happy-dom 里停在这一步）。
+    await waitFor(() => expect(document.querySelector('.v-overlay--active')).toBeNull())
+  })
 })
