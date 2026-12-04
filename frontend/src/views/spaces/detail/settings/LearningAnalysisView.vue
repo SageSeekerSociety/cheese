@@ -73,7 +73,11 @@ function revert() {
   draft.value = props.enabled
 }
 
-/** 点了预览：把成员进空间时看到的那一张原样弹出来。 */
+/** 点了预览：把成员进空间时看到的那一张原样弹出来。
+ *
+ *  这张卡只有「我已阅读并知悉」一条路能关掉（没有 ✕、按 Esc 不关、点遮罩也不关），
+ *  所以预览里那一步不能省：按钮点了就把预览收起来，不调服务端 —— 预览不是真告知，
+ *  不该在「已读」上留痕（成员看到的那张走 `views/spaces/Detail.vue`）。 */
 const previewOpen = ref(false)
 
 /** 「新建知识点」/「改个名字」那一张。`editing` 为空就是新建。 */
@@ -242,7 +246,7 @@ async function removePoint(point: SpaceKnowledgePoint) {
     </section>
   </template>
 
-  <LearningNoticeDialog v-model:open="previewOpen" />
+  <LearningNoticeDialog v-model:open="previewOpen" @acknowledge="previewOpen = false" />
 
   <AdaptiveDialog
     v-model="nameOpen"
