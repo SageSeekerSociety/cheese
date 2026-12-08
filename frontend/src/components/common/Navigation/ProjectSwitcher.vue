@@ -75,6 +75,12 @@
             <kbd v-if="homeItem.shortcut" class="switcher__kbd">{{ keyLabel(homeItem.shortcut) }}</kbd>
           </router-link>
           <div v-if="homeItem && !query && rows.length" class="switcher__rule" />
+          <!-- 项目这一段上面有小标题，好和下面那一段空间分开（负责人 2026-12-08 定的摆法：
+               项目在上、空间另起一段在下，两种不混在一起）。只有一段时两个小标题都不画：
+               没有要分开的东西，多一行字只是把列表往下推。 -->
+          <div v-if="rows.length && spaceRows.length" class="switcher__subhead t-eyebrow-read">
+            {{ t('navigation.projects') }}
+          </div>
           <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- drag handlers for reordering with the pointer; keyboard users reorder nothing here, same as the old rail -->
           <div
             v-for="row in rows"
@@ -124,7 +130,33 @@
               </template>
             </AdaptiveMenu>
           </div>
-          <div v-if="query && !rows.length" class="switcher__empty">
+          <!-- 空间另起一段，摆在项目下面（负责人 2026-12-08 定）：小标题和项目那一段同款，
+               两种各在自己那一段里，不混着排。没过审的（待审核、已驳回）也列上，右边写着
+               是哪一种——和首页那份目录同一个口径。 -->
+          <template v-if="spaceRows.length">
+            <div v-if="rows.length" class="switcher__subhead t-eyebrow-read">{{ t('navigation.spaces') }}</div>
+            <router-link
+              v-for="space in spaceRows"
+              :key="space.id"
+              :to="spaceTo(space)"
+              class="switcher__row"
+              data-testid="project-switcher-space"
+              @click="open = false"
+            >
+              <UserAvatar
+                size="20"
+                kind="org"
+                :avatar="getAvatarUrl(space.avatarId)"
+                :name="space.name"
+                :seed="String(space.id)"
+              />
+              <span class="switcher__label" :title="space.name" data-user-content>{{ space.name }}</span>
+              <span v-if="space.review" class="switcher__review" :class="`switcher__review--${space.review}`">{{
+                t(`home.nav.spaceReview.${space.review}`)
+              }}</span>
+            </router-link>
+          </template>
+          <div v-if="query && !rows.length && !spaceRows.length" class="switcher__empty">
             {{ t('navigation.switcher.empty', { q: query }) }}
           </div>
         </div>
@@ -156,8 +188,12 @@
 
 <script setup lang="ts">
 import type { DropEdge } from '@/lib/projectOrder'
+import type { SpaceLink } from '@/types'
 
 import { computed, nextTick, ref, watch } from 'vue'
+import { useQuery } from '@tanstack/vue-query'
+
+import { getAvatarUrl } from '@/utils/materials'
 
 import { useNavigation } from '@/composables/useNavigation'
 
@@ -168,11 +204,15 @@ import CheeseLogo from '@/assets/logo-plain.svg?component'
 import BaseButton from '@/components/base/BaseButton.vue'
 import AdaptiveMenu from '@/components/common/AdaptiveMenu.vue'
 import ProjectAvatar from '@/components/common/ProjectAvatar.vue'
+import UserAvatar from '@/components/common/UserAvatar.vue'
 import TopicRailBadge from '@/components/topic-sidebar/TopicRailBadge.vue'
 import { t } from '@/i18n'
 import { inDesktopApp } from '@/lib/desktopApp'
+import { spaceEntryRoute } from '@/lib/spaceEntry'
 import { countLabel } from '@/lib/topicTree'
 import { myHandle } from '@/me'
+import { queryClient } from '@/query/client'
+import { mySpacesQuery } from '@/query/homeNav'
 
 const nav = useAppNav()
 const navigation = useNavigation()
@@ -222,6 +262,27 @@ const rows = computed(() => {
     )
     .map((item) => ({ item, current: item === current.value, team: teamOf(item.projectId)?.label ?? '' }))
 })
+
+// 我加入的空间，加上还没过审的申请（待审核、已驳回）。读的是首页那份目录用的同一格缓存
+// （`query/homeNav` 的 `mySpacesQuery`），两边不会各画各的。
+//
+// 这份列表只在点开切换器之后才是「看得见的东西」，所以 `enabled` 挂在开合上：关着的
+// 时候不发请求，每次冷打开一个项目的页面不会为一段没人看的名单多打一个接口；点开才读，
+// 读到之前那一段不画（下面按 `spaceRows` 决定画不画），手上已经有这份缓存时当场就有。
+const spacesRead = useQuery(
+  computed(() => ({ ...mySpacesQuery(), enabled: open.value })),
+  queryClient
+)
+const spaceRows = computed<SpaceLink[]>(() => {
+  const q = query.value.trim().toLowerCase()
+  const all = spacesRead.data.value ?? []
+  return q ? all.filter((space) => space.name.toLowerCase().includes(q)) : all
+})
+
+/** 过审的空间点进去是它自己的目录；还在审核或被驳回的，点进去是这份申请。和首页同一套。 */
+function spaceTo(space: SpaceLink) {
+  return space.review ? { name: 'HomeSpaceApplication', params: { spaceId: String(space.id) } } : spaceEntryRoute(space)
+}
 
 const inApp = inDesktopApp()
 const keyLabel = (n: number) => railShortcut(n, inApp).keys.join(' ')
@@ -574,5 +635,37 @@ a.switcher__row[aria-current]:not(.switcher__row-wrap a) {
   padding: 10px;
   font-size: 13px;
   color: var(--muted);
+}
+
+/* 分段小标题（项目、空间）：比行矮一点，只作分组用，不抢行的位置。字形用
+   .t-eyebrow-read（12 / 600 / --muted）而不是 .t-eyebrow：这一行是给人读的字，
+   --faint 只够图形那条线（docs/design-system.md §2.6）。 */
+.switcher__subhead {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 8px;
+  margin-top: 4px;
+}
+
+/* 没过审的空间右边写是哪一种。三件套照 --warn / --danger 那一套：底色是 wash、字是 ink
+   （docs/design-system.md §1.5），两套主题下各自跟着变。 */
+.switcher__review {
+  flex: none;
+  padding: 0 6px;
+  font-size: 12px;
+  line-height: var(--lh-12);
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+}
+
+.switcher__review--PENDING {
+  color: var(--warn-ink);
+  background: var(--warn-wash);
+}
+
+.switcher__review--REJECTED {
+  color: var(--danger-ink);
+  background: var(--fill-2);
 }
 </style>
