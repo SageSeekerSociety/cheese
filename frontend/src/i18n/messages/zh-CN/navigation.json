@@ -203,8 +203,8 @@
     "taskVersions": "历史版本"
   },
   "switcher": {
-    "search": "搜索项目",
-    "empty": "没有叫「{q}」的项目",
+    "search": "搜索项目或空间",
+    "empty": "没有叫「{q}」的项目或空间",
     "othersAwaiting": "其他项目有 {n} 件待你处理",
     "actions": "{name} 的操作"
   }
