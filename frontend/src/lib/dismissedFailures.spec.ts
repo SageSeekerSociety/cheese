@@ -1,35 +1,29 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import { DISMISSED_LIMIT, dismissFailure, loadDismissedFailures } from './dismissedFailures'
+import { forgetLegacyDismissed, legacyDismissedFailures } from './dismissedFailures'
+
+const KEY = 'cheesex.dismissedFailures.v1:alice'
 
 beforeEach(() => localStorage.clear())
 
-describe('failures a person closed on the red strip', () => {
-  it('nothing closed yet: an empty list', () => {
-    expect(loadDismissedFailures('alice')).toEqual([])
+describe('failures closed in this browser before closing moved to the server', () => {
+  it('reads what the first version kept, for that person only', () => {
+    localStorage.setItem(KEY, JSON.stringify(['f-1', 'f-2']))
+    expect(legacyDismissedFailures('alice')).toEqual(['f-1', 'f-2'])
+    expect(legacyDismissedFailures('bob')).toEqual([])
   })
 
-  it('a closed failure survives a reload, for that person only', () => {
-    dismissFailure('alice', 'f-1', [])
-    expect(loadDismissedFailures('alice')).toEqual(['f-1'])
-    expect(loadDismissedFailures('bob')).toEqual([])
+  it('forgets the ones moved to the server, and the whole key once none is left', () => {
+    localStorage.setItem(KEY, JSON.stringify(['f-1', 'f-2']))
+    forgetLegacyDismissed('alice', ['f-1'])
+    expect(legacyDismissedFailures('alice')).toEqual(['f-2'])
+    forgetLegacyDismissed('alice', ['f-2'])
+    expect(localStorage.getItem(KEY)).toBeNull()
   })
 
-  it('closing the same failure twice keeps one entry', () => {
-    const once = dismissFailure('alice', 'f-1', [])
-    expect(dismissFailure('alice', 'f-1', once)).toEqual(['f-1'])
-  })
-
-  it('keeps at most the latest DISMISSED_LIMIT, dropping the oldest', () => {
-    const many = Array.from({ length: DISMISSED_LIMIT }, (_, i) => `f-${i}`)
-    const next = dismissFailure('alice', 'new', many)
-    expect(next).toHaveLength(DISMISSED_LIMIT)
-    expect(next[0]).toBe('f-1')
-    expect(next.at(-1)).toBe('new')
-  })
-
-  it('no handle: still returns the list for this session, stores nothing', () => {
-    expect(dismissFailure('  ', 'f-1', [])).toEqual(['f-1'])
-    expect(localStorage.length).toBe(0)
+  it('moving nothing touches nothing', () => {
+    localStorage.setItem(KEY, JSON.stringify(['f-1']))
+    forgetLegacyDismissed('alice', [])
+    expect(legacyDismissedFailures('alice')).toEqual(['f-1'])
   })
 })

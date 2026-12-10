@@ -435,3 +435,39 @@ class MessageRead(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
+
+
+class FailureDismissal(Base):
+    """A person closed one red failure row at the top of a conversation.
+
+    The row is a teammate stopped on a failure record (a ``turn_failed`` /
+    ``platform_error`` event of severity ``error``) it has not spoken since;
+    clicking its × hides that one failure for that person, on every device.
+    Keyed by the failure's own block, not the teammate: the same teammate
+    failing again is a new block and shows as usual. The row also still goes
+    away on its own when the teammate speaks again — this only adds a filter.
+
+    ``block_id`` has no foreign key: ``blocks`` is the busiest table there is,
+    and a key would lock it to create this one and to write every row here. A
+    dismissal whose block is gone is a harmless leftover, and the conversation
+    key below takes them all when the conversation goes.
+    """
+
+    __tablename__ = "failure_dismissals"
+
+    # A room's main line, a task's or a 支线's conversation — where the block is.
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey(
+            "conversations.id",
+            ondelete="CASCADE",
+            name="fk_failure_dismissals_conversation_id_conversations",
+        ),
+        primary_key=True,
+    )
+    # The person who closed it.
+    person: Mapped[str] = mapped_column(String(64), primary_key=True)
+    # The failure record's block.
+    block_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
