@@ -3,11 +3,14 @@
 // 判据全在对话里，不另起一份状态：一条平台失败记录（`turn_failed` / `platform_error`，
 // 严重度 error，后端 `hooks.py` 在它的 meta 里写了 `agent_handle`＝哪位的那一轮），之后这位
 // 没有再开过口、也不在干活，就还没恢复。它再说话、或者有新一轮跑起来，红行就没了。
+// 人也可以点行尾的 × 手动收起某一次失败（见 `dismissedFailures.ts`），那是另一层过滤，不改这里的判据。
 
 import type { Block } from '@/cx_types'
 
 /** 一位停在失败上的队友。`code` 是后端给这次失败的分类（`login_expired`、`model_error`…）。 */
 export interface AgentFailureLine {
+  /** 那条失败记录的 id：一次失败一个，手动关掉记的就是它。同一位之后再失败是另一个 id。 */
+  id: string
   handle: string
   name: string
   code: string | null
@@ -36,6 +39,7 @@ export function agentFailures(
     const handle = failed ? String(meta?.agent_handle ?? '') : ''
     if (failed && handle) {
       open.set(handle, {
+        id: block.id,
         handle,
         name: nameOf(handle),
         code: typeof meta?.code === 'string' ? meta.code : null,
