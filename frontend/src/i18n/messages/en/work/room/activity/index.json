@@ -8,6 +8,7 @@
   "working": "{name} is working…",
   "workingShort": "Working",
   "failure": {
+    "dismiss": "Dismiss this one",
     "failedLogin": "Login expired, stopped for {time}",
     "failedModel": "The model call failed, stopped for {time}",
     "failedOther": "The turn did not finish, stopped for {time}",

@@ -282,6 +282,13 @@ function activityLine(
 const CHEESE_WORKING = activityLine('cheese', '芝士', 'working', 2, '执行命令 pnpm test')
 const SPARK_RETRYING = activityLine('spark', '火花', 'retrying', 3)
 
+/** 顶部那一块里停在一次失败上的队友：`hours` 小时前失败。 */
+function failureRow(id: string, handle: string, name: string, code: string, hours: number): Record<string, unknown> {
+  return { id, handle, name, code, since: new Date(Date.now() - hours * 3_600_000).toISOString() }
+}
+const OPUS_MODEL_FAILED = failureRow('fail-opus', 'opus', '芝士Opus', 'model_error', 24)
+const SOL_MODEL_FAILED = failureRow('fail-sol', 'sol', '芝士-GPT', 'model_error', 12)
+
 export const CONVERSATION_ENTRIES: CatalogEntry[] = [
   {
     id: 'room-message',
@@ -564,6 +571,12 @@ export const CONVERSATION_ENTRIES: CatalogEntry[] = [
         note: '各占一行，上下对齐。',
         props: { lines: [CHEESE_WORKING, SPARK_RETRYING] },
         expect: '芝士',
+      },
+      {
+        name: '两位停在模型出错上',
+        note: '红色行，每行最右边一个 ×：点了只收起这一次失败，同一位以后再失败会重新出现。',
+        props: { lines: [], failures: [OPUS_MODEL_FAILED, SOL_MODEL_FAILED] },
+        expect: '调用的模型出错了，已停止',
       },
     ],
   },

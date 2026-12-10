@@ -25,6 +25,7 @@ import TopicAcceptCard from '@/components/TopicAcceptCard.vue'
 import { t } from '@/i18n'
 import { artifactName } from '@/lib/blockDisplay'
 import { taskLine } from '@/lib/channelTasks'
+import { dismissFailure, loadDismissedFailures } from '@/lib/dismissedFailures'
 import { topicTitle } from '@/lib/topicState'
 import { myHandle } from '@/me'
 import { queryClient } from '@/query/client'
@@ -235,6 +236,15 @@ const submitQuestion: SubmitPreviewQuestion = (request) => chatRef.value?.submit
 const router = useRouter()
 const agentLines = ref<MemberActivityLine[]>([])
 const agentFailureLines = ref<AgentFailureLine[]>([])
+// 点过 × 的那几次失败不再画；同一位之后再失败是新的一条，照常出现。
+const dismissedFailures = ref<string[]>(loadDismissedFailures(myHandle()))
+const shownFailureLines = computed(() => {
+  const gone = new Set(dismissedFailures.value)
+  return agentFailureLines.value.filter((line) => !gone.has(line.id))
+})
+function dismissAgentFailure(failureId: string) {
+  dismissedFailures.value = dismissFailure(myHandle(), failureId, dismissedFailures.value)
+}
 // 「重新登录」：回到项目设置里那位队友的卡片，卡片上写原因和怎么做。
 function reloginTeammate(handle: string) {
   void router.push({
@@ -261,7 +271,12 @@ defineExpose({
 <template>
   <div class="chat-col">
     <!-- 进频道或支线页就能看到：每位 AI 此刻在干什么（和输入框上方那一行同一份数据）。 -->
-    <AgentNowStrip :lines="agentLines" :failures="agentFailureLines" @relogin="reloginTeammate" />
+    <AgentNowStrip
+      :lines="agentLines"
+      :failures="shownFailureLines"
+      @relogin="reloginTeammate"
+      @dismiss="dismissAgentFailure"
+    />
     <ChatPanel
       ref="chatRef"
       :topic="topic"
