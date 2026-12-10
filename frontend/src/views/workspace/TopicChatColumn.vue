@@ -240,19 +240,30 @@ const agentFailureLines = ref<AgentFailureLine[]>([])
 // 点过 × 的那几次失败不再画：按「这个人 + 那条失败记录」存在服务器上，换设备也一样。
 // 同一位之后再失败是新的一条，照常出现；队友再开口时红行自己没掉的老规矩不变。
 const dismissedFailures = ref<Set<string>>(new Set())
+// 这段对话的关闭记录读回来了没有（读失败也算读过）。只在真有红行时才去读：绝大多数
+// 打开的对话没有红行，不必每进一次都多一条请求。读回来之前红行先不画，免得关过的
+// 那条闪一下。
+const dismissalsReadFor = ref<string | null>(null)
 const shownFailureLines = computed(() =>
-  agentFailureLines.value.filter((line) => !dismissedFailures.value.has(line.id))
+  dismissalsReadFor.value === conversationId.value
+    ? agentFailureLines.value.filter((line) => !dismissedFailures.value.has(line.id))
+    : []
 )
+watch(conversationId, () => {
+  dismissedFailures.value = new Set()
+  dismissalsReadFor.value = null
+})
 watch(
-  conversationId,
+  () => (agentFailureLines.value.length > 0 ? conversationId.value : null),
   async (id) => {
-    dismissedFailures.value = new Set()
+    if (!id || dismissalsReadFor.value === id) return
     try {
       const { block_ids } = await getFailureDismissals(id)
       if (conversationId.value === id) dismissedFailures.value = new Set([...dismissedFailures.value, ...block_ids])
     } catch {
       // 读不到：红行照常画，人可以再点一次 ×。
     }
+    if (conversationId.value === id) dismissalsReadFor.value = id
   },
   { immediate: true }
 )
