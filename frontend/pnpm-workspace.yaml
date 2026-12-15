@@ -32,6 +32,7 @@ overrides:
   prosemirror-view: 1.42.3
   qs: 6.16.0
   source-map-js: 1.2.2
+  unzipper: 0.12.5
 
 patchedDependencies:
   '@tiptap/y-tiptap@3.0.7': patches/@tiptap__y-tiptap@3.0.7.patch
