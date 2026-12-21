@@ -1,5 +1,6 @@
 import type { MemberActivityLine } from '@/lib/memberActivity'
 
+import { nextTick } from 'vue'
 import { render } from '@testing-library/vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -53,6 +54,15 @@ describe('AI now: the strip at the top of a channel', () => {
   it('with no step it still says the teammate is working', () => {
     const { container } = render(AgentNowStrip, { props: { lines: [line({})] } })
     expect(container.textContent).toContain('Working')
+  })
+
+  it('the elapsed time walks every second, like the line above the composer', async () => {
+    const { container } = render(AgentNowStrip, { props: { lines: [line({ since: NOW_S - 5 })] } })
+    const shown = () => container.querySelector('.agent-now__meta')?.textContent
+    expect(shown()).toBe('5s')
+    vi.advanceTimersByTime(1_000)
+    await nextTick()
+    expect(shown()).toBe('6s')
   })
 
   it('30 minutes without a new frame: the hollow ring with the amber dot, and the hover says so', () => {
