@@ -42,8 +42,9 @@
             v-if="othersAwaiting > 0"
             class="side-nav__count"
             :title="t('navigation.switcher.othersAwaiting', { n: othersAwaiting })"
-            >{{ countLabel(othersAwaiting) }}</span
           >
+            <CountText :value="othersAwaiting" />
+          </span>
         </button>
       </template>
 
@@ -203,13 +204,13 @@ import { railShortcut } from './destinations'
 import CheeseLogo from '@/assets/logo-plain.svg?component'
 import BaseButton from '@/components/base/BaseButton.vue'
 import AdaptiveMenu from '@/components/common/AdaptiveMenu.vue'
+import CountText from '@/components/common/CountText.vue'
 import ProjectAvatar from '@/components/common/ProjectAvatar.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 import TopicRailBadge from '@/components/topic-sidebar/TopicRailBadge.vue'
 import { t } from '@/i18n'
 import { inDesktopApp } from '@/lib/desktopApp'
 import { spaceEntryRoute } from '@/lib/spaceEntry'
-import { countLabel } from '@/lib/topicTree'
 import { myHandle } from '@/me'
 import { queryClient } from '@/query/client'
 import { mySpacesQuery } from '@/query/homeNav'

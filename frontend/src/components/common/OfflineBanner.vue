@@ -52,11 +52,15 @@ const online = useOnline()
 .offline-banner__icon {
   color: rgb(var(--v-theme-on-warning));
 }
-.offline-slide-enter-active,
+.offline-slide-enter-active {
+  transition:
+    transform var(--dur-base) var(--ease-out),
+    opacity var(--dur-base) var(--ease-out);
+}
 .offline-slide-leave-active {
   transition:
-    transform var(--dur-base) var(--ease-standard),
-    opacity var(--dur-base) var(--ease-standard);
+    transform var(--dur-quick) var(--ease-in),
+    opacity var(--dur-quick) var(--ease-in);
 }
 .offline-slide-enter-from,
 .offline-slide-leave-to {

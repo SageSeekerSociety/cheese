@@ -5,12 +5,15 @@ withDefaults(defineProps<{ open: boolean; closed?: 'right' | 'down' | 'up'; size
   closed: 'right',
   size: 16,
 })
+
+// 名字要写全：打包时按源码里出现的图标名裁字体，拼出来的名字它认不出。
+const ICON = { right: 'mdi-chevron-right', down: 'mdi-chevron-down', up: 'mdi-chevron-up' }
 </script>
 
 <template>
   <v-icon
     :size="size"
-    :icon="`mdi-chevron-${closed}`"
+    :icon="ICON[closed]"
     class="fold-chevron"
     :class="{ 'fold-chevron--open': open, 'fold-chevron--flip': closed !== 'right' }"
     aria-hidden="true"

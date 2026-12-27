@@ -32,8 +32,12 @@
     >
       <CheeseLogo width="16" height="16" class="frame-home__mark" data-home-slot />
       <span class="frame-home__label">{{ homeItem.title }}</span>
-      <span v-if="homeItem.badge" class="side-nav__count" aria-hidden="true">{{ countLabel(homeItem.badge) }}</span>
-      <TopicRailBadge v-else-if="homeItem.dot" dot aria-hidden="true" />
+      <Transition name="m-fade" mode="out-in">
+        <span v-if="homeItem.badge" class="side-nav__count" aria-hidden="true">
+          <CountText :value="homeItem.badge" />
+        </span>
+        <TopicRailBadge v-else-if="homeItem.dot" dot aria-hidden="true" />
+      </Transition>
     </router-link>
   </div>
 </template>
@@ -48,10 +52,10 @@ import ProjectSwitcher from './ProjectSwitcher.vue'
 
 import CheeseLogo from '@/assets/logo-plain.svg?component'
 import { openPalette } from '@/commands/palette/state'
+import CountText from '@/components/common/CountText.vue'
 import TopicRailBadge from '@/components/topic-sidebar/TopicRailBadge.vue'
 import { t } from '@/i18n'
 import { cancelPrefetch, prefetchOnHover } from '@/lib/routePrefetch'
-import { countLabel } from '@/lib/topicTree'
 
 defineProps<{
   /** 这是首页那一格的侧栏（HomeSidebarView 经 SecondaryNavigation 交进来）。 */

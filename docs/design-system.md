@@ -928,20 +928,28 @@ bash .claude/scripts/check-repo-rules.sh --self-test  # 证明闸门本身没坏
 
 | 变化 | 动作 | 用什么 |
 |---|---|---|
-| 展开、收起 | 高度从 0 长到自己的高度并淡入；中途反悔从当前位置往回走 | `<FoldTransition :open>` |
+| 展开、收起 | 高度从 0 长到自己的高度并淡入；中途反悔从当前位置往回走 | `<FoldTransition :open>`；表格里的一行明细 `<FoldRow :open :colspan>` |
 | 折叠箭头 | 同一个箭头转过去，不换图标 | `<FoldChevron :open closed="right / down / up">` |
-| 图标换图标（复制 → 对勾、播放 → 暂停） | 旧的缩小淡出、新的在同一格长出来 | `<SwapIcon :icon>` |
+| 图标换图标（复制 → 对勾、播放 → 暂停） | 旧的缩小淡出、新的在同一格长出来 | `BaseButton` 的 `icon`、`prepend-icon` 自带；别处用 `<SwapIcon :icon>` |
 | 一排里换选中（页签、分段） | 标记从旧的那格滑到新的那格 | 那一排里放一个 `<SlidingMark>` |
 | 数字变了 | 变大从下往上滚，变小从上往下 | `<RollingNumber :value>` |
 | 菜单、选单、气泡 | 从触发它的地方长出来（96% → 100%） | `v-menu` 自带；手写的用 `m-pop` 加 `transform-origin` |
 | 对话框 | 上浮 8px 并淡入，原地淡出 | `v-dialog` 自带 |
 | 同一块地方换内容 | 旧的先淡出，新的上移 4px 淡入 | `<Transition name="m-swap" mode="out-in">` |
-| 列表增删、重排 | 新的淡入，走的淡出，其余滑到新位置 | `<TransitionGroup name="m-list">` |
-| 单独一件出现、消失；加载 → 内容 | 原地淡入淡出 | `<Transition name="m-fade">` |
+| 列表增删、重排 | 新的淡入，走的淡出，其余滑到新位置 | `<TransitionGroup name="m-list" @before-leave="pinLeaving">` |
+| 单独一件出现、消失 | 原地淡入淡出 | `<Transition name="m-fade">` |
+| 加载 → 内容 | 转圈、骨架当帧就走，内容淡入 | `<Transition name="m-reveal">` |
+| 出错、提示那一条 | 有文案就展开、清空就收起 | `<FoldAlert :text>` |
 | 按下 | 按钮缩到 97%（图标按钮 92%，整行宽的 99%）；列表行只变底色 | `v-btn` 自带；手写的加 `.pressable`（图标按钮再加 `.pressable--icon`） |
 | 深浅色切换 | 整页交叉淡化 | `useAppTheme` 自带 |
 
-零件在 `components/motion/`，过渡在 `styles/motion.css`。
+零件在 `components/motion/`，过渡在 `styles/motion.css`；CSS 演不了的（量出来的高度、换了父级的元素、已经卸载的一层）用 `components/motion/tokenAnimation.ts`，时长和曲线照样来自上面的 token。
+
+`m-list` 有三处要留意：
+
+- 每一行只能有一个根元素，模板根上不放注释：开发模式会把注释留成节点，整行变成片段，Vue 就不演它。
+- 它只让同一组里的行滑动。列表下面还有别的区块时，那几块也放进同一个组，或者改用每行一个 `m-fold`，靠高度把下面的东西带走。
+- 列表里套列表时只用一层 `m-list`，里面那层用 `m-fold`；两层都滑，位移会叠成两倍。
 
 不演的时候：第一次打开页面就在的东西；一次性读进来的整个列表；流式输出里不断变长的文字；键盘连按时的高亮行；滚动。拖动、拉伸时直接跟手，关掉过渡。
 

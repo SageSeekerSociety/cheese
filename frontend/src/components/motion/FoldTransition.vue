@@ -7,11 +7,18 @@
 //
 // 高度每一帧都要排版。内容比一屏半还高时（长 diff、长日志）人本来就看不到它长到哪，
 // 那时直接到位，只做淡入淡出。
-import { nextTick, ref, watch } from 'vue'
+import { getCurrentInstance, nextTick, ref, watch } from 'vue'
 
 defineOptions({ inheritAttrs: false })
 
 const props = defineProps<{ open: boolean }>()
+/** 收完、内容已经卸载。 */
+const emit = defineEmits<{ closed: [] }>()
+
+// class 落在最里层，而 Vue 只把调用方的 scoped 标记打在组件的根上：这里补给它，调用方
+// 写在 <FoldTransition class="x"> 上的 scoped 样式才选得中。
+const scopeId = getCurrentInstance()?.vnode.scopeId
+const scope = scopeId ? { [scopeId]: '' } : {}
 
 const mounted = ref(props.open)
 const plain = ref(false)
@@ -27,7 +34,7 @@ watch(
     leaving = false
     await nextTick()
     // 没有过渡可演（测试里的 Transition 是个空壳）：直接卸载。
-    if (!leaving && !props.open) mounted.value = false
+    if (!leaving) onClosed()
   }
 )
 
@@ -44,16 +51,19 @@ function onBeforeLeave(el: Element): void {
   measure(el.firstElementChild ?? el)
 }
 
-function onAfterLeave(): void {
-  if (!props.open) mounted.value = false
+function onClosed(): void {
+  if (props.open) return
+  mounted.value = false
+  emit('closed')
 }
 </script>
 
 <template>
-  <Transition name="m-fold" persisted @enter="onEnter" @before-leave="onBeforeLeave" @after-leave="onAfterLeave">
+  <Transition name="m-fold" persisted @enter="onEnter" @before-leave="onBeforeLeave" @after-leave="onClosed">
     <div v-if="mounted" v-show="open" class="m-fold" :class="{ 'm-fold--plain': plain }">
-      <div class="m-fold__inner" v-bind="$attrs">
-        <slot />
+      <!-- 裁切和内容分两层：内边距写在裁切那一层上收不到 0，收到底还剩一截，卸载时跳掉。 -->
+      <div class="m-fold__inner">
+        <div v-bind="{ ...scope, ...$attrs }"><slot /></div>
       </div>
     </div>
   </Transition>

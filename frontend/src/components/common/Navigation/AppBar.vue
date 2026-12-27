@@ -34,8 +34,12 @@
     >
       <CheeseLogo width="16" height="16" class="app-bar-home__mark" data-home-slot />
       <span>{{ homeItem.title }}</span>
-      <span v-if="homeItem.badge" class="side-nav__count" aria-hidden="true">{{ countLabel(homeItem.badge) }}</span>
-      <TopicRailBadge v-else-if="homeItem.dot" dot aria-hidden="true" />
+      <Transition name="m-fade" mode="out-in">
+        <span v-if="homeItem.badge" class="side-nav__count" aria-hidden="true">
+          <CountText :value="homeItem.badge" />
+        </span>
+        <TopicRailBadge v-else-if="homeItem.dot" dot aria-hidden="true" />
+      </Transition>
     </router-link>
     <ParentBackButton />
     <div class="text-caption font-weight-bold title-bar flex-grow-1">
@@ -77,12 +81,12 @@ import { pageSidebarToggles } from './sidebarToggle'
 import CheeseLogo from '@/assets/logo-plain.svg?component'
 import AgentRailEntry from '@/components/assistant/AgentRailEntry.vue'
 import BaseButton from '@/components/base/BaseButton.vue'
+import CountText from '@/components/common/CountText.vue'
 import LanguageToggle from '@/components/common/LanguageToggle.vue'
 import { rememberedFold } from '@/components/layout-area'
 import TopicRailBadge from '@/components/topic-sidebar/TopicRailBadge.vue'
 import { t } from '@/i18n'
 import { titleBarOverlay } from '@/lib/desktopApp'
-import { countLabel } from '@/lib/topicTree'
 import { usePageTitleStore } from '@/stores/title'
 
 // 登录态由外壳传进来（`layouts/AppShell.vue` 本来就有它）：这个组件在

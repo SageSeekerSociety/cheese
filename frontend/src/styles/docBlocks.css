@@ -514,7 +514,7 @@
 
 .doc-details__toggle::before {
   display: inline-block;
-  transition: transform var(--dur-quick) var(--ease-standard);
+  transition: transform var(--dur-base) var(--ease-move);
   content: '▸';
 }
 
@@ -699,10 +699,10 @@ div[data-footnote]::before {
    kind, a formula, a footnote). Rows are 36px, 44px under a finger; hover is
    --fill, the chosen row --line-2 and heavier.
 
-   They come in from just above where they open and settle (base / ease-out)
-   and leave a step faster (quick / ease-in, design-system §9.3). A Vue menu
-   leaves through <Transition name="doc-menu">; a popover built in script
-   takes .is-leaving and is removed when its transition ends (blocks/popover.ts). */
+   They grow out of the control that opened them, as every menu does (m-pop,
+   design-system §9.3): a Vue menu through <Transition name="m-pop">, a popover
+   built in script through @starting-style and .is-leaving, removed when its
+   transition ends (blocks/popover.ts). */
 
 .doc-menu,
 .doc-pop {
@@ -718,44 +718,29 @@ div[data-footnote]::before {
   color: var(--ink);
   background: var(--raised);
   box-shadow: var(--shadow-2);
+  transform-origin: top left;
+}
+
+.doc-pop {
   transition:
-    opacity var(--dur-base) var(--ease-out),
+    opacity var(--dur-quick) var(--ease-out),
     transform var(--dur-base) var(--ease-out);
 }
 
 @starting-style {
-  .doc-menu,
   .doc-pop {
     opacity: 0;
-    transform: translateY(var(--doc-menu-from, -4px));
+    transform: scale(0.96);
   }
 }
 
-/* The same way in for a Vue piece that is not a menu (the find bar, the link
-   card, the review strips): <Transition name="doc-menu">. */
-.doc-menu-enter-active {
-  transition:
-    opacity var(--dur-base) var(--ease-out),
-    transform var(--dur-base) var(--ease-out);
-}
-
-.doc-menu-enter-from {
-  opacity: 0;
-  transform: translateY(var(--doc-menu-from, -4px));
-}
-
-.doc-menu-leave-active,
-.doc-pop.is-leaving {
-  transition:
-    opacity var(--dur-quick) var(--ease-in),
-    transform var(--dur-quick) var(--ease-in);
-}
-
-.doc-menu-leave-to,
 .doc-pop.is-leaving {
   opacity: 0;
-  transform: translateY(calc(var(--doc-menu-from, -4px) / 2));
+  transform: scale(0.96);
   pointer-events: none;
+  transition:
+    opacity var(--dur-press) var(--ease-in),
+    transform var(--dur-press) var(--ease-in);
 }
 
 .doc-pop {
@@ -1054,7 +1039,7 @@ div[data-footnote]::before {
 .doc-chart__toggle::before {
   display: inline-block;
   margin-right: 4px;
-  transition: transform var(--dur-quick) var(--ease-standard);
+  transition: transform var(--dur-base) var(--ease-move);
   content: '▸';
 }
 

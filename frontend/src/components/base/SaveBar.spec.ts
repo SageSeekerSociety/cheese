@@ -24,7 +24,7 @@ function mount(props: Record<string, unknown> = {}) {
 describe('SaveBar', () => {
   it('不脏、也没有回执：整条不出现', () => {
     const view = mount({ dirty: false })
-    expect(view.container.querySelector('.save-bar__reveal')).toBeNull()
+    expect(view.container.textContent?.trim()).toBe('')
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   })
 

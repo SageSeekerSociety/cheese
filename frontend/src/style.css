@@ -1909,6 +1909,12 @@ button:not(.v-btn) {
   *::after {
     animation-duration: 0.001ms !important;
     transition-duration: 0.001ms !important;
+    transition-delay: 0s !important;
+  }
+
+  /* 单写一条：不认这个伪元素的浏览器会把和它写在一起的整条规则都丢掉。 */
+  ::details-content {
+    transition-duration: 0.001ms !important;
   }
 }
 

@@ -90,7 +90,8 @@ onBeforeUnmount(() => {
   pointer-events: none;
   transition:
     transform var(--dur-base) var(--ease-move),
-    width var(--dur-base) var(--ease-move);
+    width var(--dur-base) var(--ease-move),
+    height var(--dur-base) var(--ease-move);
 }
 .sliding-mark--line::after {
   position: absolute;
