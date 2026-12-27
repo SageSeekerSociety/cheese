@@ -28,7 +28,9 @@
             :title="section.label()"
           >
             <template v-if="section.badge && unread > 0" #append>
-              <span class="side-nav__count t-num" :aria-label="t('feedback.dashboard.kpi.unread')">{{ unread }}</span>
+              <span class="side-nav__count t-num" :aria-label="t('feedback.dashboard.kpi.unread')"
+                ><RollingNumber :value="unread"
+              /></span>
             </template>
           </v-list-item>
         </template>
@@ -53,6 +55,7 @@ import { useDisplay } from 'vuetify'
 import { useAdminSections } from '@/composables/useAdminSections'
 
 import SecondaryNavigation from '@/components/common/Navigation/SecondaryNavigation.vue'
+import RollingNumber from '@/components/motion/RollingNumber.vue'
 import { useFeedbackStore } from '@/stores/feedback'
 
 const { t } = useI18n()

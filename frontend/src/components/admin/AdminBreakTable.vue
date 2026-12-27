@@ -62,17 +62,19 @@ function widthOf(value: number): string {
     />
 
     <template v-else>
-      <ol class="abt__rows">
-        <li v-for="(row, i) in rows" :key="i" class="abt__row" :class="{ 'abt__row--cache': withCache }">
-          <span class="abt__label" :title="row.label">{{ row.label }}</span>
-          <span class="abt__track" aria-hidden="true">
-            <span class="abt__bar" :style="{ width: widthOf(row.value) }" />
-          </span>
-          <span class="abt__num t-num">{{ row.cost }}</span>
-          <span class="abt__num abt__num--muted t-num">{{ row.unpriced || '—' }}</span>
-          <span v-if="withCache" class="abt__num abt__num--muted t-num">{{ row.cache ?? '—' }}</span>
-        </li>
-      </ol>
+      <Transition name="m-fade" appear>
+        <ol class="abt__rows">
+          <li v-for="(row, i) in rows" :key="i" class="abt__row" :class="{ 'abt__row--cache': withCache }">
+            <span class="abt__label" :title="row.label">{{ row.label }}</span>
+            <span class="abt__track" aria-hidden="true">
+              <span class="abt__bar" :style="{ width: widthOf(row.value) }" />
+            </span>
+            <span class="abt__num t-num">{{ row.cost }}</span>
+            <span class="abt__num abt__num--muted t-num">{{ row.unpriced || '—' }}</span>
+            <span v-if="withCache" class="abt__num abt__num--muted t-num">{{ row.cache ?? '—' }}</span>
+          </li>
+        </ol>
+      </Transition>
       <p class="abt__note t-meta-read">{{ note }}</p>
     </template>
   </div>

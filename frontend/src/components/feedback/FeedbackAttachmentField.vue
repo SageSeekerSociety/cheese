@@ -13,7 +13,10 @@ import type { PendingAttachment } from '@/composables/useFeedbackAttachments'
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import { pinLeaving } from '@/utils/motion'
+
 import BaseButton from '@/components/base/BaseButton.vue'
+import SwapIcon from '@/components/motion/SwapIcon.vue'
 import { fmtFileSize } from '@/lib/usageFormat'
 
 defineProps<{
@@ -49,11 +52,14 @@ function onPicked(event: Event) {
       {{ t('feedback.submit.attachments.limit', { size: fmtFileSize(maxBytes), max: maxFiles }) }}
     </p>
 
-    <ul v-if="rows.length" class="sba__list">
+    <TransitionGroup v-if="rows.length" tag="ul" name="m-list" class="sba__list" @before-leave="pinLeaving">
       <li v-for="row in rows" :key="row.key" class="sba__row" data-testid="feedback-attachment">
-        <v-icon size="16" class="sba__icon" aria-hidden="true">
-          {{ row.state === 'failed' ? 'mdi-alert-circle-outline' : 'mdi-file-outline' }}
-        </v-icon>
+        <SwapIcon
+          size="16"
+          class="sba__icon"
+          aria-hidden="true"
+          :icon="row.state === 'failed' ? 'mdi-alert-circle-outline' : 'mdi-file-outline'"
+        />
         <span class="sba__name">{{ row.name }}</span>
 
         <!-- 正在传：进度条画在名字后面那一条，不占一行。进度条自己不带字，所以它
@@ -67,10 +73,14 @@ function onPicked(event: Event) {
           "
           :aria-valuenow="Math.round(row.progress * 100)"
         >
-          <span class="sba__bar-fill" :style="{ width: `${Math.round(row.progress * 100)}%` }" />
+          <span class="sba__bar-fill" :style="{ transform: `scaleX(${row.progress})` }" />
         </span>
-        <span v-else-if="row.state === 'failed'" class="sba__error">{{ row.error }}</span>
-        <span v-else class="sba__size t-num">{{ fmtFileSize(row.bytes) }}</span>
+        <Transition v-else-if="row.state === 'failed'" name="m-fade" appear>
+          <span class="sba__error">{{ row.error }}</span>
+        </Transition>
+        <Transition v-else name="m-fade" appear>
+          <span class="sba__size t-num">{{ fmtFileSize(row.bytes) }}</span>
+        </Transition>
 
         <BaseButton v-if="row.state === 'failed'" kind="ghost" size="sm" @click="emit('retry', row.key)">
           {{ t('feedback.submit.attachments.retry') }}
@@ -82,7 +92,7 @@ function onPicked(event: Event) {
           @click="emit('remove', row.key)"
         />
       </li>
-    </ul>
+    </TransitionGroup>
 
     <input
       ref="input"
@@ -111,6 +121,7 @@ function onPicked(event: Event) {
   margin: 4px 0 0;
 }
 .sba__list {
+  position: relative;
   margin: 10px 0 0;
   padding: 0;
   list-style: none;
@@ -160,7 +171,8 @@ function onPicked(event: Event) {
   display: block;
   height: 100%;
   background: var(--accent);
-  transition: width 0.15s ease;
+  transform-origin: left center;
+  transition: transform var(--dur-quick) var(--ease-move);
 }
 /* 失败的那一行：原因用 --danger-ink（文字那一档，不是 --danger 那个标记色）。 */
 .sba__error {
@@ -190,8 +202,8 @@ function onPicked(event: Event) {
   border-radius: var(--radius-md);
   cursor: pointer;
   transition:
-    color 0.12s ease,
-    border-color 0.12s ease;
+    color var(--dur-quick) var(--ease-standard),
+    border-color var(--dur-quick) var(--ease-standard);
 }
 .sba__add:hover {
   color: var(--text);

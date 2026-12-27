@@ -6,6 +6,7 @@ import { useI18n } from 'vue-i18n'
 
 import BaseButton from '@/components/base/BaseButton.vue'
 import AdaptiveDialog from '@/components/common/AdaptiveDialog.vue'
+import FoldAlert from '@/components/motion/FoldAlert.vue'
 import { AUDIENCE_KEY, MODEL_TIERS, planTiers, TIER_KEY } from '@/lib/adminCredits'
 
 // 新建或编辑一个方案：名称、适用对象、排序、计费方式（按月发放，或按时间窗口限额，
@@ -339,9 +340,7 @@ function submit() {
 
     <p v-if="editing" class="apd__note apd__nextPeriod t-meta-read">{{ t('credits.planDialog.nextPeriod') }}</p>
 
-    <v-alert v-if="error" type="error" density="compact" variant="tonal" class="mt-3" role="alert">
-      {{ error }}
-    </v-alert>
+    <FoldAlert :text="error" density="compact" class="mt-3" />
     <template #actions>
       <template v-if="editing">
         <span v-if="undeletable" class="apd__note t-meta-read">{{ undeletable }}</span>

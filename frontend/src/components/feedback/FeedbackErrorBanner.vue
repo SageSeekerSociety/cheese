@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useHeldValue } from '@/composables/useHeldValue'
+
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 
 // 列表**非空**时的一条失败提示。反馈中心和「我的反馈」两页共用这一块。
@@ -14,30 +17,33 @@ import { t } from '@/i18n'
 //
 // 抽成组件而不是两页各写一份：这两份拷贝的漂开方式是一个人把底色从 `--warn-wash` 改成
 // `--danger-wash`，而另一个人永远看不到自己那一页变了。
-defineOptions({ name: 'FeedbackErrorBanner' })
+defineOptions({ name: 'FeedbackErrorBanner', inheritAttrs: false })
 
-defineProps<{
-  /** 服务端的原话。空着不画（调用方一般用 `v-if` 挡着，这里再挡一次是因为它是唯一
-   *  让这条横条该消失的信号）。 */
+const props = defineProps<{
+  /** 服务端的原话。空着就收起；调用方不写 `v-if`，条件写在外面收起就播不出来。 */
   message?: string
 }>()
 
 const emit = defineEmits<{ dismiss: [] }>()
+
+const held = useHeldValue(() => props.message)
 </script>
 
 <template>
-  <div v-if="message" class="fb-banner" role="alert">
-    <v-icon size="16" aria-hidden="true">mdi-alert-outline</v-icon>
-    <span class="fb-banner__text">{{ message }}</span>
-    <button
-      type="button"
-      class="fb-banner__x"
-      :aria-label="t('feedback.center.error.dismiss')"
-      @click="emit('dismiss')"
-    >
-      <v-icon size="14" aria-hidden="true">mdi-close</v-icon>
-    </button>
-  </div>
+  <FoldTransition :open="!!message">
+    <div v-bind="$attrs" class="fb-banner" role="alert">
+      <v-icon size="16" aria-hidden="true">mdi-alert-outline</v-icon>
+      <span class="fb-banner__text">{{ held }}</span>
+      <button
+        type="button"
+        class="fb-banner__x pressable pressable--icon"
+        :aria-label="t('feedback.center.error.dismiss')"
+        @click="emit('dismiss')"
+      >
+        <v-icon size="14" aria-hidden="true">mdi-close</v-icon>
+      </button>
+    </div>
+  </FoldTransition>
 </template>
 
 <style scoped>
