@@ -29,11 +29,11 @@ from app.domain.agent import (
     place,
     resource_cleanup,
 )
+from app.domain.agent.harness.claude_code import runner
 from app.domain.agent.harness.claude_code.remote_execution import (
     bootstrap,
     confinement,
     sandbox_host,
-    session_transfer,
 )
 from app.domain.agent.place import (
     CHECKOUT_DIR,
@@ -107,6 +107,17 @@ def test_every_side_of_a_sandbox_names_the_same_helper_cgroup_and_resolvers():
     assert ran == {f"{bootstrap.SANDBOX_TOOLS}/{name}" for name in bootstrap.HOST_TOOLS}
 
 
+def test_a_rooms_sandbox_hides_the_seats_where_the_launch_puts_them():
+    """The launch puts each build's seat inside the room's home
+    (`device_launch`, `place.SEATS_DIR`), and the room's sandbox hides them
+    by its own copy of the name. Drift is silent: the sandbox would hide a
+    directory nothing is in, and leave every seat's private memory readable."""
+    assert confinement.SEATS == f"{footprint_root()}/{place.SEATS_DIR}"
+    # The runner keeps its claims beside the seats, which only a seats
+    # directory hides from every session (`runner.adopt_room_transcripts`).
+    assert runner.SEATS_DIR == place.SEATS_DIR
+
+
 @pytest.mark.parametrize("total_mb", [2048, 4096, 8192, 16384, 65536])
 def test_the_pool_counts_the_sandbox_memory_the_helper_allows(total_mb):
     """The pool places sandboxes by the memory the host's helper lets them hold
@@ -121,15 +132,11 @@ def test_the_pool_counts_the_sandbox_memory_the_helper_allows(total_mb):
 def test_the_shipped_programs_carry_the_checkout_name_that_place_chose():
     """The checkout's name in `place`, held to the name the machine gives it.
 
-    The backend builds the path it hands a machine, and three programs that run
-    ON the machine build theirs — the bootstrap creates the directory, the
-    teardown looks in it before deleting a home, and the session transfer hashes
-    its path into a session name. Drift is silent: a teardown or a transfer
-    pointed one directory over passes every check vacuously.
+    The backend builds the path it hands the machine. The bootstrap creates
+    that directory, and the teardown checks it before deleting a home.
     """
     assert resource_cleanup.CHECKOUT_DIR == CHECKOUT_DIR
     assert bootstrap.CHECKOUT_DIR == CHECKOUT_DIR
-    assert session_transfer.CHECKOUT_DIR == CHECKOUT_DIR
     project, room = uuid.uuid4(), uuid.uuid4()
     channel = device_provider.DeviceChannel(hub=None)
     assert channel._work_dir(project, room) == (

@@ -110,6 +110,7 @@ const outsidePrompt = computed(() => {
   if (!asked) return null
   return {
     names: asked.handles.map((h) => people.names.value[h] ?? h).join(t('work.room.roster.listSeparator')),
+    count: asked.handles.length,
     membersOnly: asked.members_only,
     mayAdd: asked.may_add,
     adding: doc.mentionOutside.adding.value,
@@ -214,6 +215,7 @@ defineExpose({ pulse, highlightTurn, reviewEdits })
     :agent-name="props.agentName"
     :agent-handle="props.agentHandle"
     :mention-names="people.names.value"
+    :print-mention-names="people.originalNames.value"
     :mention-people="people.people.value"
     :notified-mentions="doc.notifiedMentions.value"
     :fetch-notified-mentions="doc.fetchNotifiedMentions"

@@ -156,85 +156,87 @@ function close() {
           </template>
         </v-alert>
 
-        <template v-else-if="detail && model">
-          <!-- 标签行：来源 / 上架 / 状态。三样各是一个小标签，不写成一段话。 -->
-          <div class="amdd__tags">
-            <span class="amdd__tag">{{
-              model.origin === 'config' ? t('models.table.origin.config') : t('models.table.origin.runtime')
-            }}</span>
-            <span class="amdd__tag">{{
-              model.offered ? t('models.table.offered.on') : t('models.table.offered.off')
-            }}</span>
-            <span v-if="model.blocked" class="amdd__tag amdd__tag--muted">{{ t('models.table.blocked') }}</span>
+        <Transition v-else-if="detail && model" name="m-fade" appear>
+          <div class="amdd__content">
+            <!-- 标签行：来源 / 上架 / 状态。三样各是一个小标签，不写成一段话。 -->
+            <div class="amdd__tags">
+              <span class="amdd__tag">{{
+                model.origin === 'config' ? t('models.table.origin.config') : t('models.table.origin.runtime')
+              }}</span>
+              <span class="amdd__tag">{{
+                model.offered ? t('models.table.offered.on') : t('models.table.offered.off')
+              }}</span>
+              <span v-if="model.blocked" class="amdd__tag amdd__tag--muted">{{ t('models.table.blocked') }}</span>
+            </div>
+
+            <p v-if="!model.offered && blockedReasonText(model)" class="amdd__reason t-meta-read">
+              {{ blockedReasonText(model) }}
+            </p>
+
+            <!-- 线路：网关按这个先后试哪几条上游。config 的只读，但照样列出来。 -->
+            <section class="amdd__block">
+              <AdminModelSources
+                :sources="model.sources ?? []"
+                :busy="sourceBusy"
+                @add="emit('add-source', model.name, model.sources ?? [])"
+                @edit="emit('edit-source', model.name, $event)"
+                @block="emit('block-source', model.name, $event)"
+                @delete="emit('delete-source', model.name, $event)"
+                @move="(source, order) => emit('move-source', model!.name, source, order)"
+              />
+            </section>
+
+            <section class="amdd__block">
+              <h2 class="amdd__blocktitle t-eyebrow-read">{{ t('models.table.column.price') }}</h2>
+              <AdminModelPriceCell :priced="model.priced" :prices="model.prices" :reason="model.unpriced_reason" />
+            </section>
+
+            <section v-if="caps.length" class="amdd__block">
+              <h2 class="amdd__blocktitle t-eyebrow-read">{{ t('models.table.column.capabilities') }}</h2>
+              <div class="amdd__caps">
+                <span v-for="c in caps" :key="c.key" class="amdd__tag">{{ c.label }}</span>
+              </div>
+            </section>
+
+            <section class="amdd__block">
+              <h2 class="amdd__blocktitle t-eyebrow-read">{{ t('models.detail.trend') }}</h2>
+              <AdminLineChart :title="t('models.detail.series.tokens')" :x-labels="xLabels" :series="series" />
+              <!-- 失败率行：与图同源（同一个窗口的 usage），0 请求时整行不画 ——
+                   「没用到」不是「没失败」。 -->
+              <dl v-if="model.usage && failRate !== null" class="amdd__kv">
+                <dt>{{ t('models.detail.failedRequests') }}</dt>
+                <dd class="t-num">{{ fmtNum(model.usage.failed_requests) }} · {{ failRate }}</dd>
+              </dl>
+            </section>
+
+            <section class="amdd__block">
+              <h2 class="amdd__blocktitle t-eyebrow-read">{{ t('models.detail.platformUsage') }}</h2>
+              <dl class="amdd__kv">
+                <dt>{{ t('models.detail.calls') }}</dt>
+                <dd class="t-num">{{ fmtNum(detail.platform_usage.calls) }}</dd>
+                <dt>{{ t('models.detail.tokens') }}</dt>
+                <dd class="t-num">{{ fmtNum(detail.platform_usage.tokens) }}</dd>
+                <dt>{{ t('models.detail.cost') }}</dt>
+                <dd class="t-num">{{ fmtCost(detail.platform_usage.cost_usd) }}</dd>
+              </dl>
+              <p v-if="detail.platform_usage.note" class="amdd__note t-meta-read">{{ detail.platform_usage.note }}</p>
+            </section>
+
+            <!-- 「怎么改」那段：只有 config 来源的模型有。它是**可复制的工具**，不是文档。 -->
+            <section v-if="model.config_yaml" class="amdd__block">
+              <div class="amdd__blockhead">
+                <h2 class="amdd__blocktitle t-eyebrow-read">{{ t('models.detail.configYaml') }}</h2>
+                <BaseButton kind="ghost" size="sm" @click="copyConfig">
+                  {{ copied ? t('models.detail.copied') : t('models.detail.copy') }}
+                </BaseButton>
+              </div>
+              <pre class="amdd__pre t-num">{{ model.config_yaml }}</pre>
+              <p class="amdd__note t-meta-read">{{ t('models.detail.configNote') }}</p>
+            </section>
           </div>
+        </Transition>
 
-          <p v-if="!model.offered && blockedReasonText(model)" class="amdd__reason t-meta-read">
-            {{ blockedReasonText(model) }}
-          </p>
-
-          <!-- 线路：网关按这个先后试哪几条上游。config 的只读，但照样列出来。 -->
-          <section class="amdd__block">
-            <AdminModelSources
-              :sources="model.sources ?? []"
-              :busy="sourceBusy"
-              @add="emit('add-source', model.name, model.sources ?? [])"
-              @edit="emit('edit-source', model.name, $event)"
-              @block="emit('block-source', model.name, $event)"
-              @delete="emit('delete-source', model.name, $event)"
-              @move="(source, order) => emit('move-source', model!.name, source, order)"
-            />
-          </section>
-
-          <section class="amdd__block">
-            <h2 class="amdd__blocktitle t-eyebrow-read">{{ t('models.table.column.price') }}</h2>
-            <AdminModelPriceCell :priced="model.priced" :prices="model.prices" :reason="model.unpriced_reason" />
-          </section>
-
-          <section v-if="caps.length" class="amdd__block">
-            <h2 class="amdd__blocktitle t-eyebrow-read">{{ t('models.table.column.capabilities') }}</h2>
-            <div class="amdd__caps">
-              <span v-for="c in caps" :key="c.key" class="amdd__tag">{{ c.label }}</span>
-            </div>
-          </section>
-
-          <section class="amdd__block">
-            <h2 class="amdd__blocktitle t-eyebrow-read">{{ t('models.detail.trend') }}</h2>
-            <AdminLineChart :title="t('models.detail.series.tokens')" :x-labels="xLabels" :series="series" />
-            <!-- 失败率行：与图同源（同一个窗口的 usage），0 请求时整行不画 ——
-                 「没用到」不是「没失败」。 -->
-            <dl v-if="model.usage && failRate !== null" class="amdd__kv">
-              <dt>{{ t('models.detail.failedRequests') }}</dt>
-              <dd class="t-num">{{ fmtNum(model.usage.failed_requests) }} · {{ failRate }}</dd>
-            </dl>
-          </section>
-
-          <section class="amdd__block">
-            <h2 class="amdd__blocktitle t-eyebrow-read">{{ t('models.detail.platformUsage') }}</h2>
-            <dl class="amdd__kv">
-              <dt>{{ t('models.detail.calls') }}</dt>
-              <dd class="t-num">{{ fmtNum(detail.platform_usage.calls) }}</dd>
-              <dt>{{ t('models.detail.tokens') }}</dt>
-              <dd class="t-num">{{ fmtNum(detail.platform_usage.tokens) }}</dd>
-              <dt>{{ t('models.detail.cost') }}</dt>
-              <dd class="t-num">{{ fmtCost(detail.platform_usage.cost_usd) }}</dd>
-            </dl>
-            <p v-if="detail.platform_usage.note" class="amdd__note t-meta-read">{{ detail.platform_usage.note }}</p>
-          </section>
-
-          <!-- 「怎么改」那段：只有 config 来源的模型有。它是**可复制的工具**，不是文档。 -->
-          <section v-if="model.config_yaml" class="amdd__block">
-            <div class="amdd__blockhead">
-              <h2 class="amdd__blocktitle t-eyebrow-read">{{ t('models.detail.configYaml') }}</h2>
-              <BaseButton kind="ghost" size="sm" @click="copyConfig">
-                {{ copied ? t('models.detail.copied') : t('models.detail.copy') }}
-              </BaseButton>
-            </div>
-            <pre class="amdd__pre t-num">{{ model.config_yaml }}</pre>
-            <p class="amdd__note t-meta-read">{{ t('models.detail.configNote') }}</p>
-          </section>
-        </template>
-
-        <BaseEmptyState v-else size="inline" :title="t('models.detail.empty')" />
+        <BaseEmptyState v-else size="inline" align="center" :title="t('models.detail.empty')" />
       </div>
     </div>
   </v-navigation-drawer>
@@ -286,6 +288,12 @@ function close() {
   min-height: 0;
   padding: 16px;
   overflow-y: auto;
+}
+
+.amdd__content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
 .amdd__skeleton {

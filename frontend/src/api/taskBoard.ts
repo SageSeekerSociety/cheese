@@ -11,6 +11,7 @@ import type {
   TaskProgress,
   TaskStage,
   TaskSubmission,
+  TaskUsage,
   TeamSummary,
 } from '@/types'
 import type {
@@ -36,7 +37,31 @@ export interface FoundTask {
   deadline: number | null
 }
 
+/** 我领了的一道题（`GET /tasks/joined`）：跨空间，最近动过的在前。 */
+export interface JoinedTask {
+  id: number
+  title: string
+  intro: string | null
+  deadline: number | null
+  myDeadline: number | null
+  approved: boolean
+  ended: boolean
+}
+
+/** 开始了的那份领取建出来的项目。`first_request` 只有新手题有：项目「综合」的输入框
+ *  里写好的第一句，点名项目里实际的队友。 */
+export interface StartedProject {
+  id: string
+  name: string
+  root_topic_id: string
+  team_id: number
+  first_request?: { teammate: string; text: string } | null
+}
+
 export namespace TaskBoardApi {
+  /** 我在各处领了、还在做的题。做巩固题的那一页用它找回这块板上我的作业。 */
+  export const joined = () => axiosRequest<JoinedTask[]>({ url: '/tasks/joined', method: 'GET' }, true)
+
   /** Ctrl+K：我加入的空间里名字或简介含这些词的题目，照各空间列表给我看的那样。 */
   export const search = (q: string) =>
     axiosRequest<{ tasks: FoundTask[] }>({ url: '/tasks/search', method: 'GET', params: { q } }, true)
@@ -46,6 +71,20 @@ export namespace TaskBoardApi {
 
   export const update = (taskId: number, data: PatchTaskRequestData) =>
     axiosRequest<{ task: Task }>({ url: `/tasks/${taskId}`, method: 'PATCH', data }, true)
+
+  /** 平台管理员的待审核题目（`/admin/tasks`）：所有空间里还没审的题，最早发的在前，
+   *  每道带着它的空间、话题和提交要求。 */
+  export const unreviewedEverywhere = (pageStart?: string) =>
+    axiosRequest<{ tasks: Task[]; page: EncodedCursorPage }>(
+      { url: '/admin/tasks', method: 'GET', params: { pageStart } },
+      true
+    )
+
+  /** 平台管理员通过或驳回一道题，不必在它的空间里。 */
+  export const reviewAsPlatformAdmin = (
+    taskId: number,
+    data: { approved: 'APPROVED' | 'DISAPPROVED'; rejectReason?: string }
+  ) => axiosRequest<{ task: Task }>({ url: `/admin/tasks/${taskId}/review`, method: 'POST', data }, true)
 
   export const del = (taskId: number) => axiosMutation({ url: `/tasks/${taskId}`, method: 'DELETE' }, true)
 
@@ -136,7 +175,7 @@ export namespace TaskBoardApi {
     axiosRequest<{
       participant: TaskMembership
       /** 开始了才有：直接开始的题当场建出来；申请制的题申请时是 null，通过后再开始才建。 */
-      project: { id: string; name: string; root_topic_id: string; team_id: number } | null
+      project: StartedProject | null
     }>(
       {
         url: `/tasks/${taskId}/participations/${teamId === undefined ? 'user' : 'team'}`,
@@ -191,19 +230,21 @@ export namespace TaskBoardApi {
       true
     )
 
-  /** 交一版：`stage` 是交哪个阶段（阶段的 id），不分阶段的题不带。 */
+  /** 交一版：`stage` 是交哪个阶段（阶段的 id），不分阶段的题不带。`codeSha` 是页面上给学生
+   *  看的那一版代码：项目默认分支已经挪走时后端答 409（`submissionCodeMoved`）。 */
   export const createSubmission = (
     taskId: number,
     participantId: number,
     data: PostTaskSubmissionRequestData[],
-    stage: string | null = null
+    stage: string | null = null,
+    codeSha: string | null = null
   ) =>
     axiosRequest<{ submission: TaskSubmission }>(
       {
         url: `/tasks/${taskId}/participants/${participantId}/submissions`,
         method: 'POST',
         data,
-        params: stage ? { stage } : undefined,
+        params: stage || codeSha ? { ...(stage ? { stage } : {}), ...(codeSha ? { codeSha } : {}) } : undefined,
       },
       true
     )
@@ -247,7 +288,7 @@ export namespace TaskBoardApi {
       stage?: string
     }
   ) =>
-    axiosRequest<{ submissions: TaskSubmission[]; page: Page }>(
+    axiosRequest<{ submissions: TaskSubmission[]; page: Page; usage?: TaskUsage }>(
       { url: `/tasks/${taskId}/participants/${participantId}/submissions`, method: 'GET', params },
       true
     )

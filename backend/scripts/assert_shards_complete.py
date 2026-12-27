@@ -1,22 +1,64 @@
 """Check every case a plan names ran on exactly one runner or report.
 
-Two callers. CI passes the artifacts directory its shards uploaded and the name
-of the independent collection plan; each partition is judged against the cases
-it was assigned. A local run has no artifact tree and no shard assignment: give
-it the JUnit reports (files, or directories holding them) and the plan of cases
-the run promised, and it judges the reports together.
+Two callers. CI passes the directory of its case lists — one per partition,
+written by the partition's own verification step (``assert_suite_ran
+--executed-output``) only once its report passed, and one for the independent
+collection plan (``--write-plan``) — and the name of the plan's. A local run
+has no artifact tree and no shard assignment: give it the JUnit reports (files,
+or directories holding them) and the plan of cases the run promised, and it
+judges the reports together.
+
+CI reads the case lists rather than the partitions' full results because the
+cheese-ci pool downloads artifacts over a slow link (2026-11-30: about 30 KB/s,
+five minutes for the 8 MB of full results), and everything else in those
+results is what each partition already judged on its own.
 """
 
 import argparse
+import json
 from pathlib import Path
 
 from scripts.assert_suite_ran import (
     SuiteDidNotRun,
-    assert_suite_ran,
     executed_nodeids,
     read_plan,
     read_selection,
+    write_cases,
 )
+
+#: The file a partition's or the plan's case list is kept in, in its artifact.
+CASES = "cases.json"
+
+
+def read_cases(directory: Path) -> list[str]:
+    path = directory / CASES
+    if not path.exists():
+        raise SuiteDidNotRun(
+            f"{path} does not exist — nothing records that this partition's "
+            "report passed its own verification"
+        )
+    try:
+        nodeids = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SuiteDidNotRun(f"{path} is not a readable case list: {exc}") from exc
+    if (
+        not isinstance(nodeids, list)
+        or any(not isinstance(nodeid, str) or not nodeid for nodeid in nodeids)
+        or len(nodeids) != len(set(nodeids))
+    ):
+        raise SuiteDidNotRun(
+            f"{path} must be a list of unique, nonempty pytest node IDs"
+        )
+    return nodeids
+
+
+def write_plan(selection_dir: Path, output: Path) -> int:
+    """The independent collection's case list, from the manifest it wrote."""
+    _, expected, planned = read_selection(selection_dir)
+    if expected != planned:
+        raise SuiteDidNotRun("the independent collection plan must not be sharded")
+    write_cases(output, expected)
+    return len(expected)
 
 
 def assert_complete(artifacts: Path, plan: str) -> int:
@@ -35,26 +77,19 @@ def assert_complete(artifacts: Path, plan: str) -> int:
     if plan not in latest:
         raise SuiteDidNotRun("the independent collection plan artifact is missing")
     _, plan_directory = latest.pop(plan)
-    _, expected, planned = read_selection(plan_directory)
-    if expected != planned:
-        raise SuiteDidNotRun("the independent collection plan must not be sharded")
+    expected = read_cases(plan_directory)
+    if not expected:
+        raise SuiteDidNotRun("the independent collection plan names no case")
     seen: set[str] = set()
-    # A shard may hold no case (a narrowed integration selection, or more
+    # A partition may hold no case (a narrowed integration selection, or more
     # shards than cases); the comparison with the plan below is what refuses a
     # case that ran nowhere.
     for _, directory in latest.values():
-        _, _, assigned = read_selection(directory, allow_empty=True)
-        assert_suite_ran(
-            directory / "results.xml",
-            at_least=0,
-            selection_dir=directory,
-            reruns=directory / "reruns.jsonl",
-            allow_empty=True,
-        )
-        duplicate = seen.intersection(assigned)
+        executed = read_cases(directory)
+        duplicate = seen.intersection(executed)
         if duplicate:
             raise SuiteDidNotRun(f"cases ran on multiple runners: {sorted(duplicate)}")
-        seen.update(assigned)
+        seen.update(executed)
     missing = set(expected) - seen
     unexpected = seen - set(expected)
     if missing or unexpected:
@@ -161,8 +196,21 @@ def main() -> None:
         help="offline mode: reruns.jsonl from scripts.ci_evidence, retries the "
         "reports hide",
     )
+    parser.add_argument(
+        "--write-plan",
+        type=Path,
+        nargs=2,
+        metavar=("SELECTION_DIR", "OUTPUT"),
+        help="write the independent collection's case list, for CI's check",
+    )
     args = parser.parse_args()
     try:
+        if args.write_plan is not None:
+            if args.artifacts or args.plan or args.results or args.reruns:
+                parser.error("--write-plan takes no other argument")
+            count = write_plan(*args.write_plan)
+            print(f"The plan names {count} cases.")
+            return
         if args.results is not None:
             if args.artifacts is not None:
                 parser.error("--results replaces the CI artifacts directory")

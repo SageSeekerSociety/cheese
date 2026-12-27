@@ -186,7 +186,6 @@ python3 .claude/scripts/scene-ratchet.py --list     # 每个场景的档和理�
 | `views/admin/AdminCreditsPage.vue` | 容器 | 画面在 `AdminCreditsPageView.vue`（A 级）；本页留着：经 `composables/useAdminCredits.ts` 取数 |
 | `views/admin/AdminFeaturePage.vue` | 容器 | 画面在 `AdminFeaturePageView.vue`（A 级）；本页留着：经 `views/admin/features/registry.ts` 取数 |
 | `views/admin/AdminFeatureStatsPage.vue` | D | 经 `views/admin/features/featureApi.ts` 取数；经 `views/admin/features/registry.ts` 取数；读路由；模板里画 `<RouterLink>` |
-| `views/admin/AdminIntegrationsPage.vue` | 容器 | 画面在 `AdminIntegrationsPageView.vue`（A 级）；本页留着：经 `api/feishu.ts` 取数 |
 | `views/admin/AdminLayout.vue` | D | 经 `composables/useAdminSections.ts` 取数；读路由；模板里画 `<RouterView>`；读 store（feedback） |
 | `views/admin/AdminMachinesPage.vue` | 容器 | 画面在 `AdminMachinesPageView.vue`（A 级）；本页留着：经 `views/admin/machinesApi.ts` 取数 |
 | `views/admin/AdminMembersPage.vue` | 容器 | 画面在 `AdminMembersPageView.vue`（A 级）；本页留着：直接取数（`api.ts`） |
@@ -266,7 +265,7 @@ python3 .claude/scripts/scene-ratchet.py --list     # 每个场景的档和理�
 | `views/workspace/ProjectShell.vue` | D | 经 `lib/addresses.ts` 取数；经 `lib/routePrefetch.ts` 取数；经 `query/project.ts` 取数；经 `query/projectFeed.ts` 取数；经 `views/workspace/ProjectAccessNotice.vue` 取数；读路由；模板里画 `<router-view>`；读 store（workspace） |
 | `views/workspace/ProjectSidebar.vue` | D | 经 `components/TopicSidebar.vue` 取数；经 `lib/addresses.ts` 取数；经 `lib/routePrefetch.ts` 取数；经 `query/tasks.ts` 取数；读路由；读 store（workspace） |
 | `views/workspace/ProjectTasks.vue` | 容器 | 画面在 `ProjectTasksView.vue`（A 级）；本页留着：经 `commands/topicActions.ts` 取数；经 `query/tasks.ts` 取数；读路由；读 store（workspace） |
-| `views/workspace/TopicView.vue` | D | 经 `composables/useAcceptCard.ts` 取数；经 `composables/useChannelThreads.ts` 取数；经 `composables/useTopicPanel.ts` 取数；经 `api/tasks.ts` 取数；经 `api/threads.ts` 取数；经 `components/PushPermissionPrompt.vue` 取数；经 `components/task/TaskOverview.vue` 取数；经 `components/TopicAcceptCard.vue` 取数；经 `components/TopicHeader.vue` 取数；经 `components/WorkPanel.vue` 取数；经 `lib/routePrefetch.ts` 取数；经 `query/project.ts` 取数；经 `query/room.ts` 取数；经 `views/workspace/TopicChatColumn.vue` 取数；经 `views/workspace/useChannelOverview.ts` 取数；经 `views/workspace/useTaskOverview.ts` 取数；经 `views/workspace/useTaskPage.ts` 取数；经 `views/workspace/useTopicPanes.ts` 取数；经 `views/workspace/ThreadPane.vue` 取数；读路由；读 store（workspace） |
+| `views/workspace/TopicView.vue` | D | 经 `composables/useAcceptCard.ts` 取数；经 `composables/useChannelThreads.ts` 取数；经 `composables/useTopicPanel.ts` 取数；经 `api/tasks.ts` 取数；经 `api/threads.ts` 取数；经 `components/PushPermissionPrompt.vue` 取数；经 `components/task/TaskOverview.vue` 取数；经 `components/TopicAcceptCard.vue` 取数；经 `components/TopicHeader.vue` 取数；经 `components/WorkPanel.vue` 取数；经 `lib/routePrefetch.ts` 取数；经 `query/project.ts` 取数；经 `query/room.ts` 取数；经 `views/workspace/TopicChatColumn.vue` 取数；经 `views/workspace/useChannelOverview.ts` 取数；经 `views/workspace/useTaskOverview.ts` 取数；经 `views/workspace/useTaskPage.ts` 取数；经 `views/workspace/ThreadPane.vue` 取数；读路由；读 store（workspace） |
 | `views/workspace/WorkspaceEntry.vue` | D | 经 `views/workspace/ProjectSidebar.vue` 取数；读路由；读 store（workspace） |
 
 ## 工作面板 {#panels}

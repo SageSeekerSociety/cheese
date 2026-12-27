@@ -88,9 +88,11 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="device-live">
-    <div v-if="status !== 'open'" class="device-live__status">
-      {{ status === 'connecting' ? t('work.liveView.connecting') : t('work.liveView.closed') }}
-    </div>
+    <Transition name="m-fade">
+      <div v-if="status !== 'open'" class="device-live__status">
+        {{ status === 'connecting' ? t('work.liveView.connecting') : t('work.liveView.closed') }}
+      </div>
+    </Transition>
     <div ref="host" class="device-live__term"></div>
   </div>
 </template>

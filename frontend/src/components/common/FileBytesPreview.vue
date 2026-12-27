@@ -10,6 +10,7 @@ import { PREVIEW_MARKABLE } from '@/composables/panelPreview/previewMode'
 
 import BaseLoadError from '@/components/base/BaseLoadError.vue'
 import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
+import { animateWithTokens } from '@/components/motion/tokenAnimation'
 import DesignImage from '@/components/panels/preview/DesignImage.vue'
 import PreviewCode from '@/components/panels/preview/PreviewCode.vue'
 import PreviewMarkdown from '@/components/panels/preview/PreviewMarkdown.vue'
@@ -30,7 +31,8 @@ import {
   suffixOf,
 } from '@/lib/fileKind'
 
-// 只读的一份：这里没有对话可交，PDF 和幻灯片上那颗「标一处」不摆（图上框选照旧，见 `PREVIEW_MARKABLE`）。
+// 只读的一份：这里没有对话可交，PDF 和幻灯片上那颗「标一处」不摆；图上那排画图工具
+// 画的每一样也没有去处，一并收掉（框选照旧，见 `PREVIEW_MARKABLE`）。
 provide(PREVIEW_MARKABLE, false)
 
 const props = withDefaults(
@@ -114,6 +116,14 @@ async function load() {
 
 watch(() => [props.filename, props.source], load, { immediate: true })
 
+// 骨架换成内容：内容淡入，不是一下换掉。
+const root = ref<HTMLElement | null>(null)
+watch(
+  data,
+  (now) => now && animateWithTokens(root.value, [{ opacity: 0 }, { opacity: 1 }], '--dur-base', '--ease-out'),
+  { flush: 'post' }
+)
+
 onBeforeUnmount(() => {
   generation++
   clear()
@@ -121,7 +131,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="file-preview">
+  <div ref="root" class="file-preview">
     <!-- 内容在路上就先画出「一页内容」的形状：慢网下一份预览要几十秒，一行
          「正在读取」消失之后就是一片空白，看起来像坏了。骨架一直在，直到字节到
          货为止；LoadingSkeleton 自己带 role="status"。 -->

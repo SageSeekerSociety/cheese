@@ -1,154 +1,102 @@
 <script setup lang="ts">
 // 新手引导的画面（页面是同目录的 Welcome.vue）。
 //
-// 两问：主要用知是做什么、想先做成什么。每个回答都有去处，右边的「你的项目」随回答
-// 长出来；点「建好项目」才把回答交出去（`finish`）。称呼用注册时填的昵称，邀请队友
-// 和换电脑都在项目里做，这里不问。建项目、进「综合」由页面做（Welcome.vue），这里
-// 只画两问。
+// 两问：主要用知是做什么，然后介绍平台的「新手题」空间。空间里摆着四道题：活动主页
+// 网页、汇报 PPT、高中讲题网页，和「自己写第一件事」（后端
+// `app/domain/onboarding/starters.py`）。这里只介绍、按身份标一道「推荐」，不替人挑：
+// 点「去新手题空间」，人成为空间成员、进到空间里自己看题、在题目页领想做的那道。
+// 右边是一个缩小的窗口，随回答长出来。称呼用注册时填的昵称，邀请队友和换电脑都在项目
+// 里做，这里不问。交出回答、进空间由页面做（Welcome.vue），这里只画两问。
+import type { OnboardingAnswers, StarterKey, WorkRole } from '@/api'
+
 import { computed, ref } from 'vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
 import BrandLockup from '@/components/common/BrandLockup.vue'
+import ProjectAvatar from '@/components/common/ProjectAvatar.vue'
 import { t } from '@/i18n'
 
-export type WorkRole = 'student' | 'teacher' | 'office' | 'research' | 'maker' | 'other'
-
-/** 「建好项目」交出去的东西：建项目要的回答，加上建好以后要做的事。 */
+/** 两问的回答。`skipAll` 是跳过了引导：只建一个以名字命名的项目，不记身份。 */
 export interface WelcomeFinish {
-  answers: {
-    project_id: string
-    project_name: string
-    intent: string
-    work_role?: WorkRole | null
-    organization?: string
-  }
-  /** 跳过了引导：只建一个以名字命名的项目，不写请求、不记身份。 */
+  answers: OnboardingAnswers
   skipAll: boolean
-  /** 写进「综合」输入框的第一句（带 @芝士），和要附上的文件。 */
-  draft: string
-  files: File[]
 }
 
 const props = defineProps<{
   /** 从帮助菜单再走一遍：回答预填上次的，没有「跳过引导」。 */
   again?: boolean
-  /** 账号上已有的：预填身份和单位，名字用来给项目起默认名。 */
+  /** 账号上已有的：预填身份和单位，名字用来给跳过时的项目起名。 */
   me: { username: string; nickname?: string | null; work_role?: string | null; organization?: string | null } | null
   busy: boolean
-  /** 上一次没建成的原因；空串表示没有。 */
+  /** 上一次没成的原因；空串表示没有。 */
   failure: string
 }>()
 const emit = defineEmits<{ finish: [WelcomeFinish]; exit: [] }>()
 const again = props.again
 const me = props.me
 
-// 每种身份四件事（文案在 welcome.tasks.<组>.<键>）；没对上的身份用通用的一组。
-const TASKS = {
-  student: ['report', 'project', 'review', 'group'],
-  teacher: ['assignment', 'slides', 'feedback', 'course'],
-  office: ['doc', 'table', 'tool', 'plan'],
-  research: ['survey', 'data', 'section', 'reproduce'],
-  general: ['tidy', 'research', 'build', 'plan'],
-} as const
-type TaskGroup = keyof typeof TASKS
-const ROLES: WorkRole[] = ['student', 'teacher', 'office', 'research', 'maker', 'other']
+const ROLES: WorkRole[] = ['student', 'highschool', 'teacher', 'office', 'research', 'maker', 'other']
 const ROLE_ICONS: Record<WorkRole, string> = {
   student: 'mdi-school-outline',
+  highschool: 'mdi-bag-personal-outline',
   teacher: 'mdi-human-male-board',
   office: 'mdi-briefcase-outline',
   research: 'mdi-flask-outline',
   maker: 'mdi-rocket-launch-outline',
   other: 'mdi-dots-horizontal',
 }
-// 每件事一个图标：只是帮人一眼扫过四张卡，不承载意思。
-const TASK_ICONS: Record<string, string> = {
-  report: 'mdi-file-document-edit-outline',
-  project: 'mdi-application-brackets-outline',
-  review: 'mdi-notebook-outline',
-  group: 'mdi-account-group-outline',
-  assignment: 'mdi-clipboard-text-outline',
+
+// 四道新手题（文案在 welcome.starter.<键>）。按交出的东西分题，身份只决定标哪道「推荐」、
+// 排第一；「自己写第一件事」总在最后。
+const MADE: StarterKey[] = ['web', 'slides', 'lesson']
+const STARTER_ICONS: Record<StarterKey, string> = {
+  web: 'mdi-web',
   slides: 'mdi-presentation',
-  feedback: 'mdi-comment-check-outline',
-  course: 'mdi-folder-multiple-outline',
-  doc: 'mdi-file-document-edit-outline',
-  table: 'mdi-table',
-  tool: 'mdi-application-brackets-outline',
-  plan: 'mdi-format-list-checks',
-  survey: 'mdi-book-search-outline',
-  data: 'mdi-chart-box-outline',
-  section: 'mdi-text-box-edit-outline',
-  reproduce: 'mdi-code-braces',
-  tidy: 'mdi-file-document-edit-outline',
-  research: 'mdi-book-search-outline',
-  build: 'mdi-application-brackets-outline',
+  lesson: 'mdi-chart-bell-curve-cumulative',
+  own: 'mdi-pencil-outline',
+}
+const STARTER_FOR_ROLE: Record<WorkRole, StarterKey> = {
+  student: 'web',
+  highschool: 'lesson',
+  teacher: 'slides',
+  office: 'slides',
+  research: 'slides',
+  maker: 'web',
+  other: 'web',
 }
 
 const step = ref(1)
 const LAST = 2
 const role = ref<WorkRole | null>((me?.work_role as WorkRole | null | undefined) ?? null)
 const organization = ref(me?.organization ?? '')
-const taskKey = ref<string | null>(null)
-const own = ref('')
-const files = ref<File[]>([])
-const picker = ref<HTMLInputElement | null>(null)
-// 每走一遍引导选一次：重试补完同一个项目，不会建出第二个。
+const recommended = computed<StarterKey>(() => STARTER_FOR_ROLE[role.value ?? 'other'])
+const starterOrder = computed<StarterKey[]>(() => [
+  recommended.value,
+  ...MADE.filter((k) => k !== recommended.value),
+  'own',
+])
+const starterText = (key: StarterKey, part: 'label' | 'hint' | 'yields') => t(`welcome.starter.${key}.${part}`)
+// 跳过引导时建的那个项目：每走一遍引导选一次 id，重试补完同一个项目。
 const projectId = crypto.randomUUID()
 
-const group = computed<TaskGroup>(() => (role.value && role.value in TASKS ? (role.value as TaskGroup) : 'general'))
-const taskText = (key: string, part: 'label' | 'hint' | 'name' | 'text') =>
-  t(`welcome.tasks.${group.value}.${key}.${part}`)
 const displayName = computed(() => me?.nickname?.trim() || me?.username || '')
 const fallbackName = computed(() => t('welcome.preview.nameFallback', { name: displayName.value }))
-
-const projectName = computed(() => {
-  const mine = own.value.trim()
-  if (mine) return mine.length > 30 ? `${mine.slice(0, 30)}…` : mine
-  return taskKey.value ? taskText(taskKey.value, 'name') : fallbackName.value
-})
-const intent = computed(() => own.value.trim() || (taskKey.value ? taskText(taskKey.value, 'label') : ''))
-const request = computed(() => {
-  const mine = own.value.trim()
-  if (mine) return `${mine}\n${t('welcome.task.ownPlan')}`
-  return taskKey.value ? taskText(taskKey.value, 'text') : ''
-})
 const aboutLine = computed(() =>
   [role.value && role.value !== 'other' ? t(`welcome.role.${role.value}Hint`) : '', organization.value.trim()]
     .filter(Boolean)
     .join(t('welcome.preview.aboutSep'))
 )
 
-function pickTask(key: string) {
-  taskKey.value = taskKey.value === key ? null : key
-}
 function pickRole(next: WorkRole) {
-  if (role.value !== next) taskKey.value = null
   role.value = next
-}
-function addFiles(list: FileList | null) {
-  if (list) files.value = [...files.value, ...Array.from(list)]
 }
 
 function finish(skipAll = false) {
-  const answers: WelcomeFinish['answers'] = skipAll
-    ? {
-        project_id: projectId,
-        project_name: fallbackName.value,
-        intent: '',
-      }
-    : {
-        project_id: projectId,
-        project_name: projectName.value,
-        intent: intent.value,
-        work_role: role.value,
-        organization: organization.value,
-      }
-  // 输入框里那句和起手卡写进去的一样带 @：直接回车只发给成员，芝士不会接。
-  const draft = !skipAll && request.value ? `@${t('work.room.defaultAgentName')} ${request.value}` : ''
   emit('finish', {
-    answers,
+    answers: skipAll
+      ? { project_id: projectId, project_name: fallbackName.value, intent: '' }
+      : { work_role: role.value, organization: organization.value, to_starters: true },
     skipAll,
-    draft,
-    files: skipAll ? [] : files.value,
   })
 }
 </script>
@@ -165,83 +113,57 @@ function finish(skipAll = false) {
           <span class="t-meta">{{ t('welcome.stepOf', { n: step, total: LAST }) }}</span>
         </div>
 
-        <template v-if="step === 1">
-          <p class="welcome__intro">{{ t('welcome.intro') }}</p>
-          <h1 class="t-page-title">{{ t('welcome.role.q') }}</h1>
-          <p class="welcome__why">{{ t('welcome.role.why') }}</p>
-          <div class="welcome__options">
-            <button
-              v-for="r in ROLES"
-              :key="r"
-              type="button"
-              class="welcome__option"
-              :aria-pressed="role === r"
-              @click="pickRole(r)"
-            >
-              <span class="welcome__icon"><v-icon :icon="ROLE_ICONS[r]" size="20" /></span>
-              <span class="welcome__label">
-                <span class="t-title">{{ t(`welcome.role.${r}`) }}</span>
-                <span v-if="r !== 'other'" class="welcome__hint">{{ t(`welcome.role.${r}Hint`) }}</span>
-              </span>
-            </button>
+        <Transition name="m-swap" mode="out-in">
+          <div v-if="step === 1" key="role" class="welcome__step">
+            <p class="welcome__intro">{{ t('welcome.intro') }}</p>
+            <h1 class="t-page-title">{{ t('welcome.role.q') }}</h1>
+            <p class="welcome__why">{{ t('welcome.role.why') }}</p>
+            <div class="welcome__options">
+              <button
+                v-for="r in ROLES"
+                :key="r"
+                type="button"
+                class="welcome__option"
+                :aria-pressed="role === r"
+                @click="pickRole(r)"
+              >
+                <span class="welcome__icon"><v-icon :icon="ROLE_ICONS[r]" size="20" /></span>
+                <span class="welcome__label">
+                  <span class="t-title">{{ t(`welcome.role.${r}`) }}</span>
+                  <span v-if="r !== 'other'" class="welcome__hint">{{ t(`welcome.role.${r}Hint`) }}</span>
+                </span>
+              </button>
+            </div>
+            <label class="welcome__field" for="welcome-org">
+              <span class="welcome__field-label">{{ t('welcome.role.org') }}</span>
+              <input id="welcome-org" v-model="organization" class="welcome__input" autocomplete="off" />
+            </label>
           </div>
-          <label class="welcome__field" for="welcome-org">
-            <span class="welcome__field-label">{{ t('welcome.role.org') }}</span>
-            <input id="welcome-org" v-model="organization" class="welcome__input" autocomplete="off" />
-          </label>
-        </template>
 
-        <template v-else>
-          <h1 class="t-page-title">{{ t('welcome.task.q') }}</h1>
-          <p class="welcome__why">{{ t('welcome.task.why') }}</p>
-          <div class="welcome__options">
-            <button
-              v-for="key in TASKS[group]"
-              :key="key"
-              type="button"
-              class="welcome__option"
-              :aria-pressed="taskKey === key && !own.trim()"
-              @click="pickTask(key)"
-            >
-              <span class="welcome__icon"><v-icon :icon="TASK_ICONS[key]" size="20" /></span>
-              <span class="welcome__label">
-                <span class="t-title">{{ taskText(key, 'label') }}</span>
-                <span class="welcome__hint">{{ taskText(key, 'hint') }}</span>
-              </span>
-            </button>
+          <div v-else key="starter" class="welcome__step">
+            <h1 class="t-page-title">{{ t('welcome.starter.q') }}</h1>
+            <p class="welcome__why">{{ t('welcome.starter.why') }}</p>
+            <ul class="welcome__options welcome__options--stack" :aria-label="t('welcome.starter.list')">
+              <li v-for="key in starterOrder" :key="key" class="welcome__option welcome__option--static">
+                <span class="welcome__icon"><v-icon :icon="STARTER_ICONS[key]" size="20" /></span>
+                <span class="welcome__label">
+                  <span class="t-title">
+                    {{ starterText(key, 'label') }}
+                    <span v-if="key === recommended" class="welcome__tag">{{ t('welcome.starter.recommended') }}</span>
+                  </span>
+                  <span class="welcome__hint">{{ starterText(key, 'hint') }}</span>
+                  <span class="welcome__hint">{{
+                    t('welcome.starter.yields', { what: starterText(key, 'yields') })
+                  }}</span>
+                </span>
+              </li>
+            </ul>
           </div>
-          <label class="welcome__field" for="welcome-own">
-            <span class="welcome__field-label">{{ t('welcome.task.own') }}</span>
-            <input
-              id="welcome-own"
-              v-model="own"
-              class="welcome__input"
-              autocomplete="off"
-              :placeholder="t('welcome.task.ownPlaceholder')"
-            />
-          </label>
-          <input
-            ref="picker"
-            type="file"
-            multiple
-            hidden
-            :aria-label="t('welcome.task.files')"
-            @change="addFiles(($event.target as HTMLInputElement).files)"
-          />
-          <button
-            type="button"
-            class="welcome__drop"
-            @click="picker?.click()"
-            @dragover.prevent
-            @drop.prevent="addFiles($event.dataTransfer?.files ?? null)"
-          >
-            <v-icon icon="mdi-paperclip" size="16" />
-            <span>{{ t('welcome.task.files') }}</span>
-          </button>
-          <p class="welcome__why">{{ t('welcome.task.filesNote') }}</p>
-        </template>
+        </Transition>
 
-        <p v-if="failure" class="welcome__failure" role="alert">{{ failure }}</p>
+        <Transition v-if="failure" name="m-fade" appear>
+          <p class="welcome__failure" role="alert">{{ failure }}</p>
+        </Transition>
 
         <div class="welcome__foot">
           <!-- 第一次走的时候有「跳过引导」（建一个占位项目）；从帮助菜单再看一遍的那次
@@ -261,40 +183,46 @@ function finish(skipAll = false) {
               {{ t('welcome.next') }}
             </BaseButton>
             <BaseButton v-else kind="primary" :loading="busy" @click="finish()">
-              {{ busy ? t('welcome.finishing') : t('welcome.finish') }}
+              {{ busy ? t('welcome.finishing') : t('welcome.starter.go') }}
             </BaseButton>
           </span>
         </div>
       </div>
     </main>
 
-    <!-- 右边是一个缩小的知是窗口：项目格子、项目名、侧栏那几行，下面是这个项目已经
-         知道的事。回答一项，就多一行。 -->
+    <!-- 右边是一个缩小的知是窗口。第一问时是「你」：芝士知道你是谁；第二问时是新手题
+         空间：侧栏里会多出这一格，四道题摆在里面。 -->
     <aside class="welcome__preview" :aria-label="t('welcome.preview.title')">
-      <p class="t-eyebrow">{{ t('welcome.preview.title') }}</p>
+      <p class="t-eyebrow">{{ step >= 2 ? t('welcome.starter.space') : t('welcome.preview.title') }}</p>
       <div class="welcome__window">
         <div class="welcome__rail">
-          <span class="welcome__tile">{{ (step >= 2 ? projectName : fallbackName).slice(0, 1) }}</span>
+          <ProjectAvatar
+            :id="step >= 2 ? 'starters' : projectId"
+            :name="step >= 2 ? t('welcome.starter.space') : fallbackName"
+            :size="28"
+          />
         </div>
         <div class="welcome__side">
-          <p class="t-title welcome__pname">{{ step >= 2 ? projectName : fallbackName }}</p>
-          <p class="welcome__nav">
-            <v-icon icon="mdi-view-dashboard-outline" size="14" />{{ t('navigation.project.overview') }}
-          </p>
-          <p class="welcome__nav">
-            <v-icon icon="mdi-folder-outline" size="14" />{{ t('navigation.project.library') }}
-          </p>
-          <p class="welcome__nav on"><span class="welcome__hash">#</span>{{ t('navigation.project.general') }}</p>
+          <Transition name="m-swap" mode="out-in">
+            <div v-if="step >= 2" key="starters" class="welcome__navs">
+              <p class="t-title welcome__pname">{{ t('welcome.starter.space') }}</p>
+              <p v-for="key in starterOrder" :key="key" class="welcome__nav" :class="{ on: key === recommended }">
+                <v-icon :icon="STARTER_ICONS[key]" size="14" />{{ starterText(key, 'label') }}
+              </p>
+            </div>
+            <div v-else key="project" class="welcome__navs">
+              <p class="t-title welcome__pname">{{ fallbackName }}</p>
+              <p class="welcome__nav">
+                <v-icon icon="mdi-view-dashboard-outline" size="14" />{{ t('navigation.project.overview') }}
+              </p>
+              <p class="welcome__nav">
+                <v-icon icon="mdi-folder-outline" size="14" />{{ t('navigation.project.library') }}
+              </p>
+              <p class="welcome__nav on"><span class="welcome__hash">#</span>{{ t('navigation.project.general') }}</p>
+            </div>
+          </Transition>
         </div>
         <dl class="welcome__facts">
-          <template v-if="intent">
-            <dt>{{ t('welcome.preview.brief') }}</dt>
-            <dd>{{ intent }}</dd>
-          </template>
-          <template v-if="files.length">
-            <dt>{{ t('welcome.preview.files') }}</dt>
-            <dd>{{ files.map((f) => f.name).join(t('welcome.preview.listSep')) }}</dd>
-          </template>
           <dt>{{ t('welcome.preview.members') }}</dt>
           <dd>{{ displayName }} · {{ t('work.room.defaultAgentName') }}</dd>
           <template v-if="aboutLine">
@@ -303,7 +231,7 @@ function finish(skipAll = false) {
           </template>
         </dl>
       </div>
-      <p class="welcome__why">{{ t('welcome.preview.hint') }}</p>
+      <p class="welcome__why">{{ step >= 2 ? t('welcome.starter.hint') : t('welcome.preview.hint') }}</p>
     </aside>
   </div>
 </template>
@@ -332,6 +260,11 @@ function finish(skipAll = false) {
   display: flex;
   flex-direction: column;
   justify-content: center;
+  gap: 16px;
+}
+.welcome__step {
+  display: flex;
+  flex-direction: column;
   gap: 16px;
 }
 .welcome__field {
@@ -380,6 +313,7 @@ function finish(skipAll = false) {
   height: 4px;
   border-radius: var(--radius-pill);
   background: var(--line-2);
+  transition: background-color var(--dur-base) var(--ease-standard);
 }
 .welcome__bar i.on {
   background: var(--ink);
@@ -397,6 +331,12 @@ function finish(skipAll = false) {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
+.welcome__options--stack {
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
 .welcome__option {
   display: flex;
   align-items: flex-start;
@@ -408,8 +348,9 @@ function finish(skipAll = false) {
   background: var(--surface);
   cursor: pointer;
   transition:
-    border-color var(--dur-quick) var(--ease-out),
-    background-color var(--dur-quick) var(--ease-out);
+    border-color var(--dur-quick) var(--ease-standard),
+    box-shadow var(--dur-quick) var(--ease-standard),
+    background-color var(--dur-quick) var(--ease-standard);
 }
 .welcome__option:hover {
   background: var(--fill);
@@ -417,6 +358,13 @@ function finish(skipAll = false) {
 .welcome__option[aria-pressed='true'] {
   border-color: var(--ink);
   box-shadow: inset 0 0 0 1px var(--ink);
+}
+/* 第二问的题只介绍、不选：没有按下态，也不像按钮。 */
+.welcome__option--static {
+  cursor: default;
+}
+.welcome__option--static:hover {
+  background: var(--surface);
 }
 .welcome__icon {
   flex: none;
@@ -427,6 +375,9 @@ function finish(skipAll = false) {
   border-radius: var(--radius-md);
   background: var(--fill);
   color: var(--muted);
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    color var(--dur-quick) var(--ease-standard);
 }
 .welcome__option[aria-pressed='true'] .welcome__icon {
   background: var(--ink);
@@ -442,21 +393,15 @@ function finish(skipAll = false) {
   color: var(--faint);
   font-size: 13px;
 }
-.welcome__drop {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  width: 100%;
-  padding: 14px;
-  border: 1px dashed var(--line-2);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-  color: var(--faint);
-  cursor: pointer;
-}
-.welcome__drop:hover {
-  background: var(--fill);
+.welcome__tag {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--accent-wash);
+  color: var(--accent-ink);
+  font-size: 11px;
+  font-weight: 500;
+  vertical-align: 2px;
 }
 .welcome__failure {
   color: var(--danger);
@@ -466,9 +411,10 @@ function finish(skipAll = false) {
   padding-top: 8px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 8px;
 }
 .welcome__go {
+  margin-left: auto;
   display: flex;
   gap: 8px;
 }
@@ -498,24 +444,15 @@ function finish(skipAll = false) {
   display: flex;
   justify-content: center;
 }
-.welcome__tile {
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-md);
-  background: var(--ink);
-  color: var(--surface);
-  display: grid;
-  place-items: center;
-  font-weight: 600;
-  font-size: 13px;
-}
 .welcome__side {
   border-right: 1px solid var(--line);
   padding: 12px 10px;
+  min-width: 0;
+}
+.welcome__navs {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  min-width: 0;
 }
 .welcome__pname {
   margin: 0 0 6px;

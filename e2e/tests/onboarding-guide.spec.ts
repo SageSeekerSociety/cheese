@@ -2,13 +2,13 @@ import { expect, test } from "@playwright/test";
 
 import { DEMO_PASSWORD, acceptPendingConsents } from "./helpers";
 
-// A new account goes through the new-user guide: its answers become the first
-// project, made only when the person clicks 建好项目, and the project's 综合
-// opens with the first request written and 上手三步 beside it. grace, because no
+// A new account goes through the new-user guide: it is told about the Starters
+// space, with a task suggested for the role it picked, and is sent there to pick
+// one; the guide itself makes no project. grace, because no
 // other spec signs in as her; the CI seed puts every demo account in a team
 // that has projects, so she first leaves hers (全栈开发小队, team 2) and has
 // none, like an account just registered.
-test("a new account is guided into its first project", async ({ page }) => {
+test("a new account is guided to the starters space", async ({ page }) => {
   const signedIn = await page.request.post("/api/users/auth/login", {
     data: { username: "grace", password: DEMO_PASSWORD },
   });
@@ -43,21 +43,22 @@ test("a new account is guided into its first project", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "你主要用知是做什么？" })).toBeVisible();
   await page.getByRole("button", { name: /上课、做课程项目/ }).click();
   await page.getByRole("button", { name: "继续" }).click();
-  await page.getByRole("button", { name: /写课程报告或论文初稿/ }).click();
-  // Nothing is made until the person says so.
+  // The second question introduces the Starters space; a student's pick is the
+  // web page, marked as suggested.
+  await expect(page.getByRole("heading", { name: "去新手题空间领一道题" })).toBeVisible();
+  const starters = page.getByRole("list", { name: "新手题空间里的题" });
+  await expect(starters.getByRole("listitem")).toHaveCount(4);
+  await expect(starters.getByRole("listitem").first()).toContainText("做一个活动主页");
+  await page.getByRole("button", { name: "去新手题空间" }).click();
+
+  // The guide makes no project: she lands on the space, a member now, and picks
+  // a task there.
+  await expect(page).toHaveURL(/\/spaces\/\d+/, { timeout: 30_000 });
+  await expect(page.getByText("新手题：做一个活动主页").first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("新手题：自己写第一件事").first()).toBeVisible();
   expect(await projects()).toEqual([]);
-  await page.getByRole("button", { name: "建好项目" }).click();
 
-  await expect(page).toHaveURL(/\/projects\/.+\/channels\//, { timeout: 30_000 });
-  await expect(page.locator(".composer-input .ProseMirror").first()).toContainText(/先给我看提纲/);
-  // The guide carries on in the project, one step at a time, and can be skipped.
-  await expect(page.getByText("1/7")).toBeVisible();
-  await page.getByRole("button", { name: "跳过导览" }).click();
-  await expect(page.getByText("1/7")).toBeHidden();
-  expect((await projects()).map((p) => p.name)).toEqual(["课程报告"]);
-
-  // Coming back goes to the project, not to the guide again.
+  // Coming back does not send her through the guide again.
   await page.goto("/");
-  await expect(page).toHaveURL(/\/projects\//, { timeout: 30_000 });
-  expect((await projects()).length).toBe(1);
+  await expect(page).not.toHaveURL(/\/welcome/, { timeout: 30_000 });
 });

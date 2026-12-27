@@ -69,7 +69,7 @@ const { t } = useI18n()
               >
                 {{ hasBounty ? t('questions.ask.removeBounty') : t('questions.ask.addBounty') }}
               </BaseButton>
-              <v-slide-x-reverse-transition mode="out-in">
+              <Transition name="m-fade">
                 <v-slider
                   v-if="hasBounty"
                   v-model="bounty"
@@ -88,7 +88,7 @@ const { t } = useI18n()
                     </span>
                   </template>
                 </v-slider>
-              </v-slide-x-reverse-transition>
+              </Transition>
             </div>
           </v-form>
         </v-sheet>

@@ -9,6 +9,8 @@ import { computed, ref, watch } from 'vue'
 
 import { noteText as note, statusText as status } from './notes'
 
+import FoldChevron from '@/components/motion/FoldChevron.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 import { parseDiffLines } from '@/lib/diff'
 
@@ -58,20 +60,22 @@ const rows = computed(() =>
         :aria-expanded="open.has(row.file.path)"
         @click="toggle(row.file.path)"
       >
-        <v-icon :icon="open.has(row.file.path) ? 'mdi-chevron-down' : 'mdi-chevron-right'" size="16" />
+        <FoldChevron :open="open.has(row.file.path)" />
         <span class="changes__path mono">{{ row.file.path }}</span>
         <span v-if="row.file.status" class="t-meta c-faint">{{ status(row.file.status) }}</span>
         <span v-if="row.added" class="changes__add mono">+{{ row.added }}</span>
         <span v-if="row.removed" class="changes__del mono">−{{ row.removed }}</span>
       </button>
-      <div v-if="open.has(row.file.path)" class="changes__body">
-        <p v-if="row.file.note" class="t-meta c-muted changes__note">{{ note(row.file.note) }}</p>
-        <pre
-          v-if="row.lines.length"
-          class="changes__diff mono"
-        ><span v-for="(line, index) in row.lines" :key="index" :class="`diff-${line.kind}`">{{ line.text }}</span></pre>
-        <p v-else-if="!row.file.note" class="t-meta c-muted changes__note">{{ t('tasks.artifact.noLineChanges') }}</p>
-      </div>
+      <FoldTransition :open="open.has(row.file.path)">
+        <div class="changes__body">
+          <p v-if="row.file.note" class="t-meta c-muted changes__note">{{ note(row.file.note) }}</p>
+          <pre
+            v-if="row.lines.length"
+            class="changes__diff mono"
+          ><span v-for="(line, index) in row.lines" :key="index" :class="`diff-${line.kind}`">{{ line.text }}</span></pre>
+          <p v-else-if="!row.file.note" class="t-meta c-muted changes__note">{{ t('tasks.artifact.noLineChanges') }}</p>
+        </div>
+      </FoldTransition>
     </li>
   </ul>
 </template>
@@ -106,6 +110,7 @@ const rows = computed(() =>
   color: var(--text);
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 .changes__head:hover {
   background: var(--fill);

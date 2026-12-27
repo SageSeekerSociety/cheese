@@ -14,8 +14,10 @@
     "skills": "技能",
     "pages": "项目页面",
     "overview": "总览",
-    "tasks": "全部任务"
+    "tasks": "全部任务",
+    "more": "更多"
   },
+  "projects": "项目",
   "spaces": "空间",
   "teams": "团队",
   "term": {
@@ -39,8 +41,8 @@
     "queue": "反馈",
     "models": "模型",
     "spaces": "空间申请",
+    "tasks": "题目审核",
     "members": "成员",
-    "integrations": "飞书应用",
     "featureStats": "功能数据",
     "ciActivity": "CI 与合并队列",
     "credits": "方案与额度",
@@ -102,7 +104,7 @@
     "open": "搜索和跳转",
     "placeholder": "搜索或跳转",
     "empty": "暂无结果",
-    "awaiting": "等你处理",
+    "awaiting": "待你处理",
     "archived": "已归档",
     "recent": "最近去过",
     "best": "最匹配",
@@ -140,6 +142,7 @@
   },
   "sidebar": {
     "resize": "拖动调整宽度",
+    "title": "侧栏",
     "expand": "展开侧栏",
     "collapse": "收起侧栏"
   },
@@ -198,5 +201,11 @@
     "artifact": "产物",
     "member": "成员",
     "taskVersions": "历史版本"
+  },
+  "switcher": {
+    "search": "搜索项目或空间",
+    "empty": "没有叫「{q}」的项目或空间",
+    "othersAwaiting": "其他项目有 {n} 件待你处理",
+    "actions": "{name} 的操作"
   }
 }

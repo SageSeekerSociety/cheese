@@ -28,13 +28,16 @@ from app.core.errors import (
 from app.core.sentences import say
 from app.domain.block.asked import (
     EXPIRED,
+    PENDING,
     SKIPPED,
     WITHDRAWN,
     answered,
     closed_by_the_asker,
     may_answer,
+    pending_replies,
     skipped_by,
     skipped_by_all,
+    withdrawn_by_the_asker,
 )
 from app.domain.block.models import Block, BlockKind
 from app.domain.block.repositories import BlockRepository
@@ -183,6 +186,37 @@ async def post_questions(
     return rows
 
 
+#: A main-line message's quick replies (`chat_send`'s ``replies``): at most
+#: this many, each a short answer the person would otherwise type.
+MAX_QUICK_REPLIES = 3
+QUICK_REPLY_CHARS = 40
+#: The key that says a question is a message with quick replies under it, not
+#: a question card (`cheese_ask`): the timeline draws the message as said, and
+#: a row of buttons under it for whoever it asks.
+QUICK_REPLIES = "quick_replies"
+
+
+def quick_replies_meta(
+    replies: list[str], *, asked: tuple[str, ...], deadline: datetime | None
+) -> dict:
+    """What makes an AI teammate's message offer ``replies`` under it.
+
+    Such a message is a question like `post_questions` writes — its options
+    are the replies, it asks ``asked`` (empty: nobody in particular) — so a
+    click is an ordinary message replying to it, recorded on it
+    (`agent.announce.answer_questions`), and once answered or past
+    ``deadline`` its replies are no longer offered. Only how it is drawn
+    differs (`QUICK_REPLIES`)."""
+    return {
+        "options": [{"text": text} for text in replies],
+        "asked": list(asked),
+        "asked_all": False,
+        "answer_log": [],
+        QUICK_REPLIES: True,
+        **({"deadline": deadline.isoformat()} if deadline is not None else {}),
+    }
+
+
 def skip_question(question: Block, *, by: str) -> bool:
     """``by`` 跳过这道题：他不回答它。返回这一下是不是让题了结了（它点名的每个人
     都跳过了，`block.asked.skipped_by_all`）—— 了结了，提问的那位才该知道。
@@ -301,6 +335,37 @@ async def withdraw_question(session, *, question: Block, by: str) -> Block:
         "answer_log": [
             *(meta.get("answer_log") or []),
             _closed_entry(WITHDRAWN, by=by),
+        ],
+    }
+    await session.flush()
+    return question
+
+
+async def confirm_pending(session, *, question: Block, by: str) -> Block:
+    """提问的那位确认：人打字回的那几句就是答案，题就此结掉。
+
+    **2026-11-22 起打字回复当场就算作答**（`agent.announce.answer_questions` 记成
+    ``kind=note``），``pending`` 条目本身也就按回答读（`block.asked._said`）。所以
+    今天进来的每一次调用都落在「已经答过」上——这里不报冲突，而是把旧条目就地归成
+    ``note`` 再回 200：提示词换了，别处照旧调它的调用方不该收到一个没有意义的错误。
+
+    只有题块作者可以确认，没有待确认的回复就拒掉，撤回过、被所有人跳过的题仍拒。
+    flush，不 commit；通知由调用方结。
+    """
+    meta = dict(question.meta or {})
+    if question.author != by:
+        raise ForbiddenError(say("askWithdrawNotYours"))
+    if not pending_replies(meta):
+        if answered(meta):
+            return question
+        raise UnprocessableEntityError(say("askNothingPending"))
+    if withdrawn_by_the_asker(meta) or skipped_by_all(meta):
+        raise ConflictError(say("askAlreadyClosed"))
+    question.meta = {
+        **meta,
+        "answer_log": [
+            {**entry, "kind": "note"} if (entry or {}).get("kind") == PENDING else entry
+            for entry in (meta.get("answer_log") or [])
         ],
     }
     await session.flush()

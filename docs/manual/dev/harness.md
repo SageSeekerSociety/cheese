@@ -41,9 +41,9 @@ covers:
 
 ## 平台只认这几个动词 {#contract}
 
-骨架之上是会话核心（`agent/session_host/`，`SessionHost`）。它不认识房间、文档和人，对三种骨架都一样：`start` 照一份 `SessionSpec` 起一条会话，`attach` 接上已经在跑的，`send` 交一个输入、`steer` 在干活时插一句、`stop` 停下，`status` 问它在不在干活，`memory` 和 `control` 转给会话的 runner，`read` 把会话说的、做的一条条交出来（说了什么、开始和停下干活、读到了哪条输入、活怎么结束、机器够不够得着、正在写什么，都是 `session_host/reads.py` 的一种）。各骨架只回答自己协议写法不同的地方：怎么起、怎么读、停用哪个调用、收下输入算不算读到，这些写在各自的驱动里（`session_host/driver.py` 的 `Driver`，实现是同目录的 `pi.py`、`claude_code.py`、`codex.py`）。会不会把记忆对账回平台是注册表上的事实（`Harness.keeps_memory`），只经 `session_host.host.keeps_memory` 一处读。
+骨架之上是会话核心（`agent/session_host/`，`SessionHost`）。它不认识房间、文档和人，对三种骨架都一样：`start` 照一份 `SessionSpec` 起一条会话，`attach` 接上已经在跑的，`send` 交一个输入、`steer` 在干活时插一句、`stop` 停下，`status` 问它在不在干活，`control` 转给会话的 runner，`read` 把会话说的、做的一条条交出来（说了什么、开始和停下干活、读到了哪条输入、活怎么结束、机器够不够得着、正在写什么，都是 `session_host/reads.py` 的一种）。各骨架只回答自己协议写法不同的地方：怎么起、怎么读、停用哪个调用、收下输入算不算读到，这些写在各自的驱动里（`session_host/driver.py` 的 `Driver`，实现是同目录的 `pi.py`、`claude_code.py`、`codex.py`）。记不记得住房间记忆（会话里有没有 `cheese_memory`、开场给不给记忆索引）是注册表上的事实（`Harness.keeps_memory`），只经 `session_host.host.keeps_memory` 一处读。
 
-房间、文档里的芝士、个人芝士各自从核心装起来。房间的那一份是 `agent/room/sessions/` 的 `RoomSessions`：`ensure`、`send`、`backlog`、`steer`、`interrupt`、`close` 这几个动词，加上 `holds` 这类事实；它记房间自己的账（每个座位在干哪件活、干活时插进来的话被哪件活读到；runner 不报生命周期的骨架——今天是 Codex 和 pi——还有判卡住的几只钟，Claude Code 的这几只钟在它的 runner 里，见下面[驱动层](#driven)），再经 `report_to` 交给房间：读到的每一条交给 `room/reads.py` 分到房间各自的账，输入之前和一轮之后对记忆，问房间还有没有输入没被读。
+房间、文档里的芝士、个人芝士各自从核心装起来。房间的那一份是 `agent/room/sessions/` 的 `RoomSessions`：`ensure`、`send`、`backlog`、`steer`、`interrupt`、`close` 这几个动词，加上 `holds` 这类事实；它记房间自己的账（每个座位在干哪件活、干活时插进来的话被哪件活读到；runner 不报生命周期的骨架——今天是 Codex 和 pi——还有判卡住的几只钟，Claude Code 的这几只钟在它的 runner 里，见下面[驱动层](#driven)），再经 `report_to` 交给房间：读到的每一条交给 `room/reads.py` 分到房间各自的账，问房间还有没有输入没被读。
 
 旁边几个小协议：`Backlog`（`unread` / `assemble` / `unfinished` / `landed` / `forget`）、`SessionRef`（`(conversation, agent_handle, harness)`，`agent_sessions` 的键；任务的会话带 `task_id`，`topic_id` 仍是它所在的房间）。
 
@@ -92,4 +92,4 @@ pin 的版本号只写一处：那份脚本从每份 `Declaration.pinned_version
 
 `Harness` 的字段：`name`、`label`、`capabilities`、`speaks_gateway`、`carries_subscription`、`keeps_memory`、`controls` / `executor_controls`。这几个事实写在骨架上而不是模型上——以前是反过来的（每个模型带一张「允许哪些骨架驱动我」的名单），方向错得付出过代价：加一个骨架要改模型目录，拒绝一个组合时报的错还是关于模型的，而模型对这件事什么意见都没有。`speaks_gateway` 说它说不说平台网关自己那套形状（能，就所有模型都能驱动它）；`carries_subscription` 说它能不能承载 Anthropic 订阅凭据——那份凭据只为**一个**骨架铸造。`capabilities` 是可选能力（`Capability`），答不出不妨碍注册，只是要它的地方用不了这个骨架；每一项写一句「怎么做到的」，声明了却说不出的，`Harness.__post_init__` 根本造不出来。今天只有一项「远端执行」，Claude Code 和 pi 声明了，Codex 没注册。
 
-一条活具体用哪个模型由 `backend/app/domain/room_task/binding.py` 的 `resolve()` 定：显式绑在这条活上的 → 队友的 → 调用方给的默认 → 项目主模型，逐个往下；一个都没有就报「当前项目没有可用的默认模型」。各个骨架怎么把平台工具交到模型手里，见[平台工具与会话侧 MCP](/dev/mcp)。
+一条活具体用哪个模型由 `backend/app/domain/agent/model_catalog.py` 的 `pick()` 按场合（对话、任务、分身）定：队友这个场合的设置 → 队友的模型 → 项目主模型 → 平台这个场合的角色，逐个往下（[平台模型角色](/dev/gateway#roles)）；`room_task/binding.py` 的 `resolve()` 只把选出的 id 绑成供给和上游名，目录里没有就拒绝，不换模型。各个骨架怎么把平台工具交到模型手里，见[平台工具与会话侧 MCP](/dev/mcp)。

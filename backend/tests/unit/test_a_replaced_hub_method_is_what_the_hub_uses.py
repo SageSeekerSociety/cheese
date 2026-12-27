@@ -41,6 +41,7 @@ def _screen_args() -> dict:
 async def test_close_and_list_screens_go_through_a_replaced_session_request():
     hub = DeviceHub()
     await hub.attach_device("dev", FakeDeviceTransport())
+    await hub.on_device_message("dev", CONNECTOR_HELLO)
     screen = await hub.open_screen("dev", ["sleep", "60"], **_screen_args())
 
     asked: list[tuple[str, dict]] = []
@@ -59,6 +60,7 @@ async def test_close_and_list_screens_go_through_a_replaced_session_request():
 async def test_screen_queries_count_what_a_replaced_is_online_says():
     hub = DeviceHub()
     await hub.attach_device("dev", FakeDeviceTransport())
+    await hub.on_device_message("dev", CONNECTOR_HELLO)
     project_id = uuid.uuid4()
     await hub.open_screen(
         "dev", ["sleep", "60"], **{**_screen_args(), "project_id": project_id}
@@ -68,3 +70,9 @@ async def test_screen_queries_count_what_a_replaced_is_online_says():
 
     assert hub.screens_in_project(project_id) == []
     assert hub.all_online_screens() == []
+
+
+#: What a connector of this release says first on every connection: among
+#: what it can run, the platform's Python, without which no launch is opened
+#: (`device_hub.sessions.open_screen`).
+CONNECTOR_HELLO = {"t": "hello", "v": 1, "python": True}

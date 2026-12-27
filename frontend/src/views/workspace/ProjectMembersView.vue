@@ -21,6 +21,7 @@ import { useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
 
 import { getAvatarUrl } from '@/utils/materials'
+import { pinLeaving } from '@/utils/motion'
 
 import { useAccountLookup } from '@/composables/useAccountLookup'
 import { useMoveProject } from '@/composables/useMoveProject'
@@ -52,7 +53,7 @@ import LeaveProjectDialog from '@/components/LeaveProjectDialog.vue'
 import MoveProjectDialog from '@/components/MoveProjectDialog.vue'
 import TransferProjectDialog from '@/components/TransferProjectDialog.vue'
 import { t } from '@/i18n'
-import { memberName, memberOriginalName, teammateName } from '@/lib/agentNames'
+import { memberName, memberOriginalName } from '@/lib/agentNames'
 import { agentDmKey } from '@/lib/dm'
 import { isExternalMember } from '@/lib/externalMembers'
 import { mayIn, roleName } from '@/lib/projectPermissions'
@@ -123,15 +124,31 @@ type RosterAgentRow = ProjectMemberRow & {
 type TeammateRow = Pick<
   ProjectAgent,
   'handle' | 'seat_handle' | 'display_name' | 'name_source' | 'is_default' | 'is_active'
->
+> & { name: string; remark?: string | null }
 const teammates = computed<TeammateRow[]>(() => {
-  if (agentsRead.data.value) return agentsRead.data.value.filter((a) => a.is_active)
+  // Public agent metadata does not carry viewer-private names. Join the viewer's
+  // roster by identity, without changing the shared display_name.
+  const remarks = new Map(
+    store.members.flatMap((m) =>
+      [m.user_handle, m.instance_handle].filter((h): h is string => !!h).map((h) => [h, m.remark] as const)
+    )
+  )
+  if (agentsRead.data.value)
+    return agentsRead.data.value
+      .filter((a) => a.is_active)
+      .map((a) => ({
+        ...a,
+        name: a.display_name,
+        remark: remarks.get(a.seat_handle || a.handle) ?? null,
+      }))
   return (store.members as RosterAgentRow[])
     .filter((m) => m.agent && m.active !== false)
     .map((m) => ({
       handle: m.instance_handle || m.user_handle,
       seat_handle: m.user_handle,
       display_name: m.name || m.user_handle,
+      name: m.name || m.user_handle,
+      remark: m.remark ?? null,
       name_source: m.name_source ?? 'human',
       is_default: !!m.project_default,
       is_active: m.active !== false,
@@ -197,7 +214,11 @@ const agents = computed(() =>
   teammates.value.filter((a) => {
     const q = query.value.trim().toLowerCase()
     return (
-      !q || teammateName(a.display_name, a.name_source).toLowerCase().includes(q) || a.handle.toLowerCase().includes(q)
+      !q ||
+      memberName(a).toLowerCase().includes(q) ||
+      memberOriginalName(a).toLowerCase().includes(q) ||
+      a.handle.toLowerCase().includes(q) ||
+      a.seat_handle?.toLowerCase().includes(q)
     )
   })
 )
@@ -538,12 +559,14 @@ useCommands(() => [
       </v-alert>
 
       <div class="mb-6" data-section="people">
-        <div v-if="pendingTransfer" class="pending-transfer mb-2" data-testid="pending-transfer">
-          <span class="t-meta c-muted">{{ t('work.members.pendingTransfer', { name: pendingName }) }}</span>
-          <BaseButton kind="ghost" size="sm" :loading="withdrawing" @click="withdrawTransfer">
-            {{ t('work.members.cancelTransfer') }}
-          </BaseButton>
-        </div>
+        <Transition name="m-fade">
+          <div v-if="pendingTransfer" class="pending-transfer mb-2" data-testid="pending-transfer">
+            <span class="t-meta c-muted">{{ t('work.members.pendingTransfer', { name: pendingName }) }}</span>
+            <BaseButton kind="ghost" size="sm" :loading="withdrawing" @click="withdrawTransfer">
+              {{ t('work.members.cancelTransfer') }}
+            </BaseButton>
+          </div>
+        </Transition>
         <v-card
           v-for="m in people"
           :key="m.user_handle"
@@ -642,35 +665,37 @@ useCommands(() => [
           <span>{{ t('work.members.sectionPending') }}</span
           ><span class="c-muted">{{ invitations.length }}</span>
         </div>
-        <v-card v-for="inv in invitations" :key="inv.id" class="mb-2" variant="outlined">
-          <div class="d-flex align-center pa-3">
-            <UserAvatar
-              :name="inv.invitee_name || inv.invitee_handle"
-              :avatar="inv.invitee_avatar_id == null ? '' : getAvatarUrl(inv.invitee_avatar_id)"
-              :size="36"
-              class="mr-3"
-            />
-            <div class="min-w-0">
-              <div class="d-flex align-center ga-2">
-                <span class="t-title text-truncate">{{ inv.invitee_name || inv.invitee_handle }}</span>
-                <ExternalTag />
+        <TransitionGroup name="m-list" tag="div" class="position-relative" @before-leave="pinLeaving">
+          <v-card v-for="inv in invitations" :key="inv.id" class="mb-2" variant="outlined">
+            <div class="d-flex align-center pa-3">
+              <UserAvatar
+                :name="inv.invitee_name || inv.invitee_handle"
+                :avatar="inv.invitee_avatar_id == null ? '' : getAvatarUrl(inv.invitee_avatar_id)"
+                :size="36"
+                class="mr-3"
+              />
+              <div class="min-w-0">
+                <div class="d-flex align-center ga-2">
+                  <span class="t-title text-truncate">{{ inv.invitee_name || inv.invitee_handle }}</span>
+                  <ExternalTag />
+                </div>
+                <div v-if="inv.invitee_name" class="t-meta c-muted">{{ inv.invitee_handle }}</div>
+                <i18n-t keypath="work.members.pendingBy" tag="div" class="t-meta c-muted">
+                  <template #inviter>
+                    <i18n-t v-if="inv.invited_by_assistant" keypath="work.onBehalf.who" tag="span">
+                      <template #name><UserRef :handle="inv.inviter_handle" /></template>
+                    </i18n-t>
+                    <UserRef v-else :handle="inv.inviter_handle" />
+                  </template>
+                </i18n-t>
               </div>
-              <div v-if="inv.invitee_name" class="t-meta c-muted">{{ inv.invitee_handle }}</div>
-              <i18n-t keypath="work.members.pendingBy" tag="div" class="t-meta c-muted">
-                <template #inviter>
-                  <i18n-t v-if="inv.invited_by_assistant" keypath="work.onBehalf.who" tag="span">
-                    <template #name><UserRef :handle="inv.inviter_handle" /></template>
-                  </i18n-t>
-                  <UserRef v-else :handle="inv.inviter_handle" />
-                </template>
-              </i18n-t>
+              <v-spacer />
+              <BaseButton v-if="canManage" kind="ghost" size="sm" :loading="revoking === inv.id" @click="takeBack(inv)">
+                {{ t('work.members.revoke') }}
+              </BaseButton>
             </div>
-            <v-spacer />
-            <BaseButton v-if="canManage" kind="ghost" size="sm" :loading="revoking === inv.id" @click="takeBack(inv)">
-              {{ t('work.members.revoke') }}
-            </BaseButton>
-          </div>
-        </v-card>
+          </v-card>
+        </TransitionGroup>
       </div>
 
       <div v-if="agents.length" class="mb-6">
@@ -687,18 +712,17 @@ useCommands(() => [
             @keydown.enter="openAgentProfile(a)"
             @keydown.space.prevent="openAgentProfile(a)"
           >
-            <CheeseAvatar
-              :name="teammateName(a.display_name, a.name_source) || a.handle"
-              :handle="a.seat_handle"
-              :size="36"
-              class="mr-3"
-            />
+            <CheeseAvatar :name="memberName(a) || a.handle" :handle="a.seat_handle" :size="36" class="mr-3" />
             <div class="min-w-0">
               <div class="t-title text-truncate">
-                {{ teammateName(a.display_name, a.name_source) || a.handle }}
+                {{ memberName(a) || a.handle }}
                 <span v-if="a.is_default" class="chip-neutral">{{ t('work.members.agentDefault') }}</span>
               </div>
-              <div class="t-meta c-muted">{{ a.handle }}</div>
+              <div class="t-meta c-muted">
+                <span v-if="a.remark && memberOriginalName(a) && memberOriginalName(a) !== a.remark"
+                  >({{ memberOriginalName(a) }}) · </span
+                >{{ a.handle }}
+              </div>
             </div>
             <v-spacer />
             <span class="dm-slot">
@@ -780,20 +804,22 @@ useCommands(() => [
         @keyup.enter="submitInvite"
       />
       <!-- eslint-enable vuejs-accessibility/no-autofocus -->
-      <div v-if="found" class="found-user mb-2" data-testid="found-user">
-        <UserAvatar
-          :name="found.name || found.handle"
-          :avatar="found.avatar_id == null ? '' : getAvatarUrl(found.avatar_id)"
-          :size="32"
-          class="mr-3"
-        />
-        <div class="min-w-0">
-          <div class="t-body found-user__name">{{ found.name || found.handle }}</div>
-          <div class="t-meta c-muted">{{ found.handle }}</div>
+      <Transition name="m-fade">
+        <div v-if="found" class="found-user mb-2" data-testid="found-user">
+          <UserAvatar
+            :name="found.name || found.handle"
+            :avatar="found.avatar_id == null ? '' : getAvatarUrl(found.avatar_id)"
+            :size="32"
+            class="mr-3"
+          />
+          <div class="min-w-0">
+            <div class="t-body found-user__name">{{ found.name || found.handle }}</div>
+            <div class="t-meta c-muted">{{ found.handle }}</div>
+          </div>
+          <v-spacer />
+          <span v-if="alreadyIn" class="t-meta c-muted">{{ t('work.members.alreadyIn') }}</span>
         </div>
-        <v-spacer />
-        <span v-if="alreadyIn" class="t-meta c-muted">{{ t('work.members.alreadyIn') }}</span>
-      </div>
+      </Transition>
     </AdaptiveDialog>
 
     <LeaveProjectDialog v-model="leaveOpen" :project-id="props.projectId" />

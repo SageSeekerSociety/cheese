@@ -5,15 +5,18 @@ import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, exists, literal, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domain.device.credential_host import placed_on
 from app.domain.device.models import (
     DeviceAuthCodeRow,
     DeviceHealthRow,
     DeviceRow,
     DeviceSandboxRow,
     HostedDeviceRow,
+    ModelCredentialHost,
 )
 from app.domain.device.repository import (
     AuthCode,
@@ -87,6 +90,32 @@ class SqlDeviceRepository:
                 self._session.add(hosted)
             hosted.owner_user_id = device.owner_user_id
         await self._session.flush()
+        # Its connection record, if it has one yet, keeps its name. One is
+        # created only where its token is set (`_write_connection`): one with
+        # no token would stand in the way of the record a subscription login
+        # registered with that token creates.
+        await self._session.execute(
+            update(ModelCredentialHost)
+            .where(ModelCredentialHost.id == device.device_id)
+            .values(name=device.name)
+        )
+
+    async def _write_connection(self, device_id: str, **changed: str) -> None:
+        """Write ``changed`` onto the device's connection record — the
+        ``ModelCredentialHost`` with its id, where its token is kept —
+        creating it when there is none."""
+        name = (
+            select(DeviceRow.name)
+            .where(DeviceRow.device_id == device_id)
+            .scalar_subquery()
+        )
+        await self._session.execute(
+            pg_insert(ModelCredentialHost)
+            .values({"id": device_id, "name": name, **changed})
+            .on_conflict_do_update(
+                index_elements=[ModelCredentialHost.id], set_=changed
+            )
+        )
 
     async def note_last_seen(self, device_id: str, at: datetime) -> None:
         # This one column, not the row: it is written while a machine is
@@ -132,33 +161,85 @@ class SqlDeviceRepository:
 
     async def get_device_by_token_digest(self, digest: str) -> Device | None:
         row = await self._session.scalar(
-            select(DeviceRow).where(DeviceRow.token_digest == digest)
+            select(DeviceRow)
+            .join(ModelCredentialHost, ModelCredentialHost.id == DeviceRow.device_id)
+            .where(ModelCredentialHost.token_digest == digest)
         )
         return self._device(row) if row is not None else None
 
     async def set_token_digest(self, device_id: str, digest: str) -> bool:
         # One statement, so two polls racing for the same device cannot both
-        # be handed a token.
+        # be handed a token: its connection record takes the first, and one
+        # that has held a token (now or before it was revoked) takes none.
+        stmt = pg_insert(ModelCredentialHost).from_select(
+            ["id", "name", "token_digest"],
+            select(DeviceRow.device_id, DeviceRow.name, literal(digest)).where(
+                DeviceRow.device_id == device_id
+            ),
+        )
         done = await self._session.execute(
-            update(DeviceRow)
-            .where(DeviceRow.device_id == device_id, DeviceRow.token_digest.is_(None))
-            .values(token_digest=digest)
-            .returning(DeviceRow.device_id)
+            stmt.on_conflict_do_update(
+                index_elements=[ModelCredentialHost.id],
+                set_={"token_digest": stmt.excluded.token_digest},
+                where=ModelCredentialHost.token_digest.is_(None)
+                & ModelCredentialHost.revoked_token_digest.is_(None),
+            ).returning(ModelCredentialHost.id)
         )
         return done.first() is not None
 
     async def replace_token_digest(self, device_id: str, digest: str) -> None:
-        await self._session.execute(
-            update(DeviceRow)
-            .where(DeviceRow.device_id == device_id)
-            .values(token_digest=digest)
-        )
+        await self._write_connection(device_id, token_digest=digest)
 
     async def delete_device(self, device_id: str) -> None:
         await self._session.execute(
             delete(DeviceRow).where(DeviceRow.device_id == device_id)
         )
         await self._session.flush()
+
+    async def delete_connection(self, device_id: str) -> None:
+        await self._session.execute(
+            delete(ModelCredentialHost).where(ModelCredentialHost.id == device_id)
+        )
+        await self._session.flush()
+
+    async def credential_hosts_sharing(self, device_id: str) -> list[str]:
+        # A device's connection record has its id.
+        return list(
+            await self._session.scalars(
+                select(ModelCredentialHost.id).where(
+                    ModelCredentialHost.id == device_id,
+                    ModelCredentialHost.token_digest.is_not(None),
+                )
+            )
+        )
+
+    async def unenrolled_connection(self, digest: str) -> str | None:
+        return await self._session.scalar(
+            select(ModelCredentialHost.id)
+            .outerjoin(DeviceRow, DeviceRow.device_id == ModelCredentialHost.id)
+            .where(
+                ModelCredentialHost.token_digest == digest,
+                DeviceRow.device_id.is_(None),
+            )
+        )
+
+    async def lock_unenrolled_connection(self, connection_id: str) -> bool:
+        # The lock `credential_host.release` takes before it revokes.
+        live = await self._session.scalar(
+            select(ModelCredentialHost.id)
+            .where(
+                ModelCredentialHost.id == connection_id,
+                ModelCredentialHost.token_digest.is_not(None),
+            )
+            .with_for_update()
+        )
+        if live is None or await self._session.get(DeviceRow, live) is not None:
+            return False
+        # A machine removed while an environment was still placed on it is
+        # never enrolled under its old id again: that environment names the
+        # machine by id alone, and would reach whoever enrolls it next
+        # (`machine.session_work`, a re-bind is a new device id).
+        return not await self._session.scalar(select(exists(placed_on(live))))
 
     async def list_enrolled_by(self, owner_user_id: int) -> list[Device]:
         rows = (

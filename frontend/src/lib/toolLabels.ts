@@ -60,6 +60,7 @@ export const TOOL_LABELS: Record<string, string> = {
   // 工具表说出来。`cheese_<命令>` 那几条（`cheese_worktree` 等）给旧记录用：pi
   // 房间曾把 CLI 的命令当工具，现在和别的骨架一样在 bash 里跑 `cheese …`。
   chat_send: 'toolLabels.chatSend',
+  chat_react: 'toolLabels.chatReact',
   'cheese_chat.edit': 'toolLabels.chatEdit',
   todo_write: 'toolLabels.todoWrite',
   'cheese_chat.list': 'toolLabels.cheeseChatList',
@@ -74,6 +75,7 @@ export const TOOL_LABELS: Record<string, string> = {
   cheese_canvas: 'toolLabels.cheeseCanvas',
   cheese_room: 'toolLabels.cheeseRoom',
   cheese_card: 'toolLabels.cheeseCard',
+  cheese_hand_in: 'toolLabels.cheeseHandIn',
   cheese_feedback: 'toolLabels.cheeseFeedback',
   cheese_skill: 'toolLabels.cheeseSkill',
   cheese_session: 'toolLabels.cheeseSession',
@@ -81,10 +83,15 @@ export const TOOL_LABELS: Record<string, string> = {
   cheese_library: 'toolLabels.cheeseLibrary',
   cheese_problem: 'toolLabels.cheeseProblem',
   cheese_inbox: 'toolLabels.cheeseInbox',
-  'cheese_memory.save': 'toolLabels.cheeseMemory',
-  'cheese_memory.read': 'toolLabels.cheeseMemory',
-  'cheese_memory.forget': 'toolLabels.cheeseMemory',
+  // 文档芝士读项目共享记忆的那一个动词。
   'cheese_memory.project': 'toolLabels.cheeseMemoryProject',
+  // 房间和个人芝士的 `cheese_memory` 是同样五个动词：一步就叫「记忆」，做了什么、
+  // 动的是哪一条写在后面（`toolPreview`）。
+  'cheese_memory.list': 'toolLabels.cheeseMemoryStep',
+  'cheese_memory.read': 'toolLabels.cheeseMemoryStep',
+  'cheese_memory.create': 'toolLabels.cheeseMemoryStep',
+  'cheese_memory.update': 'toolLabels.cheeseMemoryStep',
+  'cheese_memory.delete': 'toolLabels.cheeseMemoryStep',
   'cheese_library.read': 'toolLabels.cheeseLibraryRead',
   'cheese_doc.set': 'toolLabels.cheeseDocSet',
   'cheese_doc.get': 'toolLabels.cheeseDocGet',
@@ -104,6 +111,12 @@ export const TOOL_LABELS: Record<string, string> = {
   'cheese_task.close': 'toolLabels.cheeseCloseTask',
   'cheese_task.reopen': 'toolLabels.cheeseReopenTask',
   'cheese_task.state': 'toolLabels.cheeseTaskState',
+  'cheese_task.tell': 'toolLabels.cheeseTaskTell',
+  'cheese_task.look': 'toolLabels.cheeseTaskLook',
+  'cheese_task.report': 'toolLabels.cheeseTaskReport',
+  'cheese_task.accept': 'toolLabels.cheeseTaskAccept',
+  'cheese_hand_in.prepare': 'toolLabels.cheeseHandInPrepare',
+  'cheese_hand_in.confirm': 'toolLabels.cheeseHandInConfirm',
   cheese_push_fix: 'toolLabels.cheesePushFix',
   'cheese_web.fetch': 'toolLabels.cheeseFetch',
   // 个人芝士的工具（backend/sandbox/cheese 的 DELEGATED_TOOLS）。
@@ -317,6 +330,28 @@ export function toolLabel(name: string, args?: unknown): string {
   const short = name.replace(MCP_PREFIX, '')
   const key: string | undefined = TOOL_LABELS[toolKey(short, args)] ?? TOOL_LABELS[short]
   return key === undefined ? short : t(key)
+}
+
+/** 记忆的一步，动词后面那一截：做了什么、动的是哪一条。 */
+const MEMORY_STEPS: Record<string, string> = {
+  'cheese_memory.read': 'toolLabels.memoryStepRead',
+  'cheese_memory.create': 'toolLabels.memoryStepCreate',
+  'cheese_memory.update': 'toolLabels.memoryStepUpdate',
+  'cheese_memory.delete': 'toolLabels.memoryStepDelete',
+}
+
+/** 现场一步里跟在动词后面的那一截。后端给的 `preview` 是参数里的一截原文（记忆
+ *  那一步是名字，翻一页是 `team` / `private`）；记忆的动词都叫「记忆」，所以这里把
+ *  做了什么也写进去。参数不是这个形状的（别人的私人记忆，名字的位置上是后端换进去
+ *  的那句话；演示里只写了一句话）就照 `preview` 原样给。 */
+export function toolPreview(part: { name?: string; action?: string; input?: unknown; preview?: string }): string {
+  const key = part.action || toolKey(part.name ?? '', part.input)
+  const input = (part.input !== null && typeof part.input === 'object' ? part.input : {}) as Record<string, unknown>
+  if (key === 'cheese_memory.list' && (input.scope === 'team' || input.scope === 'private'))
+    return t(input.scope === 'team' ? 'toolLabels.memoryStepListTeam' : 'toolLabels.memoryStepListPrivate')
+  const step = MEMORY_STEPS[key]
+  if (step && typeof input.name === 'string' && input.name) return t(step, { name: input.name })
+  return part.preview ?? ''
 }
 
 // ---- 现场圆点分级: platform action (solid) vs plain work (faint) ----

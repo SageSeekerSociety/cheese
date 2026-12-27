@@ -14,6 +14,7 @@ from app.core.db import SessionFactory
 from app.core.errors import ValidationError
 from app.core.sentences import say
 from app.domain.agent.device_hub import device_hub
+from app.domain.device.disconnect import disconnect_once_committed
 from app.domain.device.models import DeviceRow
 from app.domain.device.supply import Supply
 from app.domain.device.wiring import sql_device_service
@@ -26,6 +27,7 @@ from app.domain.machine.models import (
     CloudHost,
     MachineStatus,
     WarmMachine,
+    sandbox_image_ready,
     warm_pool_target,
 )
 from app.domain.machine.repositories import CloudHostRepository
@@ -132,6 +134,7 @@ class WarmPoolService:
             if (
                 not warm.device_id
                 or warm.sandbox_disk_gb is None
+                or not sandbox_image_ready(warm)
                 or not device_hub.is_online(warm.device_id)
             ):
                 continue
@@ -171,6 +174,7 @@ class WarmPoolService:
                 memory_mb=body["memoryMb"],
                 disk_gb=body["diskGb"],
                 sandbox_disk_gb=warm.sandbox_disk_gb,
+                sandbox_image=warm.sandbox_image,
                 status=MachineStatus.starting,
                 ip=warm.ip,
                 ai_mode=body.get("aiMode", "none"),
@@ -540,6 +544,7 @@ class WarmPoolService:
                 sandboxes=True,
             )
             row.sandbox_disk_gb = enrollment.sandbox_disk_gb(output)
+            row.sandbox_image = enrollment.sandbox_image.default_image()["reference"]
             row.enrolled_at = datetime.now(UTC)
             row.bootstrap_key = None
         if row.device_id and device_hub.is_online(row.device_id):
@@ -580,6 +585,7 @@ class WarmPoolService:
                 await self.devices.delete_platform_provisioned(
                     row.device_id, actor_user_id=device.owner_user_id
                 )
+                disconnect_once_committed(self.session, device_hub, row.device_id)
         row.state = "deleted"
         row.bootstrap_key = None
         await self.session.commit()

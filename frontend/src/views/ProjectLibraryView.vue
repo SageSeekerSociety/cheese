@@ -19,6 +19,7 @@
 // 哪一份和写操作接到地址与状态上（`useLibrarySelection`／`useLibraryTransfers`）、摆出
 // 这一列和右栏。每一行长什么样在 `library/LibraryRows.vue`。
 import type { LocationQueryRaw } from 'vue-router'
+import type { ProjectChange } from '@/cx_types'
 import type { ListedDocument } from '../api/projectDocuments'
 import type { LibraryFile, LibraryFolder } from '../lib/libraryApi'
 import type { LibrarySort } from '../lib/libraryQuery'
@@ -28,10 +29,12 @@ import { useRoute, useRouter } from 'vue-router'
 import { useDisplay } from 'vuetify'
 import { useQuery } from '@tanstack/vue-query'
 
+import { listProjectChanges } from '../api'
 import DocMoveDialog from '../components/library/DocMoveDialog.vue'
 import DocShareDialog from '../components/library/DocShareDialog.vue'
 import LibraryDocumentHits from '../components/library/LibraryDocumentHits.vue'
 import LibraryDocumentPage from '../components/library/LibraryDocumentPage.vue'
+import ProjectFilesEntry from '../components/library/ProjectFilesEntry.vue'
 import { useDocumentMove } from '../composables/useDocumentMove'
 import { useDocumentShare } from '../composables/useDocumentShare'
 import { useLibraryDocuments } from '../composables/useLibraryDocuments'
@@ -129,6 +132,28 @@ const pages = useLibraryPages(
   () => !props.docId
 )
 const { rows: entries, loading, loadFailed, loadReason } = pages
+
+// 项目文件那一行：项目里有提交才有（`listProjectChanges` 问到最近一次）。资料库不等它，
+// 问不到——还没有提交、代码托管服务慢或断了——就不画这一行，资料库照常。整页开着一份
+// 文档时不画列表，也就不问。
+const projectFilesLatest = ref<ProjectChange | null>(null)
+watch(
+  () => (props.docId ? null : props.projectId),
+  async (projectId) => {
+    projectFilesLatest.value = null
+    if (!projectId) return
+    try {
+      const [latest] = await listProjectChanges(projectId, { limit: 1 })
+      if (props.projectId === projectId) projectFilesLatest.value = latest ?? null
+    } catch {
+      projectFilesLatest.value = null
+    }
+  },
+  { immediate: true }
+)
+function openProjectFiles() {
+  void router.push({ name: 'project-library-files', params: { projectId: props.projectId } })
+}
 const inFolder = computed(() => browsing.value && !!dir.value)
 // 这一层是只读的（项目资料库里的 `题目/`）：服务端在每一行上说，这里只看它。
 const readonlyHere = computed(
@@ -437,14 +462,18 @@ function read(file: LibraryFile) {
           :error="loadReason || null"
           @retry="pages.reset()"
         />
-        <p v-if="actionError" role="alert" class="t-body c-danger">{{ actionError }}</p>
-        <p v-if="uploadProgress" role="status" class="t-body c-muted">
-          {{
-            uploadProgress.percent >= 100
-              ? t('work.library.uploadProcessing', uploadProgress)
-              : t('work.library.uploadProgress', uploadProgress)
-          }}
-        </p>
+        <Transition name="m-fade">
+          <p v-if="actionError" role="alert" class="t-body c-danger">{{ actionError }}</p>
+        </Transition>
+        <Transition name="m-fade">
+          <p v-if="uploadProgress" role="status" class="t-body c-muted">
+            {{
+              uploadProgress.percent >= 100
+                ? t('work.library.uploadProcessing', uploadProgress)
+                : t('work.library.uploadProgress', uploadProgress)
+            }}
+          </p>
+        </Transition>
 
         <div v-if="anything" class="library__tools">
           <v-text-field
@@ -528,56 +557,63 @@ function read(file: LibraryFile) {
           @keep="make"
         />
 
-        <LibraryRows
-          v-if="entries.length"
-          :rows="entries"
-          :scroller="listEl"
-          :selected-path="selectedPath"
-          :busy="busy"
-          :browsing="browsing"
-          :members="workspace.members"
-          :agent-name="workspace.agentName"
-          @open-file="open"
-          @open-folder="goTo"
-          @open-doc="openDoc"
-          @download="download"
-          @replace="pickReplacement"
-          @rename="startRename"
-          @versions="showVersions"
-          @delete="askRemove"
-          @delete-doc="askRemoveDoc"
+        <ProjectFilesEntry
+          v-if="projectFilesLatest && browsing && !dir"
+          :latest="projectFilesLatest"
+          @open="openProjectFiles"
         />
+        <Transition name="m-reveal">
+          <LibraryRows
+            v-if="entries.length"
+            :rows="entries"
+            :scroller="listEl"
+            :selected-path="selectedPath"
+            :busy="busy"
+            :browsing="browsing"
+            :members="workspace.members"
+            :agent-name="workspace.agentName"
+            @open-file="open"
+            @open-folder="goTo"
+            @open-doc="openDoc"
+            @download="download"
+            @replace="pickReplacement"
+            @rename="startRename"
+            @versions="showVersions"
+            @delete="askRemove"
+            @delete-doc="askRemoveDoc"
+          />
 
-        <BaseEmptyState
-          v-else-if="inFolder && !loading"
-          size="inline"
-          align="center"
-          class="library__empty"
-          :title="t('work.library.folderEmpty')"
-        />
-        <!-- Files exist but the search/type filter hid them: say "filtered out",
+          <BaseEmptyState
+            v-else-if="inFolder && !loading"
+            size="inline"
+            align="center"
+            class="library__empty"
+            :title="t('work.library.folderEmpty')"
+          />
+          <!-- Files exist but the search/type filter hid them: say "filtered out",
              distinct from "no files yet", and offer one-click clear (§8.1). -->
-        <BaseEmptyState
-          v-else-if="
-            !browsing &&
-            !loading &&
-            !(searching && docs.searching.value) &&
-            !(searching && (docs.found.value?.library.length || docs.found.value?.rooms.length))
-          "
-          size="inline"
-          align="center"
-          class="library__empty"
-          :title="t('work.library.noMatch')"
-          :action="t('work.library.clearFilters')"
-          @action="clearFilters"
-        />
-        <BaseEmptyState
-          v-else-if="!loadFailed && !loading"
-          size="inline"
-          align="center"
-          class="library__empty"
-          :title="t('work.library.empty')"
-        />
+          <BaseEmptyState
+            v-else-if="
+              !browsing &&
+              !loading &&
+              !(searching && docs.searching.value) &&
+              !(searching && (docs.found.value?.library.length || docs.found.value?.rooms.length))
+            "
+            size="inline"
+            align="center"
+            class="library__empty"
+            :title="t('work.library.noMatch')"
+            :action="t('work.library.clearFilters')"
+            @action="clearFilters"
+          />
+          <BaseEmptyState
+            v-else-if="!loadFailed && !loading"
+            size="inline"
+            align="center"
+            class="library__empty"
+            :title="t('work.library.empty')"
+          />
+        </Transition>
         <div
           v-if="loading && entries.length"
           class="py-4 text-center"
@@ -589,18 +625,20 @@ function read(file: LibraryFile) {
       </section>
 
       <!-- 这一份：桌面上在右边一栏，手机上是整一页。 -->
-      <LibraryFileDetail
-        v-if="selected"
-        :shelf="projectId"
-        :file="selected"
-        :wide="mdAndUp"
-        :revision="revision"
-        :busy="busy === selected.path"
-        :read="read(selected)"
-        @download="download(selected)"
-        @replace="pickReplacement(selected)"
-        @close="close"
-      />
+      <Transition name="m-reveal">
+        <LibraryFileDetail
+          v-if="selected"
+          :shelf="projectId"
+          :file="selected"
+          :wide="mdAndUp"
+          :revision="revision"
+          :busy="busy === selected.path"
+          :read="read(selected)"
+          @download="download(selected)"
+          @replace="pickReplacement(selected)"
+          @close="close"
+        />
+      </Transition>
     </div>
 
     <LibraryVersionsDialog
@@ -769,6 +807,7 @@ function read(file: LibraryFile) {
   flex: none;
   transition:
     background-color var(--dur-quick) var(--ease-standard),
+    border-color var(--dur-quick) var(--ease-standard),
     color var(--dur-quick) var(--ease-standard);
 }
 

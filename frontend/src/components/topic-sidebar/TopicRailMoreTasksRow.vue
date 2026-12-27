@@ -3,6 +3,8 @@
 // 这一行就地把频道里其余进行中的任务展开在下面，再点一下收回去。它不换页：去「全部
 // 任务」那一页走频道的 ⋯。和任务行同一种行（同字号、同一条竖线、同一条文字左缘），
 // 只是字淡一档。
+import FoldChevron from '@/components/motion/FoldChevron.vue'
+
 const props = withDefaults(
   defineProps<{
     channelId: string
@@ -27,9 +29,7 @@ const emit = defineEmits<{
     @click="emit('toggle', channelId)"
   >
     <span class="rail-more__label">{{ label }}</span>
-    <v-icon size="16" class="rail-more__chevron" aria-hidden="true">{{
-      expanded ? 'mdi-chevron-up' : 'mdi-chevron-down'
-    }}</v-icon>
+    <FoldChevron :open="expanded" closed="down" class="rail-more__chevron" />
   </button>
 </template>
 

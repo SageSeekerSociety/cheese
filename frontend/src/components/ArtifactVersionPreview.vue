@@ -20,7 +20,8 @@ import PreviewPages from './panels/preview/PreviewPages.vue'
 import PreviewSheet from './panels/preview/PreviewSheet.vue'
 import PreviewSlides from './panels/preview/PreviewSlides.vue'
 
-// 交付的某一版只读：PDF 和幻灯片上那颗「标一处」在这里接不住，不摆。
+// 交付的某一版只读：PDF 和幻灯片上那颗「标一处」在这里接不住，不摆；图上那排画图工具
+// 画的每一样也没有去处，一并收掉。
 provide(PREVIEW_MARKABLE, false)
 
 const props = withDefaults(
@@ -47,32 +48,34 @@ const { data, imageUrl, text, loading, error, suffix, view } = useArtifactVersio
       <h3 class="t-title">{{ t('tasks.artifactComparison.version', { number: version.number }) }}</h3>
       <p class="t-body c-muted">{{ version.filename || version.subject }}</p>
     </header>
-    <p v-if="loading" class="pa-4 t-body" role="status">{{ t('tasks.artifactComparison.loadingPreview') }}</p>
-    <p v-else-if="error" class="pa-4 t-body c-danger" role="alert">{{ error }}</p>
-    <a
-      v-else-if="version.kind === 'link' && version.url"
-      class="pa-4 t-body version-link"
-      :href="version.url"
-      target="_blank"
-      rel="noopener noreferrer"
-      >{{ version.url }}</a
-    >
-    <div v-else-if="data" class="version-preview__body">
-      <PreviewSlides v-if="SLIDE_SUFFIXES.has(suffix)" :data="data" :title="version.filename || ''" />
-      <PreviewPages v-else-if="view === 'pages'" :data="data" />
-      <PreviewSheet v-else-if="view === 'sheet'" :data="data" :kind="sheetKindOf(suffix)" />
-      <PreviewMarkdown v-else-if="view === 'markdown' && text !== null" :source="text" />
-      <PreviewCode v-else-if="view === 'code' && text !== null" :source="text" :language="codeLanguageOf(suffix)" />
-      <DesignImage
-        v-else-if="imageUrl"
-        :src="imageUrl"
-        :alt="version.filename || ''"
-        :identity="`${artifactId}:${version.card_id}`"
-      />
-      <pre v-else-if="text !== null" class="pa-3 t-body">{{ text }}</pre>
-      <p v-else class="pa-4 t-body c-muted">{{ t('tasks.artifactComparison.downloadOnly') }}</p>
-    </div>
-    <p v-else class="pa-4 t-body c-muted">{{ t('tasks.artifactComparison.noPreview') }}</p>
+    <Transition name="m-reveal">
+      <p v-if="loading" class="pa-4 t-body" role="status">{{ t('tasks.artifactComparison.loadingPreview') }}</p>
+      <p v-else-if="error" class="pa-4 t-body c-danger" role="alert">{{ error }}</p>
+      <a
+        v-else-if="version.kind === 'link' && version.url"
+        class="pa-4 t-body version-link"
+        :href="version.url"
+        target="_blank"
+        rel="noopener noreferrer"
+        >{{ version.url }}</a
+      >
+      <div v-else-if="data" class="version-preview__body">
+        <PreviewSlides v-if="SLIDE_SUFFIXES.has(suffix)" :data="data" :title="version.filename || ''" />
+        <PreviewPages v-else-if="view === 'pages'" :data="data" />
+        <PreviewSheet v-else-if="view === 'sheet'" :data="data" :kind="sheetKindOf(suffix)" />
+        <PreviewMarkdown v-else-if="view === 'markdown' && text !== null" :source="text" />
+        <PreviewCode v-else-if="view === 'code' && text !== null" :source="text" :language="codeLanguageOf(suffix)" />
+        <DesignImage
+          v-else-if="imageUrl"
+          :src="imageUrl"
+          :alt="version.filename || ''"
+          :identity="`${artifactId}:${version.card_id}`"
+        />
+        <pre v-else-if="text !== null" class="pa-3 t-body">{{ text }}</pre>
+        <p v-else class="pa-4 t-body c-muted">{{ t('tasks.artifactComparison.downloadOnly') }}</p>
+      </div>
+      <p v-else class="pa-4 t-body c-muted">{{ t('tasks.artifactComparison.noPreview') }}</p>
+    </Transition>
   </section>
 </template>
 

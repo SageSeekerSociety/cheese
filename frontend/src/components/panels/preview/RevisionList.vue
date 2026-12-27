@@ -17,6 +17,8 @@
 import type { DocumentRevisionsBundle } from '../../../composables/useDocumentRevisions'
 import type { DocumentRevision } from '../../../cx_types'
 
+import { pinLeaving } from '@/utils/motion'
+
 import { isLibraryPath } from '../../../lib/library'
 
 import BaseButton from '@/components/base/BaseButton.vue'
@@ -43,76 +45,84 @@ function reads(row: DocumentRevision): string {
 <template>
   <!-- 一根柱子，两种内容：清单，或者一句「没读出来」。读不出清单时文档照旧显示——
        丢掉的是清单，而那份文档仍然是这个文件现在的样子。 -->
-  <aside v-if="props.revs.error.value || props.revs.revisions.value.length" class="revs" data-testid="revisions">
-    <v-alert v-if="props.revs.error.value" type="warning" density="compact" class="mb-2">
-      {{ props.revs.error.value }}
-    </v-alert>
+  <Transition name="m-reveal">
+    <aside v-if="props.revs.error.value || props.revs.revisions.value.length" class="revs" data-testid="revisions">
+      <v-alert v-if="props.revs.error.value" type="warning" density="compact" class="mb-2">
+        {{ props.revs.error.value }}
+      </v-alert>
 
-    <div v-if="props.revs.revisions.value.length" class="revs__bar">
-      <span class="revs__count t-eyebrow">
-        {{ t('work.room.revisions.count', { count: props.revs.revisions.value.length }) }}
-      </span>
-      <v-spacer />
-      <BaseButton
-        v-if="!props.revs.readOnly.value"
-        kind="ghost"
-        size="sm"
-        :disabled="props.revs.deciding.value > 0"
-        @click="props.revs.decide({ accept: props.revs.revisions.value.map((r) => r.number) })"
+      <div v-if="props.revs.revisions.value.length" class="revs__bar">
+        <span class="revs__count t-eyebrow">
+          {{ t('work.room.revisions.count', { count: props.revs.revisions.value.length }) }}
+        </span>
+        <v-spacer />
+        <BaseButton
+          v-if="!props.revs.readOnly.value"
+          kind="ghost"
+          size="sm"
+          :disabled="props.revs.deciding.value > 0"
+          @click="props.revs.decide({ accept: props.revs.revisions.value.map((r) => r.number) })"
+        >
+          {{ t('work.room.revisions.acceptAll') }}
+        </BaseButton>
+        <BaseButton
+          v-if="!props.revs.readOnly.value"
+          kind="ghost"
+          size="sm"
+          :disabled="props.revs.deciding.value > 0"
+          @click="props.revs.decide({ reject: props.revs.revisions.value.map((r) => r.number) })"
+        >
+          {{ t('work.room.revisions.rejectAll') }}
+        </BaseButton>
+      </div>
+
+      <p v-if="props.revs.readOnly.value && props.revs.revisions.value.length" class="revs__note t-meta">
+        {{
+          isLibraryPath(props.path ?? '')
+            ? t('work.room.revisions.libraryReadOnly')
+            : t('work.room.revisions.readOnlyNote')
+        }}
+      </p>
+
+      <TransitionGroup
+        v-if="props.revs.revisions.value.length"
+        tag="ul"
+        name="m-list"
+        class="revs__list"
+        @before-leave="pinLeaving"
       >
-        {{ t('work.room.revisions.acceptAll') }}
-      </BaseButton>
-      <BaseButton
-        v-if="!props.revs.readOnly.value"
-        kind="ghost"
-        size="sm"
-        :disabled="props.revs.deciding.value > 0"
-        @click="props.revs.decide({ reject: props.revs.revisions.value.map((r) => r.number) })"
-      >
-        {{ t('work.room.revisions.rejectAll') }}
-      </BaseButton>
-    </div>
-
-    <p v-if="props.revs.readOnly.value && props.revs.revisions.value.length" class="revs__note t-meta">
-      {{
-        isLibraryPath(props.path ?? '')
-          ? t('work.room.revisions.libraryReadOnly')
-          : t('work.room.revisions.readOnlyNote')
-      }}
-    </p>
-
-    <ul v-if="props.revs.revisions.value.length" class="revs__list">
-      <li v-for="row in props.revs.revisions.value" :key="row.number" class="revs__item">
-        <div class="revs__what">{{ reads(row) }}</div>
-        <div class="revs__who t-meta">
-          {{
-            t('work.room.revisions.where', {
-              paragraph: row.paragraph,
-              author: row.author || t('work.room.revisions.anonymous'),
-            })
-          }}
-        </div>
-        <div v-if="!props.revs.readOnly.value" class="revs__acts">
-          <BaseButton
-            kind="ghost"
-            size="sm"
-            :disabled="props.revs.deciding.value > 0"
-            @click="props.revs.decide({ accept: [row.number] })"
-          >
-            {{ t('work.room.revisions.accept') }}
-          </BaseButton>
-          <BaseButton
-            kind="ghost"
-            size="sm"
-            :disabled="props.revs.deciding.value > 0"
-            @click="props.revs.decide({ reject: [row.number] })"
-          >
-            {{ t('work.room.revisions.reject') }}
-          </BaseButton>
-        </div>
-      </li>
-    </ul>
-  </aside>
+        <li v-for="row in props.revs.revisions.value" :key="row.number" class="revs__item">
+          <div class="revs__what">{{ reads(row) }}</div>
+          <div class="revs__who t-meta">
+            {{
+              t('work.room.revisions.where', {
+                paragraph: row.paragraph,
+                author: row.author || t('work.room.revisions.anonymous'),
+              })
+            }}
+          </div>
+          <div v-if="!props.revs.readOnly.value" class="revs__acts">
+            <BaseButton
+              kind="ghost"
+              size="sm"
+              :disabled="props.revs.deciding.value > 0"
+              @click="props.revs.decide({ accept: [row.number] })"
+            >
+              {{ t('work.room.revisions.accept') }}
+            </BaseButton>
+            <BaseButton
+              kind="ghost"
+              size="sm"
+              :disabled="props.revs.deciding.value > 0"
+              @click="props.revs.decide({ reject: [row.number] })"
+            >
+              {{ t('work.room.revisions.reject') }}
+            </BaseButton>
+          </div>
+        </li>
+      </TransitionGroup>
+    </aside>
+  </Transition>
 </template>
 
 <style scoped>
@@ -139,6 +149,7 @@ function reads(row: DocumentRevision): string {
   color: var(--faint);
 }
 .revs__list {
+  position: relative;
   list-style: none;
   padding: 0;
   margin: 0;

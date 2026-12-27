@@ -8,7 +8,7 @@ defineEmits<{ (e: 'click'): void }>()
 <template>
   <button
     type="button"
-    class="doc-edit-btn"
+    class="doc-edit-btn pressable"
     :class="{ 'doc-edit-btn--strong': strong }"
     :disabled="disabled"
     @click="$emit('click')"
@@ -35,7 +35,8 @@ defineEmits<{ (e: 'click'): void }>()
   cursor: pointer;
   transition:
     background var(--dur-quick) var(--ease-standard),
-    color var(--dur-quick) var(--ease-standard);
+    color var(--dur-quick) var(--ease-standard),
+    transform var(--dur-quick) var(--ease-out);
 }
 .doc-edit-btn:hover:not(:disabled) {
   background: var(--fill);

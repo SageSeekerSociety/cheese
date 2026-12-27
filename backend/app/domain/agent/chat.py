@@ -15,12 +15,11 @@ Turn intake, transport steps, durable writes and live state have separate owners
 import asyncio
 import logging
 import uuid
-from functools import partial
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.errors import BaseError, ValidationError
-from app.domain.agent import own_limit, runner_reports, turn_inputs
+from app.domain.agent import own_limit, runner_reports, session_state, turn_inputs
 
 # 兼容门面：`ChatService` 的四块职责分在同目录的四个 mixin 里，类继承顺序即下面
 # 这一列。方法体里的 `self.` 一格没动，所以子类覆盖、类属性读取和测试的
@@ -31,18 +30,6 @@ from app.domain.agent.chat_lifecycle import TurnLifecycle
 from app.domain.agent.chat_live_input import LiveInput
 from app.domain.agent.chat_places import ConversationPlaces
 from app.domain.agent.compute import ComputePool
-
-# 兼容门面：现场事件行的渲染搬去了 `event_lines.py`（那里有直接的单测）。
-# 这里重新导出，`app.domain.agent.chat` 仍是既有调用点与测试的导入路径；下面
-# 带 noqa 的几个本文件不用 —— 它们是被搬走的落库那几步的零件，测试仍然从
-# chat.py 导它们。
-from app.domain.agent.event_lines import (
-    _CHANGE_FILES_LISTED,  # noqa: F401 — 搬走的常量，这里仍然导得出来
-    _change_summary_meta,  # noqa: F401 — 测试仍从 chat.py 导它
-    _Changeset,  # noqa: F401 — 测试仍从 chat.py 导它
-    _diff_file_stats,  # noqa: F401 — 测试仍从 chat.py 导它
-    _format_change_summary,  # noqa: F401 — 测试仍从 chat.py 导它
-)
 from app.domain.agent.gateway import LlmGateway
 
 # 兼容门面：这一轮的模型与它的用量账（准入前解析模型/环境/网关 key，轮次结束后把
@@ -62,15 +49,7 @@ from app.domain.agent.gateway_usage import (
 )
 from app.domain.agent.harness import SessionRef
 from app.domain.agent.input_registration import confirm_receipt
-
-# 兼容门面：记忆的对账与整理（连同它们按房间记的四份状态）搬去了
-# `memory_ledger.py`（那里有整簇的文档）。`ChatService` 上留
-# `sweep_memory_dreams` / `run_memory_dream` 两行委托，调用点一格没动；
-# `_output_tokens_since` 搬走后本文件不用，只是给外部（测试）留的导入路径。
-from app.domain.agent.memory_ledger import (
-    MemoryLedger,
-    _output_tokens_since,  # noqa: F401 — 测试仍从 chat.py 导它
-)
+from app.domain.agent.memory_ledger import DreamRunner
 
 # 兼容门面：点名解析、通知与 refs 搬去了 `mentions.py`（那里有直接的单测）。
 # 这里重新导出，`app.domain.agent.chat` 仍是既有调用点与测试的导入路径；下面带
@@ -113,18 +92,10 @@ from app.domain.agent.reads import Report
 from app.domain.agent.recovery import SessionRecovery
 from app.domain.agent.room import reads as room_reads
 from app.domain.agent.room.sessions import RoomSessions
-
-# Compose the actual changeset/event owners with this root's session capability.
-from app.domain.agent.room_events import (
-    _known_commits,
-    _turn_changeset,
-)
 from app.domain.agent.service import AgentUsage
 from app.domain.agent.session_turn_events import SessionTurnEvents
-from app.domain.agent.skills import NATIVE_CHAT_GUIDANCE
 from app.domain.agent.turn.intake.assistant import AssistantMessages
 from app.domain.agent.turn.intake.completion import TurnCompletion
-from app.domain.agent.turn.intake.events import _persist_change_summary
 from app.domain.agent.turn.intake.hooks import HookEvents
 from app.domain.agent.turn.intake.human import HumanMessages
 from app.domain.agent.turn.intake.native_turns import NativeTurns
@@ -155,7 +126,7 @@ class ChatService(
 ):
     """会话编排的组合根。
 
-    自己只留初始化与协作者装配（`live`、`_memory`、`prewarm`、几张
+    自己只留初始化与协作者装配（`live`、`prewarm`、几张
     `HookEvents`/`TurnCompletion` 的工厂）以及跨块共用、被别处按名字叫的那几样
     （`_agent_handle`、`_pass_policy_gate`、网关那一段的一行委托）。四块职责在
     `chat_admission` / `chat_live_input` / `chat_places` / `chat_lifecycle` 里，
@@ -202,27 +173,16 @@ class ChatService(
         # LiteLLM gateway ADMIN client (L1/L2 — defined in
         # `app.domain.agent.gateway`). None = off.
         self._gateway = gateway
-        # 记忆的对账（铺下去 / 收回来）走的是会话那条通道，所以回调挂在这里，
-        # 由 harness 在两个时刻问它：输入之前、会话停下来之后（runner 报会话空闲）。这一簇连同它按
-        # 房间记的四份状态都在 `memory_ledger.py` 里；它会用到的协作者显式
-        # 传进去（`gateway` 要先建好），留在 `ChatService` 上的
-        # 只有 `_lock_for` 和 `_model_kwargs` 两件同事还在用的东西。
-        self._memory: MemoryLedger = MemoryLedger(
-            sessions=session_factory,
-            compute=compute,
-            gateway=gateway,
-            host=self,
-        )
+        #: 项目记忆的整理（`memory_ledger.py`）。它的每一份调用发在项目的整理 key
+        #: 上，key 由这里发放（`project_gateway_key`）。
+        self._dreams = DreamRunner(sessions=session_factory, gateway=gateway, host=self)
         #: Brings a seat that went quiet up to date (`agent.prewarm`).
         self.prewarm = SeatPrewarm(self)
         self._compute.report_to(
             room_reads.reader(self),
             unread=self.oldest_unread_at,
-            memory=self._memory.sync,
             quiet=self.prewarm.nudge,
         )
-        # Keep the publication contract present before native skills are invoked.
-        self._skills = NATIVE_CHAT_GUIDANCE
         # Strong refs to in-flight background tasks (asyncio only keeps weak
         # refs; without this a pending commit could be GC'd).
         self._background_tasks: set[asyncio.Task] = set()
@@ -251,16 +211,13 @@ class ChatService(
             self._turn_preparation = TurnPreparation(
                 self._sessions,
                 compute=self._compute,
-                memory=self._memory,
                 base_prompt=self._base_prompt,
-                skills=self._skills,
                 model_options=self._model_kwargs,
                 refuse=self._refuse_turn,
                 live=self.live,
                 send_effects=SendEffects(
                     post_system_event=self.post_system_event,
                     consume_hook_event=self.hook_events.accept,
-                    known_commits=partial(_known_commits, self._sessions),
                     register_input=self._input_registrar,
                     open_interval=turn_inputs.open_interval_with_input,
                     retire_failed=turn_inputs.retire_failed,
@@ -295,9 +252,6 @@ class ChatService(
                 own_waiting=own_limit.after_turn,
             ),
             post_event=self.post_system_event,
-            room_of_conversation=self._room_of_conversation,
-            turn_changeset=partial(_turn_changeset, self._sessions),
-            persist_summary=partial(_persist_change_summary, self._sessions, self.live),
         )
 
     @property
@@ -340,6 +294,17 @@ class ChatService(
         when it was applied and followed through before."""
         return await runner_reports.apply(self, report)
 
+    async def process_gone(self, session: SessionRef, epoch: int) -> None:
+        """The process ``session``'s seat registered under ``epoch`` is gone
+        unreported (`runner_reports.gone`)."""
+        await runner_reports.gone(
+            self,
+            session_state.SeatKey(
+                session.conversation_id, session.agent_handle, session.harness
+            ),
+            epoch,
+        )
+
     async def inputs_replaced(
         self,
         conversation_id: uuid.UUID,
@@ -378,6 +343,11 @@ class ChatService(
         (`runner_reports.projected`)."""
         await runner_reports.projected(self, report)
 
+    def writing_shown(self, topic_id: uuid.UUID, work_id: uuid.UUID) -> None:
+        """The room was shown the session writing for ``work_id``
+        (`live.writing_shown`, which times the first)."""
+        self.live.writing_shown(topic_id, work_id)
+
     async def confirm_work_abandoned(self, work_id: uuid.UUID) -> None:
         """End the inputs of a work whose session died inside it. See turn_inputs."""
         await turn_inputs.end_inputs_of_abandoned_work(self._sessions, work_id)
@@ -388,7 +358,6 @@ class ChatService(
             self._sessions,
             self.live,
             self._open_session_turn,
-            partial(_known_commits, self._sessions),
         )
 
     async def _open_session_turn(
@@ -410,17 +379,16 @@ class ChatService(
         )
 
     async def sweep_memory_dreams(self) -> dict:
-        """巡检一圈：哪些项目该整理记忆了，逐个跑（`periodic_jobs` 里的一个）。
+        """巡检一圈记忆整理（`periodic_jobs` 里的一个；`memory_ledger.py`）。"""
+        return await self._dreams.sweep()
 
-        这一簇连同它按房间记的那四份状态搬去了 `memory_ledger.py`——判据、串行
-        和「派到哪个会话上」的文档都在那里。这里留一行委托：`app/domain/agent/periodic.py`
-        的周期任务和测试都按这个入口叫它。
-        """
-        return await self._memory.sweep()
-
-    async def run_memory_dream(self, *, project_id: uuid.UUID) -> dict:
-        """跑一次记忆整理（dream）；不该跑就什么都不做（`memory_ledger.py`）。"""
-        return await self._memory.run_dream(project_id=project_id)
+    async def run_memory_dream(
+        self, *, project_id: uuid.UUID, now_anyway: bool = False
+    ) -> dict:
+        """跑一次这个项目的记忆整理；不该跑就什么都不做（`memory_ledger.py`）。"""
+        return await self._dreams.run_dream(
+            project_id=project_id, now_anyway=now_anyway
+        )
 
     async def _agent_handle(self, session: AsyncSession, topic_id: uuid.UUID) -> str:
         return await _agent_handle(session, topic_id)
@@ -448,6 +416,8 @@ class ChatService(
         *,
         agent: ResolvedAgent | None = None,
         acting_agent: str | None = None,
+        task_id: uuid.UUID | None = None,
+        default_effort: str | None = None,
     ) -> tuple[dict, str]:
         """Resolve a turn's model, model environment and usage route
         (gateway_usage.py)."""
@@ -461,6 +431,8 @@ class ChatService(
             topic_id,
             agent=agent,
             acting_agent=acting_agent,
+            task_id=task_id,
+            default_effort=default_effort,
         )
 
     async def project_gateway_key(

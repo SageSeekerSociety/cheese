@@ -1,4 +1,6 @@
 <script setup lang="ts" generic="T extends string">
+import SlidingMark from '@/components/motion/SlidingMark.vue'
+
 // 一排互斥选项里挑一个：外观（跟随系统 / 浅色 / 深色）、语言（中文 / English）。
 // 底是一条 --fill 的槽，选中的那一格浮起成 --surface —— 选中靠明暗，不靠描边，也
 // 不用琥珀：这是偏好，不是这一屏的主操作。
@@ -24,6 +26,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: T] }>()
 
 <template>
   <div class="segmented" :class="{ 'segmented--md': size === 'md' }" role="radiogroup" :aria-label="label">
+    <SlidingMark kind="pill" />
     <button
       v-for="option in options"
       :key="option.value"
@@ -45,6 +48,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: T] }>()
 
 <style scoped>
 .segmented {
+  position: relative;
   display: inline-flex;
   gap: 2px;
   padding: 2px;
@@ -53,6 +57,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: T] }>()
 }
 
 .segmented__option {
+  position: relative; /* above the sliding mark */
   height: 24px;
   padding: 0 8px;
   font: inherit;
@@ -88,7 +93,6 @@ const emit = defineEmits<{ 'update:modelValue': [value: T] }>()
 .segmented__option--on {
   font-weight: 600;
   color: var(--ink);
-  background: var(--surface);
 }
 
 .segmented__option:focus-visible {

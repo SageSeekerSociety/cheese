@@ -6,12 +6,15 @@ import { computed, getCurrentInstance, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
 
+import { pinLeaving } from '@/utils/motion'
+
 import { usePageActive } from '@/composables/usePageActive'
 import { useProjectAgentName } from '@/composables/useProjectAgentName'
 import { holdRevealUntil } from '@/composables/useRevealGate'
 
 import { deleteMemory, getProjectWeeklies, listMemory, listMemoryChanges, restoreMemoryChange } from '../api'
 import { getProjectOverview } from '../api/projectDocuments'
+import { memberName } from '../lib/agentNames'
 import { mayIn } from '../lib/projectPermissions'
 import { refRoute } from '../lib/refDirectory'
 import { relTime } from '../lib/relTime'
@@ -50,9 +53,13 @@ const AUTHOR = myHandle()
 const router = useRouter()
 // 单测里这一页是孤立渲染的，没有 store：队友名字就用默认的。
 const workspace = getCurrentInstance()?.appContext.config.globalProperties.$pinia ? useWorkspaceStore() : null
-// 周报里写到的人读成他的名字。周报不通知任何人，所以是名字引用，不是 @chip。
+// 周报里写到的人读成他的名字：查看者给他设过个人备注就是备注，否则是他的原名
+// （`memberName` 那一条规矩，和名册、聊天里的人名同一处）。周报不通知任何人，
+// 所以是名字引用，不是 @chip。
 const weeklyNames = computed(() => ({
-  mentionNames: Object.fromEntries((workspace?.members ?? []).map((m) => [m.user_handle, m.name || m.user_handle])),
+  mentionNames: Object.fromEntries(
+    (workspace?.members ?? []).map((m) => [m.user_handle, memberName(m) || m.user_handle])
+  ),
   topicTitles: {},
 }))
 const agentName = useProjectAgentName()
@@ -328,52 +335,56 @@ useCommands(() => {
     </v-alert>
 
     <template v-if="!loading && !error">
-      <!-- ===== 记忆: what 芝士 remembers, human-prunable ===== -->
-      <template v-if="kind === 'memory'">
-        <div v-if="memoryEntries.length === 0" class="text-medium-emphasis text-body-2 py-6 text-center">
-          <v-icon size="28" class="text-disabled mb-2">mdi-brain</v-icon>
-          <div>{{ t('project.docs.memoryEmpty') }}</div>
-          <div class="text-caption mt-1">{{ t('project.docs.memoryHint') }}</div>
-        </div>
-        <v-card v-for="e in memoryEntries" :key="e.id" class="memory-card mb-2" variant="flat">
-          <div class="d-flex align-start ga-3 pa-3">
-            <v-icon size="16" class="c-muted mt-1">
-              {{ e.scope === 'private' ? 'mdi-account-outline' : 'mdi-source-repository' }}
-            </v-icon>
-            <div class="flex-grow-1">
-              <div class="memory-card__content">{{ e.content }}</div>
-              <div class="t-meta c-muted mt-1">
-                {{ e.scope === 'private' ? t('project.docs.memoryUser') : t('project.docs.memoryProject') }} ·
-                {{ relTime(e.created_at) }}
-              </div>
-            </div>
-            <BaseButton
-              v-if="mayDelete(e)"
-              icon="mdi-delete-outline"
-              kind="ghost"
-              size="sm"
-              class="memory-card__del"
-              :title="t('project.docs.memoryDelete')"
-              @click="removeMemory(e.id)"
-            />
+      <Transition name="m-reveal" appear>
+        <!-- ===== 记忆: what 芝士 remembers, human-prunable ===== -->
+        <div v-if="kind === 'memory'">
+          <div v-if="memoryEntries.length === 0" class="text-medium-emphasis text-body-2 py-6 text-center">
+            <v-icon size="28" class="text-disabled mb-2">mdi-brain</v-icon>
+            <div>{{ t('project.docs.memoryEmpty') }}</div>
+            <div class="text-caption mt-1">{{ t('project.docs.memoryHint') }}</div>
           </div>
-        </v-card>
-        <MemoryChangeList
-          :changes="memoryChanges"
-          :names="changeNames"
-          :may-restore="mayRestore"
-          :restoring="restoring"
-          :more="moreChanges"
-          :loading-more="loadingMoreChanges"
-          @restore="restoreChange"
-          @more="loadOlderChanges"
-        />
-      </template>
+          <TransitionGroup name="m-list" tag="div" class="memory-list" @before-leave="pinLeaving">
+            <v-card v-for="e in memoryEntries" :key="e.id" class="memory-card mb-2" variant="flat">
+              <div class="d-flex align-start ga-3 pa-3">
+                <v-icon size="16" class="c-muted mt-1">
+                  {{ e.scope === 'private' ? 'mdi-account-outline' : 'mdi-source-repository' }}
+                </v-icon>
+                <div class="flex-grow-1">
+                  <div class="memory-card__desc">{{ e.description || e.name }}</div>
+                  <div v-if="e.body" class="memory-card__content">{{ e.body }}</div>
+                  <!-- copy: needs product sign-off -->
+                  <div class="t-meta c-muted mt-1">
+                    {{ t(`project.docs.memoryType.${e.type}`) }} · {{ t(`project.docs.memoryScope.${e.scope}`) }} ·
+                    {{ relTime(e.updated_at) }}
+                  </div>
+                </div>
+                <BaseButton
+                  v-if="mayDelete(e)"
+                  icon="mdi-delete-outline"
+                  kind="ghost"
+                  size="sm"
+                  class="memory-card__del"
+                  :title="t('project.docs.memoryDelete')"
+                  @click="removeMemory(e.id)"
+                />
+              </div>
+            </v-card>
+          </TransitionGroup>
+          <MemoryChangeList
+            :changes="memoryChanges"
+            :names="changeNames"
+            :may-restore="mayRestore"
+            :restoring="restoring"
+            :more="moreChanges"
+            :loading-more="loadingMoreChanges"
+            @restore="restoreChange"
+            @more="loadOlderChanges"
+          />
+        </div>
 
-      <!-- ===== 项目目标: the project's own doc panel, on a page ===== -->
-      <template v-else-if="kind === 'charter'">
+        <!-- ===== 项目目标: the project's own doc panel, on a page ===== -->
         <PanelDocHost
-          v-if="overviewDoc"
+          v-else-if="kind === 'charter' && overviewDoc"
           bare
           bar-to="#charter-doc-bar"
           class="charter-doc"
@@ -386,53 +397,55 @@ useCommands(() => {
           :topic-list="workspace?.topics ?? []"
           @open-topic="(id: string, block?: string) => router.push(refRoute(projectId, id, block))"
         />
-        <div v-else class="text-medium-emphasis text-body-2 py-2">{{ t('project.docs.noCharter') }}</div>
-      </template>
+        <div v-else-if="kind === 'charter'" class="text-medium-emphasis text-body-2 py-2">
+          {{ t('project.docs.noCharter') }}
+        </div>
 
-      <!-- ===== 周报集 ===== -->
-      <template v-else>
-        <!-- 空态说实话。以前这里写「周报由芝士定期产出」——平台既没有生成器，
+        <!-- ===== 周报集 ===== -->
+        <div v-else>
+          <!-- 空态说实话。以前这里写「周报由芝士定期产出」——平台既没有生成器，
                也没有任何定期的东西，那句话是句承诺而不是一句描述。现在周报真的
                由芝士写，所以要说清的是**怎么让它写**，不是它已经在写了。 -->
-        <div v-if="weeklies.length === 0" class="text-medium-emphasis text-body-2 py-6 text-center">
-          <div>{{ t('project.docs.weekliesEmpty') }}</div>
-          <div class="text-caption mt-1">{{ t('project.docs.weekliesHint', { name: agentName }) }}</div>
-          <BaseButton
-            v-if="rootTopicId"
-            :to="topicTo(rootTopicId)"
-            kind="secondary"
-            size="sm"
-            class="mt-2"
-            append-icon="mdi-arrow-right"
-          >
-            {{ t('project.docs.goToRoom') }}
-          </BaseButton>
-        </div>
-        <!-- 一份周报是一份读的东西，不是一行导航：它有自己的窗口、自己的正文，
+          <div v-if="weeklies.length === 0" class="text-medium-emphasis text-body-2 py-6 text-center">
+            <div>{{ t('project.docs.weekliesEmpty') }}</div>
+            <div class="text-caption mt-1">{{ t('project.docs.weekliesHint', { name: agentName }) }}</div>
+            <BaseButton
+              v-if="rootTopicId"
+              :to="topicTo(rootTopicId)"
+              kind="secondary"
+              size="sm"
+              class="mt-2"
+              append-icon="mdi-arrow-right"
+            >
+              {{ t('project.docs.goToRoom') }}
+            </BaseButton>
+          </div>
+          <!-- 一份周报是一份读的东西，不是一行导航：它有自己的窗口、自己的正文，
                还有「写在哪」。所以整卡摊开。 -->
-        <div v-else class="d-flex flex-column ga-3">
-          <v-card v-for="w in weeklies" :key="w.id" class="weekly-card">
-            <div class="pa-4">
-              <div class="d-flex align-center ga-2 mb-2">
-                <v-icon size="17" class="c-faint">mdi-calendar-week-outline</v-icon>
-                <span class="t-body" style="font-weight: 500">{{ weeklyWindow(w) }}</span>
-                <span class="t-meta">{{ t('project.docs.recordedOn', { date: fmtDate(w.created_at) }) }}</span>
-                <v-spacer />
-                <BaseButton
-                  v-if="w.conversation_id"
-                  :to="topicTo(w.conversation_id)"
-                  kind="ghost"
-                  size="sm"
-                  append-icon="mdi-arrow-top-right"
-                >
-                  {{ t('project.docs.fromTopic') }}
-                </BaseButton>
+          <div v-else class="d-flex flex-column ga-3">
+            <v-card v-for="w in weeklies" :key="w.id" class="weekly-card">
+              <div class="pa-4">
+                <div class="d-flex align-center ga-2 mb-2">
+                  <v-icon size="17" class="c-faint">mdi-calendar-week-outline</v-icon>
+                  <span class="t-body" style="font-weight: 500">{{ weeklyWindow(w) }}</span>
+                  <span class="t-meta">{{ t('project.docs.recordedOn', { date: fmtDate(w.created_at) }) }}</span>
+                  <v-spacer />
+                  <BaseButton
+                    v-if="w.conversation_id"
+                    :to="topicTo(w.conversation_id)"
+                    kind="ghost"
+                    size="sm"
+                    append-icon="mdi-arrow-top-right"
+                  >
+                    {{ t('project.docs.fromTopic') }}
+                  </BaseButton>
+                </div>
+                <MarkdownView class="md-content text-body-2" :source="w.content" :names="weeklyNames" />
               </div>
-              <MarkdownView class="md-content text-body-2" :source="w.content" :names="weeklyNames" />
-            </div>
-          </v-card>
+            </v-card>
+          </div>
         </div>
-      </template>
+      </Transition>
     </template>
   </AppPage>
 </template>
@@ -489,6 +502,10 @@ useCommands(() => {
    只对从未渲染过的那几张用估计值占位。这一页没有测量（没有翻页、没有 scrollIntoView），
    但把测量帧的关掉一并写上：`.cv-measure` 挂在滚动容器上时（AppPage 的 body），
    这一页的块按真实高度铺开 —— 见 lib/contentVisibility。 */
+.memory-list {
+  position: relative;
+}
+
 .memory-card {
   border: 1px solid var(--line-2);
   border-radius: var(--radius-lg);
@@ -498,6 +515,14 @@ useCommands(() => {
 .cv-measure .memory-card,
 .cv-measure .weekly-card {
   content-visibility: visible;
+}
+/* 一条记忆先读它的描述（索引里读到的也是这一行），正文在下面。 */
+.memory-card__desc {
+  margin-bottom: 2px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.55;
+  color: var(--ink);
 }
 .memory-card__content {
   font-size: 0.9rem;

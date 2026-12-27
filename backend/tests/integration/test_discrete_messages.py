@@ -48,7 +48,7 @@ def _run_turn(client) -> tuple[str, list[dict]]:
         "/topics",
         json={"project_id": p["id"], "title": "话题"},
     ).json()["data"]
-    # 芝士 answers in a 支线, so that is where its messages land.
+    # 芝士 answers in a 讨论串, so that is where its messages land.
     t = {"id": in_thread(client, t["id"], "alice")}
     with room_socket(client, t["id"], "alice") as ws:
         post_message(client, t["id"], "alice", {"content": "@芝士 帮我看看"})
@@ -65,11 +65,11 @@ def test_each_message_boundary_is_retained_in_the_session_record(client):
 
     # No delta frames ever reach the chat; messages arrive as they complete,
     # interleaved with the tool activity that separates them.
-    # 芝士's 👀 rides the harness's prompt receipt, reported on its own task, so
-    # it has no fixed position here and is filtered out (asserted in
-    # test_reactions.py). The agent's `activity` (working / done) follows the
-    # turn's own lifecycle frames and is asserted in test_member_activity.py.
-    types = [f["type"] for f in frames if f["type"] not in ("reaction", "activity")]
+    # The agent's `activity` (working / done) follows the turn's own lifecycle
+    # frames and is asserted in test_member_activity.py.
+    # So is `reads` (the teammate has read what its turn was given), a
+    # standalone fact asserted in test_message_reads.py.
+    types = [f["type"] for f in frames if f["type"] not in ("activity", "reads")]
     assert "delta" not in types
     assert types == [
         "user_block",

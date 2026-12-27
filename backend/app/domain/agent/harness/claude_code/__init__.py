@@ -27,21 +27,28 @@ from app.domain.agent.harness.claude_code.remote_execution import (
     release as resident_release,
 )
 from app.domain.agent.harness.claude_code.remote_execution.private import (
+    container_name as private_container_name,
+)
+from app.domain.agent.harness.claude_code.remote_execution.private import (
     target as private_execution_target,
 )
-from app.domain.agent.harness.claude_code.runner import NEVER_STARTED, ended
+from app.domain.agent.harness.claude_code.restore import Restore
+from app.domain.agent.harness.claude_code.runner import AGENT_ENV, NEVER_STARTED, ended
 
 __all__ = [
+    "AGENT_ENV",
     "CLAUDE_MIN_VERSION",
     "CLAUDE_PINNED_VERSION",
     "DEVICE_TUNNEL_PROBE",
     "NEVER_STARTED",
     "Assembler",
     "ClaudeLaunch",
+    "Restore",
     "declaration",
     "ended",
     "executor_launch",
     "owner_login",
+    "private_container_name",
     "private_execution_target",
     "resident_release",
 ]

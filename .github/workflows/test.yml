@@ -1,8 +1,6 @@
 name: Backend Test
 
-# Every job here but the last (`test-complete`, a seconds-long aggregation that
-# takes the cheese-ci pool for same-repo PRs) runs on a
-# GitHub-hosted runner: the repository is public, so
+# Every job here runs on a GitHub-hosted runner: the repository is public, so
 # hosted minutes are free and unlimited. Postgres and Valkey come as service
 # containers on the same images and host ports the cheese-ci pool's resident
 # pair use (deploy/ci-runner/resident-services.sh), so the test settings do not
@@ -11,14 +9,6 @@ name: Backend Test
 on:
   workflow_call:
     inputs:
-      # The layers run on arm64: its standard runners have four real cores,
-      # while the x64 ones are two cores with hyperthreading on CPUs of
-      # different generations, and these layers keep every core busy. The
-      # prod release runs the same suite once on x64 (deploy-prod.yml),
-      # because production does.
-      runner:
-        type: string
-        default: ubuntu-24.04-arm
       # The commit to test; empty means the commit the caller ran for.
       ref:
         type: string
@@ -39,13 +29,6 @@ on:
       integration-floor:
         type: number
         default: 2400
-      # Whether `test-complete` runs here. required-ci.yml passes false and runs
-      # the same shard-coverage check inside its own `CI required` job, one
-      # runner hop shorter; deploy-prod's x86 run has no aggregator of its own
-      # and keeps the default.
-      coverage-job:
-        type: boolean
-        default: true
       # Trace the whole integration layer under coverage.py, one context per
       # test, and upload each shard's function-to-test-files map: the input of
       # a pull request's integration selection (coverage-map.yml, the only
@@ -197,12 +180,16 @@ jobs:
             --ignore=tests/forgejo -k 'not kotlin' "${mark_args[@]}" \
             -p scripts.ci_shard --ci-integration-files="$RUNNER_TEMP/integration-files.json" \
             --ci-selection-output="$RUNNER_TEMP/backend-expected"
+          uv run python -m scripts.assert_shards_complete \
+            --write-plan "$RUNNER_TEMP/backend-expected" "$RUNNER_TEMP/backend-cases-expected/cases.json"
 
+      # The plan as a bare case list, the form the coverage check downloads
+      # (assert_shards_complete says why it is kept small).
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: ${{ !cancelled() && steps.collect.outcome == 'success' }}
         with:
-          name: backend-expected-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/backend-expected/
+          name: backend-cases-expected-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/backend-cases-expected/
           if-no-files-found: error
           retention-days: 14
 
@@ -248,7 +235,10 @@ jobs:
 
   test:
     if: ${{ !inputs.trace-coverage }}
-    runs-on: ${{ inputs.runner }}
+    # The layers run on arm64: its standard runners have four real cores,
+    # while the x64 ones are two cores with hyperthreading on CPUs of
+    # different generations, and these layers keep every core busy.
+    runs-on: ubuntu-24.04-arm
     name: ${{ matrix.layer }} (${{ matrix.shard }})
     strategy:
       fail-fast: false
@@ -687,6 +677,18 @@ jobs:
           --at-least "$LAYER_FLOOR"
           --selection-dir "$RUNNER_TEMP/backend-results"
           --reruns "$RUNNER_TEMP/backend-results/reruns.jsonl"
+          --executed-output "$RUNNER_TEMP/backend-cases/cases.json"
+
+      # What the coverage check reads of this partition: the cases the step
+      # above verified, written only when it passed. The full results below
+      # are for people reading a failure.
+      - name: Preserve the verified case list
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: backend-cases-${{ matrix.layer }}-${{ strategy.job-index }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/backend-cases/
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Preserve test results and selection
         if: ${{ !cancelled() }}
@@ -702,7 +704,7 @@ jobs:
   # empty: a matrix cannot be empty, so the job is skipped instead.
   integration:
     if: ${{ inputs.integration-files != '[]' }}
-    runs-on: ${{ inputs.runner }}
+    runs-on: ubuntu-24.04-arm
     name: integration (${{ matrix.shard }})
     strategy:
       fail-fast: false
@@ -991,6 +993,18 @@ jobs:
           --at-least "$LAYER_FLOOR" $ALLOW_EMPTY
           --selection-dir "$RUNNER_TEMP/backend-results"
           --reruns "$RUNNER_TEMP/backend-results/reruns.jsonl"
+          --executed-output "$RUNNER_TEMP/backend-cases/cases.json"
+
+      # As in the test job: the cases the step above verified, for the
+      # coverage check. A traced run verifies nothing, so it has none.
+      - name: Preserve the verified case list
+        if: ${{ success() && !inputs.trace-coverage }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: backend-cases-integration-${{ strategy.job-index }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/backend-cases/
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Preserve test results and selection
         if: ${{ !cancelled() }}
@@ -1000,36 +1014,3 @@ jobs:
           path: ${{ runner.temp }}/backend-results/
           if-no-files-found: error
           retention-days: 14
-
-  test-complete:
-    name: Backend coverage complete
-    needs: [static, test, integration]
-    if: ${{ !cancelled() && inputs.coverage-job }}
-    # Seconds-long serial job: on a GitHub machine it waited 3-20 min (#4101) in the shared
-    # runner queue behind the big jobs. Same-repo PRs use the
-    # cheese-ci pool (docs/infrastructure.md); fork PRs, a deleted fork and every
-    # other caller (deploy-prod's x86 run) stay on GitHub's machines.
-    runs-on: ${{ fromJSON((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) && '["self-hosted","cheese-ci"]' || '["ubuntu-latest"]') }}
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          ref: ${{ inputs.ref }}
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          pattern: backend-*
-          path: ${{ runner.temp }}/backend-artifacts
-      - name: Compare executed partitions with independent collection
-        env:
-          TEST_RESULT: ${{ needs.test.result }}
-          INTEGRATION_RESULT: ${{ needs.integration.result }}
-          EXPECT_INTEGRATION: ${{ inputs.integration-files != '[]' }}
-          PLAN_ARTIFACT: backend-expected
-        run: |
-          python3 -m scripts.assert_shards_complete "$RUNNER_TEMP/backend-artifacts" --plan "$PLAN_ARTIFACT"
-          test "$TEST_RESULT" = success
-          if [ "$EXPECT_INTEGRATION" = true ]; then
-            test "$INTEGRATION_RESULT" = success
-          else
-            test "$INTEGRATION_RESULT" = skipped
-          fi

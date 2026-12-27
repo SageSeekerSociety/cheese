@@ -1,14 +1,14 @@
-// The memory-limit demo (fence `demo-memory`): drag the index and watch which
-// limit fires.
+// The memory-limit demo (fence `demo-memory`): drag a scope's size and one new
+// memory's lengths, and watch which limit fires.
 //
-// Three things are drawn at once, because on this page they are three different
-// limits: the injection budget (how much of the index reaches the model), the
-// single-line limit on an index entry, and the length limit on a body. The
-// numbers come from the build (gen/memory_limits.py reads them out of
-// `backend/app/domain/memory/files.py`); this file only moves sliders and
-// prints what memory-limits.mjs computes — the same port build.mjs checks
-// against the real Python.
-import { fitIndex, limitBreach, indexTextOf } from './memory-limits.mjs'
+// Two different kinds of limit are drawn at once, because on this page they do
+// different things: the injection budget (how much of a scope's rendered index
+// reaches the model — never a refusal) and the single-entry limits on a name,
+// a description and a body (a refusal, nothing written). The numbers come from
+// the build (gen/memory_limits.py reads them out of `backend/app/domain/memory/`);
+// this file only moves sliders and prints what memory-limits.mjs computes — the
+// same port build.mjs checks against the real Python.
+import { renderIndex, breach } from './memory-limits.mjs'
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 const kb = (n) => `${(n / 1024).toFixed(1)}KB`
@@ -17,13 +17,14 @@ export function mountMemory(fig) {
   const cfg = JSON.parse(fig.querySelector('[data-mem]')?.textContent || 'null')
   if (!cfg) return
   const c = cfg.limits
-  const indexName = c.indexName || 'MEMORY.md'
   const state = {
-    lines: Math.round(c.INDEX_MAX_LINES * 1.1),
-    lineBytes: Math.min(128, Math.max(c.linePrefix.length + 8, 128)),
-    newLine: Math.round(c.INDEX_LINE_MAX * 0.8),
-    existing: false,
+    rows: Math.round(c.INDEX_MAX_LINES * 1.1),
+    lineBytes: Math.max(c.lineOverhead, 128),
+    name: Math.round(c.NAME_MAX * 0.5),
+    description: Math.round(c.DESCRIPTION_MAX * 0.6),
     body: Math.round(c.BODY_MAX * 0.6),
+    talk: false,
+    isNew: true,
   }
 
   const root = document.createElement('div')
@@ -34,18 +35,21 @@ export function mountMemory(fig) {
       <input type="range" data-in="${id}" min="0" max="${max}" step="${step}" value="${value}">
       <small>${esc(hint)}</small>
     </label>`
+  const check = (id, label) => `<label class="mem-check"><input type="checkbox" data-in="${id}"><span>${esc(label)}</span></label>`
   root.innerHTML = `
     <div class="mem-head"><b>${esc(cfg.title)}</b>${cfg.note ? `<span>${esc(cfg.note)}</span>` : ''}</div>
     <div class="mem-grid">
       <div class="mem-controls">
-        <div class="mem-group"><b>索引长什么样</b>
-          ${slider('lines', '索引行数', `上限 ${c.INDEX_MAX_LINES} 行`, c.INDEX_MAX_LINES * 2, 1, state.lines)}
-          ${slider('lineBytes', '每行字节数', `一行的前缀固定是 ${c.linePrefix.length} 字节`, 400, 8, state.lineBytes)}
+        <div class="mem-group"><b>一个作用域有多少条</b>
+          ${slider('rows', '记忆条数', `索引上限 ${c.INDEX_MAX_LINES} 行`, c.INDEX_MAX_LINES * 2, 1, state.rows)}
+          ${slider('lineBytes', '索引每行字节数', `名字、类型那一截固定 ${c.lineOverhead} 字节，其余是一句话描述`, 400, 8, state.lineBytes)}
         </div>
-        <div class="mem-group"><b>这一版新写的一条</b>
-          ${slider('newLine', '索引那一行的字符数', `超过 ${c.INDEX_LINE_MAX} 字符就拒收`, c.INDEX_LINE_MAX * 2, 1, state.newLine)}
-          <label class="mem-check"><input type="checkbox" data-in="existing"><span>这一行早先就在索引里（不是这一版加的）</span></label>
-          ${slider('body', '正文的字数', `超过 ${c.BODY_MAX} 字就拒收`, c.BODY_MAX * 2, 10, state.body)}
+        <div class="mem-group"><b>这一次写的一条</b>
+          ${slider('name', '名字的字符数', `新建不超过 ${c.NAME_MAX}，早先的长名字到 ${c.NAME_WIDTH} 仍能改、删`, c.NAME_WIDTH + 20, 1, state.name)}
+          ${slider('description', '一句话描述的字数', `超过 ${c.DESCRIPTION_MAX} 字就拒收`, c.DESCRIPTION_MAX * 2, 1, state.description)}
+          ${slider('body', '正文的字数', `超过 ${c.BODY_MAX} 字就拒收（communication ${c.TALK_BODY_MAX} 字）`, c.BODY_MAX * 2, 10, state.body)}
+          ${check('isNew', '这是新建（create），不是改已有的一条')}
+          ${check('talk', '类型是 communication')}
         </div>
       </div>
       <div class="mem-reads">
@@ -54,13 +58,9 @@ export function mountMemory(fig) {
           <div class="mem-bar"><i data-bar></i><s></s><b class="mem-cap" data-cap></b></div>
           <p data-inject></p>
         </div>
-        <div class="mem-read" data-read="index">
-          <b>写索引那一行</b>
-          <p data-indexline></p>
-        </div>
-        <div class="mem-read" data-read="body">
-          <b>写一条正文</b>
-          <p data-body></p>
+        <div class="mem-read" data-read="entry">
+          <b>写这一条</b>
+          <p data-entry></p>
         </div>
         <div class="mem-verdict" data-verdict></div>
       </div>
@@ -69,54 +69,46 @@ export function mountMemory(fig) {
   fig.classList.add('mem-live')
 
   const $ = (s) => root.querySelector(s)
-  const budget = () => {
-    const text = indexTextOf(c, state.lines, state.lineBytes)
-    return { text, fit: fitIndex(c, text) }
+  const said = {
+    name: () => (state.name < 1 ? '名字不能空' : state.isNew && state.name > c.NAME_MAX ? `新建的名字 ${state.name} 字符 > ${c.NAME_MAX}` : `名字 ${state.name} 字符 > 列宽 ${c.NAME_WIDTH}`),
+    description: () => (state.description < 1 ? '一句话描述不能空' : `一句话描述 ${state.description} 字 > ${c.DESCRIPTION_MAX}`),
+    body: () => (state.body < 1 ? '正文不能空' : `正文 ${state.body} 字 > ${state.talk ? c.TALK_BODY_MAX : c.BODY_MAX}${state.talk ? '（communication）' : ''}`),
   }
 
   function paint() {
-    for (const key of ['lines', 'lineBytes', 'newLine', 'body']) $(`[data-out="${key}"]`).textContent = state[key]
-    $('[data-in="existing"]').checked = state.existing
+    for (const key of ['rows', 'lineBytes', 'name', 'description', 'body']) $(`[data-out="${key}"]`).textContent = state[key]
+    $('[data-in="talk"]').checked = state.talk
+    $('[data-in="isNew"]').checked = state.isNew
 
-    const { fit } = budget()
-    const over = fit.overLines || fit.overBytes
-    $('[data-inject]').innerHTML = over
-      ? `索引超了上限，注入时在行边界截断：<b>只注入前 ${fit.keptLines} 行 · ${kb(fit.keptBytes)}</b>，后面的 ${fit.oldLines - fit.keptLines} 行不进去，并附一句警告。`
-      : `没超上限，<b>整份注入：${fit.keptLines} 行 · ${kb(fit.keptBytes)}</b>，不附警告。`
+    const fit = renderIndex(c, state.rows, state.lineBytes)
+    const whole = state.rows * (Math.max(state.lineBytes, c.lineOverhead) + 1)
+    $('[data-inject]').innerHTML = fit.truncated
+      ? `超了注入预算：<b>只列最近改过的 ${fit.keptLines} 条 · ${kb(fit.keptBytes)}</b>，末尾一句说还有 ${state.rows - fit.keptLines} 条、用 <code>cheese_memory(action=list)</code> 翻页。`
+      : `没超预算，<b>整份注入：${fit.keptLines} 条 · ${kb(fit.keptBytes)}</b>，按类型和名字排。`
     // The bar is drawn against what is there, not against the cap: the kept
-    // part, then what the cap cut off, with the cap itself ticked so it is
-    // visible that the cut is where the tick is.
-    const span = Math.max(fit.oldBytes, c.INDEX_MAX_BYTES)
+    // part, then what the budget left out, with the cap itself ticked.
+    const span = Math.max(whole, c.INDEX_MAX_BYTES)
     $('[data-bar]').style.width = `${((fit.keptBytes / span) * 100).toFixed(2)}%`
-    $('[data-bar]').className = over ? 'over' : ''
+    $('[data-bar]').className = fit.truncated ? 'over' : ''
     $('[data-cap]').style.left = `${((c.INDEX_MAX_BYTES / span) * 100).toFixed(2)}%`
-    // A cut index is a warning, not a refusal: the write went through.
-    $('[data-read="inject"]').className = `mem-read ${over ? 'warn' : 'ok'}`
+    // A cut index is not a refusal: every memory is still stored.
+    $('[data-read="inject"]').className = `mem-read ${fit.truncated ? 'warn' : 'ok'}`
 
-    const lineBreach = limitBreach(c, { name: indexName, newLineChars: state.newLine, alreadyInIndex: state.existing })
-    $('[data-indexline]').innerHTML = lineBreach
-      ? `${state.newLine} 字符 > ${c.INDEX_LINE_MAX} 字节上限：<b>拒收</b>，这一版原样存成 <code>MEMORY.md.rejected.md</code>，索引里不留。`
-      : state.existing
-        ? `这行早先就在索引里，长度不再重算：<b>收下</b>。`
-        : `${state.newLine} 字符 ≤ ${c.INDEX_LINE_MAX} 字节上限：<b>收下</b>。`
-    $('[data-read="index"]').className = `mem-read ${lineBreach ? 'bad' : 'ok'}`
+    const refused = breach(c, state)
+    $('[data-entry]').innerHTML = refused
+      ? `${esc(said[refused]())}：<b>拒收</b>，一个字都不写。`
+      : `名字、一句话描述、正文都在上限内：<b>收下</b>。`
+    $('[data-read="entry"]').className = `mem-read ${refused ? 'bad' : 'ok'}`
 
-    const bodyBreach = limitBreach(c, { name: 'note.md', bodyChars: state.body })
-    $('[data-body]').innerHTML = bodyBreach
-      ? `${state.body} 字 > ${c.BODY_MAX} 字上限：<b>拒收</b>，存成 <code>note.md.rejected.md</code>，正文不落盘。`
-      : `${state.body} 字 ≤ ${c.BODY_MAX} 字上限：<b>收下</b>。`
-    $('[data-read="body"]').className = `mem-read ${bodyBreach ? 'bad' : 'ok'}`
-
-    const refused = lineBreach || bodyBreach
-    $('[data-verdict]').className = `mem-verdict ${refused ? 'bad' : over ? 'warn' : 'ok'}`
+    $('[data-verdict]').className = `mem-verdict ${refused ? 'bad' : fit.truncated ? 'warn' : 'ok'}`
     $('[data-verdict]').innerHTML = refused
-      ? `<b>接口回 422</b>，收下的那些照常落盘，被拒的那一版进 .rejected.md，会话对账时也一样拦。`
-      : over
-        ? `<b>接口回 200</b>，附一句索引截断的警告。`
-        : `<b>接口回 200</b>，什么都不用提示。`
+      ? `<b>回 422</b>，理由交回给写的人，改短了再写。`
+      : fit.truncated
+        ? `<b>写入照收</b>；这个作用域的索引注入时只列装得下的最近那几条。`
+        : `<b>写入照收</b>，什么都不用提示。`
   }
 
-  // `input` for the sliders as they are dragged, `change` for the checkbox —
+  // `input` for the sliders as they are dragged, `change` for the checkboxes —
   // which some browsers only report once the box has been clicked.
   for (const type of ['input', 'change']) root.addEventListener(type, (e) => {
     const el = e.target.closest('[data-in]')

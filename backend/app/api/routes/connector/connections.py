@@ -12,7 +12,7 @@ from typing import Any
 
 from fastapi import APIRouter
 from pydantic import BaseModel
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.auth import ActorResolverDep
 from app.api.request_deps import DbSession
@@ -28,6 +28,8 @@ from app.api.routes.connector.schemas import (
     RenameDeviceRequest,
 )
 from app.api.write_access import ROUTE_DECIDES
+from app.core import background
+from app.core.device_failures import DeviceOffline
 from app.core.errors import (
     ForbiddenError,
     NotFoundError,
@@ -42,7 +44,9 @@ from app.domain.agent_instance import account_connections, personal_resources
 from app.domain.agent_instance.own import rename_for_connection
 from app.domain.agent_instance.own.connections import logins_by_teams
 from app.domain.device import sandbox
+from app.domain.device.disconnect import disconnect_once_committed
 from app.domain.device.repository import Device
+from app.domain.device.service import DeviceService
 from app.domain.device.supply import Supply
 from app.domain.machine.session_work import screen_agent_name
 from app.domain.team import permissions as team_seats
@@ -113,6 +117,15 @@ async def _device_view(
     }
 
 
+async def _sandbox_view(service: DeviceService, device: Device) -> dict | None:
+    """Whether a machine a person enrolled can give a session a sandbox, and
+    if not its own reason and the command that fixes it, for the people who
+    manage it to act on. None for a Cloud machine, which is never asked."""
+    if device.supply != Supply.self_hosted:
+        return None
+    return sandbox.status(await service.sandbox_check(device.device_id))
+
+
 @router.get("/my/devices")
 async def my_devices(
     resolver: ActorResolverDep, service: DeviceServiceDep, db: DbSession
@@ -124,12 +137,7 @@ async def my_devices(
     views = []
     for device in devices:
         view = await _device_view(db, device, by_device.get(device.device_id, []))
-        if device.supply == Supply.self_hosted:
-            # Whether it can give a session a sandbox, and if not the machine's
-            # own reason, worded for its owner: theirs to act on.
-            view["sandbox"] = sandbox.status(
-                await service.sandbox_check(device.device_id)
-            )
+        view["sandbox"] = await _sandbox_view(service, device)
         # Its system, as its connector last said (`windows`, `darwin`,
         # `linux`), for the page to name a command that runs there; None
         # while it has not been heard from.
@@ -379,17 +387,27 @@ async def remove_account_connection(
 
 
 async def _ask_again(db: DbSession, device_id: str) -> None:
+    """Ask the machine again. A removal it fails to carry out is left for its
+    next connection, as on connecting. A machine that cannot run the question
+    — its connector still updating, or unable to place the platform's Python
+    — answers the page with why (``DeviceCallError``): what it said last is
+    not what it says now."""
     if not device_hub.is_online(device_id):
         return
     try:
         await owner_login.settle(db, device_hub, device_id)
-        logins = await owner_login.ask(device_hub, device_id)
     except Exception:
-        # Gone or slow to answer: what it said last still stands.
+        logger.warning("claude logout not carried out on %s", device_id, exc_info=True)
+    try:
+        logins = await owner_login.ask(device_hub, device_id)
+    except (DeviceOffline, TimeoutError):
+        # Gone or slow to answer: what it said last still stands, and a
+        # removal carried out above is still checked.
         logger.warning("claude login not checked on %s", device_id, exc_info=True)
-        return
-    await owner_login.remember(db, device_id, logins)
-    await db.commit()
+    else:
+        await owner_login.remember(db, device_id, logins)
+        await db.commit()
+    await owner_login.release_if_wanted(db, device_hub, device_id)
 
 
 # The handler requires an administrator of the login's team.
@@ -449,6 +467,23 @@ async def rename_my_claude_login(
 
 
 # The handler requires an administrator of the device's team.
+@router.get("/my/devices/{device_id}/sandbox")
+async def read_my_sandbox(
+    device_id: str, resolver: ActorResolverDep, service: DeviceServiceDep
+) -> dict[str, Any] | None:
+    """What one of the caller's machines last said about giving a session a
+    sandbox, without asking it again: the approval page reads it until the
+    machine, connecting after the approval, has answered. None until then."""
+    user_id = await _require_user(resolver)
+    device = await service.get_hosted_device(device_id)
+    if device is None:
+        raise NotFoundError(say("deviceNotFound"))
+    if not await service.may_manage(device, user_id):
+        raise ForbiddenError(say("deviceTeamAdminOnly"))
+    return await _sandbox_view(service, device)
+
+
+# The handler requires an administrator of the device's team.
 @router.post("/my/devices/{device_id}/sandbox", dependencies=[ROUTE_DECIDES])
 async def check_my_sandbox(
     device_id: str, resolver: ActorResolverDep, service: DeviceServiceDep, db: DbSession
@@ -463,6 +498,9 @@ async def check_my_sandbox(
     if not await service.may_manage(device, user_id):
         raise ForbiddenError(say("deviceTeamAdminOnly"))
     if device_hub.is_online(device_id):
+        # The read ends before the machine is asked, which takes seconds: a
+        # transaction left open meanwhile holds its lock on `device` (#5507).
+        await db.commit()
         try:
             await sandbox.refresh(
                 service, device_hub, device, executor_launch.sandbox_check_script()
@@ -490,11 +528,33 @@ async def rename_my_device(
 
 @router.delete("/my/devices/{device_id}", dependencies=[ROUTE_DECIDES])
 async def unbind_my_device(
-    device_id: str, resolver: ActorResolverDep, service: DeviceServiceDep
+    device_id: str,
+    resolver: ActorResolverDep,
+    service: DeviceServiceDep,
+    db: DbSession,
 ) -> dict[str, Any]:
-    """Unbind (forget) a device the caller owns — its durable token stops working."""
+    """Unbind (forget) a device the caller's team administers. Its durable token
+    stops working and its live link ends, unless something else on the
+    platform still uses the same machine's connection — a subscription login
+    kept there, a removal waiting for the machine to log one out, a room's
+    environment on it not yet released (`credential_host`); then it goes once
+    that is no longer so, as the machine next answers. That is settled once
+    this answers, in the background: an online connector is asked to remove
+    itself first, and the person removing the machine does not wait for it
+    to answer."""
     user_id = await _require_user(resolver)
-    await service.remove(device_id, actor_user_id=user_id)
+    hosts = await service.remove(device_id, actor_user_id=user_id)
+    if not hosts:
+        disconnect_once_committed(db, device_hub, device_id)
+        return {"deleted": True, "device_id": device_id}
+    # The machine is gone before what it leaves on that connection is judged.
+    await db.commit()
+    background.spawn(
+        owner_login.release_hosts(
+            async_sessionmaker(db.bind, expire_on_commit=False), device_hub, hosts
+        ),
+        name="release a removed machine's connection",
+    )
     return {"deleted": True, "device_id": device_id}
 
 
@@ -514,12 +574,15 @@ async def team_devices(
         db, team_id, user_id, TeamPermission.manage_machines
     )
     by_device = _screens_by_device()
-    return {
-        "can_manage": may_manage,
-        "devices": [
-            await _device_view(db, d, by_device.get(d.device_id, [])) for d in devices
-        ],
-    }
+    views = []
+    for device in devices:
+        view = await _device_view(db, device, by_device.get(device.device_id, []))
+        if may_manage:
+            # The fix is a command run on the machine by someone who manages
+            # it, so only they are shown why it cannot give a sandbox.
+            view["sandbox"] = await _sandbox_view(service, device)
+        views.append(view)
+    return {"can_manage": may_manage, "devices": views}
 
 
 @router.put(

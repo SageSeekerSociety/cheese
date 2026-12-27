@@ -42,10 +42,6 @@
   --text: #36383c; /* body */
   --muted: #5a5e66; /* secondary */
   --faint: #747a82; /* decoration — icons, dividers, placeholder shapes */
-  /* The rail's you-are-here bar sits flush against the screen edge, and on a
-     maximised window that edge is the monitor's black bezel. --text (1.8:1 on
-     black) merges into it; --faint holds 4.1:1 on the rail and 4.8:1 on black. */
-  --rail-mark: var(--faint);
 
   --line: #ecedef; /* hairlines */
   --line-2: #e2e3e6; /* dividers AND the selected row's fill — see above */
@@ -242,6 +238,56 @@
   --terminal-status-ink: #9aa0a6;
   --terminal-status-fill: rgba(0, 0, 0, 0.5);
 
+  /* ---- A task's 终端: its ground ----
+     The surface in the light theme; in the dark theme a step below --canvas, so
+     the terminal reads as a well under the editor beside it. */
+  --terminal-surface: var(--surface);
+
+  /* ---- A task's 终端: the 16 ANSI colours ----
+     The task terminal is drawn on --terminal-surface and follows the theme, so the
+     colours a program asks for (red, green, …, and their bright forms) follow
+     it too: the status and code inks where they exist, a magenta and a bright
+     cyan of their own where they do not. Every one is text, and each clears
+     4.5:1 on --surface (#ffffff): black 17.4, red 6.5, green 6.2, yellow 6.1,
+     blue 6.7, magenta 6.3, cyan 4.6, white 6.5; bright black 6.5, red 5.7,
+     green 5.4, yellow 4.9, blue 5.2, magenta 6.0, cyan 5.2, white 11.8. */
+  --terminal-ansi-black: var(--ink);
+  --terminal-ansi-red: var(--danger-ink);
+  --terminal-ansi-green: var(--ok-ink);
+  --terminal-ansi-yellow: var(--warn-ink);
+  --terminal-ansi-blue: var(--code-keyword);
+  --terminal-ansi-magenta: #9c27b0;
+  --terminal-ansi-cyan: var(--code-type);
+  --terminal-ansi-white: var(--muted);
+  --terminal-ansi-bright-black: var(--muted);
+  --terminal-ansi-bright-red: var(--code-deletion);
+  --terminal-ansi-bright-green: var(--code-number);
+  --terminal-ansi-bright-yellow: var(--code-function);
+  --terminal-ansi-bright-blue: var(--signal-blue);
+  --terminal-ansi-bright-magenta: #a2349f;
+  --terminal-ansi-bright-cyan: #00788a;
+  --terminal-ansi-bright-white: var(--text);
+
+  /* ---- A task's 文件: the mark of each kind of file (`fileMark`) ----
+     A mark beside a name in the tree and on a tab: decoration, so the floor is
+     3:1 on every ground it sits on (--canvas, --surface, the selected row's
+     --line-2). The syntax inks clear it in both themes; the header purple is
+     the one colour of its own (4.7:1 on --line-2). */
+  --file-kind-c: var(--code-keyword);
+  --file-kind-header: #7c4dcc;
+  --file-kind-python: var(--code-type);
+  --file-kind-javascript: var(--code-function);
+  --file-kind-typescript: var(--signal-blue);
+  --file-kind-java: var(--code-string);
+  --file-kind-go: var(--code-type);
+  --file-kind-rust: var(--code-deletion);
+  --file-kind-markdown: var(--code-number);
+  --file-kind-config: var(--muted);
+  --file-kind-makefile: var(--warn-ink);
+  --file-kind-shell: var(--ok-ink);
+  --file-kind-git: var(--code-string);
+  --file-kind-file: var(--faint);
+
   /* ---- Video picture ground ----
      The box a recording is drawn in (the conversation card, the preview panel)
      is dark in both themes, for the reason the picture viewer is: a picture is
@@ -375,9 +421,10 @@
   --dur-quick: 150ms; /* hover colour; leaving, collapsing */
   --dur-base: 220ms; /* arriving, expanding; indicators and reorders moving */
   --dur-slow: 320ms; /* drawers, side panels, a card opening into its detail */
-  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1); /* arriving */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1); /* arriving: quick off the mark, long settle */
   --ease-in: cubic-bezier(0.4, 0, 1, 1); /* leaving */
   --ease-standard: cubic-bezier(0.4, 0, 0.2, 1); /* changing in place */
+  --ease-move: cubic-bezier(0.32, 0.72, 0, 1); /* one thing travelling: indicators, reorders, sheets, panels */
 
   /* ---- z-index ----
      One ladder for the whole product (design-system §3.8). A raw number in a
@@ -488,7 +535,6 @@
   --text: #d3d6db;
   --muted: #aeb4bd;
   --faint: #888ea0; /* decoration — icons, dividers, placeholder shapes */
-  --rail-mark: var(--text);
 
   --line: #2b2e33;
   --line-2: #3a3e45; /* dividers AND the selected row's fill */
@@ -591,6 +637,47 @@
   --terminal-ground: #1e1e1e;
   --terminal-status-ink: #9aa0a6;
   --terminal-status-fill: rgba(0, 0, 0, 0.5);
+
+  --terminal-surface: #0f1012;
+  /* A task's 终端 (see the light block). On --surface (#1b1d20), and higher still on
+     --terminal-surface (#0f1012): black 8.1,
+     red 7.7, green 9.7, yellow 10.3, blue 7.7, magenta 7.8, cyan 9.0, white
+     11.6; bright black 8.1, red 5.3, green 8.4, yellow 9.2, blue 6.6, magenta
+     9.0, cyan 11.6, white 15.4. Black is the muted ink here: on a dark ground
+     the light theme's --ink would be the brightest text of all. */
+  --terminal-ansi-black: var(--muted);
+  --terminal-ansi-red: var(--danger-ink);
+  --terminal-ansi-green: var(--ok-ink);
+  --terminal-ansi-yellow: var(--warn-ink);
+  --terminal-ansi-blue: var(--code-keyword);
+  --terminal-ansi-magenta: #d49be6;
+  --terminal-ansi-cyan: var(--code-type);
+  --terminal-ansi-white: var(--text);
+  --terminal-ansi-bright-black: var(--muted);
+  --terminal-ansi-bright-red: var(--code-deletion);
+  --terminal-ansi-bright-green: var(--code-number);
+  --terminal-ansi-bright-yellow: var(--code-function);
+  --terminal-ansi-bright-blue: var(--signal-blue);
+  --terminal-ansi-bright-magenta: #e6a8f0;
+  --terminal-ansi-bright-cyan: #8fe3ef;
+  --terminal-ansi-bright-white: var(--ink);
+
+  /* A task's 文件 (see the light block): the syntax inks are lifted for this
+     ground already; the header purple is lifted with them (4.4:1 on --line-2). */
+  --file-kind-c: var(--code-keyword);
+  --file-kind-header: #b98fff;
+  --file-kind-python: var(--code-type);
+  --file-kind-javascript: var(--code-function);
+  --file-kind-typescript: var(--signal-blue);
+  --file-kind-java: var(--code-string);
+  --file-kind-go: var(--code-type);
+  --file-kind-rust: var(--code-deletion);
+  --file-kind-markdown: var(--code-number);
+  --file-kind-config: var(--muted);
+  --file-kind-makefile: var(--warn-ink);
+  --file-kind-shell: var(--ok-ink);
+  --file-kind-git: var(--code-string);
+  --file-kind-file: var(--faint);
 
   /* Same as light, deliberately: a recording is drawn on the same dark box in both themes. */
   --video-ground: #1b1d20;
@@ -1014,6 +1101,18 @@ body {
   box-shadow: var(--shadow-1);
 }
 
+/* 提示在原地淡入淡出：Vuetify 默认从 80% 放大，指针一路扫过一排图标按钮时一个个往外蹦。 */
+.v-tooltip.v-tooltip > .v-overlay__content[class*='enter-active'] {
+  transition: opacity var(--dur-quick) var(--ease-out);
+}
+.v-tooltip.v-tooltip > .v-overlay__content[class*='leave-active'] {
+  transition: opacity var(--dur-press) var(--ease-in);
+}
+.v-tooltip.v-tooltip > .v-overlay__content[class*='enter-from'],
+.v-tooltip.v-tooltip > .v-overlay__content[class*='leave-to'] {
+  transform: none;
+}
+
 /* 提示条（v-snackbar）：同一块反色，一种长相。状态不靠整条刷成状态色——琥珀底
    白字只有 2.3:1，而且状态色的底只能是 -wash（§1.5）；要说状态，文字自己说。 */
 .v-snackbar.v-snackbar .v-snackbar__wrapper {
@@ -1198,19 +1297,49 @@ body {
   background-clip: content-box;
 }
 
-/* Calm micro-interactions on interactive Vuetify surfaces. */
-.v-btn,
-.v-chip,
-.v-list-item,
-.v-card {
+/* Calm micro-interactions on interactive Vuetify surfaces. The doubled class outranks
+   Vuetify's own sheet, which loads after this file and animates box-shadow for 280ms. */
+.v-btn.v-btn,
+.v-chip.v-chip,
+.v-list-item.v-list-item,
+.v-card.v-card {
   transition:
-    background-color 0.15s ease,
-    box-shadow 0.18s ease,
-    border-color 0.15s ease,
-    transform 0.06s ease;
+    background-color var(--dur-quick) var(--ease-standard),
+    border-color var(--dur-quick) var(--ease-standard),
+    color var(--dur-quick) var(--ease-standard),
+    opacity var(--dur-quick) var(--ease-standard),
+    transform var(--dur-quick) var(--ease-out);
 }
-.v-btn:active {
-  transform: translateY(0.5px);
+
+/* Pressed (§9.1): a button gives a little under the finger and comes back. Down is
+   --dur-press, back up is the slower transition above. The deeper step for icon
+   buttons is because 3% of 28px is less than a pixel; the shallower one for full-width
+   buttons because 3% of 600px is a jump. Rows only change colour: a list row that
+   shrinks moves its text. Raw buttons opt in with .pressable. */
+.v-btn.v-btn:active,
+.pressable:active:not(:disabled) {
+  transform: scale(0.97);
+  transition-duration: var(--dur-press);
+}
+.v-btn.v-btn--icon:active,
+.pressable--icon:active:not(:disabled) {
+  transform: scale(0.92);
+}
+.v-btn.v-btn--block:active {
+  transform: scale(0.99);
+}
+.pressable {
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    border-color var(--dur-quick) var(--ease-standard),
+    color var(--dur-quick) var(--ease-standard),
+    transform var(--dur-quick) var(--ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .v-btn.v-btn:active,
+  .pressable:active:not(:disabled) {
+    transform: none;
+  }
 }
 
 /* Raw <button> reset: every hand-rolled button styles itself; without this the
@@ -1706,7 +1835,7 @@ button:not(.v-btn) {
    在哪一行。包在 (hover: hover) 里是因为触屏上 :hover 点过之后会一直粘着，那一行
    看着像被选中了 —— 而总表里的「选中」是另一件事（左侧 2px 琥珀竖条）。 */
 .fb-row {
-  transition: background-color 0.12s ease;
+  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 @media (hover: hover) and (pointer: fine) {
   .fb-row:hover {
@@ -1745,6 +1874,21 @@ button:not(.v-btn) {
   background: var(--selection-bg);
 }
 
+/* 正文里的下划线与删除线：浏览器默认会躲开字母的下伸部分（g j p q y 的尾巴），
+   每躲一次断一截——汉字和数字没有下伸，所以中英数混排时线看起来断断续续。关掉它，
+   线是一整条；代价是线会压过那几笔尾巴。
+   写在正文的容器上，不写在标记上：这条属性会往下继承，正文里每一处画线的东西都跟着
+   走——<u>/<s> 的格式、链接的下划线、修改建议和「查看改动」里划掉的字（那是 <del> 和
+   <span>）。按标签逐个列会漏掉后三样。正文出现的每一层容器都在这里：富文本编辑器与
+   只读（.rt-content）、Markdown 阅读（.md-reader）、实况文档（.doc-prose），以及只读
+   的那一份本身（.doc-reading——编辑器只读时、阅读器、导出的 PDF 页都只有它）。 */
+.rt-content,
+.md-reader,
+.doc-prose,
+.doc-reading {
+  text-decoration-skip-ink: none;
+}
+
 /* iOS Safari zooms the page in when a text field under 16px takes focus, and
    because <html> never scrolls here, it stays zoomed after the keyboard closes.
    So on touch screens every place you can type is at least 16px. One rule for
@@ -1764,6 +1908,12 @@ button:not(.v-btn) {
   *::before,
   *::after {
     animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+    transition-delay: 0s !important;
+  }
+
+  /* 单写一条：不认这个伪元素的浏览器会把和它写在一起的整条规则都丢掉。 */
+  ::details-content {
     transition-duration: 0.001ms !important;
   }
 }
@@ -1796,12 +1946,24 @@ html {
 /* View transitions (lib/viewTransition.ts): the page as a whole swaps without animating; only
    the named blocks (topic view, work-panel body) cross-fade, briefly. Reduced motion never
    starts a transition at all. */
-::view-transition-old(root),
-::view-transition-new(root) {
+:root:not(.theme-switching)::view-transition-old(root),
+:root:not(.theme-switching)::view-transition-new(root) {
   animation: none;
 }
 
+/* 深浅色切换（withThemeTransition）：这时动的就是整页，各处自己的颜色过渡先关掉。 */
+:root.theme-switching,
+:root.theme-switching *,
+:root.theme-switching *::before,
+:root.theme-switching *::after {
+  transition: none !important;
+}
+
 ::view-transition-group(*) {
-  animation-duration: 160ms;
+  animation-duration: var(--dur-quick);
   animation-timing-function: var(--ease-standard);
+}
+
+:root.theme-switching::view-transition-group(root) {
+  animation-duration: var(--dur-base);
 }

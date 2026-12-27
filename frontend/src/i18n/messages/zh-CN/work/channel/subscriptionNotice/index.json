@@ -1,0 +1,5 @@
+{
+  "owner": "「{agent}」用{owner}电脑上的 Claude 订阅运行，这个频道的对话会保存在那台电脑上",
+  "machine": "「{agent}」用「{machine}」这台电脑上的 Claude 订阅运行，这个频道的对话会保存在那台电脑上",
+  "dismiss": "关闭"
+}

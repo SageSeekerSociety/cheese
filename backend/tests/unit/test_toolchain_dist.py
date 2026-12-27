@@ -139,7 +139,7 @@ WINDOWS_RUNTIME = {"python", "git"}
 # What a Linux connector places for its rooms and for itself (`devenv`). The
 # fuse runtime is a shared library rather than a program, but it is placed the
 # same way and has the same Linux-only scope.
-LINUX_RUNTIME = {"bubblewrap", "host-tools", "tmux", "git", "fuse-runtime"}
+LINUX_RUNTIME = {"bubblewrap", "host-tools", "tmux", "git", "fuse-runtime", "crane"}
 
 
 def test_every_binary_tool_is_pinned_for_every_platform_we_serve():
@@ -188,6 +188,15 @@ def test_a_mac_or_linux_connector_can_get_a_python_new_enough_for_sessions():
     connector fetches the server's instead (`cli/internal/devenv`)."""
     for platform in ("linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"):
         assert toolchain.resolve("python", platform), platform
+
+
+def test_a_musl_linux_connector_gets_a_python_it_can_start():
+    """The glibc build cannot start on a musl machine, its loader being absent;
+    such a machine asks for the musl build (`cli/internal/devenv`)."""
+    for platform in ("linux-x64-musl", "linux-arm64-musl"):
+        resolved = toolchain.resolve("python", platform)
+        assert resolved, platform
+        assert "-unknown-linux-musl-" in resolved[1].url, platform
 
 
 def test_the_windows_runtime_is_never_placed_as_a_document_tool():

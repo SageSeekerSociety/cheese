@@ -28,6 +28,8 @@ import AdminPage from '@/components/admin/AdminPage.vue'
 import AdminSparkline from '@/components/admin/AdminSparkline.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 import BaseLoadError from '@/components/base/BaseLoadError.vue'
+import FoldChevron from '@/components/motion/FoldChevron.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { dayStamp } from '@/lib/dateText'
 import { fmtCompact, fmtPercent } from '@/lib/usageFormat'
 
@@ -138,9 +140,17 @@ function spec(h: MachineHost | WarmMachineRow): string {
   return t('admin.machines.spec', { cores: h.cores, memory: Math.round(h.memory_mb / 1024), disk: h.disk_gb })
 }
 
-/** 这一台此刻最该让人知道的一句：为什么坏、从什么时候起。 */
+/** 这一台此刻最该让人知道的一句：为什么坏、从什么时候起；留着停机留盘的沙箱时，再说留了几个、占多少盘。 */
 function hostNote(h: MachineHost): string {
+  const state = hostState(h)
+  if (!h.parked) return state
+  const parked = t('admin.machines.note.parked', { n: h.parked, size: gb(h.parked_bytes) })
+  return state ? `${state} · ${parked}` : parked
+}
+function hostState(h: MachineHost): string {
   if (h.phase === 'failed') return t('admin.machines.note.failed', { at: stamp(h.failed_at) })
+  if (h.draining && h.draining_since && h.refresh_in_place)
+    return t('admin.machines.note.refreshing', { for: since(h.draining_since) })
   if (h.draining && h.draining_since) return t('admin.machines.note.draining', { for: since(h.draining_since) })
   if (h.phase === 'releasing') return t('admin.machines.note.releasing', { at: stamp(h.released_at) })
   if (h.phase === 'enroll_failing')
@@ -400,7 +410,13 @@ const failureNote = computed(() =>
           :label="t('admin.machines.kpi.slots')"
           :value="pool ? `${n(pool.used)} / ${n(pool.slots)}` : ''"
           :loading="first"
-          :note="pool ? t('admin.machines.kpi.slotsNote', { free: pool.free, min: pool.min_free }) : undefined"
+          :note="
+            pool
+              ? pool.parked
+                ? t('admin.machines.kpi.slotsNoteParked', { free: pool.free, min: pool.min_free, parked: pool.parked })
+                : t('admin.machines.kpi.slotsNote', { free: pool.free, min: pool.min_free })
+              : undefined
+          "
         />
         <AdminKpiCard
           :label="t('admin.machines.kpi.waiting')"
@@ -465,9 +481,11 @@ const failureNote = computed(() =>
               :disabled="!h.sandboxes.length"
               @click="toggle(h.id)"
             >
-              <v-icon size="16" class="mc-caret" :class="{ 'mc-caret--hidden': !h.sandboxes.length }">
-                {{ open.has(h.id) ? 'mdi-chevron-down' : 'mdi-chevron-right' }}
-              </v-icon>
+              <FoldChevron
+                :open="open.has(h.id)"
+                class="mc-caret"
+                :class="{ 'mc-caret--hidden': !h.sandboxes.length }"
+              />
               <span class="mc-host">
                 <span class="mc-mono c-ink">{{ h.hostname }}</span>
                 <span v-if="h.machine_id !== null" class="t-meta">#{{ h.machine_id }}</span>
@@ -525,32 +543,34 @@ const failureNote = computed(() =>
                 {{ pressure(h.usage) }}
               </p>
             </div>
-            <div v-if="open.has(h.id)" class="mc-sandboxes" role="rowgroup">
-              <!-- 和宿主机那一行同一套列：房间落在「宿主机」列下，状态落在「阶段」列下。 -->
-              <div v-for="s in h.sandboxes" :key="s.id" class="mc-row mc-row--sandbox" role="row">
-                <span class="mc-caret" />
-                <a v-if="s.project_id" class="mc-place" :href="`/projects/${s.project_id}/topics/${s.room_id}`">
-                  {{ s.project ?? '—' }} / {{ s.room ?? t('admin.machines.taskRoom') }}
-                </a>
-                <!-- A person's own conversation is theirs alone: named, not linked. -->
-                <span v-else class="mc-place">{{ t('admin.machines.personal') }}</span>
-                <span class="mc-phase">
-                  <span class="status-dot" :class="stateDot(s.state)" />
-                  {{ t(STATE_LABEL[s.state]) }}
-                </span>
-                <span class="mc-dim mc-when">{{ sandboxWhen(s) }}</span>
-                <span class="mc-dim mc-placed">{{ t('admin.machines.placed', { at: stamp(s.placed_at) }) }}</span>
-                <span class="mc-use" :title="sandboxUseTitle(s)">
-                  <span
-                    v-for="(part, i) in sandboxUse(s)"
-                    :key="i"
-                    class="mc-use__part"
-                    :class="{ 'mc-use__part--near': part.near }"
-                    >{{ part.text }}</span
-                  >
-                </span>
+            <FoldTransition :open="open.has(h.id)">
+              <div class="mc-sandboxes" role="rowgroup">
+                <!-- 和宿主机那一行同一套列：房间落在「宿主机」列下，状态落在「阶段」列下。 -->
+                <div v-for="s in h.sandboxes" :key="s.id" class="mc-row mc-row--sandbox" role="row">
+                  <span class="mc-caret" />
+                  <a v-if="s.project_id" class="mc-place" :href="`/projects/${s.project_id}/topics/${s.room_id}`">
+                    {{ s.project ?? '—' }} / {{ s.room ?? t('admin.machines.taskRoom') }}
+                  </a>
+                  <!-- A person's own conversation is theirs alone: named, not linked. -->
+                  <span v-else class="mc-place">{{ t('admin.machines.personal') }}</span>
+                  <span class="mc-phase">
+                    <span class="status-dot" :class="stateDot(s.state)" />
+                    {{ t(STATE_LABEL[s.state]) }}
+                  </span>
+                  <span class="mc-dim mc-when">{{ sandboxWhen(s) }}</span>
+                  <span class="mc-dim mc-placed">{{ t('admin.machines.placed', { at: stamp(s.placed_at) }) }}</span>
+                  <span class="mc-use" :title="sandboxUseTitle(s)">
+                    <span
+                      v-for="(part, i) in sandboxUse(s)"
+                      :key="i"
+                      class="mc-use__part"
+                      :class="{ 'mc-use__part--near': part.near }"
+                      >{{ part.text }}</span
+                    >
+                  </span>
+                </div>
               </div>
-            </div>
+            </FoldTransition>
           </template>
           <!-- 温机还不是宿主机，但已经在跑、在花钱：同一套列，阶段落在「阶段」列下。 -->
           <div v-for="w in warm" :key="w.id" class="mc-row mc-row--warm" role="row">

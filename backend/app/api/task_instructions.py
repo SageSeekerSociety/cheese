@@ -40,7 +40,9 @@ async def source_text(db, block) -> str:
     thread = await Thread.of_root(db, block.id)
     if thread is None or not thread.reply_count:
         return said
-    return f"{said}\n\n这条消息下的支线：\n{await thread_text(db, thread, root=False)}"
+    return (
+        f"{said}\n\n这条消息下的讨论串：\n{await thread_text(db, thread, root=False)}"
+    )
 
 
 async def thread_text(db, thread, *, root: bool = True) -> str:
@@ -56,7 +58,7 @@ async def thread_text(db, thread, *, root: bool = True) -> str:
     left = thread.reply_count - len(replies)
     if left > 0:
         lines.append(
-            f"（前面还有 {left} 条回复没列出，用 cheese_chat(action=list) 读支线 {thread.id}）"
+            f"（前面还有 {left} 条回复没列出，用 cheese_chat(action=list) 读讨论串 {thread.id}）"
         )
     lines.append(_lines(replies))
     return "\n".join(line for line in lines if line)
@@ -71,11 +73,30 @@ def teammate_source_text(teammate: str, summary: str, discussion) -> str:
     return f"{said}\n\n创建之前的讨论：\n{_lines(discussion)}"
 
 
-async def tell_task(db, task, content: str, *, opening: bool = False) -> None:
+async def tell_task(
+    db,
+    task,
+    content: str,
+    *,
+    opening: bool = False,
+    event_type: str | None = None,
+    asker: str | None = None,
+    exchanged: tuple[str, str] | None = None,
+) -> None:
     """Keep an instruction for the task's own session; dispatched after commit
     (`dispatch`). ``opening`` marks the first one, which drafts the task's
-    document from where it came from (`agent/opening.py`)."""
+    document from where it came from (`agent/opening.py`). ``event_type``
+    marks what the channel's main line tells it (`delivery.agent.TASK_TOLD`),
+    with the member it passes the request on for (``asker``), and
+    ``exchanged``: who in the main line said it and its words as they said
+    them, which the task's 现场 shows (`api.task_exchange`)."""
     payload = {"projectId": str(task.project_id), "topicId": str(task.room_id)}
+    if event_type is not None:
+        payload.update(eventType=event_type, taskId=str(task.id))
+    if asker is not None:
+        payload["asker"] = asker
+    if exchanged is not None:
+        payload["from"], payload["said"] = exchanged
     if opening:
         payload[PURPOSE] = OPENING
     await record_task_instruction(

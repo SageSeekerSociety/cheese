@@ -195,7 +195,6 @@ describe('出现的样子', () => {
     await vi.advanceTimersByTimeAsync(60_000)
     for (let i = 0; i < 12; i += 1) await Promise.resolve()
 
-    expect(screen.queryByText(ASK_TEXT, { exact: false })).not.toBeNull()
-    expect(screen.container.querySelector('.push-fold')?.className).toContain('push-fold-enter-active')
+    expect(screen.getByText(ASK_TEXT, { exact: false }).closest('[class*="-enter-active"]')).not.toBeNull()
   })
 })

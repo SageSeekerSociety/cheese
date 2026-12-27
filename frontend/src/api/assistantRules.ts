@@ -91,7 +91,10 @@ export function getAssistantRoutines(): Promise<AssistantRoutines> {
   return request<AssistantRoutines>('/assistant/routines')
 }
 
-export function setAssistantRoutine(id: string, action: 'pause' | 'resume' | 'delete'): Promise<AssistantRoutines> {
+export function setAssistantRoutine(
+  id: string,
+  action: 'pause' | 'resume' | 'delete' | 'run-now'
+): Promise<AssistantRoutines> {
   return action === 'delete'
     ? request<AssistantRoutines>(`/assistant/routines/${id}`, { method: 'DELETE' })
     : request<AssistantRoutines>(`/assistant/routines/${id}/${action}`, { method: 'POST' })
@@ -175,4 +178,30 @@ export function deleteAssistantMemoryItem(name: string): Promise<AssistantMemory
 
 export function clearAssistantMemory(): Promise<AssistantMemory> {
   return request<AssistantMemory>('/assistant/memory', { method: 'DELETE' })
+}
+
+/** 一次自动整理：什么时候、新记了哪几条、改写了哪几条、删掉了哪几条（记忆的名字），
+ *  以及是不是已经整个撤销了。 */
+export interface AssistantMemoryTidy {
+  id: string
+  at: string
+  created: string[]
+  updated: string[]
+  deleted: string[]
+  undone: boolean
+}
+
+export interface AssistantMemoryTidies {
+  items: AssistantMemoryTidy[]
+}
+
+export function getAssistantMemoryTidies(): Promise<AssistantMemoryTidies> {
+  return request<AssistantMemoryTidies>('/assistant/memory/tidies')
+}
+
+/** 把一次整理整个撤销；整理之后又改过其中一条时整个不撤（409，原因在错误里）。 */
+export function undoAssistantMemoryTidy(id: string): Promise<AssistantMemoryTidies> {
+  return request<AssistantMemoryTidies>(`/assistant/memory/tidies/${encodeURIComponent(id)}/undo`, {
+    method: 'POST',
+  })
 }

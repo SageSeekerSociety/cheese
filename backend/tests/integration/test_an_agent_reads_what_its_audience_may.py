@@ -240,32 +240,19 @@ def test_a_room_documents_thread_opens_with_the_project_only_for_the_room(client
     goals and recent messages only where everyone who reads the thread may read
     the project. A room seating somebody from outside it is not that."""
     p = _project(client)
-    note = (
-        "---\nname: pricing-floor\ndescription: 报价底线\ntype: feedback\n---\n\n"
-        "报价不低于成本的 1.4 倍。\n"
-    )
     put = client.put(
         "/memory/files",
         json={
             "project_id": p["id"],
             "scope": "team",
-            "path": "pricing-floor.md",
-            "content": note,
+            "name": "pricing-floor",
+            "type": "feedback",
+            "description": "报价不低于成本的 1.4 倍",
+            "body": "报价不低于成本的 1.4 倍。",
         },
         headers=session_auth_headers("dave"),
     )
     assert put.status_code == 200, put.text
-    indexed = client.put(
-        "/memory/files",
-        json={
-            "project_id": p["id"],
-            "scope": "team",
-            "path": "MEMORY.md",
-            "content": "- [报价底线](pricing-floor.md) — 报价不低于成本的 1.4 倍\n",
-        },
-        headers=session_auth_headers("dave"),
-    )
-    assert indexed.status_code == 200, indexed.text
     room = _private_channel(client, p["id"], "alice", "bob")
     _off_the_team(client, p["id"], "bob")
     assert _outsider_shape(client, p["id"], room) == ["bob"], "shape not built"
@@ -329,32 +316,19 @@ def test_the_document_box_opens_with_the_project_only_for_a_project_reader(clien
     from app.domain.living_doc.comments import OnDocument
 
     p = _project(client)
-    note = (
-        "---\nname: answer-first\ndescription: 回答先给结论\ntype: feedback\n---\n\n"
-        "有结论就先说结论。\n"
-    )
     put = client.put(
         "/memory/files",
         json={
             "project_id": p["id"],
             "scope": "team",
-            "path": "answer-first.md",
-            "content": note,
+            "name": "answer-first",
+            "type": "feedback",
+            "description": "回答先给结论",
+            "body": "有结论就先说结论。",
         },
         headers=session_auth_headers("dave"),
     )
     assert put.status_code == 200, put.text
-    indexed = client.put(
-        "/memory/files",
-        json={
-            "project_id": p["id"],
-            "scope": "team",
-            "path": "MEMORY.md",
-            "content": "- [Answer first](answer-first.md) — 回答先给结论\n",
-        },
-        headers=session_auth_headers("dave"),
-    )
-    assert indexed.status_code == 200, indexed.text
     doc = client.post(
         f"/projects/{p['id']}/documents",
         json={"title": "笔记"},

@@ -46,6 +46,7 @@ from app.domain.addressing import (
     address,
 )
 from app.domain.agent.mentions import _MENTION_RE
+from app.domain.agent.models import AgentTurn
 from app.domain.agent.repositories import AgentTurnRepository
 from app.domain.agent_instance.services import AgentInstanceService
 from app.domain.block.asked import asked_of, settled, skipped_by
@@ -317,9 +318,11 @@ async def answer_questions(
     """``reply`` 答掉了哪几道题：记在题上、结掉题的通知，并把它送到提问的那位手上。
 
     点选项就是回一句话（选项文字，回复那道题），打字也是回一句话，两条走的是同一扇
-    门；哪几道题算被这句话答了由 `BlockRepository.questions_a_reply_answers` 定，和
-    看板读的是同一条判据。每一句回答都追加进题上的 `answer_log`，几个人都答了就记
-    几条。
+    门，**并且同样是作答**：那句话记成 ``note``，题就此结掉，卡上写出是谁说的什么
+    （2026-11-22 蔡松洋定的）。哪几道题算被这句话答了由
+    `BlockRepository.questions_a_reply_answers` 定，和看板读的是同一条判据。每一句
+    回答都追加进题上的 `answer_log`；同一个人再答一次时以最后一句为准，先前那句留在
+    同一份记录里（`block.asked.earlier_answers`），卡上不静默丢掉。
 
     这句话没点任何 agent 的名、却答了题，它就是说给提问的那位听的：``recipient``
     （这条消息的 `agent_recipient`，原地改）指到那个席位并记为点了名，于是它开的
@@ -341,7 +344,12 @@ async def answer_questions(
         meta["answer_log"] = [
             *(meta.get("answer_log") or []),
             {
-                # One of its options (what a click sends), or words of his own.
+                # An option (what a click sends) and a person's own words answer
+                # alike (2026-11-22, caisongyang's call): the card shows what he
+                # said, and there is nobody left to confirm it. A later answer
+                # from the same person replaces this one on the card
+                # (`block.asked.final_answer`), and what he said before stays as
+                # `earlier_answers`.
                 "kind": "option" if picked else "note",
                 "option": picked,
                 "note": None if picked else said,
@@ -379,6 +387,15 @@ async def finish_answering(
     )
     for notice in await notices_now_answered(session, questions):
         await settle(session, notice, {"answered": excerpt})
+    await _point_at_asker(
+        session, reply=reply, questions=questions, recipient=recipient
+    )
+
+
+async def _point_at_asker(
+    session: AsyncSession, *, reply: Block, questions: list[Block], recipient: dict
+) -> None:
+    """Address ``reply`` to the agent who asked, so it opens that agent's next turn."""
     seat = questions[-1].author
     if not recipient.get("mentioned") and seat in await TopicMemberService(
         session
@@ -487,15 +504,35 @@ async def who_started_the_open_turn(
     A turn row names the agent by its instance's handle (the conversation it
     runs in), a seat by the instance's id; either may be on the row.
     """
+    turn = await open_turn_of(session, project_id, conversation_id, seat)
+    if turn is None or not names_a_person(turn.author):
+        return None
+    return turn.author
+
+
+async def open_turn_of(
+    session: AsyncSession, project_id, conversation_id: uuid.UUID, seat: str
+) -> AgentTurn | None:
+    """``seat``'s running turn in this conversation, if it has one: who
+    started it (``author``) and when (``started_at``)."""
     instance = await instance_of_seat(session, project_id, seat)
     turns = AgentTurnRepository(session)
     for handle in (seat, *((instance.handle,) if instance is not None else ())):
-        author = await turns.open_turn_author_for_topic(
-            conversation_id, agent_handle=handle
-        )
-        if author is not None:
-            return author if names_a_person(author) else None
+        turn = await turns.open_turn_for_topic(conversation_id, agent_handle=handle)
+        if turn is not None:
+            return turn
     return None
+
+
+async def word_that_started(session: AsyncSession, turn: AgentTurn) -> Block | None:
+    """The message that started ``turn``: a turn a person's message starts is
+    named by that message (`continuation_id` is the message's id, and a
+    resumed attempt keeps it). None for a turn no message of its author's
+    started."""
+    said = await session.get(Block, turn.continuation_id)
+    if said is None or said.author != turn.author or said.kind != BlockKind.message:
+        return None
+    return said
 
 
 async def _notify(

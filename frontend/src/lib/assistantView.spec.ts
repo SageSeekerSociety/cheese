@@ -210,6 +210,25 @@ describe('writesView', () => {
     expect(JSON.stringify(view.changes[0].rows)).not.toContain('报名')
   })
 
+  it('涉及的知识点：卡上按清单里的名字说改了哪几条', () => {
+    setLocale('zh-CN')
+    const view = writesView(
+      [edit(1, 7, { knowledgePointIds: [21, 22] })],
+      {
+        ...terms,
+        knowledgePoints: [
+          { id: 21, name: '相关子查询' },
+          { id: 22, name: '索引' },
+        ],
+      },
+      7
+    )
+
+    const row = view.changes[0].rows[0]
+    expect(row.label).toBe(t('spaces.learningAnalysis.field.label'))
+    expect(row.value).toBe('相关子查询、索引')
+  })
+
   it('直接开始的题：开始日期那一格叫开放日期', () => {
     setLocale('zh-CN')
     const view = writesView([edit(1, 7, { registrationStartAt: 0 }, { startMode: 'DIRECT' })], terms, 7)
@@ -355,6 +374,45 @@ describe('writesView', () => {
         true,
       ],
     ])
+  })
+
+  const forgotten = (more: Partial<AssistantEdit>) =>
+    ({
+      ...edit(4, 0, {}),
+      kind: 'memory',
+      title: '记忆',
+      undoable: true,
+      changed: { memory: { label: '给老师写东西用书面语', before: 'a', after: null } },
+      ...more,
+    }) as unknown as AssistantEdit
+
+  it('撤销之后，记忆卡不再说「已忘记」，说已撤销', () => {
+    const [card] = writesView([forgotten({ undone: ['memory'] })], terms, null).changes
+
+    expect(card.rows[0].label).toBe(t('tasks.assistant.changes.memory.undone'))
+    expect(card.rows[0].label).not.toBe(t('tasks.assistant.changes.memory.forgotten'))
+    expect(card.rows[0].undone).toBe(true)
+  })
+
+  it('记忆全部清除之后，卡上没有那条记忆的描述，也不能撤销', () => {
+    const cleared = forgotten({
+      changed: { memory: { label: '', before: '', after: null, cleared: true } as never },
+    })
+    const [card] = writesView([cleared], terms, null).changes
+
+    expect(card.rows[0].value).toBe(t('tasks.assistant.changes.memory.cleared'))
+    expect(card.canUndo).toBe(false)
+  })
+
+  it('记忆之后又被改过，卡不能再撤销，并说为什么', () => {
+    const moved = forgotten({
+      changed: { memory: { label: '给老师写东西用书面语', before: 'a', after: null, moved: true } as never },
+    })
+    const [card] = writesView([moved], terms, null).changes
+
+    expect(card.canUndo).toBe(false)
+    expect(card.noUndo).toBe(t('tasks.assistant.changes.memory.moved'))
+    expect(card.rows[0].value).toBe('给老师写东西用书面语')
   })
 })
 

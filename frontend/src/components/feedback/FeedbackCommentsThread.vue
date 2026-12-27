@@ -3,8 +3,11 @@ import type { FeedbackComment } from '@/cx_types'
 
 import { computed, ref } from 'vue'
 
+import { pinLeaving } from '@/utils/motion'
+
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 import FeedbackCommentItem from '@/components/feedback/FeedbackCommentItem.vue'
+import FoldChevron from '@/components/motion/FoldChevron.vue'
 import { t } from '@/i18n'
 
 // 评论**只有一种摆法**：两层折叠。
@@ -174,56 +177,67 @@ function onRemove(commentId: string) {
   <!-- 列表用 `ul/li` 而不是一摞 `div`：读屏会报「列表，20 项」，也能跳着读；
       `div` 那一版在听力上是一团没有边界的话。样式上唯一的代价是把 list-style
       和自带缩进清掉。 -->
-  <ul v-if="tops.length" class="fb-thread">
-    <li v-for="top in tops" :key="top.id" class="fb-thread__top">
-      <FeedbackCommentItem
-        :comment="top"
-        :replying="replyTo === top.id"
-        :reply-count="totalRepliesOf(top)"
-        @toggle-reply="toggleReply"
-        @reply="send"
-        @like="onLike"
-        @remove="onRemove"
-      />
+  <template v-if="tops.length">
+    <TransitionGroup
+      tag="ul"
+      name="m-list"
+      class="fb-thread"
+      :class="{ 'fb-thread--more': hasMore }"
+      @before-leave="pinLeaving"
+    >
+      <li v-for="top in tops" :key="top.id" class="fb-thread__top">
+        <FeedbackCommentItem
+          :comment="top"
+          :replying="replyTo === top.id"
+          :reply-count="totalRepliesOf(top)"
+          @toggle-reply="toggleReply"
+          @reply="send"
+          @like="onLike"
+          @remove="onRemove"
+        />
 
-      <!-- 回复区。左边那根竖线是**缩进的说明**，不是装饰：没有它，24px 的缩进在
+        <!-- 回复区。左边那根竖线是**缩进的说明**，不是装饰：没有它，24px 的缩进在
            长评论之间会看不出来。回复之间不画分隔线，靠间距和缩进分块。 -->
-      <ul v-if="repliesOf(top.id).length" class="fb-thread__replies">
-        <li v-for="reply in shownOf(top.id)" :key="reply.id">
-          <FeedbackCommentItem
-            :comment="reply"
-            is-reply
-            :replying="replyTo === reply.id"
-            :reply-count="0"
-            @toggle-reply="toggleReply"
-            @reply="send"
-            @like="onLike"
-            @remove="onRemove"
-          />
-        </li>
-      </ul>
+        <TransitionGroup
+          v-if="repliesOf(top.id).length"
+          tag="ul"
+          name="m-list"
+          class="fb-thread__replies"
+          @before-leave="pinLeaving"
+        >
+          <li v-for="reply in shownOf(top.id)" :key="reply.id">
+            <FeedbackCommentItem
+              :comment="reply"
+              is-reply
+              :replying="replyTo === reply.id"
+              :reply-count="0"
+              @toggle-reply="toggleReply"
+              @reply="send"
+              @like="onLike"
+              @remove="onRemove"
+            />
+          </li>
+        </TransitionGroup>
 
-      <button
-        v-if="moreActions[top.id]"
-        type="button"
-        class="fb-thread__more"
-        :disabled="!!loadingReplies[top.id]"
-        @click="onMore(top)"
-      >
-        <v-icon :size="14">{{
-          moreActions[top.id]?.kind === 'collapse' ? 'mdi-chevron-up' : 'mdi-chevron-down'
-        }}</v-icon>
-        {{ loadingReplies[top.id] ? t('feedback.thread.loading') : moreLabel(moreActions[top.id]) }}
-      </button>
-    </li>
-
-    <li v-if="hasMore">
+        <button
+          v-if="moreActions[top.id]"
+          type="button"
+          class="fb-thread__more"
+          :disabled="!!loadingReplies[top.id]"
+          @click="onMore(top)"
+        >
+          <FoldChevron :size="14" closed="down" :open="moreActions[top.id]?.kind === 'collapse'" />
+          {{ loadingReplies[top.id] ? t('feedback.thread.loading') : moreLabel(moreActions[top.id]) }}
+        </button>
+      </li>
+    </TransitionGroup>
+    <div v-if="hasMore" class="fb-thread__page">
       <button type="button" class="fb-thread__more" :disabled="loadingMore" @click="emit('load-more')">
         <v-icon size="14">mdi-chevron-down</v-icon>
         {{ loadingMore ? t('feedback.thread.loading') : t('feedback.thread.loadMore') }}
       </button>
-    </li>
-  </ul>
+    </div>
+  </template>
   <!-- 无评论（§9.5）。主副两句，和别处的四态同一副骨架：主句说「现在这样」，副句说
        「接下来会怎样」。原来是一行 `c-faint` 的 14px 灰字 —— 那一档在浅色主题下连
        3:1 都到不了（见 style.css 的 .t-meta-read），而这是要人读的一句话。 -->
@@ -239,11 +253,18 @@ function onRemove(commentId: string) {
 
 <style scoped>
 .fb-thread {
+  position: relative;
   display: flex;
   flex-direction: column;
   margin: 0 0 24px;
   padding: 0;
   list-style: none;
+}
+.fb-thread--more {
+  margin-bottom: 0;
+}
+.fb-thread__page {
+  margin-bottom: 24px;
 }
 /* 评论正文 14 / --lh-14-loose 22（§10.2）：和列表摘要、详情正文同一档可读性 ——
    评论也是会连排三行的 CJK，跟着 `.t-body` 走的 20px 让两条挨着的评论挤成一块。
@@ -268,6 +289,7 @@ function onRemove(commentId: string) {
 /* 缩进 24px = 3 格（8px 网格）：线画在 8px 上，回复的正文从 24px 起。线的位置
    就是「缩进」这个动作本身，所以它不是装饰性的竖线。 */
 .fb-thread__replies {
+  position: relative;
   margin: 8px 0 0 8px;
   padding-left: 16px;
   border-left: 1px solid var(--line);
@@ -291,6 +313,9 @@ function onRemove(commentId: string) {
   line-height: var(--lh-12);
   color: var(--muted);
   cursor: pointer;
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    color var(--dur-quick) var(--ease-standard);
 }
 .fb-thread__more:hover {
   background: var(--fill-2);

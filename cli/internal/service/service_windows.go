@@ -112,8 +112,9 @@ func stop(cfgPath string) error {
 }
 
 // RunForeground runs the host in this process (`cheesehost run`): the login
-// entry and start both land here. The runtime the server's commands need is
-// placed first, so the machine is only announced once it can do the work.
+// entry and start both land here. The shell the server's commands run in is
+// placed first, so the machine is only announced once it can run them; a
+// Python that could not be placed does not hold the link back (`devenv`).
 //
 // Its output goes to cheese.log whichever way it was started. The login entry
 // runs it under a headless console and an update hands off to a new process
@@ -129,7 +130,9 @@ func RunForeground(cfgPath string) error {
 		fmt.Fprintf(logFile, "cheese: started %s\n", time.Now().UTC().Format(time.RFC3339))
 	}
 	if self, err := update.SelfPath(); err == nil {
-		update.CleanupReplaced(self)
+		if n, size := update.Cleanup(self); n > 0 {
+			fmt.Fprintf(os.Stderr, "cheese: removed %d abandoned update downloads (%d MB)\n", n, size>>20)
+		}
 	}
 	cfg, err := host.LoadConfig(cfgPath)
 	if err != nil {

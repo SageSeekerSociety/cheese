@@ -13,8 +13,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from sqlalchemy.orm import Session
 
 from app.core.errors import ValidationError
+from app.domain.agent.device_hub import DeviceHub
 from app.domain.device.memory_repository import InMemoryDeviceRepository
 from app.domain.device.service import DeviceService
 from app.domain.device.supply import Supply
@@ -60,10 +62,13 @@ class FakeDevices:
 
 class FakeSession:
     """Keeps a timeline of commits and bootstraps, so a test can say which came
-    first; the bootstrap fake appends to the same list."""
+    first; the bootstrap fake appends to the same list. ``sync_session`` is
+    what work held until a commit listens on; this one never commits through
+    it."""
 
     def __init__(self):
         self.timeline: list[str] = []
+        self.sync_session = Session()
 
     async def commit(self):
         self.timeline.append("commit")
@@ -137,6 +142,7 @@ def build_service(
     service._session = FakeSession()
     service._repo = FakeMachineRepo()
     service._devices = FakeDevices()
+    service._hub = DeviceHub()
     service._client = SimpleNamespace(configured=True)
     monkeypatch.setattr("app.domain.machine.services.IdentityService", FakeIdentity)
     monkeypatch.setattr(
@@ -439,10 +445,48 @@ def test_the_image_version_names_what_a_host_is_made_of():
         )
 
     current = version()
-    assert len(current) == enrollment.IMAGE_VERSION_CHARS
+    assert len(current) == 2 * enrollment.IMAGE_VERSION_CHARS
     assert version() == current
     assert version(template="debian14") != current
     assert version(cores=8) != current
+    # A new template or size is a new machine; the script alone is not.
+    assert not enrollment.same_machine(version(template="debian14"), current)
+    assert not enrollment.same_machine(version(cores=8), current)
+    assert enrollment.same_machine(current, current)
+
+
+def test_a_host_whose_script_alone_changed_is_the_same_machine(monkeypatch):
+    """Only the script half moves when the enrollment script does, so such a
+    host can be brought up to date where it is; a version from before the two
+    halves, or none, says nothing either way."""
+    offering = {"id": 1, "templateName": "debian13", "dataDiskGb": 64}
+    before = enrollment.host_image_version(
+        offering, cores=4, memory_mb=8192, disk_gb=64
+    )
+    monkeypatch.setattr(enrollment.settings, "cloud_host_swappiness", 33)
+    after = enrollment.host_image_version(offering, cores=4, memory_mb=8192, disk_gb=64)
+    assert before != after
+    assert enrollment.same_machine(before, after)
+    assert not enrollment.same_machine(before[:16], after)
+    assert not enrollment.same_machine(None, after)
+
+
+def test_a_script_run_in_place_keeps_the_machines_identity():
+    """Run again where it is, the script leaves the config — the machine's
+    token and device — as it was."""
+    fresh = enrollment.bootstrap_script(
+        origin="https://example.test", token="t0k", device_id="d1", sandbox_disk=True
+    )
+    again = enrollment.bootstrap_script(
+        origin="https://example.test",
+        token="t0k",
+        device_id="d1",
+        sandbox_disk=True,
+        identity=False,
+    )
+    assert "config.json" in fresh and "t0k" in fresh
+    assert "config.json" not in again and "t0k" not in again
+    assert "systemctl --user restart cheese" in again
 
 
 def test_the_tools_are_checked_after_cheesehost_placed_them():
@@ -523,7 +567,8 @@ def _tool_check_block() -> str:
         sandbox_disk=False, origin="http://cheese.test", token="tok", device_id="dev"
     )
     start = script.index('runtime="$HOME/.cheese/runtime"')
-    return script[start : script.index("\ndone", start) + len("\ndone")]
+    end = script.index("python3 is missing", start)
+    return script[start : script.index("\n", end)]
 
 
 def _run_tool_check(home, system):
@@ -576,6 +621,33 @@ def test_a_tool_cheesehost_placed_is_as_good_as_the_systems(tmp_path):
     assert done.returncode == 0, done.stderr
 
 
+def test_a_placed_python_that_cannot_run_the_platforms_programs_refuses_to_enrol(
+    tmp_path,
+):
+    """A Python cheesehost placed that starts but lacks a module the platform's
+    programs load as they start — a partial unpack, a repair that failed — is
+    no Python for them: every runner on the machine would fail on its import.
+    The machine is refused while somebody reads the output."""
+    for tool, directory in (("tmux", "tmux"), ("git", "git")):
+        placed = tmp_path / ".cheese/runtime" / directory / "bin" / tool
+        placed.parent.mkdir(parents=True)
+        placed.write_text("#!/bin/sh\n")
+        placed.chmod(0o755)
+    python = tmp_path / ".cheese/runtime/python/bin/python3"
+    python.parent.mkdir(parents=True)
+    python.write_text(
+        "#!/bin/sh\n"
+        'case "$*" in *sqlite3*) echo "ModuleNotFoundError: No module named'
+        " '_sqlite3'\" >&2; exit 1 ;; esac\n"
+    )
+    python.chmod(0o755)
+
+    done = _run_tool_check(tmp_path, set())
+
+    assert done.returncode == 1, "a Python that cannot run them must not do"
+    assert "python3" in done.stderr and "_sqlite3" in done.stderr
+
+
 def _format_block() -> str:
     """The data disk step from finding the disk through formatting it."""
     script = enrollment.bootstrap_script(
@@ -618,11 +690,16 @@ LTS = [
 ]
 
 
-def _swap_block(*, swap_mb=8192, swappiness=10) -> str:
+def _swap_block(*, swap_mb=8192, swappiness=10, zswap_percent=20, zswap=None) -> str:
     """The data disk step's mounts and swap file, as the host runs it, from
-    the fstab helper through the swap file (the disk discovery and mkfs are
-    `_format_block`'s to test)."""
-    script = enrollment.DATA_DISK.format(swap_mb=swap_mb, swappiness=swappiness)
+    the fstab helper through the swap file and zswap (the disk discovery and
+    mkfs are `_format_block`'s to test). ``zswap``: where the kernel's zswap
+    parameters are, a directory of the test's own."""
+    script = enrollment.DATA_DISK.format(
+        swap_mb=swap_mb, swappiness=swappiness, zswap_percent=zswap_percent
+    )
+    if zswap is not None:
+        script = script.replace("/sys/module/zswap/parameters", str(zswap))
     start = script.index("mount_line() {")
     return script[start : script.index("set -- $(stat -f", start)]
 
@@ -683,6 +760,7 @@ sudo() {{
     "rm -f /data/swapfile") rm -f "$SIZE" {home}/swapfile; return 0 ;;
     "tee -a /etc/fstab") cat >> "$FSTAB"; return 0 ;;
     "tee /etc/sysctl.d/90-cheese-swap.conf") cat > "$SYSCTL"; return 0 ;;
+    "tee /etc/tmpfiles.d/90-cheese-zswap.conf") cat > {home}/zswap.conf; return 0 ;;
     *) return 0 ;;
   esac
 }}
@@ -944,6 +1022,11 @@ def test_enrollment_runs_with_the_identity_it_just_wrote(tmp_path, already_runni
         f"#!/bin/sh\n{installs}[ -f {active_path} ] || cp {config_path} {active_path}\n"
     )
     connector.chmod(0o755)
+    # `link connect` places the platform's Python, as the real connector does.
+    python = tmp_path / ".cheese/runtime/python/bin/python3"
+    python.parent.mkdir(parents=True)
+    python.write_text("#!/bin/sh\n")
+    python.chmod(0o755)
     script = enrollment.bootstrap_script(
         sandbox_disk=False,
         origin="https://cheese.test",
@@ -1002,3 +1085,71 @@ def test_enrollment_config_routes_cloud_control_without_changing_api_identity(
 
     # The HTTP identity is unchanged either way — only the control channel moved.
     assert config["base"] == "https://cheese.test/api/connector"
+
+
+def _zswap_parameters(tmp_path):
+    parameters = tmp_path / "zswap-parameters"
+    parameters.mkdir()
+    (parameters / "enabled").write_text("N\n")
+    (parameters / "zpool").write_text("zbud\n")
+    (parameters / "shrinker_enabled").write_text("N\n")
+    return parameters
+
+
+def test_a_kernel_with_zswap_has_it_turned_on_now_and_at_boot(tmp_path):
+    """A host whose kernel has zswap gets it on, with a compressor the kernel
+    has and the pool share asked for, written where systemd-tmpfiles applies
+    it at every boot. Nothing is installed for it."""
+    parameters = _zswap_parameters(tmp_path)
+    done, calls, _, _ = _run_swap(tmp_path, _swap_block(zswap=parameters))
+
+    assert done.returncode == 0, done.stderr
+    conf = (tmp_path / "zswap.conf").read_text().splitlines()
+    assert f"w {parameters}/compressor - - - - zstd" in conf
+    assert f"w {parameters}/zpool - - - - zsmalloc" in conf
+    assert f"w {parameters}/shrinker_enabled - - - - Y" in conf
+    assert f"w {parameters}/max_pool_percent - - - - 20" in conf
+    assert f"w {parameters}/enabled - - - - Y" in conf
+    assert "systemd-tmpfiles --create /etc/tmpfiles.d/90-cheese-zswap.conf" in calls
+    assert "apt" not in calls
+
+
+def test_a_kernel_without_zswap_is_left_as_it_is(tmp_path):
+    """Debian's cloud kernel has no zswap: the swap file is used as it is."""
+    done, calls, _, _ = _run_swap(
+        tmp_path, _swap_block(zswap=tmp_path / "no-such-parameters")
+    )
+
+    assert done.returncode == 0, done.stderr
+    assert not (tmp_path / "zswap.conf").exists()
+    assert "systemd-tmpfiles" not in calls
+
+
+def test_zswap_stays_off_when_the_pool_share_is_zero(tmp_path):
+    parameters = _zswap_parameters(tmp_path)
+    done, calls, _, _ = _run_swap(
+        tmp_path, _swap_block(zswap=parameters, zswap_percent=0)
+    )
+
+    assert done.returncode == 0, done.stderr
+    assert not (tmp_path / "zswap.conf").exists()
+
+
+def test_a_rebaked_template_rolls_the_hosts_when_its_epoch_is_bumped(monkeypatch):
+    """The provider re-bakes a template under the same name: nothing the
+    offering says changes, so the epoch is what moves the hosts onto it."""
+    offering = {
+        "id": 1,
+        "machineTypeName": "standard",
+        "zoneName": "cn-east",
+        "templateName": "debian13",
+        "dataDiskGb": 64,
+    }
+    before = enrollment.host_image_version(
+        offering, cores=4, memory_mb=16384, disk_gb=40
+    )
+    monkeypatch.setattr(enrollment.settings, "cloud_host_template_epoch", 2)
+    after = enrollment.host_image_version(
+        offering, cores=4, memory_mb=16384, disk_gb=40
+    )
+    assert before != after

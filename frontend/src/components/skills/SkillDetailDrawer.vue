@@ -10,6 +10,7 @@ import { useDisplay } from 'vuetify'
 import BaseButton from '@/components/base/BaseButton.vue'
 import { MarkdownRenderer } from '@/components/chat/services/markdownRenderer'
 import UserRef from '@/components/common/UserRefLink.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import i18n, { t } from '@/i18n'
 
 const props = defineProps<{
@@ -183,11 +184,13 @@ function fmt(iso: string | null): string {
                   {{ t('work.skills.restore') }}
                 </BaseButton>
               </div>
-              <div v-if="viewing === r.revision" class="sdd__old">
-                <p class="t-body c-muted">{{ r.content.description }}</p>
-                <!-- eslint-disable-next-line vue/no-v-html -- sanitized by MarkdownRenderer (DOMPurify) -->
-                <div class="markdown-body sdd__md t-reading" data-user-content v-html="render(r.content.body)" />
-              </div>
+              <FoldTransition :open="viewing === r.revision">
+                <div class="sdd__old">
+                  <p class="t-body c-muted">{{ r.content.description }}</p>
+                  <!-- eslint-disable-next-line vue/no-v-html -- sanitized by MarkdownRenderer (DOMPurify) -->
+                  <div class="markdown-body sdd__md t-reading" data-user-content v-html="render(r.content.body)" />
+                </div>
+              </FoldTransition>
             </li>
           </ol>
         </template>

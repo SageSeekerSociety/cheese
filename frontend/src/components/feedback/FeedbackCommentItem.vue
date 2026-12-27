@@ -6,6 +6,9 @@ import { computed, nextTick, ref, watch } from 'vue'
 import BaseButton from '@/components/base/BaseButton.vue'
 import UserRef from '@/components/common/UserRefLink.vue'
 import FeedbackAuthorAvatar from '@/components/feedback/FeedbackAuthorAvatar.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
+import RollingNumber from '@/components/motion/RollingNumber.vue'
+import SwapIcon from '@/components/motion/SwapIcon.vue'
 import { t } from '@/i18n'
 import { relTime } from '@/lib/relTime'
 
@@ -65,7 +68,7 @@ const draft = ref('')
 /** 这一条正在发。挡住连点两下发出一条重复的回复 —— 那是一条真的会多出来的评论。 */
 const sending = ref(false)
 
-const replyBox = ref<{ focus?: () => void } | null>(null)
+const replyBox = ref<{ focus?: (options?: { preventScroll?: boolean }) => void } | null>(null)
 const replyToggle = ref<HTMLButtonElement | null>(null)
 const removeButton = ref<HTMLButtonElement | null>(null)
 const confirmButton = ref<HTMLButtonElement | null>(null)
@@ -84,7 +87,8 @@ watch(
       return
     }
     await nextTick()
-    replyBox.value?.focus?.()
+    // 正在展开，别让浏览器为了露出它去滚折叠的那一层。
+    replyBox.value?.focus?.({ preventScroll: true })
   }
 )
 
@@ -149,73 +153,80 @@ function confirmRemove() {
 
     <p class="t-body fb-ci__body">{{ comment.body }}</p>
 
-    <div v-if="confirming" class="fb-ci__actions">
-      <span class="fb-ci__confirm-q">{{ removeQuestion }}</span>
-      <button ref="confirmButton" type="button" class="fb-ci__act fb-ci__act--danger" @click="confirmRemove">
-        {{ t('feedback.comment.confirm') }}
-      </button>
-      <button type="button" class="fb-ci__act" @click="confirming = false">
-        {{ t('feedback.comment.cancel') }}
-      </button>
-    </div>
+    <!-- One block, so the form folds without the column gap appearing at once. -->
+    <div>
+      <Transition v-if="confirming" name="m-fade" appear>
+        <div class="fb-ci__actions">
+          <span class="fb-ci__confirm-q">{{ removeQuestion }}</span>
+          <button ref="confirmButton" type="button" class="fb-ci__act fb-ci__act--danger" @click="confirmRemove">
+            {{ t('feedback.comment.confirm') }}
+          </button>
+          <button type="button" class="fb-ci__act" @click="confirming = false">
+            {{ t('feedback.comment.cancel') }}
+          </button>
+        </div>
+      </Transition>
 
-    <div v-else class="fb-ci__actions">
-      <button
-        type="button"
-        class="fb-ci__act fb-ci__like"
-        :class="{ 'is-on': comment.liked }"
-        :aria-pressed="comment.liked"
-        :title="comment.liked ? t('feedback.comment.unlikeAria') : t('feedback.comment.likeAria')"
-        @click="emit('like', comment.id)"
-      >
-        <v-icon size="14">{{ comment.liked ? 'mdi-thumb-up' : 'mdi-thumb-up-outline' }}</v-icon>
-        {{ likeLabel }}
-        <span v-if="comment.likes > 0" class="fb-ci__count">{{ comment.likes }}</span>
-      </button>
+      <div v-else class="fb-ci__actions">
+        <button
+          type="button"
+          class="fb-ci__act fb-ci__like"
+          :class="{ 'is-on': comment.liked }"
+          :aria-pressed="comment.liked"
+          :title="comment.liked ? t('feedback.comment.unlikeAria') : t('feedback.comment.likeAria')"
+          @click="emit('like', comment.id)"
+        >
+          <SwapIcon size="14" :icon="comment.liked ? 'mdi-thumb-up' : 'mdi-thumb-up-outline'" />
+          {{ likeLabel }}
+          <span v-if="comment.likes > 0" class="fb-ci__count"><RollingNumber :value="comment.likes" /></span>
+        </button>
 
-      <button
-        ref="replyToggle"
-        type="button"
-        class="fb-ci__act"
-        :aria-expanded="replying"
-        :aria-controls="replying ? replyFormId : undefined"
-        @click="emit('toggle-reply', comment.id)"
-      >
-        <v-icon size="14">mdi-reply-outline</v-icon>
-        {{ replying ? t('feedback.comment.collapse') : t('feedback.comment.reply') }}
-      </button>
+        <button
+          ref="replyToggle"
+          type="button"
+          class="fb-ci__act"
+          :aria-expanded="replying"
+          :aria-controls="replying ? replyFormId : undefined"
+          @click="emit('toggle-reply', comment.id)"
+        >
+          <v-icon size="14">mdi-reply-outline</v-icon>
+          {{ replying ? t('feedback.comment.collapse') : t('feedback.comment.reply') }}
+        </button>
 
-      <button
-        v-if="comment.can_delete"
-        ref="removeButton"
-        type="button"
-        class="fb-ci__act fb-ci__act--danger"
-        @click="confirming = true"
-      >
-        {{ t('feedback.comment.delete') }}
-      </button>
-    </div>
-
-    <div v-if="replying" :id="replyFormId" class="fb-ci__form">
-      <v-textarea
-        ref="replyBox"
-        v-model="draft"
-        autocomplete="off"
-        :placeholder="t('feedback.comment.replyPlaceholder', { handle: comment.author_handle })"
-        rows="2"
-        density="compact"
-        hide-details
-      />
-      <!-- 楼内回复用中性色，不用琥珀：这一页唯一的主操作是底部的「发表评论」，
-           琥珀一次只能出现在一个地方（docs/design-system.md §1.6）。 -->
-      <div class="fb-ci__form-actions">
-        <BaseButton kind="ghost" size="sm" @click="emit('toggle-reply', comment.id)">
-          {{ t('feedback.comment.cancel') }}
-        </BaseButton>
-        <BaseButton kind="secondary" size="sm" :disabled="!draft.trim()" :loading="sending" @click="send">
-          {{ t('feedback.comment.reply') }}
-        </BaseButton>
+        <button
+          v-if="comment.can_delete"
+          ref="removeButton"
+          type="button"
+          class="fb-ci__act fb-ci__act--danger"
+          @click="confirming = true"
+        >
+          {{ t('feedback.comment.delete') }}
+        </button>
       </div>
+
+      <FoldTransition :open="replying">
+        <div :id="replyFormId" class="fb-ci__form">
+          <v-textarea
+            ref="replyBox"
+            v-model="draft"
+            autocomplete="off"
+            :placeholder="t('feedback.comment.replyPlaceholder', { handle: comment.author_handle })"
+            rows="2"
+            density="compact"
+            hide-details
+          />
+          <!-- 楼内回复用中性色，不用琥珀：这一页唯一的主操作是底部的「发表评论」，
+               琥珀一次只能出现在一个地方（docs/design-system.md §1.6）。 -->
+          <div class="fb-ci__form-actions">
+            <BaseButton kind="ghost" size="sm" @click="emit('toggle-reply', comment.id)">
+              {{ t('feedback.comment.cancel') }}
+            </BaseButton>
+            <BaseButton kind="secondary" size="sm" :disabled="!draft.trim()" :loading="sending" @click="send">
+              {{ t('feedback.comment.reply') }}
+            </BaseButton>
+          </div>
+        </div>
+      </FoldTransition>
     </div>
   </div>
 </template>
@@ -280,6 +291,9 @@ function confirmRemove() {
   line-height: var(--lh-12);
   color: var(--muted);
   cursor: pointer;
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    color var(--dur-quick) var(--ease-standard);
 }
 .fb-ci__act:hover {
   background: var(--fill-2);
@@ -314,7 +328,7 @@ function confirmRemove() {
   color: var(--text);
 }
 .fb-ci__form {
-  margin-top: 4px;
+  margin-top: 8px;
 }
 .fb-ci__form-actions {
   display: flex;

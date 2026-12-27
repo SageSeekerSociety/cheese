@@ -64,15 +64,17 @@ function rangeOf(row: { from: number; to: number }): string {
 
     <p v-else-if="empty" class="ahist__none t-meta-read">—</p>
 
-    <div v-else class="ahist__rows">
-      <div v-for="row in rows" :key="rangeOf(row)" class="ahist__row">
-        <span class="ahist__range t-num">{{ rangeOf(row) }}</span>
-        <span class="ahist__track">
-          <span class="ahist__bar" :style="{ width: widthOf(row.count) }" />
-        </span>
-        <span class="ahist__count t-num">{{ fmtNum(row.count) }}{{ unit }}</span>
+    <Transition v-else name="m-fade" appear>
+      <div class="ahist__rows">
+        <div v-for="row in rows" :key="rangeOf(row)" class="ahist__row">
+          <span class="ahist__range t-num">{{ rangeOf(row) }}</span>
+          <span class="ahist__track">
+            <span class="ahist__bar" :style="{ width: widthOf(row.count) }" />
+          </span>
+          <span class="ahist__count t-num">{{ fmtNum(row.count) }}{{ unit }}</span>
+        </div>
       </div>
-    </div>
+    </Transition>
   </section>
 </template>
 

@@ -25,6 +25,9 @@ import NavLink from '../common/NavLink.vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
 import AdaptiveMenu from '@/components/common/AdaptiveMenu.vue'
+import FoldChevron from '@/components/motion/FoldChevron.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
+import SwapIcon from '@/components/motion/SwapIcon.vue'
 import { t } from '@/i18n'
 import {
   creditsLabel,
@@ -70,7 +73,13 @@ const emit = defineEmits<{
 }>()
 
 /** 这条规则此刻怎么了：图形和颜色都跟着它走。 */
-const kind = computed<RoutineStateKind>(() => routineStateKind(props.routine))
+const kind = computed<RoutineStateKind>(() =>
+  routineStateKind({
+    state: props.routine.state,
+    lastRunStatus: props.routine.last_run_status,
+    trigger: props.routine.trigger,
+  })
+)
 /**
  * 「什么时候跑」。停着的规则说它为什么停（话题归档了，没有下一回）；其余照后端那句话，
  * 只是把括号里的时区换成人读的说法（见 `routineWhenLine`）。
@@ -175,14 +184,14 @@ const actions = computed<MenuAction[]>(() =>
       <button
         v-if="toggleable"
         type="button"
-        class="routine-row__state routine-row__state--button"
+        class="routine-row__state routine-row__state--button pressable pressable--icon"
         :class="`routine-row__state--${kind}`"
         :aria-label="toggleLabel"
         :title="toggleLabel"
         :disabled="busyOn('pause') || busyOn('resume')"
         @click="toggle()"
       >
-        <v-icon :icon="routineStateIcon(kind)" size="16" aria-hidden="true" />
+        <SwapIcon :icon="routineStateIcon(kind)" :size="16" aria-hidden="true" />
         <v-progress-circular
           v-if="busyOn('pause') || busyOn('resume')"
           indeterminate
@@ -218,56 +227,66 @@ const actions = computed<MenuAction[]>(() =>
       </AdaptiveMenu>
     </div>
 
-    <div v-if="open" class="routine-runs">
-      <p v-if="!runs.length" class="t-meta c-faint routine-runs__none">{{ t('routines.neverRun') }}</p>
-      <ul v-else class="routine-runs__list">
-        <li v-for="run in shownRuns" :key="run.id" class="routine-run">
-          <span class="t-meta c-faint">{{ routineRunTime(run.scheduled_for || run.created_at) }}</span>
-          <span class="routine-run__what">
-            <span class="t-body routine-run__status">{{ routineRunLabel(run.status) }}</span>
-            <!-- 这一次花了多少点。没有了是「结算中」（刚跑完还没落账），不是 0。 -->
-            <span v-if="run.credits != null" class="t-meta c-faint routine-run__spend" data-testid="routine-run-spend">
-              {{ creditsLabel(run.credits) }}
-            </span>
-            <!-- 没能执行的这几次：原因收在「原因 ▸」后面。 -->
-            <template v-if="missed(run)">
-              <button
-                type="button"
-                class="routine-run__why"
-                :aria-expanded="whyOpen.has(run.id) ? 'true' : 'false'"
-                @click="toggleWhy(run)"
+    <FoldTransition :open="open">
+      <div class="routine-runs">
+        <p v-if="!runs.length" class="t-meta c-faint routine-runs__none">{{ t('routines.neverRun') }}</p>
+        <ul v-else class="routine-runs__list">
+          <li v-for="run in shownRuns" :key="run.id" class="routine-run">
+            <span class="t-meta c-faint">{{ routineRunTime(run.scheduled_for || run.created_at) }}</span>
+            <span class="routine-run__what">
+              <span class="t-body routine-run__status">{{ routineRunLabel(run.status) }}</span>
+              <!-- 这一次花了多少点。没有了是「结算中」（刚跑完还没落账），不是 0。 -->
+              <span
+                v-if="run.credits != null"
+                class="t-meta c-faint routine-run__spend"
+                data-testid="routine-run-spend"
               >
-                {{ t('routines.records.reason') }}
-                <span class="routine-run__caret" aria-hidden="true">{{ whyOpen.has(run.id) ? '▾' : '▸' }}</span>
-              </button>
-              <span v-if="whyOpen.has(run.id)" class="t-meta c-danger">{{ run.error || t('routines.noReason') }}</span>
-            </template>
-            <!-- 跑成了的这几次：结果那一份文件名。记录里写下的是它在频道文件区的路径。 -->
-            <template v-else-if="run.outputs.length">
-              <NavLink v-if="roomTo" :to="roomTo" class="routine-run__file">
-                {{ run.outputs.map(routineFileName).join(t('routines.listSeparator')) }}
-              </NavLink>
-              <template v-else>
+                {{ creditsLabel(run.credits) }}
+              </span>
+              <!-- 没能执行的这几次：原因收在「原因 ▸」后面。 -->
+              <template v-if="missed(run)">
                 <button
-                  v-for="path in run.outputs"
-                  :key="path"
                   type="button"
-                  class="routine-run__file"
-                  :title="path"
-                  @click="emit('open-file', path)"
+                  class="routine-run__why"
+                  :aria-expanded="whyOpen.has(run.id) ? 'true' : 'false'"
+                  @click="toggleWhy(run)"
                 >
-                  {{ routineFileName(path) }}
+                  {{ t('routines.records.reason') }}
+                  <FoldChevron :open="whyOpen.has(run.id)" :size="14" />
                 </button>
+                <Transition name="m-fade">
+                  <span v-if="whyOpen.has(run.id)" class="t-meta c-danger">{{
+                    run.error || t('routines.noReason')
+                  }}</span>
+                </Transition>
               </template>
-            </template>
-            <span v-else-if="run.summary" class="t-meta c-muted">{{ run.summary }}</span>
-          </span>
-        </li>
-      </ul>
-      <button v-if="hasMore" type="button" class="routine-runs__all" @click="emit('open-records')">
-        {{ t('routines.records.all') }}
-      </button>
-    </div>
+              <!-- 跑成了的这几次：结果那一份文件名。记录里写下的是它在频道文件区的路径。 -->
+              <template v-else-if="run.outputs.length">
+                <NavLink v-if="roomTo" :to="roomTo" class="routine-run__file">
+                  {{ run.outputs.map(routineFileName).join(t('routines.listSeparator')) }}
+                </NavLink>
+                <template v-else>
+                  <button
+                    v-for="path in run.outputs"
+                    :key="path"
+                    type="button"
+                    class="routine-run__file"
+                    :title="path"
+                    @click="emit('open-file', path)"
+                  >
+                    {{ routineFileName(path) }}
+                  </button>
+                </template>
+              </template>
+              <span v-else-if="run.summary" class="t-meta c-muted">{{ run.summary }}</span>
+            </span>
+          </li>
+        </ul>
+        <button v-if="hasMore" type="button" class="routine-runs__all" @click="emit('open-records')">
+          {{ t('routines.records.all') }}
+        </button>
+      </div>
+    </FoldTransition>
   </li>
 </template>
 
@@ -410,12 +429,10 @@ const actions = computed<MenuAction[]>(() =>
   font: inherit;
   color: var(--muted);
   cursor: pointer;
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 .routine-run__why:hover {
   color: var(--ink);
-}
-.routine-run__caret {
-  font-size: 12px;
 }
 /* 一份结果文件：一颗文字按钮，点开它就打开了文件。下划线是说这件事，不是装饰。 */
 .routine-run__file {

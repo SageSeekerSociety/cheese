@@ -169,7 +169,9 @@ watch(
       · <UserRef :handle="info.site.published_by" :name="names?.[info.site.published_by]" /> ·
       {{ relTime(info.site.published_at) }}
     </p>
-    <p v-if="publishError" role="alert" class="site__error t-meta">{{ publishError }}</p>
+    <Transition name="m-fade">
+      <p v-if="publishError" role="alert" class="site__error t-meta">{{ publishError }}</p>
+    </Transition>
 
     <!-- Publishing. Before pressing, two things must be clear: which revision and which entry. -->
     <AdaptiveDialog

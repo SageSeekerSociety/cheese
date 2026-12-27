@@ -1,25 +1,23 @@
 """Build the standalone executor installation sent through DeviceHub.exec."""
 
-import asyncio
 import base64
 import functools
 import hashlib
 import hmac
 import json
-import time
 from pathlib import Path
 
 from app.core.config import settings
-from app.core.sentences import say
 from app.domain.agent import (
     environment_runner,
     forge_cli,
     machine_tunnel,
     package_mirrors,
     preview_tunnel,
+    rootfs_snapshot,
+    sandbox_image,
     toolchain,
 )
-from app.domain.agent.harness.channel import ScreenSetupError
 from app.domain.agent.harness.claude_code.remote_execution import (
     bootstrap,
     cli_client,
@@ -27,9 +25,9 @@ from app.domain.agent.harness.claude_code.remote_execution import (
     private,
     runtime,
     sandbox_host,
-    session_transfer,
 )
 from app.domain.agent.machine_launcher import CHEESE_PREVIEW_UP, toolchain_fetcher
+from app.domain.agent.place import PLATFORM_PYTHON, session_platform_dirs
 from app.domain.project_skill.service import project_skill_names, session_skill_files
 from app.domain.skill_library import (
     SKILLS_SHIPPED_BEFORE_THE_LIST,
@@ -41,6 +39,14 @@ from app.domain.skill_library import (
 CHEESE_SYNC_SCRIPT = """#!/bin/sh
 exec cheese sync --all
 """
+
+#: The platform's CLI as a room runs it by name (`cheese …`), the end-of-turn
+#: checkpoint (`cheese-sync`) included: its client, shipped beside it, runs on
+#: the platform's Python (`place.PLATFORM_PYTHON`), never on the `python3` a
+#: room's PATH finds, which is the project's and may be broken or missing.
+CHEESE_CLI_SCRIPT = (
+    f'#!/bin/sh\nexec {PLATFORM_PYTHON} "$(dirname -- "$0")/../cli_client.py" "$@"\n'
+)
 
 
 class SandboxRefused(RuntimeError):
@@ -63,13 +69,20 @@ def refused(installed: dict) -> SandboxRefused | None:
     return SandboxRefused(json.loads(said[-1] if said else ""))
 
 
-def can_prepare(info, sandbox=None):
+_IMAGE_UNSPECIFIED = object()
+
+
+def can_prepare(info, sandbox=None, image=_IMAGE_UNSPECIFIED):
     """Whether the running executor that answered `info` can be prepared in
     place: it runs this release, and, when `sandbox` is given, runs in a
     sandbox exactly when asked to. One that does not is installed again, and
     the install replaces it once it is idle (`bootstrap.prepared`)."""
     return (
         (sandbox is None or bool(info.get("sandbox")) == bool(sandbox))
+        and (
+            image is _IMAGE_UNSPECIFIED
+            or (info.get("sandbox_image") or None) == (image or None)
+        )
         and "prepare" in info.get("capabilities", [])
         and not info.get("upgrading")
         and info.get("protocol_version") == runtime.PROTOCOL_VERSION
@@ -94,7 +107,8 @@ def file_sources():
 def _file_sources():
     return {
         "remote-execution/bootstrap.py": Path(bootstrap.__file__).read_text(),
-        "remote-execution/bin/cheese": Path(cli_client.__file__).read_text(),
+        "remote-execution/bin/cheese": CHEESE_CLI_SCRIPT,
+        "remote-execution/cli_client.py": Path(cli_client.__file__).read_text(),
         "remote-execution/bin/gh": Path(forge_cli.__file__).read_text(),
         "remote-execution/bin/fj": Path(forge_cli.__file__).read_text(),
         "cheese-environment.py": Path(environment_runner.__file__).read_text(),
@@ -104,7 +118,11 @@ def _file_sources():
         "cheese-preview-up": CHEESE_PREVIEW_UP,
         "cheese-sync": CHEESE_SYNC_SCRIPT,
         "remote-execution/sandbox_host.py": Path(sandbox_host.__file__).read_text(),
+        "remote-execution/sandbox_image.py": Path(sandbox_image.__file__).read_text(),
         "remote-execution/confinement.py": Path(confinement.__file__).read_text(),
+        "remote-execution/rootfs_snapshot.py": Path(
+            rootfs_snapshot.__file__
+        ).read_text(),
         **{
             name: (BACKEND / source).read_text()
             for name, source in runtime.RELEASE_FILES.items()
@@ -142,6 +160,8 @@ def payload_for(
         if values.get("CHEESE_ENVIRONMENT")
         else None
     )
+    image = values.pop("CHEESE_SANDBOX_IMAGE", None)
+    root_snapshot = values.pop("CHEESE_ROOT_SNAPSHOT", None)
     return {
         "protocol_version": runtime.PROTOCOL_VERSION,
         "toolchain_fonts": toolchain.fonts_pin(),
@@ -160,6 +180,8 @@ def payload_for(
         if sandbox
         else None,
         "platform_machine": platform_machine,
+        "sandbox_image": (image or None) if sandbox and platform_machine else None,
+        "root_snapshot": json.loads(root_snapshot) if root_snapshot else None,
         "project": str(project_id),
         "resource": str(resource_id),
         "proxy_proof": hmac.new(
@@ -242,61 +264,34 @@ def private_script(target: dict, env: dict) -> str:
     )
 
 
-async def transfer_history(hub, source, center, project, resource, resume):
-    if source == center:
-        return
-    program = Path(session_transfer.__file__).read_text()
+def relay_script(target: dict, env: dict, *, cap: int) -> str:
+    """The program that makes a member's private chat ready on the session
+    host when the member's own Claude Code runs on their computer and its
+    commands come through the platform (`private_chat.relay_targets`): the
+    oldest of the member's other containers go until this one is one of at
+    most ``cap`` (`private.make_room`), and the container is started, or
+    reused and given ``env`` (`private.ensure`).
 
-    async def exchange(device, action, **values):
-        payload = {
-            "project": str(project),
-            "resource": str(resource),
-            "action": action,
-            **values,
-        }
-        result = await hub.exec(
-            device,
-            ["python3", "-"],
-            timeout=60,
-            stdin=program
-            + "\ntransfer(json.loads("
-            + repr(json.dumps(payload))
-            + "))\n",
-        )
-        if result.get("exit") != 0 or result.get("truncated"):
-            raise ScreenSetupError(
-                result.get("stderr") or say("handoffHistoryMigrationFailed")
-            )
-        return json.loads(result["stdout"])
-
-    deadline = time.monotonic() + 60
-    stopped = await exchange(source, "stop", request_exit=True)
-    while not stopped["stopped"]:
-        if time.monotonic() >= deadline:
-            raise ScreenSetupError(say("handoffSessionNotExited"))
-        await asyncio.sleep(0.5)
-        stopped = await exchange(source, "stop", request_exit=False)
-    manifest = (await exchange(source, "list"))["files"]
-    if not any(Path(item["path"]).name == resume + ".jsonl" for item in manifest):
-        raise ScreenSetupError(say("handoffSessionFilesIncomplete"))
-    for item in manifest:
-        offset = 0
-        while offset < item["size"] or item["size"] == 0 and offset == 0:
-            chunk = await exchange(source, "read", path=item["path"], offset=offset)
-            count = len(base64.b64decode(chunk["data"], validate=True))
-            if not count and item["size"]:
-                raise ScreenSetupError(say("handoffSessionFileEndedEarly"))
-            await exchange(
-                center,
-                "write",
-                path=item["path"],
-                offset=offset,
-                data=chunk["data"],
-                final=offset + count == item["size"],
-                sha256=item["sha256"],
-            )
-            offset += count
-            if item["size"] == 0:
-                break
-    if (await exchange(source, "list"))["files"] != manifest:
-        raise ScreenSetupError(say("handoffSessionStillChanging"))
+    The chat's home there holds nothing but the target and the `private.py`
+    that releases it, where the room's cleanup reads them on that host
+    (`resource_cleanup.target_markers`, `private_helper`): no session runs
+    there, so no launcher writes them. Prints which containers were taken."""
+    source = Path(private.__file__).read_text()
+    return (
+        "import json, os\n"
+        "from pathlib import Path\n"
+        f"source = {source!r}\n"
+        "scope = {'__name__': 'cheese_private_executor'}\nexec(source, scope)\n"
+        f"target = json.loads({json.dumps(target)!r})\n"
+        f"env = json.loads({json.dumps(env)!r})\n"
+        "home = Path(target['home'].replace('${CHEESE_PROFILE_ROOT:-.cheese}', "
+        "os.environ.get('CHEESE_PROFILE_ROOT', '.cheese')).replace('$HOME', "
+        "str(Path.home())))\n"
+        f"installed = home / {session_platform_dirs()[0]!r}\n"
+        "(installed / 'remote-execution').mkdir(parents=True, exist_ok=True, mode=0o700)\n"
+        "(installed / 'remote-execution' / 'private.py').write_text(source)\n"
+        "(installed / 'remote-target.json').write_text(json.dumps(target))\n"
+        f"taken = scope['make_room'](target, {int(cap)})\n"
+        "scope['ensure'](target, home, env)\n"
+        "print(json.dumps({'taken': taken}))\n"
+    )

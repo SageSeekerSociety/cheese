@@ -294,7 +294,9 @@ defineExpose({ focusSearch: () => toolbarRef.value?.focusSearch(), focusAssignee
       </div>
     </v-navigation-drawer>
 
-    <UndoStrip v-if="props.undo" :message="props.undo.message" @undo="emit('undo')" @dismiss="emit('dismiss')" />
+    <Transition name="ustrip">
+      <UndoStrip v-if="props.undo" :message="props.undo.message" @undo="emit('undo')" @dismiss="emit('dismiss')" />
+    </Transition>
   </div>
 </template>
 
@@ -316,7 +318,7 @@ defineExpose({ focusSearch: () => toolbarRef.value?.focusSearch(), focusAssignee
    而行长在两个列表组件里，所以这一条必须是 `:deep`。 */
 .qpage :deep(.qflash) {
   background: var(--fill-2);
-  transition: background-color 0.2s ease;
+  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 
 /* 抽屉的内容区自己不领滚动：滚动归 `AdminQueueDetail` 里那两栏各自领（它们在窄屏下

@@ -213,6 +213,13 @@ export default [
         meta: { titleKey: 'navigation.admin.spaces', isFullPage: true },
       },
       {
+        // 题目审核：所有空间里等审核的题，平台管理员不在那个空间里也能通过或驳回。
+        path: 'tasks',
+        name: 'AdminTasks',
+        component: () => import('@/views/admin/AdminTasksPage.vue'),
+        meta: { titleKey: 'navigation.admin.tasks', isFullPage: true },
+      },
+      {
         // 老地址，见文件头。指向的是同一个队列组件，所以标题也跟它一致 —— 顶栏上那行字
         // 不该因为用户是从哪个链接进来的而变。
         path: 'feedback',
@@ -225,14 +232,6 @@ export default [
         name: 'AdminMembers',
         component: () => import('@/views/admin/AdminMembersPage.vue'),
         meta: { titleKey: 'navigation.admin.members', isFullPage: true },
-      },
-      {
-        // 平台上唯一一处飞书应用凭据：管理员填一次，成员在「我的连接」里点一下就连上。
-        // 它是**平台级**的设置（不属于任何一个项目），和上面几块一样是后台的一格。
-        path: 'integrations',
-        name: 'AdminIntegrations',
-        component: () => import('@/views/admin/AdminIntegrationsPage.vue'),
-        meta: { titleKey: 'navigation.admin.integrations', isFullPage: true },
       },
     ],
   },

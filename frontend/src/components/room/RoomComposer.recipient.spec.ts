@@ -2,7 +2,7 @@
  *
  * 规矩（没读过代码的人也能判断）：
  * - 头像睁着眼说这条交给队友，闭着眼说不交给；发送键旁不另写「交给芝士」——正文里的 @ 标签、
- *   空着时的提示语已经说了交给谁。主线、支线、任务、私聊都一样。
+ *   空着时的提示语已经说了交给谁。主线、讨论串、任务、私聊都一样。
  * - 任务负责人在开着的任务里说话交给队友，只 @ 了人时只给那几个人。
  * - 打字时任务关了：草稿留着；第一次发不悄悄降成讨论，就地问「@ 它」还是「仅发布讨论」。
  *
@@ -183,7 +183,7 @@ describe('发之前看得见这条交给谁', () => {
     expect(avatar().getAttribute('aria-pressed')).toBe('false')
   })
 
-  it('还没交给过队友的支线、没 @ 队友：头像闭眼', async () => {
+  it('还没交给过队友的讨论串、没 @ 队友：头像闭眼', async () => {
     const { box, avatar } = mount({ place: 'thread-1' })
     await fillComposer(box(), '清单我来补')
     await settle()
@@ -288,7 +288,7 @@ describe('打字时任务关了', () => {
 
     expect(onSend).not.toHaveBeenCalled()
     expect(draft.value).toBe('再加一个导出接口')
-    expect(screen.getByText('任务已关闭，这条不会再自动交给芝士')).toBeTruthy()
+    expect(screen.getByText('任务已结束，这条不会再自动交给芝士')).toBeTruthy()
   })
 
   it('选「仅发布讨论」：原话照发，不再说要交给队友', async () => {
@@ -337,7 +337,7 @@ describe('打字时任务关了', () => {
     await enter(box())
 
     expect(onSend).not.toHaveBeenCalled()
-    expect(screen.getByText('任务已关闭，这条不会再自动交给芝士')).toBeTruthy()
+    expect(screen.getByText('任务已结束，这条不会再自动交给芝士')).toBeTruthy()
   })
 
   it('任务还开着时发出去，说的是「我要交给队友」：送到时不交给了，后端会退回来', async () => {

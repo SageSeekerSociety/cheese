@@ -140,12 +140,14 @@ const compareLabel = computed(() =>
     <div class="review-doc__main">
       <div class="review-doc__view">
         <template v-if="comparing">
-          <div v-if="comparisonLoading" class="review-doc__state">
-            <v-progress-circular indeterminate color="primary" size="24" />
-          </div>
-          <p v-else-if="comparisonError" class="t-meta review-doc__state">{{ comparisonError }}</p>
-          <OfficeCompare v-else-if="comparison" :comparison="comparison" />
-          <p v-else class="t-meta review-doc__state">{{ t('work.room.review.compareUnavailable') }}</p>
+          <Transition name="m-reveal">
+            <div v-if="comparisonLoading" class="review-doc__state">
+              <v-progress-circular indeterminate color="primary" size="24" />
+            </div>
+            <p v-else-if="comparisonError" class="t-meta review-doc__state">{{ comparisonError }}</p>
+            <OfficeCompare v-else-if="comparison" :comparison="comparison" />
+            <p v-else class="t-meta review-doc__state">{{ t('work.room.review.compareUnavailable') }}</p>
+          </Transition>
         </template>
         <template v-else>
           <PreviewSlides v-if="isSlides" :data="docBytes" @quote="onQuote" />

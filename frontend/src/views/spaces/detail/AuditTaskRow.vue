@@ -8,15 +8,20 @@ import { useI18n } from 'vue-i18n'
 import dayjs from 'dayjs'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import FoldChevron from '@/components/motion/FoldChevron.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import TaskDescription from '@/components/tasks/TaskDescription.vue'
+import { userName } from '@/lib/agentNames'
 
-const props = defineProps<{ task: Task; open: boolean }>()
+/** `showSpace`：几个空间的题排在一起时（平台管理员的待审核题目），每行写上它在哪个空间。 */
+const props = defineProps<{ task: Task; open: boolean; showSpace?: boolean }>()
 defineEmits<{ toggle: []; approve: []; reject: [] }>()
 
 const { t } = useI18n()
 
 const date = (at: number) => dayjs(at).format('MM-DD HH:mm')
-const publisher = computed(() => props.task.creator.nickname || props.task.creator.username)
+// `userName` 已经退到账号，不再另加兜底。
+const publisher = computed(() => userName(props.task.creator))
 const bodyId = computed(() => `audit-task-${props.task.id}`)
 
 /** 这道题的几项设置，一项一句，排成一行。 */
@@ -48,6 +53,7 @@ const facts = computed(() => {
         <span class="ar__name">{{ task.name }}</span>
         <span v-if="task.intro" class="ar__intro">{{ task.intro }}</span>
         <span class="ar__meta">
+          <span v-if="showSpace && task.space?.name">{{ task.space.name }}</span>
           <span>{{ t('spaces.detail.auditTasks.by', { name: publisher }) }}</span>
           <span>{{ date(task.createdAt) }}</span>
           <span v-if="task.category" class="ar__tag">{{ task.category.name }}</span>
@@ -68,38 +74,40 @@ const facts = computed(() => {
                 }
               )
         }}</span>
-        <v-icon :icon="open ? 'mdi-chevron-up' : 'mdi-chevron-down'" size="18" class="ar__chevron" />
+        <FoldChevron :open="open" closed="down" :size="18" class="ar__chevron" />
       </span>
     </button>
 
-    <div v-if="open" :id="bodyId" class="ar__body">
-      <p v-if="facts.length > 1" class="ar__facts">{{ facts.slice(1).join(' · ') }}</p>
+    <FoldTransition :open="open">
+      <div :id="bodyId" class="ar__body">
+        <p v-if="facts.length > 1" class="ar__facts">{{ facts.slice(1).join(' · ') }}</p>
 
-      <section>
-        <h4 class="ar__label">{{ t('spaces.detail.auditTasks.description') }}</h4>
-        <TaskDescription :source="task.description" :empty="t('spaces.detail.auditTasks.noDescription')" />
-      </section>
+        <section>
+          <h4 class="ar__label">{{ t('spaces.detail.auditTasks.description') }}</h4>
+          <TaskDescription :source="task.description" :empty="t('spaces.detail.auditTasks.noDescription')" />
+        </section>
 
-      <section>
-        <h4 class="ar__label">{{ t('spaces.detail.auditTasks.submissionRequirements') }}</h4>
-        <ol v-if="task.submissionSchema.length" class="ar__schema">
-          <li v-for="(entry, index) in task.submissionSchema" :key="index">
-            <span class="ar__type">{{ t(`spaces.detail.auditTasks.entryType.${entry.type}`) }}</span>
-            <span>{{ entry.prompt }}</span>
-          </li>
-        </ol>
-        <p v-else class="ar__none">{{ t('spaces.detail.auditTasks.noRequirements') }}</p>
-      </section>
+        <section>
+          <h4 class="ar__label">{{ t('spaces.detail.auditTasks.submissionRequirements') }}</h4>
+          <ol v-if="task.submissionSchema.length" class="ar__schema">
+            <li v-for="(entry, index) in task.submissionSchema" :key="index">
+              <span class="ar__type">{{ t(`spaces.detail.auditTasks.entryType.${entry.type}`) }}</span>
+              <span>{{ entry.prompt }}</span>
+            </li>
+          </ol>
+          <p v-else class="ar__none">{{ t('spaces.detail.auditTasks.noRequirements') }}</p>
+        </section>
 
-      <div class="ar__actions">
-        <BaseButton kind="ghost" @click="$emit('reject')">
-          {{ t('spaces.detail.auditTasks.reject') }}
-        </BaseButton>
-        <BaseButton kind="primary" @click="$emit('approve')">
-          {{ t('spaces.detail.auditTasks.approve') }}
-        </BaseButton>
+        <div class="ar__actions">
+          <BaseButton kind="ghost" @click="$emit('reject')">
+            {{ t('spaces.detail.auditTasks.reject') }}
+          </BaseButton>
+          <BaseButton kind="primary" @click="$emit('approve')">
+            {{ t('spaces.detail.auditTasks.approve') }}
+          </BaseButton>
+        </div>
       </div>
-    </div>
+    </FoldTransition>
   </article>
 </template>
 

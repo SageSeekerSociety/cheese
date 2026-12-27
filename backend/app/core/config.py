@@ -291,6 +291,18 @@ class Settings(BaseSettings, SandboxSettings, MachineSettings, DatabaseSettings)
     # much available.
     agent_session_memory_max_mb: int = 3072
     private_chat_executor_image: str = "cheese-private-executor:2.1.316"
+    # A member's own Claude Code in a private chat runs on their computer and
+    # its commands run in the chat's container on the session host, through
+    # the platform (`private_chat.relay_targets`). How many such containers
+    # one member keeps there: the oldest goes when one more is needed, and its
+    # chat gets an empty one at its next command (`private.make_room`).
+    private_relay_containers_per_member: int = Field(default=3, ge=1)
+    # How often one such session may call its container through the platform
+    # (`routes/execution.py`): a sustained rate per second with a burst on top.
+    # A Claude Code session making tool calls and reading a running command's
+    # output stays well under it; a script driving the route does not.
+    private_relay_rate_per_s: float = Field(default=5.0, gt=0)
+    private_relay_rate_burst: int = Field(default=30, ge=1)
     anthropic_base_url: str | None = None
     anthropic_auth_token: str | None = None
     # 骨架设置，不是设计约束（结论 33）：活在房间里是平的，没有子卡，谁能开活也
@@ -439,6 +451,18 @@ class Settings(BaseSettings, SandboxSettings, MachineSettings, DatabaseSettings)
     environment_diagnosis_model: str = "deepseek-flash"
     environment_diagnosis_budget_usd: float = 10.0
     environment_diagnosis_timeout_seconds: float = 60.0
+    # 出题页「涉及的知识点」那一块的 AI 建议：读一道题的题面，给出一组知识点
+    # （knowledge_suggestions.py）。它的虚拟 key 不带预算：问一次由发问的人付钱。
+    # 学情分析（中文说明在上面那一段）：上限、汇总预留、冷却、停顿与批大小。
+    # Fallback of the platform model role: read only while no administrator has
+    # pointed the role (app.core.model_roles).
+    learning_analysis_model: str = "deepseek-flash"
+    learning_analysis_timeout_seconds: float = 60.0
+    learning_analysis_daily_calls_per_space: int = 2000
+    learning_analysis_aggregate_reserve_calls: int = 200
+    learning_analysis_member_cooldown_seconds: int = 240
+    learning_analysis_settle_seconds: int = 120
+    learning_analysis_batch_messages: int = 40
     # What a conversation's sandboxes may spend a day on models, per budget
     # holder (`gateway_usage.MachineGatewayKey`): their calls go out on a key
     # of their own with this cap on the gateway, so a machine whose owner
@@ -584,9 +608,9 @@ class Settings(BaseSettings, SandboxSettings, MachineSettings, DatabaseSettings)
     agent_first_output_timeout_s: float = 300.0
     # 一轮读多少：这个座位上次读过之后的新消息。The count bounds the query and
     # the characters bound the prompt. A seat that has been away longer than one
-    # window reads the newest part of the conversation; what it skipped stays
-    # behind its cursor and is not handed over later (a room is not a mail
-    # queue, and replaying a day of chatter into one turn helps nobody).
+    # window reads the newest part of the conversation; what it skipped is not
+    # handed over later (replaying a day of chatter into one turn helps nobody),
+    # but the turn says how many, whose and where to read them (`left_unread`).
     agent_input_window_messages: int = 40
     agent_input_window_chars: int = 12000
     # The wall-clock mark past which a turn is recorded as long. A metric, not
@@ -800,6 +824,10 @@ class Settings(BaseSettings, SandboxSettings, MachineSettings, DatabaseSettings)
     # ledger, saying on the alert webhook when one crosses 80% or reaches it
     # (`app.domain.agent.spend_cap_alerts`). 0 turns it off.
     model_spend_cap_alert_interval_s: float = 300.0
+    # Seconds between comparisons of the gateway's route rows with the admin
+    # page's audit, naming on the alert webhook a row created or changed with
+    # no audit row (`app.domain.agent.gateway_route_audit`). 0 turns it off.
+    gateway_route_audit_interval_s: float = 300.0
     # Seconds between passes over the three credit caps (team plan, project
     # budget, member cap), telling the people a nearly spent one will stop
     # (`usage.alerts`, #:credit-warning). A crossing is said once by the
@@ -841,6 +869,13 @@ class Settings(BaseSettings, SandboxSettings, MachineSettings, DatabaseSettings)
     handover_timeout_s: float = Field(default=20.0, ge=0)
     chat_progress_check_interval_s: int = 15
     chat_progress_reminder_after_s: int = Field(default=600, gt=0)
+    # Close a task nobody has touched for long enough (`room_task.presentation.neglect`:
+    # waiting on someone 7 days, otherwise 14). Off, nothing of it runs: no task is
+    # closed, no owner is told one will be, and no row is marked dormant — the
+    # warning and the mark both say when the task closes, which would be untrue.
+    # Off by default: the clock counts from a task's last word, not from the day
+    # this is turned on, so the first sweep closes every task already past it.
+    task_neglect_auto_close: bool = False
     # How long a registered turn may produce nothing — no block, no frame —
     # before the sweep calls it wedged and tears it down. See
     # AgentWorkRunner.SILENT_TURN_S for why 30 minutes and not less.
@@ -891,10 +926,8 @@ class Settings(BaseSettings, SandboxSettings, MachineSettings, DatabaseSettings)
     gate_sweep_interval_s: int = 300
 
     # --- 记忆整理 dream (2026-09-27) ---
-    # 多久问一次「有没有项目该整理记忆了」。这一档**不是**整理的周期：该不该跑由
-    # 项目自己的花销和上次整理的时刻决定（`domain/memory/dream.py`），这里只是那
-    # 台钟走多快。所以它可以跑得勤（问一次很便宜，不该整理的项目问完就返回），而
-    # 真正跑起来的整理是几分钟一轮的会话。0 关掉这个 job。
+    # 多久问一次「有没有项目该整理记忆了」（`agent/memory_ledger.py`）。这一档
+    # 只是那台钟走多快，不是整理的周期。0 关掉这个 job。
     memory_dream_sweep_interval_s: int = 600
 
     # --- 旧表迁移 (2026-09-27) ---
@@ -973,6 +1006,13 @@ class Settings(BaseSettings, SandboxSettings, MachineSettings, DatabaseSettings)
 
     # --- the platform's own repo: CI activity ---
     platform_repository: str = "SageSeekerSociety/cheese"
+    # Repositories whose dev deploy tells this platform what it put live
+    # (`.github/workflows/deploy-dev.yml` → `scripts.ship_tasks`). A task in a
+    # project on one of them waits for that deploy before it is written up and
+    # closed (`review.deploy_wait`) — while reports keep arriving, so an
+    # instance no deploy reports to is not affected.
+    task_deploy_wait_repositories: list[str] = ["SageSeekerSociety/cheese"]
+    task_deploy_blocked_interval_s: int = 300
     ci_activity_sweep_interval_s: int = 300
 
     # --- OAuth login providers (read via getattr in app.domain.oauth.services;

@@ -1,14 +1,13 @@
 /** 右侧面板放在哪、开不开，看的是主区（对话加面板）有多宽，不是整个窗口：
  *
- * - 主区窄于 840px：两栏放不下，面板是一只浮在对话上的浮层。「概览」开关打开它时
- *   回到面板此刻正在画的那一格（包括进房间时自动挑中、没写进地址的「现场」），收起时
- *   把地址里那一格清掉。浮层不记这个人的选择。
- * - 840px 起：面板和对话并排。1000px 起默认开着，840–1000 默认收着；「概览」开关记下
- *   这个人自己的选择，下次照它来。
+ * - 主区窄于 840px：两栏放不下，面板是一只浮在对话上的浮层。页头上点哪一样（概览、讨论串……）
+ *   浮层就开在哪一样上；再点正显示的那一样收起，把地址里那一格清掉。浮层不记这个人的选择。
+ * - 840px 起：面板和对话并排。频道页的概览是一栏窄的目录，并排时就默认开着（任务页 1000px
+ *   起才默认开着，见 useTopicPanel.spec）；页头上的开合记下这个人自己的选择，下次照它来。
  */
 import type { Component } from 'vue'
 
-import { h, ref } from 'vue'
+import { h, ref, watch } from 'vue'
 import { fireEvent, render, waitFor } from '@testing-library/vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -54,7 +53,6 @@ vi.mock('@/stores/workspace', async () => {
     topics: [TOPIC],
     members: [],
     unreadMap: {},
-    chatPct: 50,
     agentName: '芝士',
     agentHandle: 'cheese',
     loadingTopics: false,
@@ -68,7 +66,6 @@ vi.mock('@/stores/workspace', async () => {
     markRead: vi.fn(),
     refreshTopics: vi.fn(),
     refreshUnread: vi.fn(),
-    setChatPct: vi.fn(),
     describe: vi.fn(),
     reportError: vi.fn(),
   })
@@ -76,7 +73,7 @@ vi.mock('@/stores/workspace', async () => {
   return { useWorkspaceStore: () => store }
 })
 vi.mock('@/me', () => ({ myHandle: () => 'alice' }))
-// 频道的支线清单：这几条测试不看它。
+// 频道的讨论串清单：这几条测试不看它。
 vi.mock('@/api/threads', () => ({ listThreads: async () => [], openThread: async () => ({ id: 'th' }) }))
 // 频道概览的置顶：这几条测试不看它。
 vi.mock('@/api/pins', () => ({ listPins: async () => [], pinBlock: vi.fn(), unpinBlock: vi.fn() }))
@@ -88,26 +85,32 @@ vi.mock('@/api/chapters', () => ({
 }))
 vi.mock('@/api', () => ({
   listTopicMembers: vi.fn(async () => ({ data: [], total: 0 })),
+  listRoomAttachments: vi.fn(async () => ({ data: [], total: 0 })),
+  listRoomFiles: vi.fn(async () => ({ data: [], total: 0, truncated: false })),
+  listRoomOutputs: vi.fn(async () => ({ data: [], total: 0 })),
+  listRoomDocuments: vi.fn(async () => ({ data: [], total: 0 })),
 }))
+vi.mock('@/api/routines', () => ({ listProjectRoutines: vi.fn(async () => ({ data: [], total: 0 })) }))
 vi.mock('@/composables/usePageTitle', () => ({
   usePageTitle: () => ({ setDynamicTitle: vi.fn(), clearDynamicTitle: vi.fn() }),
 }))
 
-// 页头只留「概览」那颗开关——打开 / 收起都由它走，它也说着面板此刻开没开。
+// 页头那一组按钮：打开、换、收起都由它们走，按下的那颗说着面板此刻显示的是哪一样。
 vi.mock('@/components/TopicHeader.vue', () => ({
   default: {
     name: 'TopicHeader',
-    props: { panelOpen: { type: Boolean, default: false } },
-    emits: ['toggle-panel'],
-    template:
-      '<button data-toggle-panel :aria-pressed="String(panelOpen)" @click="$emit(\'toggle-panel\')">概览</button>',
+    props: { blocks: { type: Array, default: () => [] } },
+    emits: ['toggle-block'],
+    template: `<div>
+      <button v-for="block in blocks" :key="block.key" :aria-pressed="String(block.on)" @click="$emit('toggle-block', block.key)">{{ block.label }}</button>
+    </div>`,
   },
 }))
 vi.mock('@/views/workspace/TopicChatColumn.vue', () => ({
   default: { name: 'TopicChatColumn', template: '<div />' },
 }))
-// 面板替身：把「正在画的哪一格」当作它此刻的 tab 画在 DOM 上，并像真面板那样把它暴露
-// 出来（真面板暴露的是内部 active；这里模拟「自动挑中的那一格 = site」）。
+// 面板替身：把地址给它的 tab 画在 DOM 上；像真面板那样记着自己在画哪一格（地址换了跟着换），
+// 换一格时说出来（`update:tab`）。
 vi.mock('@/components/WorkPanel.vue', () => ({
   default: {
     name: 'WorkPanel',
@@ -116,14 +119,33 @@ vi.mock('@/components/WorkPanel.vue', () => ({
       compact: { type: Boolean, default: false },
       openCardId: { type: String, default: null },
     },
-    setup(props: { tab?: string }, { expose }: { expose: (api: unknown) => void }) {
-      expose({ activeTab: () => 'site' })
+    emits: ['update:tab'],
+    setup(
+      props: { tab?: string },
+      { expose, emit }: { expose: (api: unknown) => void; emit: (e: 'update:tab', key: string) => void }
+    ) {
+      const active = ref('overview')
+      watch(
+        () => props.tab,
+        (tab) => tab && (active.value = tab)
+      )
+      expose({
+        activeTab: () => active.value,
+        select: (key: string) => {
+          active.value = key
+          emit('update:tab', key)
+        },
+      })
       return () => h('div', { 'data-testid': 'panel', 'data-tab': props.tab ?? '' })
     },
   },
 }))
 
 import TopicView from './TopicView.vue'
+
+import { setLocale } from '@/i18n'
+
+setLocale('zh-CN')
 
 const View = TopicView as unknown as Component
 
@@ -138,24 +160,25 @@ function mountView() {
   return render(View, { props: { projectId: 'p1', topicId: 't1' } })
 }
 
-/** 「概览」开关说面板开着没有。 */
-function toggleSaysOpen(getByText: (text: string) => HTMLElement): boolean {
-  return getByText('概览').getAttribute('aria-pressed') === 'true'
+/** 页头上那一样的按钮是不是按下的（那一处开着、显示的是它）。 */
+function pressed(getByText: (text: string) => HTMLElement, label = '概览'): boolean {
+  return getByText(label).getAttribute('aria-pressed') === 'true'
 }
 
 describe('主区窄于 840px：面板是浮层', () => {
-  it('打开浮层：回到面板正在画的那一格（自动挑中的「现场」也在内）', async () => {
+  it('点页头上的一样：浮层开在它上面', async () => {
     const { getByText, getByTestId } = mountView()
     await waitFor(() => expect(getByTestId('panel')).toBeTruthy())
 
     // 还没人打开：地址里没有 tab，浮层收着。
     expect(query.value.tab).toBeUndefined()
-    expect(toggleSaysOpen(getByText)).toBe(false)
+    expect(pressed(getByText)).toBe(false)
 
-    await fireEvent.click(getByText('概览'))
+    await fireEvent.click(getByText('讨论串'))
 
-    await waitFor(() => expect(getByTestId('panel').getAttribute('data-tab')).toBe('site'))
-    expect(toggleSaysOpen(getByText)).toBe(true)
+    await waitFor(() => expect(getByTestId('panel').getAttribute('data-tab')).toBe('threads'))
+    expect(pressed(getByText, '讨论串')).toBe(true)
+    expect(pressed(getByText, '概览')).toBe(false)
     // 浮在对话上面：背后有一层点了就收起的遮罩。
     expect(document.querySelector('.panel-scrim')).toBeTruthy()
   })
@@ -165,11 +188,24 @@ describe('主区窄于 840px：面板是浮层', () => {
     await waitFor(() => expect(getByTestId('panel')).toBeTruthy())
 
     await fireEvent.click(getByText('概览'))
-    await waitFor(() => expect(getByTestId('panel').getAttribute('data-tab')).toBe('site'))
+    await waitFor(() => expect(getByTestId('panel').getAttribute('data-tab')).toBe('overview'))
 
     await fireEvent.click(getByText('概览'))
     await waitFor(() => expect(getByTestId('panel').getAttribute('data-tab')).toBe(''))
-    expect(toggleSaysOpen(getByText)).toBe(false)
+    expect(pressed(getByText)).toBe(false)
+  })
+
+  it('开着时点另一样：换过去，浮层还开着', async () => {
+    const { getByText, getByTestId } = mountView()
+    await waitFor(() => expect(getByTestId('panel')).toBeTruthy())
+
+    await fireEvent.click(getByText('概览'))
+    await waitFor(() => expect(pressed(getByText, '概览')).toBe(true))
+    await fireEvent.click(getByText('讨论串'))
+
+    await waitFor(() => expect(getByTestId('panel').getAttribute('data-tab')).toBe('threads'))
+    expect(pressed(getByText, '讨论串')).toBe(true)
+    expect(pressed(getByText, '概览')).toBe(false)
   })
 })
 
@@ -179,19 +215,21 @@ describe('主区 840px 起：面板和对话并排', () => {
     const { getByText, getByTestId } = mountView()
     await waitFor(() => expect(getByTestId('panel')).toBeTruthy())
 
-    expect(toggleSaysOpen(getByText)).toBe(true)
+    expect(pressed(getByText)).toBe(true)
     expect(document.querySelector('.panel-scrim')).toBeNull()
   })
 
-  it('840–1000 之间默认收着；打开后并排，不写地址', async () => {
+  it('频道页在 840–1000 之间也默认开着：放得下对话加概览那一栏；收起再打开仍是并排，不写地址', async () => {
     mainWidth.value = 900
     const { getByText, getByTestId } = mountView()
     await waitFor(() => expect(getByTestId('panel')).toBeTruthy())
-    expect(toggleSaysOpen(getByText)).toBe(false)
+    expect(pressed(getByText)).toBe(true)
 
     await fireEvent.click(getByText('概览'))
+    await waitFor(() => expect(pressed(getByText)).toBe(false))
+    await fireEvent.click(getByText('概览'))
 
-    await waitFor(() => expect(toggleSaysOpen(getByText)).toBe(true))
+    await waitFor(() => expect(pressed(getByText)).toBe(true))
     expect(document.querySelector('.panel-scrim')).toBeNull()
     expect(query.value.tab).toBeUndefined()
   })
@@ -201,11 +239,11 @@ describe('主区 840px 起：面板和对话并排', () => {
     const first = mountView()
     await waitFor(() => expect(first.getByTestId('panel')).toBeTruthy())
     await fireEvent.click(first.getByText('概览'))
-    await waitFor(() => expect(toggleSaysOpen(first.getByText)).toBe(false))
+    await waitFor(() => expect(pressed(first.getByText)).toBe(false))
     first.unmount()
 
     const again = mountView()
     await waitFor(() => expect(again.getByTestId('panel')).toBeTruthy())
-    expect(toggleSaysOpen(again.getByText)).toBe(false)
+    expect(pressed(again.getByText)).toBe(false)
   })
 })

@@ -68,5 +68,17 @@
     "deleteChannel": "Couldn’t delete the channel",
     "createTopic": "Couldn’t create the channel",
     "convertMessage": "Couldn’t convert this message"
+  },
+  "layout": {
+    "add": "Add tab",
+    "close": "Close {title}",
+    "collapse": "Collapse",
+    "dock": "Dock back",
+    "expand": "Expand {title}",
+    "float": "Pop out",
+    "maximize": "Maximize",
+    "restore": "Restore",
+    "reset": "Restore the default layout",
+    "tabs": "Tabs"
   }
 }

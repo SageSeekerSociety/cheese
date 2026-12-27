@@ -20,6 +20,7 @@ import { docLineCount, docLineSentence, docLineSentenceWithRefs } from '../../li
 import { noticeText } from '../../lib/noticeText'
 import { renderPlain } from '../../lib/renderMessage'
 
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 
 const props = defineProps<{
@@ -95,19 +96,21 @@ function diffText(text: string): string {
         {{ t('work.room.notice.viewChanges') }}
       </button>
     </div>
-    <div v-if="diff && diffOpen" class="doc-line__diff" :aria-label="t('work.room.notice.docDiff')">
-      <template v-for="(row, index) in parseDiffLines(diff)" :key="index">
-        <div
-          v-if="(row.kind === 'add' || row.kind === 'del') && diffText(row.text)"
-          class="doc-line__diff-row"
-          :class="`doc-line__diff-row--${row.kind}`"
-          :aria-label="row.kind === 'add' ? t('work.room.notice.added') : t('work.room.notice.removed')"
-        >
-          <span class="doc-line__mark" aria-hidden="true">{{ row.kind === 'add' ? '+' : '−' }}</span>
-          <span>{{ diffText(row.text) }}</span>
-        </div>
-      </template>
-    </div>
+    <FoldTransition :open="!!diff && diffOpen">
+      <div class="doc-line__diff" :aria-label="t('work.room.notice.docDiff')">
+        <template v-for="(row, index) in parseDiffLines(diff ?? '')" :key="index">
+          <div
+            v-if="(row.kind === 'add' || row.kind === 'del') && diffText(row.text)"
+            class="doc-line__diff-row"
+            :class="`doc-line__diff-row--${row.kind}`"
+            :aria-label="row.kind === 'add' ? t('work.room.notice.added') : t('work.room.notice.removed')"
+          >
+            <span class="doc-line__mark" aria-hidden="true">{{ row.kind === 'add' ? '+' : '−' }}</span>
+            <span>{{ diffText(row.text) }}</span>
+          </div>
+        </template>
+      </div>
+    </FoldTransition>
   </div>
 </template>
 

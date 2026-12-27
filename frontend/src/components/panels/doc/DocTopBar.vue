@@ -18,12 +18,16 @@ import DocAgentResult from './DocAgentResult.vue'
 import DocOutline from './DocOutline.vue'
 import DocPresence from './DocPresence.vue'
 
+import RollingNumber from '@/components/motion/RollingNumber.vue'
+import SwapIcon from '@/components/motion/SwapIcon.vue'
 import { t } from '@/i18n'
 
 const props = defineProps<{
   loading: boolean
   connection: DocConnection
   peers: DocPeer[]
+  /** handle 读成名字：在线头像用它（名册 + 当前查看者的备注）。 */
+  nameOf?: (handle: string) => string
   /** 现在能不能改：自己切到只读、或者没有编辑权限时是 false。 */
   editable: boolean
   /** 没有编辑权限：左边说只读，没有编辑方式可切。 */
@@ -85,6 +89,11 @@ async function toComment() {
   if (thread) emit('open-thread', thread)
 }
 
+/** 状态这一格现在说的是哪一种事：换了种类才交接，同一种里字变了（保存中 → 已保存）不动。 */
+const stateKind = computed(() =>
+  props.connection === 'offline' ? 'offline' : props.loading || props.connection === 'connecting' ? 'waiting' : 'ready'
+)
+
 // 编辑方式：三个里挑一个。只读是「能不能改」那个开关，编辑和建议是能改时打的字记成什么。
 type Mode = 'edit' | 'suggest' | 'read'
 const modeName = computed(() =>
@@ -112,53 +121,55 @@ function pickHeading(pos: number) {
 
 <template>
   <div class="doc-top-bar">
-    <div class="doc-top-bar__state">
-      <span v-if="connection === 'offline'" class="doc-top-bar__note doc-top-bar__note--warn">
-        <span class="status-dot status-dot--warn" /><span class="doc-top-bar__note-text">{{
-          t('work.room.doc.offlineSync')
-        }}</span>
-      </span>
-      <span v-else-if="loading || connection === 'connecting'" class="doc-top-bar__note">
-        <span class="doc-top-bar__note-text">{{
-          loading ? t('work.room.doc.loading') : t('work.room.doc.connecting')
-        }}</span>
-      </span>
-      <template v-else>
-        <button
-          v-if="readOnly"
-          type="button"
-          class="doc-top-bar__btn doc-top-bar__btn--chip"
-          disabled
-          :title="t('work.room.doc.noEditAccess')"
-        >
-          {{ t('work.room.doc.readOnly') }}
-        </button>
-        <button
-          v-if="lastEdit"
-          type="button"
-          class="doc-top-bar__btn doc-top-bar__btn--quiet"
-          :title="t('work.room.doc.history')"
-          @click="emit('history')"
-        >
-          <!-- The ellipsis has to sit on THIS element. The button itself is
+    <Transition name="m-swap" mode="out-in">
+      <div :key="stateKind" class="doc-top-bar__state">
+        <span v-if="stateKind === 'offline'" class="doc-top-bar__note doc-top-bar__note--warn">
+          <span class="status-dot status-dot--warn" /><span class="doc-top-bar__note-text">{{
+            t('work.room.doc.offlineSync')
+          }}</span>
+        </span>
+        <span v-else-if="stateKind === 'waiting'" class="doc-top-bar__note">
+          <span class="doc-top-bar__note-text">{{
+            loading ? t('work.room.doc.loading') : t('work.room.doc.connecting')
+          }}</span>
+        </span>
+        <template v-else>
+          <button
+            v-if="readOnly"
+            type="button"
+            class="doc-top-bar__btn doc-top-bar__btn--chip pressable"
+            disabled
+            :title="t('work.room.doc.noEditAccess')"
+          >
+            {{ t('work.room.doc.readOnly') }}
+          </button>
+          <button
+            v-if="lastEdit"
+            type="button"
+            class="doc-top-bar__btn doc-top-bar__btn--quiet pressable"
+            :title="t('work.room.doc.history')"
+            @click="emit('history')"
+          >
+            <!-- The ellipsis has to sit on THIS element. The button itself is
                `display: inline-flex`, so its text becomes an anonymous flex item
                and `text-overflow` on the flex container does nothing: measured at
                390px wide the label needs 118px, the button is given 88px, and the
                text refused to shrink. See .doc-top-bar__quiet-text. -->
-          <span class="doc-top-bar__quiet-text">{{
-            t('work.room.doc.lastEdit', { who: lastEdit.name, when: relTime(lastEdit.at) })
-          }}</span>
-        </button>
-      </template>
-    </div>
+            <span class="doc-top-bar__quiet-text">{{
+              t('work.room.doc.lastEdit', { who: lastEdit.name, when: relTime(lastEdit.at) })
+            }}</span>
+          </button>
+        </template>
+      </div>
+    </Transition>
     <div class="doc-top-bar__actions">
-      <DocPresence v-if="connection === 'connected'" :peers="peers" class="me-1" />
+      <DocPresence v-if="connection === 'connected'" :peers="peers" :name-of="nameOf" class="me-1" />
       <v-menu v-if="!loading" v-model="outlineOpen" location="bottom end" offset="6">
         <template #activator="{ props: menuProps }">
           <button
             v-bind="menuProps"
             type="button"
-            class="doc-top-bar__btn"
+            class="doc-top-bar__btn pressable"
             :aria-label="t('work.room.doc.outline')"
             :title="t('work.room.doc.outline')"
           >
@@ -170,7 +181,7 @@ function pickHeading(pos: number) {
       <button
         v-if="!loading"
         type="button"
-        class="doc-top-bar__btn"
+        class="doc-top-bar__btn pressable"
         :aria-pressed="findOpen"
         :aria-label="t('work.room.doc.find')"
         :title="t('work.room.doc.find')"
@@ -183,12 +194,12 @@ function pickHeading(pos: number) {
           <button
             v-bind="menuProps"
             type="button"
-            class="doc-top-bar__btn"
+            class="doc-top-bar__btn pressable"
             data-testid="doc-mode"
             :aria-label="modeName"
             :title="modeName"
           >
-            <v-icon size="16">{{ modeIcon }}</v-icon>
+            <SwapIcon size="16" :icon="modeIcon" />
             <span class="doc-top-bar__label">{{ modeName }}</span>
             <v-icon size="14">mdi-chevron-down</v-icon>
           </button>
@@ -221,32 +232,34 @@ function pickHeading(pos: number) {
           />
         </v-list>
       </v-menu>
+      <Transition name="m-fade">
+        <button
+          v-if="suggestionCount > 0"
+          type="button"
+          class="doc-top-bar__btn pressable"
+          :aria-pressed="suggestionsOpen"
+          @click="emit('toggle-suggestions')"
+        >
+          <span class="status-dot status-dot--ok" />{{ t('work.room.doc.suggestionCount', { n: suggestionCount }) }}
+        </button>
+      </Transition>
       <button
-        v-if="suggestionCount > 0"
         type="button"
-        class="doc-top-bar__btn"
-        :aria-pressed="suggestionsOpen"
-        @click="emit('toggle-suggestions')"
-      >
-        <span class="status-dot status-dot--ok" />{{ t('work.room.doc.suggestionCount', { n: suggestionCount }) }}
-      </button>
-      <button
-        type="button"
-        class="doc-top-bar__btn"
+        class="doc-top-bar__btn pressable"
         :aria-label="t('work.room.comments.title')"
         :title="t('work.room.comments.title')"
         :aria-expanded="commentsOpen"
         @click="emit('toggle-comments')"
       >
         <v-icon size="17">mdi-comment-text-outline</v-icon>
-        <span v-if="commentCount > 0">{{ commentCount }}</span>
+        <RollingNumber v-if="commentCount > 0" :value="commentCount" />
       </button>
       <v-menu v-if="agent" v-model="agentOpen" location="bottom end" :close-on-content-click="false" offset="6">
         <template #activator="{ props: menuProps }">
           <button
             v-bind="menuProps"
             type="button"
-            class="doc-top-bar__btn doc-top-bar__btn--agent"
+            class="doc-top-bar__btn doc-top-bar__btn--agent pressable"
             :aria-label="agentName"
             :title="agentName"
           >
@@ -289,7 +302,7 @@ function pickHeading(pos: number) {
           <button
             v-bind="menuProps"
             type="button"
-            class="doc-top-bar__btn"
+            class="doc-top-bar__btn pressable"
             :title="t('work.room.menu.more')"
             :aria-label="t('work.room.menu.more')"
           >
@@ -392,7 +405,8 @@ function pickHeading(pos: number) {
   justify-content: center;
   transition:
     background var(--dur-quick) var(--ease-standard),
-    color var(--dur-quick) var(--ease-standard);
+    color var(--dur-quick) var(--ease-standard),
+    transform var(--dur-quick) var(--ease-out);
 }
 
 .doc-top-bar__btn:hover:not(:disabled),

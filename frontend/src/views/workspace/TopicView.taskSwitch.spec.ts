@@ -48,17 +48,15 @@ vi.mock('@/stores/workspace', () => ({
     members: [],
     projects: [],
     unreadMap: {},
-    chatPct: 50,
     rememberPlace: vi.fn(),
     loadingTopics: false,
     markRead: vi.fn(),
     refreshTopics: vi.fn(),
     refreshUnread: vi.fn(),
-    setChatPct: vi.fn(),
   }),
 }))
 vi.mock('@/me', () => ({ myHandle: () => 'alice' }))
-// 频道的支线清单：这几条测试不看它。
+// 频道的讨论串清单：这几条测试不看它。
 vi.mock('@/api/threads', () => ({ listThreads: async () => [], openThread: async () => ({ id: 'th' }) }))
 // 频道概览的置顶：这几条测试不看它。
 vi.mock('@/api/pins', () => ({ listPins: async () => [], pinBlock: vi.fn(), unpinBlock: vi.fn() }))
@@ -76,6 +74,7 @@ vi.mock('@/api', async (importOriginal) => ({
   listRoomTasks: vi.fn(async () => ({ data: [listed], total: 1 })),
   // 任务的验收卡：这里不看它。
   getAcceptCards: vi.fn(async () => ({ data: [], total: 0 })),
+  getHandInStanding: vi.fn(async () => ({ unhanded: false, waiting: false })),
 }))
 // 任务改动上的审阅评论：这里不看它。
 vi.mock('@/api/reviewComments', async (importOriginal) => ({

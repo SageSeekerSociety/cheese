@@ -17,6 +17,7 @@ import { computed } from 'vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
 import UserRef from '@/components/common/UserRef.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 import { relTime } from '@/lib/relTime'
 import { userRefRoute } from '@/lib/userRef'
@@ -136,70 +137,77 @@ const formattedOutput = computed(() => {
       >
     </div>
     <v-alert v-if="error" type="error" density="compact" class="ma-2">{{ error }}</v-alert>
-    <div v-if="expanded" class="inspector-body">
-      <ul v-if="tasks.length" class="inspector-tasks">
-        <li v-for="task in tasks" :key="task.task_id">
-          {{ task.description ?? task.task_id }} · {{ taskLabel(task) }}
-        </li>
-      </ul>
-      <div v-if="mcpServers.length" class="inspector-mcp" data-testid="room-mcp-servers">
-        <div class="t-eyebrow">{{ t('work.mcp.room.heading') }}</div>
-        <ul>
-          <li v-for="server in mcpServers" :key="server.name">
-            <span class="c-ink">{{ server.name }}</span>
-            <span class="c-muted">
-              ·
-              <i18n-t v-if="!server.declared_by" keypath="work.mcp.source.project" tag="span" data-testid="mcp-source">
-                <template #file><code class="mcp-file">.mcp.json</code></template>
-              </i18n-t>
-              <span v-else data-testid="mcp-source">{{ declaredBy(server.declared_by) }}</span>
-              ·
-              <i18n-t
-                v-if="server.status === 'connected' && server.authorized_by"
-                keypath="work.mcp.status.connectedBy"
-                tag="span"
-              >
-                <template #name>
-                  <UserRef
-                    :handle="server.authorized_by"
-                    :to="server.authorized_by ? userRefRoute(server.authorized_by, projectId) : null"
-                    @navigate="emit('mention-click', server.authorized_by ?? '')"
-                  />
-                </template>
-                <template #when>{{ relTime(server.authorized_at) }}</template>
-              </i18n-t>
-              <template v-else>{{ mcpState(server) }}</template>
-            </span>
+    <FoldTransition :open="expanded">
+      <div class="inspector-body">
+        <ul v-if="tasks.length" class="inspector-tasks">
+          <li v-for="task in tasks" :key="task.task_id">
+            {{ task.description ?? task.task_id }} · {{ taskLabel(task) }}
           </li>
         </ul>
+        <div v-if="mcpServers.length" class="inspector-mcp" data-testid="room-mcp-servers">
+          <div class="t-eyebrow">{{ t('work.mcp.room.heading') }}</div>
+          <ul>
+            <li v-for="server in mcpServers" :key="server.name">
+              <span class="c-ink">{{ server.name }}</span>
+              <span class="c-muted">
+                ·
+                <i18n-t
+                  v-if="!server.declared_by"
+                  keypath="work.mcp.source.project"
+                  tag="span"
+                  data-testid="mcp-source"
+                >
+                  <template #file><code class="mcp-file">.mcp.json</code></template>
+                </i18n-t>
+                <span v-else data-testid="mcp-source">{{ declaredBy(server.declared_by) }}</span>
+                ·
+                <i18n-t
+                  v-if="server.status === 'connected' && server.authorized_by"
+                  keypath="work.mcp.status.connectedBy"
+                  tag="span"
+                >
+                  <template #name>
+                    <UserRef
+                      :handle="server.authorized_by"
+                      :to="server.authorized_by ? userRefRoute(server.authorized_by, projectId) : null"
+                      @navigate="emit('mention-click', server.authorized_by ?? '')"
+                    />
+                  </template>
+                  <template #when>{{ relTime(server.authorized_at) }}</template>
+                </i18n-t>
+                <template v-else>{{ mcpState(server) }}</template>
+              </span>
+            </li>
+          </ul>
+        </div>
+        <form class="inspector-form" @submit.prevent="look()">
+          <v-select
+            autocomplete="off"
+            :items="readItems"
+            :model-value="reading"
+            :label="t('work.room.site.session.what')"
+            density="compact"
+            hide-details
+            @update:model-value="(v: string) => setReading(v as SessionRead)"
+          />
+          <v-text-field
+            v-for="field in fields"
+            :key="field"
+            autocomplete="off"
+            :model-value="values[field]"
+            :label="t(fieldLabels[field])"
+            density="compact"
+            hide-details
+            required
+            @update:model-value="(v: string) => setValue(field, v)"
+          />
+          <BaseButton kind="primary" size="sm" type="submit" :disabled="busy || !state?.connected">{{
+            t('work.room.site.session.view')
+          }}</BaseButton>
+        </form>
+        <pre v-if="formattedOutput" class="inspector-output">{{ formattedOutput }}</pre>
       </div>
-      <form class="inspector-form" @submit.prevent="look()">
-        <v-select
-          autocomplete="off"
-          :items="readItems"
-          :model-value="reading"
-          :label="t('work.room.site.session.what')"
-          density="compact"
-          hide-details
-          @update:model-value="(v: string) => setReading(v as SessionRead)"
-        />
-        <v-text-field
-          v-for="field in fields"
-          :key="field"
-          autocomplete="off"
-          :model-value="values[field]"
-          :label="t(fieldLabels[field])"
-          density="compact"
-          hide-details
-          required
-          @update:model-value="(v: string) => setValue(field, v)"
-        />
-        <BaseButton kind="primary" size="sm" type="submit" :disabled="busy || !state?.connected">{{
-          t('work.room.site.session.view')
-        }}</BaseButton>
-      </form>
-      <pre v-if="formattedOutput" class="inspector-output">{{ formattedOutput }}</pre>
-    </div>
+    </FoldTransition>
   </section>
 </template>
 

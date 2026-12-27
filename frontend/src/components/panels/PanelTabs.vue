@@ -11,11 +11,13 @@
 // 可以关——变化是他自己做的，所以不算「页签自己出现和消失」）。
 import type { OpenFileTab } from '../../composables/useTopicMemory'
 
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import { fileIcon } from '../../lib/fileKind'
 import { vRovingTabs } from '../../lib/rovingTabs'
 
+import RollingNumber from '@/components/motion/RollingNumber.vue'
+import SlidingMark from '@/components/motion/SlidingMark.vue'
 import { t } from '@/i18n'
 
 export interface PanelTab {
@@ -40,16 +42,17 @@ const props = withDefaults(
     phone?: boolean
     /** 页签切换的那块内容区（`role="tabpanel"`）的 id，给每一格的 `aria-controls`。 */
     panelId?: string
-    /** 并排时右边那一格：页签下面一道虚线，看得出它也在屏幕上。 */
-    side?: string | null
+    /** 固定区右边那几格能关的页签（频道里打开的任务，一件一格）。 */
+    closables?: PanelTab[]
   }>(),
-  { files: () => [], phone: false, panelId: undefined, side: null }
+  { files: () => [], phone: false, panelId: undefined, closables: () => [] }
 )
 
 const emit = defineEmits<{
   (e: 'select', key: string): void
   (e: 'close-file', path: string): void
   (e: 'pin-file', path: string): void
+  (e: 'close-tab', key: string): void
 }>()
 
 function fileKey(path: string): string {
@@ -99,45 +102,7 @@ watch(
   }
 )
 
-// 选中那一格下面的线是一条，换页签时从旧的那一格滑到新的那一格（§9.2：位置变了，
-// 就让人看见它是从哪儿挪过来的）。每一格各画一条的话，换页签是一条消失、另一条
-// 凭空出现，读不出「从这儿到那儿」。
-//
-// 量的是选中那一格自己的盒子，所以一格的宽度变了（计数出现、字体加载完）也得重量
-// 一次——盯着的就是那一格。第一次落位不演：打开房间时线本来就在那儿。
-const ink = ref<{ left: number; width: number } | null>(null)
-const inkMoves = ref(false)
-let inkWatch: ResizeObserver | null = null
-let inkTarget: Element | null = null
-function placeInk() {
-  const on = tabbarRef.value?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
-  if (!on) {
-    ink.value = null
-    return
-  }
-  // 页签在 `.tabbar__file` 里的时候 offsetLeft 量的也是到 `.tabbar` 的距离：那层
-  // 包装没有定位，偏移的基准一路落到定了位的 `.tabbar` 上。
-  ink.value = { left: on.offsetLeft, width: on.offsetWidth }
-  // 只在选中的换了一格时改盯的对象：`observe` 一挂上就先回调一次，回调里再
-  // `disconnect` + `observe` 同一格，就是每一帧都在重挂、每一帧都在报 ResizeObserver
-  // 循环。
-  if (on !== inkTarget && typeof ResizeObserver !== 'undefined') {
-    inkWatch?.disconnect()
-    inkWatch ??= new ResizeObserver(() => placeInk())
-    inkWatch.observe(on)
-    inkTarget = on
-  }
-  if (!inkMoves.value) requestAnimationFrame(() => (inkMoves.value = true))
-}
-watch(
-  [() => props.active, () => props.files.length, tabbarRef],
-  () =>
-    void nextTick(() => {
-      placeInk()
-      measureOverflow()
-    }),
-  { immediate: true }
-)
+watch([() => props.files.length, () => props.closables.length], () => void nextTick(measureOverflow))
 // 字号加载完、多一格自由区页签、容器换宽都会改溢出，光靠 scroll 事件量不到。
 let overflowWatch: ResizeObserver | null = null
 onMounted(() => {
@@ -147,15 +112,7 @@ onMounted(() => {
     overflowWatch.observe(tabbarRef.value)
   }
 })
-onBeforeUnmount(() => {
-  inkWatch?.disconnect()
-  overflowWatch?.disconnect()
-})
-const inkStyle = computed(() =>
-  ink.value
-    ? { transform: `translateX(${ink.value.left + 8}px)`, width: `${Math.max(0, ink.value.width - 16)}px` }
-    : { display: 'none' }
-)
+onBeforeUnmount(() => overflowWatch?.disconnect())
 </script>
 
 <template>
@@ -169,6 +126,8 @@ const inkStyle = computed(() =>
         role="tablist"
         @scroll="measureOverflow"
       >
+        <!-- One line under the selected tab: switching slides it over from the tab you left. -->
+        <SlidingMark class="tabbar__ink" />
         <button
           v-for="tab in tabs"
           :key="tab.key"
@@ -177,7 +136,6 @@ const inkStyle = computed(() =>
           class="tabbar__tab"
           :class="{
             'tabbar__tab--on': active === tab.key,
-            'tabbar__tab--side': side === tab.key,
             'tabbar__tab--empty': tab.empty,
           }"
           :aria-selected="active === tab.key"
@@ -191,19 +149,50 @@ const inkStyle = computed(() =>
            reader is usually somewhere else while it does, so what it produced
            has to be visible from the tab it produced it on. None of these ever
            selects a tab for you. -->
-          <span v-if="tab.signal?.kind === 'pulse'" class="tabbar__pulse" />
-          <!-- A dot, not a count: there is only ever one current preview, so a
+          <Transition name="m-fade" mode="out-in">
+            <span v-if="tab.signal?.kind === 'pulse'" class="tabbar__pulse" />
+            <!-- A dot, not a count: there is only ever one current preview, so a
            number would be noise. -->
-          <span v-else-if="tab.signal?.kind === 'dot'" class="tabbar__dot" />
-          <!-- 有几件在路上。和 改动 一样用数字而不是点：几件在跑本身就是要看的那个
+            <span v-else-if="tab.signal?.kind === 'dot'" class="tabbar__dot" />
+            <!-- 有几件在路上。和 改动 一样用数字而不是点：几件在跑本身就是要看的那个
            信息。它不变色——派出去的活不是「你还没看过的东西」。 -->
-          <span
-            v-else-if="tab.signal?.kind === 'count' && tab.signal.count"
-            class="tabbar__count"
-            :class="{ 'tabbar__count--new': tab.signal.fresh }"
-            >{{ tab.signal.count }}</span
-          >
+            <span
+              v-else-if="tab.signal?.kind === 'count' && tab.signal.count"
+              class="tabbar__count"
+              :class="{ 'tabbar__count--new': tab.signal.fresh }"
+              ><RollingNumber :value="tab.signal.count"
+            /></span>
+          </Transition>
         </button>
+        <!-- The closable tabs right of the fixed ones, one per task opened in the channel.
+             Each close button is a sibling, for the same reason as the free zone's below. -->
+        <span v-if="closables.length" class="tabbar__sep" aria-hidden="true" />
+        <div v-for="closable in closables" :key="closable.key" class="tabbar__file">
+          <button
+            type="button"
+            role="tab"
+            class="tabbar__tab"
+            :class="{ 'tabbar__tab--on': active === closable.key }"
+            :aria-selected="active === closable.key"
+            :aria-controls="panelId"
+            :title="closable.title ?? closable.label"
+            @click="emit('select', closable.key)"
+          >
+            <v-icon size="16">{{ closable.icon }}</v-icon>
+            <span class="tabbar__name">{{ closable.label }}</span>
+            <Transition name="m-fade"><span v-if="closable.signal?.kind === 'dot'" class="tabbar__dot" /></Transition>
+          </button>
+          <button
+            type="button"
+            class="tabbar__close"
+            data-testid="panel-tab-close"
+            :aria-label="t('work.room.tabs.close', { name: closable.label })"
+            :title="t('work.room.tabs.close', { name: closable.label })"
+            @click="emit('close-tab', closable.key)"
+          >
+            <v-icon size="14">mdi-close</v-icon>
+          </button>
+        </div>
         <!-- 自由区。关闭钮和页签是兄弟，不是它的孩子：按钮里套按钮不合法，读屏也会把
          两者念成一个东西。 -->
         <span v-if="files.length" class="tabbar__sep" aria-hidden="true" />
@@ -217,7 +206,7 @@ const inkStyle = computed(() =>
             type="button"
             role="tab"
             class="tabbar__tab"
-            :class="{ 'tabbar__tab--on': active === fileKey(f.path), 'tabbar__tab--side': side === fileKey(f.path) }"
+            :class="{ 'tabbar__tab--on': active === fileKey(f.path) }"
             :aria-selected="active === fileKey(f.path)"
             :aria-controls="panelId"
             :title="f.pinned ? tabName(f) : t('work.room.tabs.pinHint', { path: tabName(f) })"
@@ -239,32 +228,39 @@ const inkStyle = computed(() =>
             <v-icon size="14">mdi-close</v-icon>
           </button>
         </div>
-        <span class="tabbar__ink" :class="{ 'tabbar__ink--moves': inkMoves }" :style="inkStyle" aria-hidden="true" />
       </div>
       <!-- 溢出到屏幕外的那一侧：一层淡出 + 一颗箭头。它们只在那一侧真溢出时出现，
          滚到头就退回去，不挡着最后一格。箭头读屏念得出，手指点得中（44×44）。 -->
-      <div v-if="canLeft" class="tabbar-host__edge tabbar-host__edge--left" aria-hidden="true" />
-      <div v-if="canRight" class="tabbar-host__edge tabbar-host__edge--right" aria-hidden="true" />
-      <button
-        v-if="canLeft"
-        type="button"
-        class="tabbar-host__arrow tabbar-host__arrow--left"
-        :aria-label="t('work.room.tabs.scrollLeft')"
-        :title="t('work.room.tabs.scrollLeft')"
-        @click="scrollTabs(-1)"
-      >
-        <v-icon size="20">mdi-chevron-left</v-icon>
-      </button>
-      <button
-        v-if="canRight"
-        type="button"
-        class="tabbar-host__arrow tabbar-host__arrow--right"
-        :aria-label="t('work.room.tabs.scrollRight')"
-        :title="t('work.room.tabs.scrollRight')"
-        @click="scrollTabs(1)"
-      >
-        <v-icon size="20">mdi-chevron-right</v-icon>
-      </button>
+      <Transition name="m-fade">
+        <div v-if="canLeft" class="tabbar-host__edge tabbar-host__edge--left" aria-hidden="true" />
+      </Transition>
+      <Transition name="m-fade">
+        <div v-if="canRight" class="tabbar-host__edge tabbar-host__edge--right" aria-hidden="true" />
+      </Transition>
+      <Transition name="m-fade">
+        <button
+          v-if="canLeft"
+          type="button"
+          class="tabbar-host__arrow tabbar-host__arrow--left"
+          :aria-label="t('work.room.tabs.scrollLeft')"
+          :title="t('work.room.tabs.scrollLeft')"
+          @click="scrollTabs(-1)"
+        >
+          <v-icon size="20">mdi-chevron-left</v-icon>
+        </button>
+      </Transition>
+      <Transition name="m-fade">
+        <button
+          v-if="canRight"
+          type="button"
+          class="tabbar-host__arrow tabbar-host__arrow--right"
+          :aria-label="t('work.room.tabs.scrollRight')"
+          :title="t('work.room.tabs.scrollRight')"
+          @click="scrollTabs(1)"
+        >
+          <v-icon size="20">mdi-chevron-right</v-icon>
+        </button>
+      </Transition>
     </div>
     <!-- 栏右端调用方的几颗按钮（话题页放面板的铺满和关闭）。它们不随页签横滚：
          页签再多，这几颗也一直在原处。 -->
@@ -309,6 +305,9 @@ const inkStyle = computed(() =>
   flex: 0 0 auto;
   align-items: center;
   gap: 5px;
+  transition:
+    background-color var(--dur-press) var(--ease-standard),
+    color var(--dur-quick) var(--ease-standard);
 }
 
 .tabbar__tab:hover {
@@ -327,19 +326,6 @@ const inkStyle = computed(() =>
    所以是真的长高。 */
 .tabbar--phone .tabbar__tab {
   min-height: 44px;
-}
-
-/* 并排时右边那一格：字和选中的一样深，下面一道虚线（实线是选中那一格的）。 */
-.tabbar__tab--side {
-  color: var(--ink);
-}
-.tabbar__tab--side::after {
-  content: '';
-  position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 0;
-  border-bottom: 2px dashed var(--line-2);
 }
 
 /* 这一格此刻没东西：字退到 --faint，但照样能点，点进去是它自己的「暂无」。 */
@@ -392,8 +378,8 @@ const inkStyle = computed(() =>
   align-items: center;
   justify-content: center;
   transition:
-    background-color 0.12s ease,
-    color 0.12s ease;
+    background-color var(--dur-quick) var(--ease-standard),
+    color var(--dur-quick) var(--ease-standard);
 }
 
 .tabbar__close:hover {
@@ -408,19 +394,9 @@ const inkStyle = computed(() =>
   color: var(--ink);
 }
 
-.tabbar__ink {
-  position: absolute;
-  bottom: -1px;
-  left: 0;
-  height: 2px;
-  pointer-events: none;
-  background: var(--ink);
-}
-
-.tabbar__ink--moves {
-  transition:
-    transform var(--dur-base) var(--ease-standard),
-    width var(--dur-base) var(--ease-standard);
+/* 线比页签两边各短 8px，压在栏的下边线上。 */
+.tabbar .tabbar__ink::after {
+  inset: auto 8px -1px;
 }
 
 /* 有新内容 —— 琥珀在这条 tab 栏里只给「有东西等你看」，不给选中态。 */

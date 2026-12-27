@@ -1,33 +1,31 @@
 <script setup lang="ts">
 // 「幕后」那一格：界面上看不见、但这一段要讲的机制。和上面那格真的现场并排，
 // 让读的人同时看见「房间里发生了什么」和「平台底下在干什么」。
-// 三种画法：记忆文件树、一次请求经过的几站、设备和连接器。
+// 三种画法：记忆的一行行、一次请求经过的几站、设备和连接器。
 import type { DeviceStatus, Frame, Scene } from './demoScene'
 
 import { computed } from 'vue'
 
+import { t } from '@/i18n'
+
 const props = defineProps<{ scene: Scene; frame: Frame }>()
 
-const TITLES = { memory: '幕后 · 记忆文件', pipeline: '幕后 · 这次请求', devices: '幕后 · 机器' } as const
+const TITLES = { memory: '幕后 · 记忆', pipeline: '幕后 · 这次请求', devices: '幕后 · 机器' } as const
 const title = computed(() => (props.scene.backstage ? TITLES[props.scene.backstage] : ''))
 
 // ---- memory ----
-// 按目录分组：team/、private/<handle>/ 各一组，组里 MEMORY.md 排第一。
-const folders = computed(() => {
-  const groups = new Map<string, Frame['files']>()
+// 记忆是平台存的一行行：「分组/名字」，`lines` 是 [类型, 一行描述]。按分组
+// （项目共享、某个人的私人记忆）各一列；注入的是一个分组的索引，不是哪一条。
+const groups = computed(() => {
+  const byGroup = new Map<string, Frame['files']>()
   for (const f of props.frame.files) {
-    const cut = f.path.lastIndexOf('/')
-    const dir = f.path.slice(0, cut + 1)
-    const list = groups.get(dir) ?? []
-    list.push(f)
-    groups.set(dir, list)
+    const group = f.path.slice(0, f.path.lastIndexOf('/') + 1)
+    byGroup.set(group, [...(byGroup.get(group) ?? []), f])
   }
-  return [...groups].map(([dir, list]) => ({
-    dir,
-    files: list.sort((a, b) => (a.path.endsWith('MEMORY.md') ? -1 : b.path.endsWith('MEMORY.md') ? 1 : 0)),
-  }))
+  return [...byGroup].map(([group, rows]) => ({ group, rows }))
 })
 const base = (path: string) => path.slice(path.lastIndexOf('/') + 1)
+const typeLabel = (type = '') => (type ? t(`project.docs.memoryType.${type}`) : '')
 
 // ---- devices ----
 const STATUS: Record<DeviceStatus, string> = {
@@ -50,27 +48,24 @@ const STATUS: Record<DeviceStatus, string> = {
     </header>
 
     <div v-if="scene.backstage === 'memory'" class="stage-body mem">
-      <div v-for="g in folders" :key="g.dir" class="mem-dir">
-        <p class="mem-dir-name">{{ g.dir }}</p>
+      <div
+        v-for="g in groups"
+        :key="g.group"
+        class="mem-group"
+        :class="{ 'mem-group-in': frame.injected.includes(g.group) }"
+      >
+        <p class="mem-group-name">
+          {{ g.group.replace(/\/$/, '') }}
+          <span v-if="frame.injected.includes(g.group)" class="mem-tag mem-tag-in">索引装进这一轮</span>
+        </p>
         <TransitionGroup name="stage-in" tag="div">
-          <div
-            v-for="f in g.files"
-            :key="f.path"
-            class="mem-file"
-            :class="{ 'mem-file-in': frame.injected.includes(f.path), 'mem-file-fresh': f.fresh }"
-          >
-            <div class="mem-file-name">
-              <v-icon
-                :icon="f.path.endsWith('MEMORY.md') ? 'mdi-format-list-bulleted' : 'mdi-file-document-outline'"
-                size="13"
-              />
+          <div v-for="f in g.rows" :key="f.path" class="mem-row" :class="{ 'mem-row-fresh': f.fresh }">
+            <div class="mem-row-name">
               {{ base(f.path) }}
-              <span v-if="frame.injected.includes(f.path)" class="mem-tag mem-tag-in">装进这一轮</span>
-              <span v-else-if="f.fresh" class="mem-tag">刚改</span>
+              <span class="mem-type">{{ typeLabel(f.lines[0]) }}</span>
+              <span v-if="f.fresh" class="mem-tag">刚改</span>
             </div>
-            <TransitionGroup name="stage-in" tag="ul" class="mem-lines">
-              <li v-for="line in f.lines" :key="line">{{ line }}</li>
-            </TransitionGroup>
+            <p class="mem-desc">{{ f.lines[1] }}</p>
           </div>
         </TransitionGroup>
       </div>
@@ -163,40 +158,50 @@ const STATUS: Record<DeviceStatus, string> = {
   gap: 10px;
 }
 
-.mem-dir-name {
+.mem-group-name {
+  display: flex;
+  gap: 6px;
+  align-items: center;
   margin: 0 0 4px;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--faint);
+  font-size: 12px;
+  color: var(--muted);
 }
 
-.mem-file {
+.mem-row {
   padding: 6px 8px;
   margin-bottom: 6px;
   background: var(--surface);
   border: 1px solid var(--line-2);
   border-radius: var(--radius-sm);
-  transition:
-    border-color var(--dur-base) var(--ease-standard),
-    box-shadow var(--dur-base) var(--ease-standard);
+  transition: border-color var(--dur-base) var(--ease-standard);
 }
 
-.mem-file-in {
+/* 这一组的索引装进了这一轮：组里每一条的那一行描述都在模型眼前。 */
+.mem-group-in .mem-row {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-wash);
 }
 
-.mem-file-fresh {
+.mem-row-fresh {
   border-color: var(--ok);
 }
 
-.mem-file-name {
+.mem-row-name {
   display: flex;
   gap: 4px;
   align-items: center;
   font-family: var(--font-mono);
   font-size: 12px;
   color: var(--ink);
+}
+
+.mem-type {
+  padding: 0 4px;
+  font-family: var(--font-sans, inherit);
+  font-size: 10px;
+  color: var(--muted);
+  background: var(--fill);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
 }
 
 .mem-tag {
@@ -209,18 +214,17 @@ const STATUS: Record<DeviceStatus, string> = {
   border-radius: var(--radius-sm);
 }
 
+.mem-group-name .mem-tag {
+  margin-left: 0;
+}
+
 .mem-tag-in {
   color: var(--accent-ink);
   background: var(--accent-wash);
 }
 
-.mem-lines {
-  padding: 0;
+.mem-desc {
   margin: 4px 0 0;
-  list-style: none;
-}
-
-.mem-lines li {
   overflow: hidden;
   font-size: 11px;
   line-height: var(--lh-12);

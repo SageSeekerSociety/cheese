@@ -37,8 +37,8 @@ stays in ``__init__.py`` is what the tree reaches by *this* module path:
     subclass ``RoomSessions`` to replace ``ensure`` and ``_listen``
     (``tests/integration/test_input_not_sent.py``), so each one stays in the
     class body as a one-line delegation;
-  * the type aliases the tree names through this module (``MemoryConsumer``,
-    ``UnreadProbe``, ``QuietListener`` — read by
+  * the type aliases the tree names through this module (``UnreadProbe``,
+    ``QuietListener`` — read by
     ``app/domain/agent/compute.py``), and the two shapes a seat's session is
     held as (``Live``, ``Clock``);
   * the state: every map in ``__init__`` (``live``, ``work``, ``clocks``,
@@ -68,7 +68,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from app.domain.agent.harness import HARNESSES, SessionRef
@@ -80,7 +80,12 @@ from app.domain.agent.room.sessions.records import Live as Live
 from app.domain.agent.room.sessions.records import Outdated
 from app.domain.agent.room.sessions.records import _home as _home
 from app.domain.agent.service import AgentResult
-from app.domain.agent.session_host.contract import Image, Prompt
+from app.domain.agent.session_host.contract import (
+    ColdCompaction,
+    Image,
+    PrivateText,
+    Prompt,
+)
 from app.domain.agent.session_host.host import SessionHost
 from app.domain.delivery.input_identity import (
     InputIdentity,
@@ -102,16 +107,6 @@ if TYPE_CHECKING:
     from app.domain.agent.room.reads import RoomReader
 
 logger = logging.getLogger(__name__)
-
-# (session) — lay this room's memory tree down in that seat's session, and take
-# back what the agent wrote into it. Asked at two moments, and both ask the same
-# question: just before an input goes in (so the session reads the platform's
-# version) and just after a turn ends (so what it wrote comes back in the turn it
-# was written in). It names the seat's session, not just the room: a room with
-# several teammates live has a session per seat, and the one whose turn this is
-# is the one to ask. Everything else it needs — who is speaking, the project's
-# memory — lives on the side that owns the room (`chat.ChatService`).
-MemoryConsumer = Callable[[SessionRef], Awaitable[None]]
 
 # (topic) → the loop-clock reading at which the OLDEST message we injected and
 # have not seen consumed was written, or None when nothing is waiting.
@@ -217,12 +212,15 @@ class RoomSessions:
         #: Where the room hears what its sessions say and do.
         self.reader: RoomReader | None = None
         self.unread: UnreadProbe | None = None
-        self._memory: MemoryConsumer | None = None
         self._quiet: QuietListener | None = None
         # Seats this process took over and has not yet brought up to date with
         # what it would start today: a release changes what a session is
         # launched with, and no turn here has compared it yet.
         self.unchecked: set[Seat] = set()
+        # The teammate's configuration each live seat was last started with
+        # here (``CHEESE_AGENT_CONFIG`` as the turn hands it in); none for one
+        # this process found running, which ``unchecked`` covers instead.
+        self.configured: dict[Seat, str] = {}
 
     # --- the machine pool ----------------------------------------------------
 
@@ -246,13 +244,12 @@ class RoomSessions:
         reader: RoomReader,
         *,
         unread: UnreadProbe,
-        memory: MemoryConsumer,
         quiet: QuietListener | None = None,
     ) -> None:
         """The room's books: where it hears its sessions, where it says what
-        it sent that is still unread, where its memory is reconciled, and who
-        brings a seat that went quiet up to date (``prewarm_due``)."""
-        self.reader, self.unread, self._memory = reader, unread, memory
+        it sent that is still unread, and who brings a seat that went quiet up
+        to date (``prewarm_due``)."""
+        self.reader, self.unread = reader, unread
         self._quiet = quiet
 
     def prewarm_due(self, session: SessionRef) -> Live | None:
@@ -266,14 +263,13 @@ class RoomSessions:
         process that owns the running work answers yes: the one handing it over
         must not start what the next one is about to read."""
         seat = self._seat_of(session)
-        provider = self._owns_sessions_provider
-        if provider is not None and not provider().owns_sessions:
+        if not self.starts_sessions():
             return None
         if seat in self.replace_due:
             # Its runner is another release's, settled and idle: replaced now.
             return self.replace_due[seat]
-        live = self.live.get(seat)
-        if live is None or seat in self.work:
+        live = self.quiet(session)
+        if live is None:
             return None
         ledger = getattr(self.channel, "screen_ledger", None)
         if (
@@ -283,6 +279,29 @@ class RoomSessions:
         ):
             return live
         return None
+
+    def quiet(self, session: SessionRef) -> Live | None:
+        """The seat's live session, when this process owns the running work
+        and nothing is running on it; else None. What `agent.prewarm`
+        compares with what a turn would start it with now
+        (``started_with``) when it is not otherwise due."""
+        seat = self._seat_of(session)
+        live = self.live.get(seat)
+        if not self.starts_sessions() or live is None or seat in self.work:
+            return None
+        return live
+
+    def started_with(self, session: SessionRef) -> str | None:
+        """The teammate's configuration this process last started the seat's
+        session with (``configured``); None when it did not start it."""
+        return self.configured.get(self._seat_of(session))
+
+    def starts_sessions(self) -> bool:
+        """Whether this process is the one that starts sessions now: the one
+        handing the running work over must not start what the next one is
+        about to read."""
+        provider = self._owns_sessions_provider
+        return provider is None or provider().owns_sessions
 
     def _went_quiet(self, session: SessionRef) -> None:
         if self._quiet is not None and self.prewarm_due(session) is not None:
@@ -306,12 +325,6 @@ class RoomSessions:
 
     async def _hear_receipt(self, receipt: InputReceipt) -> None:
         return await _books._hear_receipt(self, receipt)
-
-    async def reconcile_memory(self, session: SessionRef) -> None:
-        return await _books.reconcile_memory(self, session)
-
-    async def memory(self, session: SessionRef, request: dict) -> dict | None:
-        return await _books.memory(self, session, request)
 
     def _room_seat(self, topic_id: uuid.UUID) -> Seat | None:
         """The room's only live seat, or None when there is none — or several.
@@ -390,24 +403,28 @@ class RoomSessions:
         *,
         system_prompt: str,
         resume_token: str | None = None,
+        retired_token: str | None = None,
         model: str | None = None,
         env: dict[str, str] | None = None,
         acting: str | None = None,
         needs_place: bool = True,
         keeps_nothing: bool = False,
         phases: dict[str, float] | None = None,
+        notes: dict[str, object] | None = None,
     ) -> Live:
         return await _starting.ensure(
             self,
             session,
             system_prompt=system_prompt,
             resume_token=resume_token,
+            retired_token=retired_token,
             model=model,
             env=env,
             acting=acting,
             needs_place=needs_place,
             keeps_nothing=keeps_nothing,
             phases=phases,
+            notes=notes,
         )
 
     async def send(
@@ -420,6 +437,7 @@ class RoomSessions:
         on_mark: Callable[[uuid.UUID], None],
         register_input: InputRegistrar,
         resume_token: str | None = None,
+        retired_token: str | None = None,
         model: str | None = None,
         env: dict[str, str] | None = None,
         acting: str | None = None,
@@ -429,6 +447,9 @@ class RoomSessions:
         owes_reply: bool = False,
         session_opening: str = "",
         opening_changes: str = "",
+        cold: ColdCompaction | None = None,
+        private: tuple[PrivateText, ...] = (),
+        on_private: Callable[[], None] | None = None,
     ) -> bool:
         return await _speaking.send(
             self,
@@ -439,6 +460,7 @@ class RoomSessions:
             on_mark=on_mark,
             register_input=register_input,
             resume_token=resume_token,
+            retired_token=retired_token,
             model=model,
             env=env,
             acting=acting,
@@ -448,6 +470,9 @@ class RoomSessions:
             owes_reply=owes_reply,
             session_opening=session_opening,
             opening_changes=opening_changes,
+            cold=cold,
+            private=private,
+            on_private=on_private,
         )
 
     def _with_project_state(
@@ -497,7 +522,7 @@ class RoomSessions:
         *,
         steer: bool,
         register_input: InputRegistrar,
-    ) -> None:
+    ) -> dict[str, float | bool]:
         return await _speaking._submit(
             self,
             live,

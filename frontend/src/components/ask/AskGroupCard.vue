@@ -16,10 +16,10 @@
 import type { Block } from '../../cx_types'
 import type { GroupAnswer } from '../../lib/askGroups'
 
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import { askHeader, askMultiSelect } from '../../lib/askGroups'
-import { askAnswers, askClosedByAsker, askOptions } from '../../lib/blockDisplay'
+import { askAnswers, askClosedByAsker, askFinalAnswer, askOptions } from '../../lib/blockDisplay'
 import BaseButton from '../base/BaseButton.vue'
 
 import { t } from '@/i18n'
@@ -49,31 +49,31 @@ type Draft = { options: string[]; note: string }
 
 const questions = computed(() => props.blocks)
 const total = computed(() => questions.value.length)
-/** 别人答过的题（一道题只收一个人的回答；自己答过的那几条不算，改得动）。 */
-const answeredByOthers = computed(() =>
-  questions.value.some((q) => askAnswers(q).some((a) => !a.skipped && a.by !== props.viewer))
-)
 /** 我自己答过了没有——「已提交」看的是这个，不是本地的一个标记。 */
 const submitted = computed(() =>
   questions.value.some((q) => askAnswers(q).some((a) => !a.skipped && a.by === props.viewer))
 )
-const canAnswer = computed(() => {
-  if (props.closed || answeredByOthers.value) return false
-  return questions.value.some((q) => mayAnswer(q))
-})
-
+/**
+ * 这一组里还有题等着看的人答：他自己还没答、别人也还没答、提问方也没收回。
+ * 以前只要组里任意一道被别人答了，整张卡就锁死，剩下几道他明明答得了也答不了
+ * （2026-11-22 一并修的）。
+ */
+const canAnswer = computed(() => !props.closed && questions.value.some((q) => mayAnswer(q)))
+/** 这道题现在收不收看的人的答案：题自己答过了还能改，别人答过就不收了。 */
 function mayAnswer(block: Block): boolean {
   // 提问方把这道题收回去了：这一组里它不再等人答（过期的那条还能答）。
   if (askClosedByAsker(block) === 'withdrawn') return false
   const meta = (block.meta ?? {}) as { asked?: string[]; asked_all?: boolean }
   const asked = meta.asked ?? []
-  return !!props.viewer && (asked.length === 0 || !!meta.asked_all || asked.includes(props.viewer))
+  if (!props.viewer || !(asked.length === 0 || !!meta.asked_all || asked.includes(props.viewer))) return false
+  // 一道题只收一个人的回答：别人答过的题，他答不了了（自己答过的改得动）。
+  return !askAnswers(block).some((a) => !a.skipped && a.by !== props.viewer)
 }
 
 /** 服务端已经记下的答案：题上的 `answer_log`。提交成没成看它，不看本地标记。 */
 function recordedAnswers(): Draft[] {
   return questions.value.map((q) => {
-    const entry = askAnswers(q).find((a) => !a.skipped)
+    const entry = askFinalAnswer(q)
     if (!entry) return { options: [], note: '' }
     // 多选题记的是一串，拆回每一项；单选记的就是那一个选项。都对不上就是他自己写的话。
     const offered = askOptions(q) ?? []
@@ -85,15 +85,49 @@ function recordedAnswers(): Draft[] {
 }
 
 const editing = ref(false)
-/** 现在是不是在答题那一屏：没交过，或者点了「改答案」重开。 */
-const answering = computed(() => (!submitted.value || editing.value) && !reviewing.value)
-/** 已交、且没在改：这一屏是「答案」，不是「确认」。 */
-const showingAnswers = computed(() => submitted.value && !editing.value)
+/** 这一组里有题已经有答案了（谁答的都算）：题的答案不因为答题的人不同而不同。 */
+const answeredAny = computed(() => questions.value.some((q) => askAnswers(q).some((a) => !a.skipped)))
+/** 还没答的题都有答案了（撤回的那几道不用答，不算）。 */
+const allAnswered = computed(() => {
+  const waiting = questions.value.filter((q) => askClosedByAsker(q) !== 'withdrawn')
+  return waiting.length > 0 && waiting.every((q) => askAnswers(q).some((a) => !a.skipped))
+})
 // 每题一个草稿。没交之前它只活在这个组件里，换设备/刷新就没了（v1 的取舍）；
 // 「改答案」时用服务端记下的答案把它填回去。
 const drafts = ref<Draft[]>(recordedAnswers())
 const at = ref(0)
 const reviewing = ref(false)
+/** 这一屏上有人动过手（选了选项、或者写了一句话），还没交上去。打开时预填进去的
+ *  服务端答案不算。 */
+const touched = ref(false)
+const localTouched = computed(() => touched.value && drafts.value.some((d) => d.options.length > 0 || d.note.trim()))
+/** 答案不是在这一屏交的：别人答了、在另一台设备上交了、或者房间里的一条回复被记成了答案。 */
+const cameFromElsewhere = computed(() => answeredAny.value && !submitted.value)
+/**
+ * 已交、没在改：这一屏是「答案」，不是「确认」。自己交过（哪怕只答了一部分）就算；
+ * 整组在别处答完了也算——那边已经答了，这里不该再摆一遍选项等人再答一次。只答了一
+ * 部分的仍留在答题屏（已答的题预填好），手上正有没交的选择时也不换走。
+ */
+const showingAnswers = computed(() => !editing.value && (submitted.value || (allAnswered.value && !localTouched.value)))
+/** 现在是不是在答题那一屏：没有答案可看，或者点了「改答案」重开。 */
+const answering = computed(() => !showingAnswers.value && !reviewing.value)
+
+// 服务端那几份答案一变，草稿跟着换——否则答案页会拿打开这一屏时的空草稿，把已经
+// 答过的题画成「未作答」。手上还有没交的选择时不动它。
+watch(
+  () =>
+    questions.value
+      .map((q) =>
+        askAnswers(q)
+          .map((a) => `${a.by}|${a.skipped}|${a.text}`)
+          .join('~')
+      )
+      .join('|'),
+  () => {
+    if (cameFromElsewhere.value && localTouched.value) return
+    drafts.value = recordedAnswers()
+  }
+)
 
 const answeredCount = computed(() => drafts.value.filter((d) => d.options.length > 0 || d.note.trim()).length)
 const missing = computed(() => total.value - answeredCount.value)
@@ -106,7 +140,8 @@ function chosen(index: number, text: string): boolean {
 }
 
 function pick(index: number, text: string, multi: boolean) {
-  if (!canAnswer.value || !answering.value) return
+  if (!answering.value || !mayAnswer(questions.value[index]!)) return
+  touched.value = true
   const draft = draftFor(index)
   if (multi) {
     const at2 = draft.options.indexOf(text)
@@ -120,6 +155,8 @@ function pick(index: number, text: string, multi: boolean) {
 }
 
 function typeNote(index: number, value: string) {
+  if (!mayAnswer(questions.value[index]!)) return
+  touched.value = true
   const draft = draftFor(index)
   draft.note = value
   if (value.trim()) draft.options = []
@@ -147,11 +184,13 @@ function submit() {
   emit('submit', { questionId: questions.value[0]!.id, answers })
   reviewing.value = false
   editing.value = false
+  touched.value = false
 }
 
 function reopen() {
   // 把服务端记下的答案填回草稿，改的是同一件事的下一版；再交一次整组覆盖。
   drafts.value = recordedAnswers()
+  touched.value = false
   editing.value = true
   reviewing.value = false
   at.value = 0
@@ -191,12 +230,14 @@ function reopen() {
       </button>
     </div>
 
-    <!-- 一题一屏 -->
-    <template v-if="answering">
-      <div class="ask-group__slab">
+    <!-- 一题一屏。换题、去确认、提交后，这一块换一份内容；底下那排按钮不跟着换，焦点还在上面。 -->
+    <Transition name="m-swap" mode="out-in">
+      <div v-if="answering" :key="at" class="ask-group__slab">
         <p class="ask-group__step">{{ label(questions[at]!, at) }}</p>
         <p class="ask-group__question">{{ questions[at]!.content }}</p>
         <p v-if="askMultiSelect(questions[at]!)" class="ask-group__hint">{{ t('ask.group.multiHint') }}</p>
+        <!-- 这一道题别人答过了：只有它在卡上锁住，别的题照答（以前整张卡一起锁）。 -->
+        <p v-if="!mayAnswer(questions[at]!)" class="ask-group__hint">{{ t('ask.group.takenByOther') }}</p>
 
         <ul class="ask-group__opts">
           <li v-for="option in askOptions(questions[at]!) ?? []" :key="option.text" class="ask-group__opt">
@@ -206,7 +247,7 @@ function reopen() {
                 :name="`ask-group-${questions[at]!.id}`"
                 autocomplete="off"
                 :checked="chosen(at, option.text)"
-                :disabled="!canAnswer"
+                :disabled="!mayAnswer(questions[at]!)"
                 @change="pick(at, option.text, askMultiSelect(questions[at]!))"
               />
               <span>
@@ -222,28 +263,15 @@ function reopen() {
               autocomplete="off"
               :placeholder="t('ask.group.otherLabel')"
               :aria-label="t('ask.group.otherLabel')"
-              :disabled="!canAnswer"
+              :disabled="!mayAnswer(questions[at]!)"
               @input="typeNote(at, ($event.target as HTMLInputElement).value)"
             />
           </li>
         </ul>
       </div>
 
-      <div class="ask-group__bar">
-        <BaseButton kind="secondary" size="sm" :disabled="at === 0" @click="at -= 1">{{
-          t('ask.group.previous')
-        }}</BaseButton>
-        <span class="ask-group__spacer" />
-        <BaseButton v-if="at < total - 1" kind="primary" size="sm" @click="at += 1">{{
-          t('ask.group.next')
-        }}</BaseButton>
-        <BaseButton v-else kind="primary" size="sm" @click="reviewing = true">{{ t('ask.group.submit') }}</BaseButton>
-      </div>
-    </template>
-
-    <!-- 确认屏 / 已提交：按题列出答案，读得清 -->
-    <template v-else>
-      <div class="ask-group__review">
+      <!-- 确认屏 / 已提交：按题列出答案，读得清 -->
+      <div v-else :key="showingAnswers ? 'answers' : 'review'" class="ask-group__review">
         <h4>
           {{
             showingAnswers
@@ -283,7 +311,16 @@ function reopen() {
         </div>
         <p v-if="failure" class="ask-group__failure">{{ failure }}</p>
       </div>
-    </template>
+    </Transition>
+
+    <div v-if="answering" class="ask-group__bar">
+      <BaseButton kind="secondary" size="sm" :disabled="at === 0" @click="at -= 1">{{
+        t('ask.group.previous')
+      }}</BaseButton>
+      <span class="ask-group__spacer" />
+      <BaseButton v-if="at < total - 1" kind="primary" size="sm" @click="at += 1">{{ t('ask.group.next') }}</BaseButton>
+      <BaseButton v-else kind="primary" size="sm" @click="reviewing = true">{{ t('ask.group.submit') }}</BaseButton>
+    </div>
   </section>
 </template>
 
@@ -343,7 +380,9 @@ function reopen() {
   border-radius: var(--radius-sm);
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color var(--dur-quick) var(--ease-standard);
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    color var(--dur-quick) var(--ease-standard);
 }
 .ask-group__tab:hover:not(:disabled) {
   background: var(--fill);

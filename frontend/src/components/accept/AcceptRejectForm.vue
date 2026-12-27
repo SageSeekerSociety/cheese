@@ -33,8 +33,9 @@ const emit = defineEmits<{
 
 const sending = computed(() => props.comments.filter((c) => !c.held).length)
 
-const field = ref<{ focus: () => void } | null>(null)
-onMounted(() => void nextTick(() => field.value?.focus()))
+const field = ref<{ focus: (options?: { preventScroll?: boolean }) => void } | null>(null)
+// 这一块是从零高度长出来的：聚焦时不让浏览器去滚裁着它的那一层，否则长开的过程里字是错位的。
+onMounted(() => void nextTick(() => field.value?.focus({ preventScroll: true })))
 
 // Enter 换行，⌘/Ctrl+Enter 送出：和输入框的习惯一致，理由常常不止一行。
 function onKeydown(e: KeyboardEvent) {
@@ -130,6 +131,7 @@ function onKeydown(e: KeyboardEvent) {
   padding: 6px 4px 6px 8px;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
+  transition: opacity var(--dur-quick) var(--ease-standard);
 }
 .reject-form__item--held {
   opacity: 0.55;

@@ -15,6 +15,7 @@ import { computed, inject } from 'vue'
 
 import { PREVIEW_MODE } from '@/composables/panelPreview/previewMode'
 
+import SlidingMark from '@/components/motion/SlidingMark.vue'
 import { t } from '@/i18n'
 
 const props = defineProps<{
@@ -59,6 +60,7 @@ const items = computed(() => ALL_ITEMS.filter((item) => modes!.enabled(item.key)
   <!-- 没有这一份模式时整个不摆：三颗键按下去什么都不做的控件，比不摆更糟（资料库、
        产物页那些没有话题页的地方挂的就是这一档）。 -->
   <div v-if="modes" class="mode-switch" role="group" :aria-label="t('work.room.preview.modeGroup')">
+    <SlidingMark kind="pill" class="mode-switch__mark" />
     <button
       v-for="item in items"
       :key="item.key"
@@ -80,6 +82,7 @@ const items = computed(() => ALL_ITEMS.filter((item) => modes!.enabled(item.key)
 /* 尺寸照原型（171×28、13px、圆角 8px、槽 --fill-2），也就是这一条上别的按钮那一号
    （历史、看原文、下载都是 28px 高、13px 字）。矮一号站在它们旁边会像是缩了一档。 */
 .mode-switch {
+  position: relative;
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -88,7 +91,12 @@ const items = computed(() => ALL_ITEMS.filter((item) => modes!.enabled(item.key)
   border-radius: var(--radius-md);
   background: var(--fill-2);
 }
+.mode-switch__mark {
+  background: var(--raised);
+  box-shadow: var(--shadow-1);
+}
 .mode-switch__item {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -102,14 +110,13 @@ const items = computed(() => ALL_ITEMS.filter((item) => modes!.enabled(item.key)
   border: 0;
   border-radius: var(--radius-sm);
   cursor: pointer;
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 .mode-switch__item:hover {
   color: var(--text);
 }
 .mode-switch__item.is-on {
   color: var(--text);
-  background: var(--raised);
-  box-shadow: var(--shadow-1);
 }
 .mode-switch__label {
   white-space: nowrap;

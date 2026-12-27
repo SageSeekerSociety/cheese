@@ -6,6 +6,7 @@ import type { TeamMember, TeamMembershipApplication } from '@/types'
 import { computed, nextTick, watch } from 'vue'
 
 import { getAvatarUrl } from '@/utils/materials'
+import { pinLeaving } from '@/utils/motion'
 
 import { useRowMenu } from '@/composables/useRowMenu'
 
@@ -15,7 +16,9 @@ import BaseLoadError from '@/components/base/BaseLoadError.vue'
 import AdaptiveMenu from '@/components/common/AdaptiveMenu.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 import UserRef from '@/components/common/UserRefLink.vue'
+import RollingNumber from '@/components/motion/RollingNumber.vue'
 import i18n, { t } from '@/i18n'
+import { secondaryIdentity, userName } from '@/lib/agentNames'
 
 // 团队设置「成员」那一栏的画法：加入方式、加入申请、成员、已发送邀请四张卡（申请和邀请
 // 有内容才出现）加一个邀请框，只吃数据、往上报动作。取数与写入都在页面里（`Members.vue`）—— 所以「谁在管理这个团队」由页面算好
@@ -50,6 +53,7 @@ const props = defineProps<{
   lookupError: string | null
   /** 查到的那一位已经在团队里：邀请框说一声，那颗「邀请」也按不动。 */
   alreadyIn: boolean
+  inviting: boolean
 }>()
 
 const emit = defineEmits<{
@@ -66,7 +70,8 @@ const emit = defineEmits<{
   confirmInvite: []
 }>()
 
-/** 通知点进来时要看的那一张（`members` / `requests` / `invitations`）：它出现时滚到那里。 */
+/** 点进来时要看的那一张（`members` / `requests` / `invitations` / `join`）：它出现时滚到那里。
+ *  `join` 是加入方式那张卡，注销前「开启「加入需要审批」」带过来的。 */
 const activeTab = defineModel<string>('activeTab', { required: true })
 const isInviteDialogActive = defineModel<boolean>('isInviteDialogActive', { required: true })
 const inviteQuery = defineModel<string>('inviteQuery', { required: true })
@@ -76,7 +81,7 @@ const inviteMessageInput = defineModel<string>('inviteMessageInput', { required:
 const { locale } = i18n.global
 
 watch(
-  () => [activeTab.value, props.joinRequests.length, props.invitations.length] as const,
+  () => [activeTab.value, props.joinRequests.length, props.invitations.length, props.canBringPeopleIn] as const,
   async ([tab]) => {
     if (tab === 'members') return
     await nextTick()
@@ -240,9 +245,13 @@ const getStatusText = (status: string) => {
             <v-card-actions>
               <v-spacer></v-spacer>
               <BaseButton type="button" @click="isActive.value = false">{{ t('teams.members.cancel') }}</BaseButton>
-              <BaseButton type="submit" kind="primary" :disabled="!found || alreadyIn">{{
-                t('teams.members.inviteSubmit')
-              }}</BaseButton>
+              <BaseButton
+                type="submit"
+                kind="primary"
+                :loading="inviting"
+                :disabled="!found || alreadyIn || inviting"
+                >{{ t('teams.members.inviteSubmit') }}</BaseButton
+              >
             </v-card-actions>
           </v-card>
         </v-form>
@@ -260,7 +269,9 @@ const getStatusText = (status: string) => {
     >
       <h2 class="settings-card__title members-card__title">
         {{ t('teams.members.tabRequests') }}
-        <span v-if="pendingRequests.length" class="members-card__count">{{ pendingRequests.length }}</span>
+        <span v-if="pendingRequests.length" class="members-card__count"
+          ><RollingNumber :value="pendingRequests.length"
+        /></span>
       </h2>
       <div v-if="loadingRequests && !joinRequests.length" class="members-card__loading">
         <v-progress-circular indeterminate size="24" color="primary" :aria-label="t('work.teamLink.loading')" />
@@ -272,20 +283,23 @@ const getStatusText = (status: string) => {
         :error="requestsError"
         @retry="emit('retryRequests')"
       />
-      <ul v-else class="members-list">
+      <TransitionGroup v-else tag="ul" name="m-list" class="members-list" @before-leave="pinLeaving">
         <li v-for="request in joinRequests" :key="request.id" class="members-row">
           <UserAvatar
             :avatar="getAvatarUrl(request.user.avatarId)"
-            :name="request.user.nickname"
+            :name="userName(request.user)"
             :seed="request.user.username"
             size="36"
           />
           <div class="members-row__main">
             <div class="members-row__name">
-              <span class="members-row__nick">{{ request.user.nickname }}</span>
+              <span class="members-row__nick">{{ userName(request.user) }}</span>
               <span v-if="request.status !== 'PENDING'" class="members-chip">{{ getStatusText(request.status) }}</span>
             </div>
             <div v-if="request.message" class="members-row__note">{{ request.message }}</div>
+            <div v-if="secondaryIdentity(request.user)" class="members-row__note">
+              {{ secondaryIdentity(request.user) }}
+            </div>
             <div class="members-row__note">
               {{ t('teams.members.requestedAt', { time: formatDate(request.createdAt) }) }}
             </div>
@@ -308,7 +322,7 @@ const getStatusText = (status: string) => {
               <template #name>
                 <UserRef
                   :handle="request.processedBy.username"
-                  :name="request.processedBy.nickname"
+                  :name="userName(request.processedBy)"
                   :project-id="null"
                 />
               </template>
@@ -316,13 +330,13 @@ const getStatusText = (status: string) => {
             <template v-else>{{ t('teams.members.processed') }}</template>
           </div>
         </li>
-      </ul>
+      </TransitionGroup>
     </section>
 
     <section id="team-members" class="settings-card">
       <h2 class="settings-card__title members-card__title">
         {{ t('home.nav.teamMembers') }}
-        <span v-if="members.length" class="members-card__count">{{ members.length }}</span>
+        <span v-if="members.length" class="members-card__count"><RollingNumber :value="members.length" /></span>
       </h2>
       <BaseLoadError
         v-if="failedMembers"
@@ -337,7 +351,7 @@ const getStatusText = (status: string) => {
         class="settings-empty"
         :title="t('teams.members.emptyMembers')"
       />
-      <ul v-else class="members-list">
+      <TransitionGroup v-else tag="ul" name="m-list" class="members-list" @before-leave="pinLeaving">
         <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- right-click opens the same menu as the row's ⋯ button, which is the keyboard's way -->
         <li
           v-for="member in members"
@@ -347,36 +361,40 @@ const getStatusText = (status: string) => {
         >
           <UserAvatar
             :avatar="getAvatarUrl(member.user.avatarId)"
-            :name="member.user.nickname"
+            :name="userName(member.user)"
             :seed="member.user.username"
             size="36"
           />
           <div class="members-row__main">
             <!-- The name truncates on its own; the role chip beside it never shrinks. -->
             <div class="members-row__name">
-              <span class="members-row__nick">{{ member.user.nickname }}</span>
+              <span class="members-row__nick">{{ userName(member.user) }}</span>
               <span class="members-chip">{{ roleLabel(member.role) }}</span>
             </div>
             <!-- What this role can actually do: a bare 管理员 leaves the difference to a member unstated. -->
             <div class="members-row__note">{{ roleHint(member.role) }}</div>
+            <!-- 设了个人备注时，原名与账号仍要认得出这个人是谁。 -->
+            <div v-if="secondaryIdentity(member.user)" class="members-row__note">
+              {{ secondaryIdentity(member.user) }}
+            </div>
           </div>
           <AdaptiveMenu
             v-if="memberActions(member).length"
             v-bind="rowMenu.bind(member.user.id)"
             :actions="memberActions(member)"
-            :title="member.user.nickname"
+            :title="userName(member.user)"
           >
             <template #activator="{ props: activatorProps }">
               <BaseButton
                 v-bind="activatorProps"
                 icon="mdi-dots-horizontal"
                 size="sm"
-                :aria-label="t('teams.members.actions', { name: member.user.nickname })"
+                :aria-label="t('teams.members.actions', { name: userName(member.user) })"
               />
             </template>
           </AdaptiveMenu>
         </li>
-      </ul>
+      </TransitionGroup>
     </section>
 
     <!-- 已发送邀请：有邀请时才有这一张。 -->
@@ -387,7 +405,9 @@ const getStatusText = (status: string) => {
     >
       <h2 class="settings-card__title members-card__title">
         {{ t('teams.members.tabInvitations') }}
-        <span v-if="pendingInvitations.length" class="members-card__count">{{ pendingInvitations.length }}</span>
+        <span v-if="pendingInvitations.length" class="members-card__count"
+          ><RollingNumber :value="pendingInvitations.length"
+        /></span>
       </h2>
       <div v-if="loadingInvitations && !invitations.length" class="members-card__loading">
         <v-progress-circular indeterminate size="24" color="primary" :aria-label="t('work.teamLink.loading')" />
@@ -399,20 +419,23 @@ const getStatusText = (status: string) => {
         :error="invitationsError"
         @retry="emit('retryInvitations')"
       />
-      <ul v-else class="members-list">
+      <TransitionGroup v-else tag="ul" name="m-list" class="members-list" @before-leave="pinLeaving">
         <li v-for="invitation in invitations" :key="invitation.id" class="members-row">
           <UserAvatar
             :avatar="getAvatarUrl(invitation.user.avatarId)"
-            :name="invitation.user.nickname"
+            :name="userName(invitation.user)"
             :seed="invitation.user.username"
             size="36"
           />
           <div class="members-row__main">
             <div class="members-row__name">
-              <span class="members-row__nick">{{ invitation.user.nickname }}</span>
+              <span class="members-row__nick">{{ userName(invitation.user) }}</span>
               <span class="members-chip">{{ getStatusText(invitation.status) }}</span>
             </div>
             <div v-if="invitation.message" class="members-row__note">{{ invitation.message }}</div>
+            <div v-if="secondaryIdentity(invitation.user)" class="members-row__note">
+              {{ secondaryIdentity(invitation.user) }}
+            </div>
             <div class="members-row__note">
               {{ t('teams.members.invitedAt', { time: formatDate(invitation.createdAt) }) }}
             </div>
@@ -421,7 +444,7 @@ const getStatusText = (status: string) => {
             {{ t('teams.members.cancelInvitation') }}
           </BaseButton>
         </li>
-      </ul>
+      </TransitionGroup>
     </section>
   </div>
 </template>
@@ -454,6 +477,7 @@ const getStatusText = (status: string) => {
 }
 
 .members-list {
+  position: relative;
   margin: 0;
   padding: 0;
   list-style: none;

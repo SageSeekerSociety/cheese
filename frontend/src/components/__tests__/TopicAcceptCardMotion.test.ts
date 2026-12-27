@@ -29,6 +29,7 @@ vi.mock('../../api', async () => {
     ...actual,
     getAcceptCards: (...a: unknown[]) => getAcceptCards(...a),
     getPrChecks: vi.fn().mockResolvedValue({ available: false }),
+    getHandInStanding: vi.fn().mockResolvedValue({ unhanded: false, waiting: false }),
     getTopic: vi.fn().mockResolvedValue({ id: 't1', status: 'active' }),
   }
 })
@@ -135,7 +136,7 @@ describe('验收卡的出现', () => {
     await flush()
 
     expect(container.querySelector('.accept-fold')).toBeTruthy()
-    expect(seen.join(' ')).not.toContain('accept-fold-enter')
+    expect(seen.join(' ')).not.toContain('m-fold-enter')
   })
 
   it('读完之后才递上来的那一张要演出来', async () => {
@@ -150,6 +151,6 @@ describe('验收卡的出现', () => {
     await reload()
     await flush()
 
-    expect(seen.join(' ')).toContain('accept-fold-enter-active')
+    expect(seen.join(' ')).toContain('m-fold-enter-active')
   })
 })

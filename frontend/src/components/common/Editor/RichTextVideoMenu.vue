@@ -32,7 +32,7 @@ function insertVideo() {
       <button
         v-bind="menu"
         type="button"
-        class="rt-tb"
+        class="rt-tb pressable"
         :aria-label="label('video')"
         :title="label('video')"
         :disabled="!state.editable"

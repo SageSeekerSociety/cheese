@@ -5,6 +5,7 @@ import { useTaskParticipation } from './useTaskParticipation'
 
 import { ApiError } from '@/api/http'
 import i18n from '@/i18n'
+import { forgetComposerDraft, loadComposerDraft, saveComposerDraft } from '@/lib/composerDrafts'
 
 const mocks = vi.hoisted(() => ({
   join: vi.fn(),
@@ -73,6 +74,26 @@ describe('registration enters its workspace', () => {
       expect(toasts.success).toHaveBeenCalledWith(i18n.global.t('tasks.participation.applied'))
     }
   )
+
+  it('a new-user starter opens in its 综合 with the first request written to the teammate', async () => {
+    forgetComposerDraft('room-1')
+    mocks.join.mockResolvedValueOnce({
+      project: { id: 'p1', root_topic_id: 'room-1', first_request: { teammate: '小芝', text: '先给我三行计划。' } },
+    })
+    await setup('USER').handleVerifyInfoSubmit({})
+    expect(loadComposerDraft('room-1')?.draft).toBe('@小芝 先给我三行计划。')
+    expect(mocks.push).toHaveBeenCalledWith({ name: 'workspace-topic', params: { projectId: 'p1', topicId: 'room-1' } })
+  })
+
+  it('a starter taken again leaves what the person already typed in the composer', async () => {
+    saveComposerDraft('room-2', { draft: '我自己写的', reply: null, atts: [] })
+    mocks.join.mockResolvedValueOnce({
+      project: { id: 'p2', root_topic_id: 'room-2', first_request: { teammate: '芝士', text: '先给我三行计划。' } },
+    })
+    await setup('USER').handleVerifyInfoSubmit({})
+    expect(loadComposerDraft('room-2')?.draft).toBe('我自己写的')
+    forgetComposerDraft('room-2')
+  })
 
   it('stays on the task when registration fails', async () => {
     mocks.join.mockRejectedValueOnce(new Error('Registration closed'))

@@ -106,7 +106,7 @@ function meta(c: ChannelEntry): { text: string; hint?: string }[] {
           v-for="f in FILTERS"
           :key="f"
           type="button"
-          class="browse__filter t-meta"
+          class="browse__filter t-meta pressable"
           :aria-pressed="filter === f"
           @click="filter = f"
         >
@@ -219,7 +219,9 @@ function meta(c: ChannelEntry): { text: string; hint?: string }[] {
   border-radius: var(--radius-pill);
   transition:
     background-color var(--dur-quick) var(--ease-standard),
-    color var(--dur-quick) var(--ease-standard);
+    border-color var(--dur-quick) var(--ease-standard),
+    color var(--dur-quick) var(--ease-standard),
+    transform var(--dur-quick) var(--ease-out);
 }
 .browse__filter:hover {
   background: var(--fill);
@@ -264,6 +266,7 @@ function meta(c: ChannelEntry): { text: string; hint?: string }[] {
   cursor: pointer;
   background: none;
   border: 0;
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 .browse__name:hover {
   color: var(--accent-ink);

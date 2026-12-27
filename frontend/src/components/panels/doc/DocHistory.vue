@@ -17,6 +17,7 @@ import DocEditButton from './DocEditButton.vue'
 import DocVersionDiff from './DocVersionDiff.vue'
 
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
+import SlidingMark from '@/components/motion/SlidingMark.vue'
 import { t } from '@/i18n'
 
 const props = defineProps<{
@@ -173,14 +174,16 @@ async function restoreSelected() {
         </DocEditButton>
         <button
           type="button"
-          class="doc-history__close"
+          class="doc-history__close pressable pressable--icon"
           :aria-label="t('work.room.doc.close')"
           @click="emit('update:open', false)"
         >
           <v-icon size="18">mdi-close</v-icon>
         </button>
       </div>
-      <div v-if="error" class="doc-history__error" role="alert">{{ error }}</div>
+      <Transition name="m-fade">
+        <div v-if="error" class="doc-history__error" role="alert">{{ error }}</div>
+      </Transition>
       <div class="doc-history__body">
         <ol class="doc-history__list" :aria-label="t('work.room.doc.history')">
           <li v-for="(v, i) in entries" :key="v.version">
@@ -205,6 +208,7 @@ async function restoreSelected() {
         </ol>
         <div class="doc-history__preview">
           <div v-if="current" class="doc-history__view" role="group" :aria-label="t('work.room.doc.historyView')">
+            <SlidingMark kind="pill" />
             <button type="button" :aria-pressed="view === 'diff'" @click="view = 'diff'">
               {{ t('work.room.doc.historyDiff') }}
             </button>
@@ -212,12 +216,19 @@ async function restoreSelected() {
               {{ t('work.room.doc.historyFull') }}
             </button>
           </div>
-          <template v-if="current && view === 'diff'">
-            <DocVersionDiff v-if="diff" :diff="diff" />
-            <p v-else class="doc-history__wait t-meta">{{ t('work.room.doc.diffLoading') }}</p>
-          </template>
-          <MarkdownView v-else-if="current" class="md-content" :source="current.content" :names="names" />
-          <BaseEmptyState v-else-if="!loading" size="inline" :title="t('work.room.doc.historyEmpty')" />
+          <Transition name="m-reveal">
+            <DocVersionDiff v-if="current && view === 'diff' && diff" :diff="diff" />
+            <p v-else-if="current && view === 'diff'" class="doc-history__wait t-meta">
+              {{ t('work.room.doc.diffLoading') }}
+            </p>
+            <MarkdownView v-else-if="current" class="md-content" :source="current.content" :names="names" />
+            <BaseEmptyState
+              v-else-if="!loading"
+              size="inline"
+              align="center"
+              :title="t('work.room.doc.historyEmpty')"
+            />
+          </Transition>
         </div>
       </div>
     </div>
@@ -280,6 +291,7 @@ async function restoreSelected() {
   list-style: none;
 }
 .doc-history__view {
+  position: relative;
   display: inline-flex;
   gap: 2px;
   margin-bottom: 16px;
@@ -288,14 +300,15 @@ async function restoreSelected() {
   background: var(--fill);
 }
 .doc-history__view button {
+  position: relative;
   padding: 4px 12px;
   border-radius: var(--radius-sm);
   color: var(--muted);
   font-size: 13px;
   line-height: var(--lh-13);
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 .doc-history__view button[aria-pressed='true'] {
-  background: var(--surface);
   color: var(--ink);
 }
 .doc-history__wait {

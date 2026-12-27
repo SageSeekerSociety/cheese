@@ -101,6 +101,7 @@ covers:
 
 - 只有芝士调的写面（`cheese` CLI 给自己别的线程留便条、签频道的 webhook 凭据、记机器状态）声明的是只有 AI 队友才有的权限（`project_permissions.AGENT_ONLY`）：谁的角色都给不了，角色表也不列；人的登录会话在这里得到 403。
 - 新建「属于调用者自己的一行」的写面声明 `AS_ONESELF`：还没有对象可判，登录了就放行，处理函数必须从凭据取人、不从请求体取。改、删已有的行不能用它，那要按对象判（如 `Can(Permission.manage)`，或者对象只属于一个人时的 `OwnerPolicy`）。
+- 管理后台自己的写面（`/admin/…`）声明 `PLATFORM_ADMIN`：只有平台管理员进得了处理函数（判据和拒绝芝士都在 `api/admin_deps.py`），它动的是平台，不是哪个可以按 `Can` 判的对象。
 - 每轮凭据只认签给它的那个对话，项目凭据读库核对项目和是否撤销，都在 `ActorResolver.resolve` 里。
 - 应用启动时 `seal` 检查每条写路由都声明了一种；没声明的启动不了，启动后才建的路由一律 403。
 
@@ -168,7 +169,7 @@ covers:
 | overdue deliveries | `delivery_overdue_check_interval_s` | 给 AI 的投递记下超过 30 分钟还没送出去，就发告警（同一个问题一小时一条） |
 | routines | 固定 30s | 周期任务与事件触发的一次执行 |
 | assistant routines | 固定 30s | 个人芝士的例行事务与跟进：到点和新通知各起一次运行 |
-| assistant memory tidy | 固定 1h | 个人芝士的记忆整理：记了 8 条以上、上次整理后又改过、隔了一天的人，各整理一次（`assistant.memory_tidy`） |
+| assistant memory tidy | 固定 1h | 个人芝士的记忆整理：隔了一天、上次整理后说过新话或记忆改过的人，各整理一次，读他在个人芝士里说的话（`assistant.memory_tidy`） |
 | task deadline sweep | `task_deadline_sweep_interval_s` | 任务截止 |
 | memory dream | `memory_dream_sweep_interval_s` | 记忆整理 |
 

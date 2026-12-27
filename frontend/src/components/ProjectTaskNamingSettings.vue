@@ -85,7 +85,7 @@ const OPTIONS: { value: TaskNamingMode; title: string; detail: string }[] = [
   border: 1px solid var(--line);
   border-radius: 8px;
   text-align: left;
-  transition: border-color 0.15s ease;
+  transition: border-color var(--dur-quick) var(--ease-standard);
 }
 
 .naming-option:hover:not(:disabled) {
@@ -107,6 +107,9 @@ const OPTIONS: { value: TaskNamingMode; title: string; detail: string }[] = [
   margin-top: 4px;
   border: 2px solid var(--line-2);
   border-radius: 999px;
+  transition:
+    border-color var(--dur-quick) var(--ease-standard),
+    border-width var(--dur-quick) var(--ease-standard);
 }
 
 .naming-option--on .naming-option__dot {

@@ -20,7 +20,7 @@
   "myDeadline": "提交截止：{when}",
   "noDocument": "暂无项目目标。写清楚这个项目要做成什么、什么时候做成、这阶段不做什么。",
   "noProgress": "最近两周暂无进展",
-  "nobody": "暂无进行中的任务",
+  "nobody": "暂无未结束的任务",
   "people": "谁在做什么",
   "progress": "最近进展",
   "progressFailed": "无法读取最近进展",
@@ -49,5 +49,28 @@
   "revisedStarterReplaced": "替换起始代码",
   "revisedStarterRemoved": "删除起始代码",
   "starterFailedNext": "可以在资料库{folder}里下载 {file}，自己提交到代码仓库；文件夹里没有就向出题人要一份",
-  "starterFolder": "「{folder}」文件夹"
+  "starterFolder": "「{folder}」文件夹",
+  "submitTitle": "提交要求",
+  "submitGo": "去提交",
+  "submitClosed": "已不收提交",
+  "submitNewTask": "新建任务写代码",
+  "submitCodeOnly": "代码",
+  "submitCodeHint": "在新建的任务里写代码并自测；交的时候，平台拿项目默认分支的代码跑测试点",
+  "submitLatest": "最近交了第 {version} 版（{when}）",
+  "submitNone": "还没有交过",
+  "submitTestsRunning": "测试点评测中",
+  "submitTestsFailed": "评测没跑成",
+  "submitTestsDone": "测试点通过 {passed}/{total}",
+  "submitKind": {
+    "text": "文本，老师手动判",
+    "file": "文件",
+    "code": "代码，跑测试点"
+  },
+  "learningTitle": "学情分析与巩固练习",
+  "learningFocus": "最该补的：{name}（{level}）",
+  "learningDue": "{n} 组复习到期",
+  "learningOpen": "{n} 组巩固题没做完",
+  "learningEmpty": "还没有分析结果。在题目里和 AI 讨论，明晚之后这里会按知识点整理出你最该补的地方。",
+  "learningGo": "去巩固练习",
+  "learningOpenInsight": "看我的学习洞察"
 }

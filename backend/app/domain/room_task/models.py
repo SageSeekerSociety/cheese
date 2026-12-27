@@ -209,6 +209,12 @@ class Task(UuidPk, Timestamps, Base):
     contributor_handles: Mapped[list[str]] = mapped_column(
         JSON, default=list, server_default="[]", nullable=False
     )
+    # The members a request was passed on to this task for, besides whoever
+    # proposed it (`cheese_task(action=tell)`'s asker): each is told when the
+    # task is handed in or ends.
+    asker_handles: Mapped[list[str]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb"), nullable=False
+    )
     created_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # ``created_by``'s own 芝士 opened it for them (`Actor.by_assistant`): the
     # task is theirs, and its page says their 芝士 made it.
@@ -328,11 +334,31 @@ class Task(UuidPk, Timestamps, Base):
     closing_since: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Its last delivery merged in a project whose deploy reports back
+    # (`review.deploy_wait`): the task waits, open, until a deploy that
+    # contains the merge reaches dev, and only then is it written up
+    # (`closing_since`), or closed with the main line's conclusion
+    # (`held_conclusion`). No deadline: a main that stays red keeps it waiting.
+    deploying_since: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # While it waits: the run of main's Required CI that failed after the
+    # merge and holds the deploy back; NULL when nothing red is known.
+    deploy_blocked_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # While it waits, closed by the channel's main line that opened it: the
+    # conclusion it closes with once its merge is live
+    # (`review.task_landing.deploy_landed`). Kept apart from `conclusion`,
+    # which every reader shows as how the task ended.
+    held_conclusion: Mapped[str | None] = mapped_column(Text, nullable=True)
     # When the thread was collapsed. `status == closed` is the flag; this is
     # when — kept apart so "closed" needs no timestamp to be true.
     closed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Why the platform closed it, when a person did not: `neglect` = nobody
+    # touched it for long enough (`room_task.presentation.neglect`). NULL for
+    # every task a person or its teammate closed. Cleared when it is reopened.
+    closed_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
     # The main-line message this task was made from, or whose 支线 it was made
     # in: the task shows under it. A message can have any number of tasks.
     # use_alter: tasks↔blocks is a circular FK; add this one via ALTER.
@@ -364,3 +390,28 @@ class Task(UuidPk, Timestamps, Base):
     def people(self) -> tuple[str, ...]:
         """This task's people — see :func:`people_of`, which is the same list."""
         return people_of(self.owner_handle, self.contributor_handles)
+
+
+class UnsaidTask(Base):
+    """A task a person opened to edit one of the project's files (「编辑」 in
+    the library's 项目文件) that has not changed anything yet.
+
+    Nothing about it is said or shown until it does: its channel is not told
+    it was opened, and no list of tasks shows it (`TaskRepository.said`). Its
+    first change — a person's save or arrangement of its files, or a message
+    in it — says it in the channel the way any new task is said and removes
+    this row (`dispatch.say_opened`). One left unchanged is the one its
+    owner's next 「编辑」 in the project opens again, so it is never a second
+    empty task beside it.
+    """
+
+    __tablename__ = "unsaid_tasks"
+    task_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey(
+            "tasks.id", ondelete="CASCADE", name="fk_unsaid_tasks_task_id_tasks"
+        ),
+        primary_key=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )

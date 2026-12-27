@@ -120,7 +120,7 @@ def test_a_persons_message_is_live_for_the_room_and_wakes_who_it_names(
 ):
     _, room = _room(client)
     agent = room_agent_seat(client, room)
-    # 芝士 is called in a 支线: everyone watching it sees the message there.
+    # 芝士 is called in a 讨论串: everyone watching it sees the message there.
     topic_id = in_thread(client, room, "alice")
     request_id = str(uuid.uuid4())
     with room_socket(client, topic_id, "alice") as ws:
@@ -140,15 +140,15 @@ def test_a_persons_message_is_live_for_the_room_and_wakes_who_it_names(
     # Everyone watching the room gets the same block, as a person's message.
     assert frames[0]["type"] == "user_block"
     assert frames[0]["block"]["id"] == stored["id"]
-    # The teammate it names is woken, answers, and marks it seen.
+    # The teammate it names is woken and reads it.
     assert "turn_started" in [f["type"] for f in frames]
     assert "看一下这个" in (stub_hooks.last_prompt or "")
-    seen = [f for f in frames if f["type"] == "reaction"]
-    assert seen and seen[0]["block_id"] == stored["id"]
 
 
 def test_a_message_that_names_nobody_wakes_nobody(client, stub_hooks):
-    _, topic_id = _room(client)
+    # With someone else in the project, the channel is people talking.
+    seed_user(client, "bob")
+    _, topic_id = _room(client, members=("bob",))
     with room_socket(client, topic_id, "alice") as ws:
         post_message(client, topic_id, "alice", {"content": "我们今晚开会"})
         frames = _until_done(ws)

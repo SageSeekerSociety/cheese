@@ -10,6 +10,8 @@ import { kindLabel } from './feedbackLabels'
 import SubmitFeedbackDialog from './SubmitFeedbackDialog.vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import FoldChevron from '@/components/motion/FoldChevron.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 import { memberName } from '@/lib/agentNames'
 import { relTime } from '@/lib/relTime'
@@ -181,118 +183,118 @@ function onSubmitted(id: string) {
 </script>
 
 <template>
-  <template v-for="proposal in visibleCards()" :key="proposal.block_id">
-    <div v-if="submitted[proposal.block_id]" class="fb-agent-card mt-2">
-      <div class="fb-agent-card__pad">
-        <div class="d-flex align-center ga-2 mb-1">
-          <v-icon color="success" size="19">mdi-check-circle-outline</v-icon>
-          <span class="t-title">{{ t('feedback.proposal.submitted') }}</span>
-        </div>
-        <div class="t-body mb-3">{{ t('feedback.proposal.progress') }}</div>
-        <BaseButton kind="secondary" size="sm" @click="openSubmitted(submitted[proposal.block_id])">
-          {{ t('feedback.proposal.view') }}
-        </BaseButton>
-      </div>
-    </div>
+  <!-- A card that is settled folds away; the ones already waiting when the room opens are simply there. -->
+  <TransitionGroup name="m-fold" enter-from-class="" enter-active-class="">
+    <div v-for="proposal in visibleCards()" :key="proposal.block_id" class="m-fold">
+      <div class="m-fold__inner">
+        <Transition name="m-swap" mode="out-in">
+          <div v-if="submitted[proposal.block_id]" class="fb-agent-card mt-2">
+            <div class="fb-agent-card__pad">
+              <div class="d-flex align-center ga-2 mb-1">
+                <v-icon color="success" size="19">mdi-check-circle-outline</v-icon>
+                <span class="t-title">{{ t('feedback.proposal.submitted') }}</span>
+              </div>
+              <div class="t-body mb-3">{{ t('feedback.proposal.progress') }}</div>
+              <BaseButton kind="secondary" size="sm" @click="openSubmitted(submitted[proposal.block_id])">
+                {{ t('feedback.proposal.view') }}
+              </BaseButton>
+            </div>
+          </div>
 
-    <div v-else class="fb-agent-card mt-2">
-      <div class="fb-agent-card__pad">
-        <!-- 谁的判断只占一行小字：这句话每张卡都一样，反馈自己的标题才是这张卡唯一
+          <div v-else class="fb-agent-card mt-2">
+            <div class="fb-agent-card__pad">
+              <!-- 谁的判断只占一行小字：这句话每张卡都一样，反馈自己的标题才是这张卡唯一
              的标题。作者显示名册上的名字，不是 handle。这张卡只有一个作者，而且一定是
              agent（提案接口就是 agent 那条通道），所以 `is-agent` 直接写死，不按
              handle 去猜。 -->
-        <div class="fb-agent-card__byline t-meta-read">
-          <FeedbackAuthorAvatar
-            :handle="proposal.author_handle"
-            :name="nameOf(proposal.author_handle)"
-            is-agent
-            :size="20"
-          />
-          <!-- 一整段字，跟着宽度自然折行；拆成几块各自换行的话，窄的时候头像、
+              <div class="fb-agent-card__byline t-meta-read">
+                <FeedbackAuthorAvatar
+                  :handle="proposal.author_handle"
+                  :name="nameOf(proposal.author_handle)"
+                  is-agent
+                  :size="20"
+                />
+                <!-- 一整段字，跟着宽度自然折行；拆成几块各自换行的话，窄的时候头像、
                这句话、类型和时间会各占一行。 -->
-          <span
-            >{{ t('feedback.proposal.byline', { name: nameOf(proposal.author_handle) }) }} ·
-            {{ kindLabel(proposal.payload.kind) }} · {{ relTime(proposal.authored_at) }}</span
-          >
-        </div>
+                <span
+                  >{{ t('feedback.proposal.byline', { name: nameOf(proposal.author_handle) }) }} ·
+                  {{ kindLabel(proposal.payload.kind) }} · {{ relTime(proposal.authored_at) }}</span
+                >
+              </div>
 
-        <div class="t-title fb-agent-card__title">{{ proposal.payload.title }}</div>
+              <div class="t-title fb-agent-card__title">{{ proposal.payload.title }}</div>
 
-        <!-- 用户原话。**放在判断依据上面**，理由见文件开头：这是这张卡唯一一个
+              <!-- 用户原话。**放在判断依据上面**，理由见文件开头：这是这张卡唯一一个
              不用解释就成立的诚信机制，读的人该先看见它。 -->
-        <div v-if="saidNothing(proposal)" class="t-body fb-agent-card__said-nothing mb-3">
-          {{ t('feedback.proposal.userSaidNothing', { name: nameOf(proposal.author_handle) }) }}
-        </div>
-        <div v-else class="fb-agent-card__said mb-3">
-          <div class="t-eyebrow mb-1">{{ t('feedback.proposal.userSaid') }}</div>
-          <div class="t-body fb-agent-card__quote">{{ proposal.payload.user_said }}</div>
-        </div>
+              <div v-if="saidNothing(proposal)" class="t-body fb-agent-card__said-nothing mb-3">
+                {{ t('feedback.proposal.userSaidNothing', { name: nameOf(proposal.author_handle) }) }}
+              </div>
+              <div v-else class="fb-agent-card__said mb-3">
+                <div class="t-eyebrow mb-1">{{ t('feedback.proposal.userSaid') }}</div>
+                <div class="t-body fb-agent-card__quote">{{ proposal.payload.user_said }}</div>
+              </div>
 
-        <div v-if="proposal.payload.why" class="fb-agent-card__reason mb-3">
-          <div class="t-eyebrow mb-1">{{ t('feedback.proposal.why') }}</div>
-          <div class="t-body fb-agent-card__text">{{ proposal.payload.why }}</div>
-        </div>
+              <div v-if="proposal.payload.why" class="fb-agent-card__reason mb-3">
+                <div class="t-eyebrow mb-1">{{ t('feedback.proposal.why') }}</div>
+                <div class="t-body fb-agent-card__text">{{ proposal.payload.why }}</div>
+              </div>
 
-        <!-- 展开区：三段现场。默认收起，见上面那段注释。
-             高度用网格行从 0fr 过渡到 1fr，内容常驻在 DOM 里、收起时 inert。证据框的
-             内边距、边框和下外边距都在被裁的那一层**里面**：放在外面的话，高度动画缩不
-             过那 22px 的内边距加边框，外边距又根本不参与动画，展开第一帧就凭空多出
-             34px、停住一下才开始长，收起时也停在 34px 再一下子消失。 -->
-        <!-- `|| undefined`：inert 只看属性在不在，`inert="false"` 照样让整块读不到、点不了。 -->
-        <div class="fb-agent-card__fold" :class="{ 'is-open': expanded.has(proposal.block_id) }">
-          <div class="fb-agent-card__fold-inner" :inert="!expanded.has(proposal.block_id) || undefined">
-            <div class="fb-agent-card__evidence">
-              <div v-if="proposal.payload.what_happened" class="fb-evidence-block">
-                <div class="t-eyebrow mb-1">{{ t('feedback.detail.whatHappened') }}</div>
-                <div class="t-body fb-agent-card__text">{{ proposal.payload.what_happened }}</div>
-              </div>
-              <div v-if="proposal.payload.repro" class="fb-evidence-block">
-                <div class="t-eyebrow mb-1">{{ t('feedback.detail.repro') }}</div>
-                <pre class="fb-evidence-pre">{{ proposal.payload.repro }}</pre>
-              </div>
-              <div v-if="proposal.payload.evidence" class="fb-evidence-block">
-                <div class="t-eyebrow mb-1">{{ t('feedback.detail.evidence') }}</div>
-                <div class="t-body fb-agent-card__text">{{ proposal.payload.evidence }}</div>
-              </div>
-              <!-- 日志只给个长度，不铺开：它是最大的一段（上限两万字），而这一屏的
+              <!-- 展开区：三段现场。默认收起，见上面那段注释。 -->
+              <FoldTransition :open="expanded.has(proposal.block_id)">
+                <div class="fb-agent-card__evidence">
+                  <div v-if="proposal.payload.what_happened" class="fb-evidence-block">
+                    <div class="t-eyebrow mb-1">{{ t('feedback.detail.whatHappened') }}</div>
+                    <div class="t-body fb-agent-card__text">{{ proposal.payload.what_happened }}</div>
+                  </div>
+                  <div v-if="proposal.payload.repro" class="fb-evidence-block">
+                    <div class="t-eyebrow mb-1">{{ t('feedback.detail.repro') }}</div>
+                    <pre class="fb-evidence-pre">{{ proposal.payload.repro }}</pre>
+                  </div>
+                  <div v-if="proposal.payload.evidence" class="fb-evidence-block">
+                    <div class="t-eyebrow mb-1">{{ t('feedback.detail.evidence') }}</div>
+                    <div class="t-body fb-agent-card__text">{{ proposal.payload.evidence }}</div>
+                  </div>
+                  <!-- 日志只给个长度，不铺开：它是最大的一段（上限两万字），而这一屏的
                  目的是让人决定要不要提交，不是读日志。真正的日志随反馈一起走。 -->
-              <div v-if="proposal.payload.logs" class="fb-evidence-block">
-                <div class="t-eyebrow mb-1">{{ t('feedback.proposal.logs') }}</div>
-                <div class="t-meta">
-                  {{ t('feedback.proposal.logsAttached', { n: proposal.payload.logs.length }) }}
+                  <div v-if="proposal.payload.logs" class="fb-evidence-block">
+                    <div class="t-eyebrow mb-1">{{ t('feedback.proposal.logs') }}</div>
+                    <div class="t-meta">
+                      {{ t('feedback.proposal.logsAttached', { n: proposal.payload.logs.length }) }}
+                    </div>
+                  </div>
+                  <div v-if="proposal.payload.session_id || proposal.payload.environment" class="t-meta">
+                    <template v-if="proposal.payload.session_id">
+                      {{ t('feedback.sessionLine', { id: proposal.payload.session_id }) }}
+                    </template>
+                    <template v-if="proposal.payload.session_id && proposal.payload.environment"> · </template>
+                    <template v-if="proposal.payload.environment">{{ proposal.payload.environment }}</template>
+                  </div>
                 </div>
-              </div>
-              <div v-if="proposal.payload.session_id || proposal.payload.environment" class="t-meta">
-                <template v-if="proposal.payload.session_id">
-                  {{ t('feedback.sessionLine', { id: proposal.payload.session_id }) }}
-                </template>
-                <template v-if="proposal.payload.session_id && proposal.payload.environment"> · </template>
-                <template v-if="proposal.payload.environment">{{ proposal.payload.environment }}</template>
+              </FoldTransition>
+
+              <div class="d-flex align-center flex-wrap ga-2">
+                <BaseButton kind="ghost" size="sm" @click="toggleExpanded(proposal.block_id)">
+                  <template #prepend
+                    ><FoldChevron :open="expanded.has(proposal.block_id)" closed="down" :size="18"
+                  /></template>
+                  {{
+                    expanded.has(proposal.block_id) ? t('feedback.proposal.collapse') : t('feedback.proposal.expand')
+                  }}
+                </BaseButton>
+                <BaseButton kind="ghost" size="sm" @click="dismiss(proposal)">
+                  {{ t('feedback.proposal.dismiss') }}
+                </BaseButton>
+                <v-spacer />
+                <BaseButton kind="primary" size="sm" @click="openForm(proposal)">
+                  {{ t('feedback.proposal.submit') }}
+                </BaseButton>
               </div>
             </div>
           </div>
-        </div>
-
-        <div class="d-flex align-center flex-wrap ga-2">
-          <BaseButton
-            kind="ghost"
-            size="sm"
-            :prepend-icon="expanded.has(proposal.block_id) ? 'mdi-chevron-up' : 'mdi-chevron-down'"
-            @click="toggleExpanded(proposal.block_id)"
-          >
-            {{ expanded.has(proposal.block_id) ? t('feedback.proposal.collapse') : t('feedback.proposal.expand') }}
-          </BaseButton>
-          <BaseButton kind="ghost" size="sm" @click="dismiss(proposal)">
-            {{ t('feedback.proposal.dismiss') }}
-          </BaseButton>
-          <v-spacer />
-          <BaseButton kind="primary" size="sm" @click="openForm(proposal)">
-            {{ t('feedback.proposal.submit') }}
-          </BaseButton>
-        </div>
+        </Transition>
       </div>
     </div>
-  </template>
+  </TransitionGroup>
 
   <!-- 对话框挂在卡片外面：跟着卡片一起被条件渲染的话，点「提交反馈」到它出现之间会
        多一帧空档，看起来像没反应。 -->
@@ -321,28 +323,6 @@ function onSubmitted(id: string) {
 }
 .fb-agent-card__title {
   margin-bottom: 10px;
-}
-/* 展开区：网格行 0fr → 1fr。内层裁掉溢出，间距（下外边距）在内层里面，所以跟着
-   高度一起出现、一起消失。 */
-.fb-agent-card__fold {
-  display: grid;
-  grid-template-rows: 0fr;
-  transition: grid-template-rows var(--dur-base) var(--ease-standard);
-}
-.fb-agent-card__fold.is-open {
-  grid-template-rows: 1fr;
-}
-.fb-agent-card__fold-inner {
-  min-height: 0;
-  overflow: hidden;
-}
-.fb-agent-card__fold-inner > .fb-agent-card__evidence {
-  margin-bottom: 12px;
-}
-@media (prefers-reduced-motion: reduce) {
-  .fb-agent-card__fold {
-    transition: none;
-  }
 }
 /* 用户原话用左边一道竖线引用，判断依据用 inset 底色 —— 两件事不该长得一样：
    原话是**证据**（不可改写），判断依据是**推理**（可能错）。 */

@@ -19,13 +19,16 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from app.domain.agent.harness import SessionRef
+from app.domain.agent.harness.driven.runner import PRIVATE_TEXT
 from app.domain.agent.harness.driven.subscription import Seat
 from app.domain.agent.room.sessions.records import Live
 from app.domain.agent.room.stopwatch import timed
 from app.domain.agent.service import AgentSessionInfo
 from app.domain.agent.session_host.contract import (
+    ColdCompaction,
     Image,
     InputUnconfirmed,
+    PrivateText,
     Prompt,
     SessionError,
 )
@@ -53,6 +56,7 @@ async def send(
     on_mark: Callable[[uuid.UUID], None],
     register_input: InputRegistrar,
     resume_token: str | None = None,
+    retired_token: str | None = None,
     model: str | None = None,
     env: dict[str, str] | None = None,
     acting: str | None = None,
@@ -62,13 +66,27 @@ async def send(
     owes_reply: bool = False,
     session_opening: str = "",
     opening_changes: str = "",
+    cold: ColdCompaction | None = None,
+    private: tuple[PrivateText, ...] = (),
+    on_private: Callable[[], None] | None = None,
 ) -> bool:
     """Put a message into the seat's session, as work ``work_id``, starting
     the session if it has to be. True = the session's runner took it.
 
+    ``cold`` asks the runner to compact a conversation that goes on but has
+    gone cold before it reads the message (`ColdCompaction`). A compacted
+    conversation is told the whole state again (``cold.retold``), not what
+    changed, so the runner is handed that message too and says it if it
+    compacts.
+
     ``session_opening`` is the project state a new conversation is handed in
     front of its first message; ``opening_changes`` the part of it that
     changed since a conversation that goes on last heard (`_with_project_state`).
+    ``private`` goes ahead of it as blocks only their owners may read in the
+    session's records (`PrivateText`); one the conversation already ``held``
+    is said again only to a new conversation, which holds nothing. Only a
+    runner that stamps such blocks is handed them (`PRIVATE_TEXT`), and
+    ``on_private`` hears that it was.
 
     An ack, not an answer: what the agent does about it arrives through the
     seat's reading — possibly minutes later, possibly to a different process
@@ -85,21 +103,45 @@ async def send(
         work=work_id,
     ) as mark:
         seat = svc._seat_of(session)
-        live = await svc.ensure(
-            session,
-            system_prompt=system_prompt,
-            resume_token=resume_token,
-            model=model,
-            env=env,
-            acting=acting,
-            needs_place=needs_place,
-            keeps_nothing=keeps_nothing,
-            phases=mark.phases,
-        )
+
+        async def ensure() -> Live:
+            return await svc.ensure(
+                session,
+                system_prompt=system_prompt,
+                resume_token=resume_token,
+                retired_token=retired_token,
+                model=model,
+                env=env,
+                acting=acting,
+                needs_place=needs_place,
+                keeps_nothing=keeps_nothing,
+                phases=mark.phases,
+                notes=mark.notes,
+            )
+
+        live = await ensure()
         mark.lap()
+        said = message
         message = svc._with_project_state(
             seat, live, resume_token, session_opening, opening_changes, message
         )
+        # A new conversation has nothing to compact and is told the whole
+        # opening already.
+        fresh = live.conversation != resume_token
+        cold_text = f"{cold.retold}\n\n{said}" if cold and cold.retold else said
+        if cold is None or fresh:
+            cold, cold_text = None, ""
+        # A conversation compacted before it reads this (``cold``) keeps only
+        # a summary of what it held, so it is told every note again, as it is
+        # told the whole opening.
+        cold_private = private if cold is not None else ()
+        if private and not svc.host.takes(live.ref, PRIVATE_TEXT):
+            # An earlier release's runner, still at work when this one was
+            # deployed: it would write the notes where everyone reads them.
+            private, cold_private = (), ()
+        elif private and on_private is not None:
+            on_private()
+        private = tuple(p for p in private if fresh or not p.held)
         pictures = tuple(images or ())
         on_mark(work_id)
         await svc._consume(
@@ -124,10 +166,6 @@ async def send(
         # runner lets an idle one go) that turn would be failed as a crash.
         if seat not in svc.clocks:
             svc.work[seat] = work_id
-        # 记忆先落到会话目录里，输入后写进去：agent 这一轮一睁眼读到的应当是平台
-        # 现在这一份（别人刚改的也在里面），而不是它上一次看见的那一份。
-        await svc.reconcile_memory(session)
-        mark("memory")
         identity = InputIdentity(
             session.project_id,
             session.conversation_id,
@@ -139,15 +177,54 @@ async def send(
         )
         await register_input(identity)
         mark("register")
+        prompt = Prompt(
+            work_id,
+            message,
+            images=pictures,
+            owes_reply=owes_reply,
+            cold=cold,
+            cold_text=cold_text,
+            private=private,
+            cold_private=cold_private,
+        )
         try:
-            await svc._submit(
-                live,
-                identity,
-                Prompt(work_id, message, images=pictures, owes_reply=owes_reply),
-                steer=False,
-                register_input=register_input,
-            )
+            try:
+                took = await svc._submit(
+                    live,
+                    identity,
+                    prompt,
+                    steer=False,
+                    register_input=register_input,
+                )
+            except Ungranted:
+                # The process this was for was stopped (`_submit`): the
+                # message goes to the one started in its place, as it is now
+                # allowed to run, on the same conversation. One that cannot
+                # be started has been given nothing either.
+                try:
+                    live = await ensure()
+                except BaseException:
+                    await register_input.withdraw(identity)
+                    raise
+                try:
+                    took = await svc._submit(
+                        live,
+                        identity,
+                        prompt,
+                        steer=False,
+                        register_input=register_input,
+                    )
+                except Ungranted as again:
+                    # Nothing reached either process: the message waits for
+                    # the next turn.
+                    await register_input.withdraw(identity)
+                    raise InputNotSent(identity, str(again)) from again
             mark("submit")
+            # The runner's own share of the submit, as it said it
+            # (`claude_code.runner.Runner.send`): absent from a runner that
+            # does not say.
+            for part, value in (took or {}).items():
+                mark.notes[f"submit_{part}"] = value
         finally:
             # A lost acknowledgement does not mean the session stopped working.
             svc._listen(seat)
@@ -225,13 +302,19 @@ async def steer(
     )
     pictures = tuple(images or ())
     await register_input(identity)
-    await svc._submit(
-        live,
-        identity,
-        Prompt(identity.input_id, text, images=pictures, owes_reply=owes_reply),
-        steer=True,
-        register_input=register_input,
-    )
+    try:
+        await svc._submit(
+            live,
+            identity,
+            Prompt(identity.input_id, text, images=pictures, owes_reply=owes_reply),
+            steer=True,
+            register_input=register_input,
+        )
+    except Ungranted:
+        # The process at work was stopped: no seat here is working now, and
+        # the words wait for the turn that starts one as it is allowed to run.
+        await register_input.withdraw(identity)
+        return False
     return True
 
 
@@ -243,11 +326,29 @@ async def _submit(
     *,
     steer: bool,
     register_input: InputRegistrar,
-) -> None:
+) -> dict[str, float | bool]:
+    """Hand ``prompt`` to the host; what the runner said its own side of
+    taking it cost, {} when it said nothing (a steer, an older runner).
+
+    Every input to a session's process comes through here, so here is where
+    the process is held to what it was started with: one that no longer holds
+    it (`CentralChannel.grant_holds`) is stopped, the seat let go, and
+    ``Ungranted`` raised before anything is written to it. A check that
+    cannot finish — a stop its machine does not acknowledge — has written
+    nothing either: the input's registration is withdrawn, so the message is
+    offered again rather than held as if delivered."""
+    try:
+        held = await svc.channel.grant_holds(live.session)
+    except Exception as exc:
+        await register_input.withdraw(identity)
+        raise InputNotSent(identity, str(exc) or type(exc).__name__) from exc
+    if not held:
+        await svc.close(live.session)
+        raise Ungranted(identity)
     accepted = False
     try:
         say_it = svc.host.steer if steer else svc.host.send
-        await say_it(live.ref, prompt, work_id=identity.work_id)
+        took = await say_it(live.ref, prompt, work_id=identity.work_id)
         accepted = True
         # Only a harness whose acceptance *is* the read reports here. A
         # harness that says when its session read the input (Claude Code)
@@ -255,6 +356,7 @@ async def _submit(
         # must never gate the send that admits it.
         if svc.host.reads_on_accept(live.ref):
             await svc._hear_receipt(InputReceipt(identity, "accepted"))
+        return took if isinstance(took, dict) else {}
     except SessionError as exc:
         if accepted or isinstance(exc, InputUnconfirmed):
             raise InputOutcomeUnconfirmed(identity, accepted=accepted) from exc
@@ -268,6 +370,11 @@ async def _submit(
         # Even a transport error can follow admission at the remote end.
         # Keep the committed identity; the caller must not queue a new UUID.
         raise InputOutcomeUnconfirmed(identity, accepted=accepted) from exc
+
+
+class Ungranted(Exception):
+    """The process an input was for was started with what its session no
+    longer holds, and was stopped before the input reached it."""
 
 
 def _steer_seat(svc: pkg.RoomSessions, topic_id, agent_handle) -> Seat | None:

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 工作面板「文件」那一格：取这段对话的附件和文档，保存到资料库。只有这段对话里的人看得
 // 到的（私密频道、私聊），保存之前先说清保存后谁会看到。
-import type { ConversationFile } from '@/composables/useConversationFiles'
+import type { ConversationFile, ConversationFiles } from '@/composables/useConversationFiles'
 
 import { computed, getCurrentInstance, ref, toRef } from 'vue'
 
@@ -13,12 +13,15 @@ import PanelRoomFiles from '../panels/PanelRoomFiles.vue'
 import KeepToLibraryConfirm from './KeepToLibraryConfirm.vue'
 
 import { t } from '@/i18n'
+import { memberName } from '@/lib/agentNames'
 import { useWorkspaceStore } from '@/stores/workspace'
 
 const props = defineProps<{
   topicId: string | null
   /** 只有这段对话里的人看得到：私密频道或私聊。 */
   seatsOnly: boolean
+  /** 页面已经在读的那一份（频道概览里也列着）；不给就自己读。 */
+  files?: ConversationFiles | null
 }>()
 
 const emit = defineEmits<{
@@ -26,16 +29,26 @@ const emit = defineEmits<{
   open: [row: ConversationFile]
 }>()
 
-const { rows, truncated, loading, error, keeping, load, keep } = useConversationFiles(toRef(props, 'topicId'))
+// 给了就用页面那一份；它在这一格的一生里不换（页面按频道换一整页）。
+const { rows, truncated, loading, error, keeping, load, keep } =
+  props.files ?? useConversationFiles(toRef(props, 'topicId'))
 
 const app = getCurrentInstance()?.appContext.config.globalProperties
 const workspace = app?.$pinia ? useWorkspaceStore() : null
-/** handle → 名字，署名用：和「定时与触发」那一格一样从工作区的名册里查。 */
-const names = computed(() =>
-  Object.fromEntries(
-    (workspace?.members ?? []).map((m) => [m.user_handle, m.name]).filter((e): e is [string, string] => Boolean(e[1]))
-  )
-)
+/** handle → 名字，署名用：和「定时与触发」那一格一样从工作区的名册里查。
+ *  一个人的每个 handle（队友的座位和它自己的）都指到同一行，且用同一条姓名解析：
+ *  有个人备注用备注，否则原名。 */
+const names = computed(() => {
+  const rows = workspace?.members ?? []
+  const out: Record<string, string> = {}
+  for (const m of rows) {
+    const name = memberName(m)
+    if (!name) continue
+    out[m.user_handle] = name
+    if (m.instance_handle) out[m.instance_handle] = name
+  }
+  return out
+})
 
 const asking = ref<ConversationFile | null>(null)
 const { people, projectPeople } = useKeepAudience(

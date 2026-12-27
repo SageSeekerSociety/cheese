@@ -44,6 +44,7 @@ watch(
       top: at.top === undefined ? undefined : `${at.top}px`,
       bottom: at.bottom === undefined ? undefined : `${at.bottom}px`,
       left: `${at.left}px`,
+      transformOrigin: at.top === undefined ? 'bottom left' : undefined,
       '--menu-room': `${at.maxHeight}px`,
     }"
   >

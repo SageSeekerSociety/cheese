@@ -20,12 +20,14 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 
 from app.domain.agent.harness import harness_for
-from app.domain.agent.queries import _agent_at
+from app.domain.agent.queries import agent_for_seat
+from app.domain.agent.room.system_prompt import place_kind
 from app.domain.agent.room_events import post_system_event
-from app.domain.agent_instance.services import AgentInstanceService
+from app.domain.agent_session.models import STARTED_CONVERSATION
 from app.domain.agent_session.models import AgentSession as _AS
 from app.domain.agent_session.services import AgentSessionService
 from app.domain.project.repositories import ProjectRepository
+from app.domain.prompts import PROFILES
 from app.domain.room_task.place import PlaceResolver
 
 if TYPE_CHECKING:
@@ -99,31 +101,50 @@ class ConversationPlaces:
                     # the seat, it is never found and every cold start opens
                     # a new conversation. A room-derived seat, the shared one
                     # and an event that names nobody are the room's agent.
-                    owner = await ProjectRepository(session).get(place.project_id)
-                    agent = (
-                        await AgentInstanceService(session).for_seat_handle(
-                            owner, agent_handle
-                        )
-                        if owner is not None
-                        else None
-                    ) or await _agent_at(session, place)
+                    agent = await agent_for_seat(session, place, agent_handle)
                     # 事件没说骨架，就问这个项目跑的是哪个——同一个答法，和开
                     # 这一轮用的那一个（结论 28）。
+                    owner = await ProjectRepository(session).get(place.project_id)
                     harness = harness or harness_for(owner.settings if owner else None)
                     # Lock the pointer row before moving it: the active-source
                     # guard in `turn.intake.native_entries` holds the same lock
                     # while it validates and mutates, so the two sides of
                     # a session change serialize on the row itself (FB-56 P2-1).
 
-                    await session.execute(
-                        select(_AS.id)
+                    row = await session.scalar(
+                        select(_AS)
                         .where(
                             _AS.conversation_id == place.conversation_id,
                             _AS.agent_handle == agent.handle,
                             _AS.harness == harness,
                         )
                         .with_for_update()
+                        .execution_options(populate_existing=True)
                     )
+                    location = (row.runtime_location if row else None) or {}
+                    started = location.get(STARTED_CONVERSATION)
+                    if (
+                        row is not None
+                        and location
+                        and session_id != row.resume_token
+                        and session_id != started
+                    ):
+                        # Not the runner the platform started at the session's
+                        # place: the computer it left going on with an old
+                        # conversation, or one left over from an earlier stay
+                        # replaying what it said. Until the start at a new
+                        # place has recorded its conversation, no runner's is
+                        # it. The room's conversation is the platform's to
+                        # name (`session_move`).
+                        logger.info(
+                            "session_pointer_not_the_started_runner topic=%s seat=%s"
+                            " session=%s started=%s",
+                            place.conversation_id,
+                            agent.handle,
+                            session_id,
+                            started,
+                        )
+                        return
                     self.live.dead_sessions.discard(
                         (place.conversation_id, agent.handle, session_id)
                     )
@@ -132,6 +153,9 @@ class ConversationPlaces:
                         agent_handle=agent.handle,
                         resume_token=session_id,
                         harness=harness,
+                        # A conversation recorded here for the first time was
+                        # started under the rules its kind has now.
+                        generation=PROFILES[place_kind(place)].generation,
                     )
                     await session.commit()
         except Exception:  # never mask the original failure

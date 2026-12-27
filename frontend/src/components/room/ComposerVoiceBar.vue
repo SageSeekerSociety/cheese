@@ -12,6 +12,7 @@ import type { VoiceState } from '@/composables/useVoiceInput'
 import { computed } from 'vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import SwapIcon from '@/components/motion/SwapIcon.vue'
 import { t } from '@/i18n'
 
 const props = defineProps<{
@@ -61,8 +62,7 @@ const holdTip = computed(() =>
          裁不到它。 -->
     <Transition name="voice-tip">
       <div v-if="holding && !thinking" class="voice-bar__tip" :class="{ 'voice-bar__tip--armed': armed }">
-        <v-icon size="14">{{ armed ? 'mdi-close' : 'mdi-chevron-left' }}</v-icon
-        >{{ holdTip }}
+        <SwapIcon :icon="armed ? 'mdi-close' : 'mdi-chevron-left'" :size="14" />{{ holdTip }}
       </div>
     </Transition>
     <div class="voice-bar__body">
@@ -233,9 +233,9 @@ const holdTip = computed(() =>
 /* 整理中：压平的那条线上走一道扫光——机器正在做事（§9.6）。 */
 .voice-bar__sheen {
   position: absolute;
-  inset: 0;
-  background: linear-gradient(90deg, transparent, var(--surface), transparent) no-repeat;
-  background-size: 40% 100%;
+  inset: 0 auto 0 0;
+  width: 40%;
+  background: linear-gradient(90deg, transparent, var(--surface), transparent);
   opacity: 0;
   transition: opacity var(--dur-quick) var(--ease-standard);
 }
@@ -287,10 +287,10 @@ const holdTip = computed(() =>
 }
 @keyframes voice-sweep {
   from {
-    background-position: -60% 0;
+    transform: translateX(-100%);
   }
   to {
-    background-position: 160% 0;
+    transform: translateX(250%);
   }
 }
 /* 关掉动画之后意思还在：红点照样是实心的，压平的线不扫光，计时还在走。 */

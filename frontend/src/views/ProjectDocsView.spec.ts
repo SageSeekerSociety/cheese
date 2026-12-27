@@ -58,7 +58,7 @@ vi.mock('../composables/useDocCollab', async () => ({
   useDocCollab: (await import('../test/fakeDocCollab')).useFakeDocCollab,
 }))
 
-import type { MemoryChangeOut } from '../api'
+import type { MemoryChangeOut, MemoryEntryOut } from '../api'
 
 import { deleteMemory, getProject, getTopic, listMemoryChanges, restoreMemoryChange } from '../api'
 import { getProjectOverview } from '../api/projectDocuments'
@@ -150,6 +150,57 @@ describe('in English', () => {
   })
 })
 
+describe('周报里写到的人按查看者的叫法', () => {
+  it('查看者给他设过备注时，正文里画的是备注', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    seedProjects([])
+    seedProject('p', {
+      topics: [],
+      members: [
+        {
+          user_handle: 'qingmo',
+          name: '秦老师公开昵称',
+          name_source: 'human',
+          remark: '我们叫他老王',
+          agent: false,
+          project_default: false,
+        },
+      ],
+      unread: {},
+      privateUnread: {},
+      notifyLevels: {},
+    })
+    const store = useWorkspaceStore()
+    store.openProject('p')
+    queryClient.setQueryData(keys.projectDocs('p', 'weeklies'), {
+      rootTopicId: 'root',
+      rootTopic: null,
+      overviewId: null,
+      weeklies: [
+        {
+          id: 'w1',
+          conversation_id: 'room-1',
+          kind: 'weekly',
+          content: '<@qingmo> 把提交口打开了。',
+          created_at: '2026-09-07T02:00:00Z',
+          meta: { since: '2026-08-31T00:00:00+00:00', until: '2026-09-06T23:59:59+00:00' },
+        },
+      ],
+      memoryEntries: [],
+    })
+
+    const view = render(ProjectDocsView, {
+      props: { projectId: 'p', kind: 'weeklies' },
+      global: { plugins: [createVuetify(), pinia] },
+    })
+    // 正文是异步组件画的，等它出来再断言。
+    await waitFor(() => expect(view.container.textContent).toContain('我们叫他老王'))
+    expect(view.container.textContent).not.toContain('秦老师公开昵称')
+    view.unmount()
+  })
+})
+
 describe('项目目标', () => {
   it('打开的是项目目标那一篇协同文档，谁在别处改的都在这儿', async () => {
     seedRoom('overview', '我们给高中生做算法课。')
@@ -236,19 +287,30 @@ describe('称呼项目的 AI 队友用它自己的名字', () => {
 })
 
 describe('记忆', () => {
-  // 树怎么分作用域见 `docs/manual/dev/memory.md`：`private` 是这个人自己的那一份，
+  // 作用域怎么分见 `docs/manual/dev/memory.md`：`private` 是这个人自己的那一份，
   // 其余是项目共享的。这一页按它贴标签，所以两者的名字要对得上。
-  const one = {
+  const one: MemoryEntryOut = {
     id: 'm1',
     scope: 'private',
-    content: '喜欢用 pnpm',
+    owner_handle: 'writer',
+    name: 'prefers-pnpm',
+    type: 'feedback',
+    description: '装依赖用 pnpm',
+    body: '喜欢用 pnpm',
+    version: 1,
+    updated_by: 'cheese',
     created_at: '2026-09-25T00:00:00Z',
     updated_at: '2026-09-25T00:00:00Z',
   }
-  const shared = {
+  const shared: MemoryEntryOut = {
+    ...one,
     id: 'm2',
     scope: 'team',
-    content: '部署脚本在 deploy/deploy.sh',
+    owner_handle: null,
+    name: 'deploy-script',
+    type: 'reference',
+    description: '部署脚本在哪',
+    body: '部署脚本在 deploy/deploy.sh',
     created_at: '2026-09-24T00:00:00Z',
     updated_at: '2026-09-24T00:00:00Z',
   }
@@ -257,12 +319,14 @@ describe('记忆', () => {
     return show('memory', { memoryEntries: [one, shared] })
   }
 
-  it('一条记忆一份作用域的名字：自己的那份叫个人记忆，其余叫项目记忆', async () => {
+  it('一条记忆先读它的描述，正文在下面，再说是哪一类、谁的那一份', async () => {
     const view = mountMemory()
     await waitFor(() => expect(view.getByText('喜欢用 pnpm')).toBeTruthy())
 
-    expect(view.getByText(/个人记忆/)).toBeTruthy()
-    expect(view.getByText(/项目记忆/)).toBeTruthy()
+    expect(view.getByText('装依赖用 pnpm')).toBeTruthy()
+    expect(view.getByText('部署脚本在哪')).toBeTruthy()
+    expect(view.getByText(/做法 · 私人/)).toBeTruthy()
+    expect(view.getByText(/外部入口 · 项目共享/)).toBeTruthy()
     view.unmount()
   })
 
@@ -313,7 +377,7 @@ describe('记忆', () => {
     id: 'c-deleted',
     scope: 'team',
     owner_handle: '',
-    path: 'deploy-script.md',
+    name: 'deploy-script',
     writer: 'dream_team',
     changed_by: 'cheese',
     created_at: '2026-09-26T00:00:00Z',
@@ -324,7 +388,7 @@ describe('记忆', () => {
   const creation: MemoryChangeOut = {
     ...deletion,
     id: 'c-created',
-    path: 'prefers-pnpm.md',
+    name: 'prefers-pnpm',
     scope: 'private',
     owner_handle: 'writer',
     writer: 'turn',
@@ -334,7 +398,7 @@ describe('记忆', () => {
 
   it('最近改动里一条被删掉的记忆能恢复，恢复的是那一条', async () => {
     const view = show('memory', { memoryChanges: [deletion, creation], changesSharedMemory: true })
-    await waitFor(() => expect(view.getByText('deploy-script.md')).toBeTruthy())
+    await waitFor(() => expect(view.getByText('deploy-script')).toBeTruthy())
 
     // 一次新建没有「改之前」，只有那条删除带恢复按钮。
     const buttons = view.getAllByRole('button', { name: /恢复到改动前/ })
@@ -355,11 +419,11 @@ describe('记忆', () => {
       memoryChangesNext: { team: 'team-page-2', private: null },
       changesSharedMemory: true,
     })
-    await waitFor(() => expect(view.getByText('prefers-pnpm.md')).toBeTruthy())
-    expect(view.queryByText('deploy-script.md')).toBeNull()
+    await waitFor(() => expect(view.getByText('prefers-pnpm')).toBeTruthy())
+    expect(view.queryByText('deploy-script')).toBeNull()
 
     await fireEvent.click(view.getByRole('button', { name: /更早的改动/ }))
-    await waitFor(() => expect(view.getByText('deploy-script.md')).toBeTruthy())
+    await waitFor(() => expect(view.getByText('deploy-script')).toBeTruthy())
     // 读到头了，就不再给翻页的按钮。
     expect(view.queryByRole('button', { name: /更早的改动/ })).toBeNull()
 
@@ -370,7 +434,7 @@ describe('记忆', () => {
 
   it('改不动项目记忆的人也恢复不了项目记忆的改动', async () => {
     const view = show('memory', { memoryChanges: [deletion], changesSharedMemory: false })
-    await waitFor(() => expect(view.getByText('deploy-script.md')).toBeTruthy())
+    await waitFor(() => expect(view.getByText('deploy-script')).toBeTruthy())
 
     expect(view.queryByRole('button', { name: /恢复到改动前/ })).toBeNull()
     view.unmount()

@@ -362,11 +362,17 @@ const panelEvents = {
   cursor: grabbing;
 }
 
-.agent-host-enter-active,
-.agent-host-leave-active {
+.agent-host-enter-active {
   transition:
     opacity var(--dur-base) var(--ease-out),
     transform var(--dur-base) var(--ease-out);
+}
+
+.agent-host-leave-active {
+  pointer-events: none;
+  transition:
+    opacity var(--dur-quick) var(--ease-in),
+    transform var(--dur-quick) var(--ease-in);
 }
 
 .agent-host-enter-from,

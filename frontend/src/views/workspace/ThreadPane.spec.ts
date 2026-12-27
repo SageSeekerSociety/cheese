@@ -1,5 +1,5 @@
-/** 打开一条支线就算读过它；页头一行写它说的事，「转为任务」把这条支线原地转成任务，转成以后
- *  页头写任务名、状态、负责人和「整页打开」。从这里另开的几件任务列在挂着的那条消息下面。 */
+/** 打开一条讨论串就算读过它；页头一行写它说的事，「转为任务」把这条讨论串原地转成任务。读回来
+ *  是一件任务时不在这里画，交给外面换成任务页。从这里另开的几件任务列在挂着的那条消息下面。 */
 import type { Component } from 'vue'
 import type { Block, RoomTask, Topic } from '@/cx_types'
 import type { ThreadSummary } from '@/types/threads'
@@ -15,7 +15,7 @@ const markRead = vi.fn()
 vi.mock('@/stores/workspace', () => ({ useWorkspaceStore: () => ({ markRead }) }))
 const getThread = vi.fn()
 vi.mock('@/api/threads', () => ({ getThread: (id: string) => getThread(id) }))
-// 频道里的任务（后端那份）：支线面板只问它挂着的那条消息带着的（`blocks`）。
+// 频道里的任务（后端那份）：讨论串面板只问它挂着的那条消息带着的（`blocks`）。
 const roomTasks = ref<RoomTask[]>([])
 vi.mock('@/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api')>()),
@@ -92,7 +92,7 @@ function task(id: string, origin: string, title = '一件任务'): RoomTask {
   } as RoomTask
 }
 
-/** 主线上一块带着自己那条支线的消息（`GET /topics/{频道}/blocks` 就是这样的）。 */
+/** 主线上一块带着自己那条讨论串的消息（`GET /topics/{频道}/blocks` 就是这样的）。 */
 function summary(): ThreadSummary {
   return {
     id: 'th1',
@@ -106,7 +106,7 @@ function summary(): ThreadSummary {
   }
 }
 
-// 对话那一栏的替身：支线页头那条消息要从它自己的滚动区里进去（真身上是 ChatTimeline 的
+// 对话那一栏的替身：讨论串页头那条消息要从它自己的滚动区里进去（真身上是 ChatTimeline 的
 // #timeline-start，落在 `.messages` 那一格里），所以替身也把两个槽摆出来。槽摆出来，
 // 页脚那张反馈卡就跟着挂了上来（真卡片要 pinia 和两个仓库），照下面那条用例的做法换成替身。
 const CHAT_PANEL_STUB = {
@@ -114,9 +114,11 @@ const CHAT_PANEL_STUB = {
     '<div data-testid="chat-scroll"><slot name="timeline-start" /><slot name="timeline-end" /><slot name="above-composer" /></div>',
 }
 
+const toTask = vi.fn<(blockId: string) => Promise<void>>(async () => {})
+
 function mount() {
   return render(ThreadPane as Component, {
-    props: { room: ROOM, threadId: 'th1', members: [], topicList: [], memberNames: { alice: '李安' } },
+    props: { room: ROOM, threadId: 'th1', members: [], topicList: [], memberNames: { alice: '李安' }, toTask },
     global: {
       plugins: [vuetify],
       stubs: {
@@ -136,18 +138,21 @@ function mount() {
 
 beforeEach(() => {
   markRead.mockClear()
+  toTask.mockReset()
+  toTask.mockImplementation(async () => {})
+  queryClient.clear()
   getThread.mockReset()
   roomTasks.value = []
 })
 
-describe('支线', () => {
+describe('讨论串', () => {
   it('打开就记成读过', async () => {
     getThread.mockResolvedValue({ id: 'th1', room_id: 'r1', root_block_id: 'b1', reply_count: 2, root: root() })
     mount()
     await waitFor(() => expect(markRead).toHaveBeenCalledWith('th1'))
   })
 
-  it('原消息一起发出去的图片和文件，也画在支线这条消息下面', async () => {
+  it('原消息一起发出去的图片和文件，也画在讨论串这条消息下面', async () => {
     getThread.mockResolvedValue({
       id: 'th1',
       room_id: 'r1',
@@ -162,7 +167,7 @@ describe('支线', () => {
     expect(await findByText('spec.pdf')).toBeTruthy()
   })
 
-  it('只发了图片、没有字的那条消息，支线里画的也是那张图', async () => {
+  it('只发了图片、没有字的那条消息，讨论串里画的也是那张图', async () => {
     getThread.mockResolvedValue({
       id: 'th1',
       room_id: 'r1',
@@ -175,12 +180,30 @@ describe('支线', () => {
     expect(image.getAttribute('data-path')).toBe('uploads/shot.png')
   })
 
-  it('「转为任务」转的是它挂着的那条消息：这条支线原地转', async () => {
+  it('「转为任务」转的是它挂着的那条消息：这条讨论串原地转', async () => {
     getThread.mockResolvedValue({ id: 'th1', room_id: 'r1', root_block_id: 'b1', reply_count: 2, root: root() })
     roomTasks.value = [task('task9', 'b1')]
-    const { findByTestId, emitted } = mount()
+    const { findByTestId } = mount()
     await fireEvent.click(await findByTestId('thread-to-task'))
-    expect(emitted()['to-task']).toEqual([['b1']])
+    expect(toTask).toHaveBeenCalledWith('b1')
+  })
+
+  it('「转为任务」按下去到请求回来之前按不动第二下；回来了没转成，马上能再按', async () => {
+    getThread.mockResolvedValue({ id: 'th1', room_id: 'r1', root_block_id: 'b1', reply_count: 2, root: root() })
+    let settle = () => {}
+    toTask.mockImplementation(() => new Promise<void>((resolve) => (settle = resolve)))
+    const { findByTestId } = mount()
+    const button = await findByTestId('thread-to-task')
+    await fireEvent.click(button)
+    // 请求慢：过了好几秒还没回来，按钮仍在忙，第二下不再发一次。
+    await new Promise((resolve) => setTimeout(resolve, 1600))
+    await fireEvent.click(button)
+    expect(toTask).toHaveBeenCalledTimes(1)
+    // 回来了（没转成，页面没走）：按钮回来，立刻能再按。
+    settle()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    await fireEvent.click(button)
+    expect(toTask).toHaveBeenCalledTimes(2)
   })
 
   it('页头只有一行，写那条消息说的事，开头点的名不写', async () => {
@@ -196,8 +219,7 @@ describe('支线', () => {
     await waitFor(() => expect(heading.textContent).toBe('登录要不要加手机验证码？'))
   })
 
-  it('转成任务以后，页头写任务名、状态和负责人，整页打开去任务页', async () => {
-    roomTasks.value = [{ ...task('th1', 'b1', '登录验证码'), presentation: { column: 'building', phrase: 'running' } }]
+  it('读回来是一件任务（原地转成的、另开的、新建的）：交给外面换成任务页', async () => {
     getThread.mockResolvedValue({
       id: 'th1',
       room_id: 'r1',
@@ -206,38 +228,15 @@ describe('支线', () => {
       root: root(),
       task: 'th1',
     })
-    const { findByRole, findByTestId, queryByTestId, getByText, emitted } = mount()
-    const heading = await findByRole('heading', { level: 2 })
-    await waitFor(() => expect(heading.textContent).toBe('登录验证码'))
-    expect(getByText('李安 负责')).toBeTruthy()
-    expect(queryByTestId('thread-to-task')).toBeNull()
-    // 这条支线自己转成的那件写在页头，不在下面再列一遍。
-    expect(queryByTestId('task-card')).toBeNull()
-    await fireEvent.click(await findByTestId('thread-open-page'))
-    expect(emitted()['open-page']).toEqual([['th1']])
+    const { emitted } = mount()
+    await waitFor(() => expect(emitted()['as-task']).toEqual([['th1']]))
   })
 
-  // 任务都在右半边打开：等人审阅的那一条（采纳框）在这里也看得见，不用先去整页。
-  it('打开的是任务时，输入框上方有这件任务的审阅那一条；支线没有', async () => {
-    roomTasks.value = [task('th1', 'b1', '登录验证码')]
-    getThread.mockResolvedValue({
-      id: 'th1',
-      room_id: 'r1',
-      root_block_id: 'b1',
-      reply_count: 2,
-      root: root(),
-      task: 'th1',
-    })
-    const asTask = mount()
-    await waitFor(() => expect(asTask.container.querySelector('topic-accept-card-stub')).not.toBeNull())
-    expect(asTask.container.querySelector('topic-accept-card-stub')?.getAttribute('taskid')).toBe('th1')
-    asTask.unmount()
-
+  it('讨论串的输入框上方没有审阅那一条', async () => {
     getThread.mockResolvedValue({ id: 'th1', room_id: 'r1', root_block_id: 'b1', reply_count: 2, root: root() })
-    queryClient.clear()
-    const asThread = mount()
-    await asThread.findByTestId('thread-to-task')
-    expect(asThread.container.querySelector('topic-accept-card-stub')).toBeNull()
+    const { container, findByTestId } = mount()
+    await findByTestId('thread-to-task')
+    expect(container.querySelector('topic-accept-card-stub')).toBeNull()
   })
 
   it('从这里另开的任务都列着，点开去那件任务', async () => {
@@ -314,8 +313,8 @@ describe('支线', () => {
     await waitFor(() => expect(container.querySelector('[data-testid="chat-scroll"] .thread-root')).not.toBeNull())
   })
 
-  it('手上已经有它挂着的那条消息时，页头不等支线读回来就在', async () => {
-    // 打开一条支线时页头那条「开局消息」不该空着等 `GET /topics/{支线}/thread`：点它的
+  it('手上已经有它挂着的那条消息时，页头不等讨论串读回来就在', async () => {
+    // 打开一条讨论串时页头那条「开局消息」不该空着等 `GET /topics/{讨论串}/thread`：点它的
     // 那条消息本来就在频道的对话窗口里。这里让那次读永远不回来，页头照样要在。
     queryClient.setQueryData(keys.roomNewestBlocks('r1'), {
       blocks: [{ ...root(), thread: summary() }],
@@ -326,8 +325,8 @@ describe('支线', () => {
     expect(await findByText('李安')).toBeTruthy()
   })
 
-  it('窗口里没有那条消息、支线列表里那一行带着完整的开局消息时，页头也不等', async () => {
-    // 从频道概览的支线列表点开一条老支线：它挂着的那条消息早已翻出最新那一段。列表那一行
+  it('窗口里没有那条消息、讨论串列表里那一行带着完整的开局消息时，页头也不等', async () => {
+    // 从频道概览的讨论串列表点开一条老讨论串：它挂着的那条消息早已翻出最新那一段。列表那一行
     // 带着那条消息（没截过），先拿它画上。
     queryClient.clear()
     queryClient.setQueryData(keys.roomThreads('r1'), [
@@ -371,7 +370,7 @@ describe('支线', () => {
     expect(container.querySelector('.thread-root')).toBeNull()
   })
 
-  it('反馈卡接在支线的对话后面', async () => {
+  it('反馈卡接在讨论串的对话后面', async () => {
     getThread.mockResolvedValue({ id: 'th1', room_id: 'r1', root_block_id: 'b1', reply_count: 2, root: root() })
     const { container } = render(ThreadPane as Component, {
       props: { room: ROOM, threadId: 'th1', members: [], topicList: [], memberNames: { alice: '李安' } },
@@ -387,7 +386,7 @@ describe('支线', () => {
     await waitFor(() => expect(container.querySelector('.feedback-probe')?.textContent).toBe('th1'))
   })
 
-  it('「查看过程」里回去的那一颗写着「返回支线」，不是一颗没有名字的箭头', async () => {
+  it('「查看过程」里回去的那一颗写着「返回讨论串」，不是一颗没有名字的箭头', async () => {
     // 这颗曾经写成 `icon`（纯图标按钮），插槽里的四个字被吞掉，页面上只剩一个箭头。
     getThread.mockResolvedValue({ id: 'th1', room_id: 'r1', root_block_id: 'b1', reply_count: 2, root: root() })
     const { findByTestId } = render(ThreadPane as Component, {
@@ -407,10 +406,10 @@ describe('支线', () => {
     })
     await fireEvent.click(await findByTestId('probe-open-process'))
     const back = await findByTestId('thread-process-back')
-    expect(back.textContent).toContain('返回支线')
+    expect(back.textContent).toContain('返回讨论串')
   })
 
-  it('输入框说给这条支线正在和它说话的那位队友，不是频道默认那位', async () => {
+  it('输入框说给这条讨论串正在和它说话的那位队友，不是频道默认那位', async () => {
     getThread.mockResolvedValue({
       id: 'th-mate',
       room_id: 'r1',

@@ -21,29 +21,11 @@ html.app-shell-open #app {
 }
 
 /* 外框和内容区（docs/design-system.md §1.4）：一级导航、侧栏、顶栏是 canvas，内容区
- * 是一整块 surface。侧栏左边那条线和顶栏下面那条线在侧栏左上角拐一个圆角，这就是
- * 「工作区从这里开始」的那个角；没有侧栏的页面，这个角落在内容区自己身上。
+ * 是一整块 surface，左上角是直角。
  * 几条线都用 --line：Vuetify 的边框色是半透明的，压在 canvas 和 surface 上深浅不
  * 一样，接缝处看得出来。 */
-.page-sidebar {
-  border-top-left-radius: 12px;
-}
-
 .page-sidebar.v-navigation-drawer {
   border-color: var(--line);
-}
-
-.page-sidebar.rounded-0 {
-  border-top-left-radius: 0;
-}
-
-/* 拖侧栏右缘的这段时间里不走过渡（这个类由 SecondaryNavigation 的拖拽把手加在
- * <html> 上，松手摘掉）。抽屉的宽度和内容区的左内边距各带 Vuetify 的 0.2 秒过渡：
- * 拖的时候每收到一次鼠标移动就改一次宽度，每次都重新起一段过渡，分界线于是永远追
- * 不上指针，松手后还要再滑完剩下那段。收起、展开那些动画不在拖拽期间，照旧。 */
-html.sidebar-resizing .v-navigation-drawer,
-html.sidebar-resizing .v-main {
-  transition: none;
 }
 
 .app-pane {
@@ -54,10 +36,6 @@ html.sidebar-resizing .v-main {
 @media (min-width: 960px) {
   .app-pane {
     border-left: 1px solid var(--line);
-  }
-
-  .app-pane--alone {
-    border-top-left-radius: 12px;
   }
 }
 
@@ -107,7 +85,6 @@ html.sidebar-resizing .v-main {
 
 .page-sidebar {
   .sidebar-header {
-    border-top-left-radius: 12px;
     transition: background-color var(--dur-quick) var(--ease-standard);
   }
 
@@ -201,22 +178,6 @@ html.sidebar-resizing .v-main {
   text-align: center;
 }
 
-@property --s1 {
-  syntax: '<percentage>';
-  inherits: false;
-  initial-value: 36%;
-}
-@property --s2 {
-  syntax: '<percentage>';
-  inherits: false;
-  initial-value: 68%;
-}
-@property --ang {
-  syntax: '<angle>';
-  inherits: false;
-  initial-value: 115deg;
-}
-
 .header-corner-glow-flow {
   position: relative;
   isolation: isolate;
@@ -224,13 +185,13 @@ html.sidebar-resizing .v-main {
 
   /* 底层：极浅暖底，维持页面统一
       中层：右上角暖光晕（原“Corner Glow”的灵魂）
-      顶层：一条很浅的线性渐变，持续移动色标 → 颜色流动
+      顶层：一条很浅的线性渐变
     */
   background: linear-gradient(
-      var(--ang),
+      115deg,
       rgba(var(--v-theme-logo-secondary), 0.08) 0%,
-      rgba(var(--v-theme-logo-primary), 0.07) var(--s1),
-      rgba(var(--v-theme-primary), 0.06) var(--s2),
+      rgba(var(--v-theme-logo-primary), 0.07) 36%,
+      rgba(var(--v-theme-primary), 0.06) 68%,
       rgba(var(--v-theme-primary), 0.04) 100%
     ),
     radial-gradient(
@@ -244,43 +205,4 @@ html.sidebar-resizing .v-main {
   /* 页头底部的发丝线（用 inset 阴影画的）。6% 的 on-surface 在浅色下是一条极淡的
      深线、深色下是一条极淡的浅线 —— 写死的黑在深色背景上等于没画。 */
   box-shadow: inset 0 -1px rgba(var(--v-theme-on-surface), 0.06);
-
-  /* 添加动画属性 */
-  animation: flow-effect 12s infinite linear;
-}
-
-/* 定义流动动画 */
-@keyframes flow-effect {
-  0% {
-    --ang: 115deg;
-    --s1: 36%;
-    --s2: 68%;
-  }
-  25% {
-    --ang: 130deg;
-    --s1: 45%;
-    --s2: 75%;
-  }
-  50% {
-    --ang: 145deg;
-    --s1: 50%;
-    --s2: 85%;
-  }
-  75% {
-    --ang: 130deg;
-    --s1: 45%;
-    --s2: 75%;
-  }
-  100% {
-    --ang: 115deg;
-    --s1: 36%;
-    --s2: 68%;
-  }
-}
-
-/* 尊重减少动效偏好 */
-@media (prefers-reduced-motion: reduce) {
-  .header-corner-glow-flow {
-    animation: none;
-  }
 }

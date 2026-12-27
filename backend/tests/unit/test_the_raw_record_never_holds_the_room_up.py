@@ -136,7 +136,7 @@ async def test_the_mirror_keeps_what_the_raw_record_has_not_taken(tmp_path):
 
 def test_a_record_nested_deeper_than_python_recurses_is_kept_whole():
     """A tool result can nest deeper than the interpreter recurses; the record
-    still has to be keepable, credentials out, every level there."""
+    still has to be readable, credentials out, every level there."""
     deep: dict = {"password": "hunter2-plain-text", "leaf": "bottom"}
     for _ in range(sys.getrecursionlimit() * 2):
         deep = {"child": deep}

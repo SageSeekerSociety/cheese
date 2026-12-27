@@ -366,7 +366,7 @@ def test_a_write_back_says_what_does_not_read_like_state():
 def test_a_read_says_what_the_document_points_at_that_is_not_there():
     """A reference that names nothing is said when the document is read, not
     only when it was written: whoever reads it next is about to write it."""
-    warning = "`<#9f8e>` 指不到这个项目里的任何频道、任务或支线。"
+    warning = "`<#9f8e>` 指不到这个项目里的任何频道、任务或讨论串。"
     host = _doc_host(envelope={"warnings": [warning]})
 
     said = run("cheese_doc", {"action": "get"}, host)
@@ -442,6 +442,8 @@ def test_a_thread_turned_into_the_task_tells_the_teammate_it_may_change_the_proj
                 "title": "登录验证码",
                 "owner_handle": "lisi",
                 "here": True,
+                # A project with a repository: the task has its branch.
+                "branch_name": "task/abc12345",
             }
         }
     )
@@ -451,6 +453,25 @@ def test_a_thread_turned_into_the_task_tells_the_teammate_it_may_change_the_proj
     [plan] = host.requests
     assert plan["body"]["here"] is True
     assert "cheese worktree" in out
+
+
+def test_a_thread_turned_into_a_task_without_a_repository_is_not_sent_to_a_checkout():
+    host = Host(
+        {
+            ("POST", f"/topics/{_ROOM}/teammate-tasks"): {
+                "id": _ROOM,
+                "title": "竞品调研",
+                "owner_handle": "lisi",
+                "here": True,
+                "branch_name": None,
+            }
+        }
+    )
+    out = run(
+        "cheese_task", {"action": "open", "title": "竞品调研", "here": True}, host
+    )
+    assert "cheese worktree" not in out
+    assert "工作目录" not in out
 
 
 # --- memory, roster, status and the rest -----------------------------------
@@ -567,7 +588,7 @@ def test_an_agent_changes_only_its_own_sessions_environment():
 
 
 def test_a_session_that_keeps_nothing_is_told_moving_does_not_change_it():
-    """A 支线's session, or an unstarted task's, that moves is told that its
+    """A 讨论串's session, or an unstarted task's, that moves is told that its
     work is still not kept and that a task is how to change the project, so it
     does not move again looking for a push."""
     assert "创建一个任务" in _moved(True)[1]
@@ -742,32 +763,32 @@ def test_a_docs_read_returns_the_page_itself():
 # --- what a 芝士 answering someone looks up ---------------------------------
 
 
-def test_a_memory_is_read_by_its_name_and_the_index_is_not_one():
+def test_a_memory_is_read_by_its_name():
+    """The document 芝士 reads one team memory by its name, however the name
+    is spelled (with the scope in front or a `.md` behind it), and hears that
+    a name nobody wrote is not there."""
     files = {
         "data": [
-            {"path": "index.md", "content": "- [deploy](deploy.md)"},
-            {"path": "deploy.md", "content": "部署走 CI。"},
+            {
+                "name": "deploy-through-ci",
+                "type": "project",
+                "description": "部署走 CI",
+                "body": "合并后由 CI 部署，不手动上机。",
+            },
         ],
-        "total": 2,
+        "total": 1,
+        "index": "- `deploy-through-ci` (project) — 部署走 CI\n",
     }
     host = Host({("GET", "/memory/files"): files})
 
-    assert (
-        run("cheese_memory", {"action": "project", "name": "deploy.md"}, host)
-        == "部署走 CI。"
-    )
-    assert (
-        run("cheese_memory", {"action": "project", "name": "team/deploy.md"}, host)
-        == "部署走 CI。"
-    )
-    assert (
-        run("cheese_memory", {"action": "project", "name": "index.md"}, host)
-        == "没有这一条记忆。"
-    )
-    assert (
-        run("cheese_memory", {"action": "project", "name": "gone.md"}, host)
-        == "没有这一条记忆。"
-    )
+    def read(name):
+        return cheese.run_platform_tool(
+            "cheese_memory", {"action": "project", "name": name}, host, delegated=True
+        )
+
+    for spelled in ("deploy-through-ci", "team/deploy-through-ci.md"):
+        assert "合并后由 CI 部署" in read(spelled), spelled
+    assert read("gone") == "没有这一条记忆。"
 
 
 def test_an_attachment_is_read_as_text_up_to_a_limit():
@@ -1135,12 +1156,88 @@ def test_filing_a_card_says_what_it_did_to_the_task():
         {
             "action": "request",
             "subject": "feat: add the report",
-            "completes_task": True,
         },
         host,
     )
 
-    assert "等审" in said
+    assert "待审阅" in said
+    # A merge no longer closes the task: the reply says the teammate judges.
+    assert "不会自己关" in said
     assert "清掉" in said
     assert "cheese_task 的 state" in said
     assert "退回或作废" in said
+
+
+# --- the main line looking into a task's file --------------------------------
+
+_TASK_ID = "22222222-2222-4222-8222-222222222222"
+
+
+def _looked_file(content=None, **flags):
+    return Host(
+        {
+            ("GET", f"/topics/{_ROOM}/tasks/8"): {
+                "id": _TASK_ID,
+                "number": 8,
+                "title": "首页加报名表",
+                "summary": "#8 首页加报名表",
+                "exchange": [],
+            },
+            ("GET", "/projects/project-1/file"): {
+                "content": content,
+                "binary": False,
+                "too_large": False,
+                **flags,
+            },
+        }
+    )
+
+
+def test_the_main_line_reads_a_file_as_the_task_committed_it():
+    host = _looked_file('<template>\n  <form id="signup">\n</template>\n')
+
+    out = run(
+        "cheese_task",
+        {"action": "look", "task": "#8", "view": "file", "path": "src/Home.vue"},
+        host,
+    )
+
+    asked = parse_qs(urlsplit(host.requests[-1]["path"]).query)
+    assert asked["task"] == [_TASK_ID]
+    assert asked["source"] == ["committed"]
+    assert '<form id="signup">' in out
+
+
+def test_a_file_look_with_q_shows_only_the_lines_around_its_matches():
+    lines = [f"line {n}" for n in range(1, 101)]
+    lines[49] = "signupDeadline: null"
+    host = _looked_file("\n".join(lines))
+
+    out = run(
+        "cheese_task",
+        {
+            "action": "look",
+            "task": "#8",
+            "view": "file",
+            "path": "site.config.ts",
+            "q": "deadline",
+        },
+        host,
+    )
+
+    assert "signupDeadline: null" in out
+    assert "line 48" in out and "line 52" in out
+    assert "line 1\n" not in out and "line 100" not in out
+
+
+def test_a_long_file_is_cut_with_a_note():
+    host = _looked_file("\n".join(f"line {n}" for n in range(1, 2001)))
+
+    out = run(
+        "cheese_task",
+        {"action": "look", "task": "#8", "view": "file", "path": "big.txt"},
+        host,
+    )
+
+    assert "line 400" in out and "line 401" not in out
+    assert "2000" in out

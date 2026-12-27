@@ -113,7 +113,7 @@ watch(
 .credit-bar__used {
   height: 100%;
   background: var(--ink);
-  transition: width 0.3s ease;
+  transition: width var(--dur-slow) var(--ease-out);
 }
 .credit-bar__used--empty {
   background: var(--warn);

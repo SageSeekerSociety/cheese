@@ -28,6 +28,9 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
+# Re-exported beside the rest of the wire (`app.core.device_programs`).
+from app.core.device_programs import PLATFORM_PYTHON as PYTHON  # noqa: F401
+
 # Must match cli/internal/link/link.go `Version`. Bump only for a breaking change.
 PROTOCOL_VERSION = 1
 
@@ -49,6 +52,18 @@ class LinkMsg:
     executor: bool = False
     # `hello` only: the connector expands `place.ROOT_PLACEHOLDER` itself.
     profiles: bool = False
+    # `hello` only: the connector opens the byte streams `stream_open` asks
+    # for and relays them on credit (`cli/internal/host/stream.go`).
+    streams: bool = False
+    # `hello` only: the connector runs an exec of ``PYTHON`` on the Python it
+    # placed.
+    python: bool = False
+    # `hello` only: the connector answers an ``execution_run`` (a program's
+    # whole output as ``execution.data`` frames, uncapped).
+    runs: bool = False
+    # `hello` only: why the connector placed no Python of the platform's
+    # (`CHEESE_NO_PYTHON`), in its words; empty where it placed one.
+    no_python: str = ""
     name: str = ""
     value: Any = None
     id: str = ""
@@ -71,6 +86,10 @@ class LinkMsg:
             target=str(m.get("target", "")),
             executor=m.get("executor") is True,
             profiles=m.get("profiles") is True,
+            streams=m.get("streams") is True,
+            python=m.get("python") is True,
+            runs=m.get("runs") is True,
+            no_python=str(m.get("no_python") or ""),
             name=str(m.get("name", "")),
             value=m.get("value"),
             id=str(m.get("id", "")),
@@ -111,6 +130,33 @@ def machine_data(stream_id: str, payload: bytes) -> dict[str, Any]:
 def machine_close(stream_id: str) -> dict[str, Any]:
     """The platform answered a machine stream in full."""
     return {"t": "machine.close", "id": stream_id}
+
+
+def stream_open(stream_id: str, state: str, header: str) -> dict[str, Any]:
+    """Open a stream to the executor under ``state`` and keep it open:
+    ``header`` is the first line the connector writes to its socket, which
+    says what the stream is for; from there bytes go both ways."""
+    return {"t": "stream.open", "id": stream_id, "path": state, "header": header}
+
+
+def stream_data(stream_id: str, payload: bytes) -> dict[str, Any]:
+    """Bytes for the executor on an open stream."""
+    return {
+        "t": "stream.data",
+        "id": stream_id,
+        "data": base64.b64encode(payload).decode(),
+    }
+
+
+def stream_ack(stream_id: str, taken: int) -> dict[str, Any]:
+    """``taken`` more bytes of the stream's output were passed on: the
+    connector may read that much more from the executor."""
+    return {"t": "stream.ack", "id": stream_id, "bytes": int(taken)}
+
+
+def stream_close(stream_id: str) -> dict[str, Any]:
+    """The server is done with a stream."""
+    return {"t": "stream.close", "id": stream_id}
 
 
 def welcome() -> dict[str, Any]:
@@ -243,6 +289,26 @@ def execution_call(
         "id": call_id,
         "path": state,
         "stdin": json.dumps({"method": method, "params": params}),
+        "timeout": int(timeout),
+    }
+
+
+def execution_run(
+    *, call_id: str, command: list[str], stdin: str, timeout: int
+) -> dict[str, Any]:
+    """Run one program on the machine and hand back everything it prints.
+
+    Answered as an ``execution_call`` is, by ``execution.data`` frames and an
+    ``execution.result`` (``cli/internal/host/executor.go`` ``runProgram``), so
+    its output is as large as the program made it: the one-shot ``exec_cmd``
+    caps each stream at 1 MiB. ``stdin`` goes to the program's standard input
+    verbatim. Pinned by ``backend/tests/fixtures/wire/execution-run.json``.
+    """
+    return {
+        "t": "execution.run",
+        "id": call_id,
+        "command": list(command),
+        "stdin": stdin,
         "timeout": int(timeout),
     }
 

@@ -15,6 +15,19 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
+# The seats of the room's builds on this machine, inside its home
+# (`place.SEATS_DIR`), hidden from its sandbox: each holds the private memory
+# of the person its turn answers, and the helpers, settings and Keychain
+# wrapper that build runs outside any sandbox of the room's. A copy of the
+# name, held to it by test_footprint_root.py.
+SEATS = ".cheese/seats"
+
+# The transcripts written in the room's home before each seat kept its own
+# (`device_launch`), hidden from its sandbox like the seats: a seat that took
+# a conversation up leaves the room's copy there for a rollback
+# (`runner._take`), and it holds what that conversation's person said.
+ROOM_TRANSCRIPTS = ".claude/projects"
+
 # Where a sandbox dials the deployment's site when its machine forwards it
 # (`site_hosts`). A copy of `sandbox_host.SITE_ADDRESS`, held to it by
 # test_footprint_root.py.
@@ -46,9 +59,6 @@ SYSCALLS = {
     "x86_64": (
         0xC000003E,
         {
-            "ptrace": 101,
-            "process_vm_readv": 310,
-            "process_vm_writev": 311,
             "add_key": 248,
             "request_key": 249,
             "keyctl": 250,
@@ -62,9 +72,6 @@ SYSCALLS = {
     "aarch64": (
         0xC00000B7,
         {
-            "ptrace": 117,
-            "process_vm_readv": 270,
-            "process_vm_writev": 271,
             "add_key": 217,
             "request_key": 218,
             "keyctl": 219,
@@ -84,11 +91,8 @@ def seccomp_filter(machine=None):
     """The seccomp program a sandbox runs under, as bubblewrap's `--seccomp`
     reads it: classic BPF over `struct seccomp_data`.
 
-    It refuses what lets one process read or steer another, or that has been
-    the way into the kernel more often than it is needed for development
-    work: `ptrace` and `process_vm_readv`/`writev`; io_uring, refused as
-    absent so a runtime falls back to ordinary I/O as it does on an old
-    kernel; the kernel keyring; and a further user namespace, which is what
+    It reports io_uring as absent so a runtime falls back to ordinary I/O as on an old
+    kernel. It refuses the kernel keyring and a further user namespace, which is what
     makes most of the kernel's privileged interfaces reachable to an
     unprivileged process. The namespace one is refused by its flag on
     `clone` and `unshare`, and `clone3`, whose flags this cannot read, is
@@ -139,6 +143,59 @@ def sbpl(path):
     return json.dumps(os.path.realpath(str(path)))
 
 
+def seatbelt_keep_only(narrowed):
+    """The Seatbelt rules that leave a member's own Claude Code on a Mac
+    nothing of each `cover` but its `keeps`, and its `read_only` keeps
+    unwritable (`namespace._keep_own`), as a mount namespace leaves a central
+    session (`namespace._keep_only`). An outer cover comes before one inside
+    one of its `keeps`: the last rule that matches a path decides.
+
+    The rules match paths, not files, so no directory above a `cover` may be
+    moved away from under them: what a moved one holds would be outside it."""
+
+    def spellings(keep):
+        # A kept link is read where it is, and what it names where that is.
+        here = Path(os.path.realpath(os.path.dirname(keep))) / os.path.basename(keep)
+        return sorted({here, Path(os.path.realpath(keep))})
+
+    narrowed = [
+        (
+            Path(os.path.realpath(cover)),
+            [
+                (spelled, "file-read* file-write*")
+                for keep in keeps
+                for spelled in spellings(keep)
+            ],
+            [
+                (spelled, "file-read*")
+                for keep in read_only
+                for spelled in spellings(keep)
+            ],
+        )
+        for cover, keeps, read_only in narrowed
+    ]
+    rules = []
+    for cover, keeps, read_only in narrowed:
+        rules.append(f"(deny file-read* file-write* (subpath {sbpl(cover)}))")
+        for keep, allowed in [*keeps, *read_only]:
+            rules += [
+                # Spelled resolved already (`spellings`): resolving a link
+                # again would name what it points to and never the link.
+                f"(allow {allowed} (subpath {json.dumps(str(keep))}))",
+                # Reaching `keep` takes a look at each directory above it.
+                *(
+                    f"(allow file-read-metadata (literal {sbpl(parent)}))"
+                    for parent in keep.parents
+                    if parent == cover or cover in parent.parents
+                ),
+            ]
+    above = {parent for cover, _, _ in narrowed for parent in cover.parents}
+    rules += [
+        f"(deny file-write-unlink (literal {sbpl(path)}))" for path in sorted(above)
+    ]
+    return rules
+
+
 def own_directory(path):
     """``path`` made for this user only, or refused. It is a fixed name in a
     shared /tmp: one somebody else made, or a link to somewhere else, would
@@ -153,7 +210,7 @@ def own_directory(path):
     return path
 
 
-def seatbelt_profile(*, owner, writable, readable, link, dialled=()):
+def seatbelt_profile(*, owner, writable, readable, link, dialled=(), hidden=()):
     """The macOS sandbox for a room, as `sandbox_argv` builds the
     Linux one: the machine readable and nothing of it writable, and of the
     owner's home only what is named.
@@ -175,7 +232,10 @@ def seatbelt_profile(*, owner, writable, readable, link, dialled=()):
     `dialled` (the directory of the platform socket the connector serves) is
     readable and its sockets may be dialled, and nothing in it is writable:
     the room can reach the platform there but not put a socket of its own in
-    the connector's place."""
+    the connector's place.
+
+    `hidden`, inside what is writable, is neither readable nor writable, and
+    no directory above it can be moved away from under that rule."""
     readable = [*writable, *dialled, *readable]
     prefixes = {Path(sys.base_prefix), Path(sys.prefix)}
     for prefix in sorted(prefixes | {path.resolve() for path in prefixes}):
@@ -210,6 +270,14 @@ def seatbelt_profile(*, owner, writable, readable, link, dialled=()):
             f'(deny file-read* (subpath {sbpl(owner)}) (subpath "/Volumes"))',
             "(allow file-read* " + paths("subpath", readable) + ")",
             "(allow file-read-metadata " + paths("literal", above) + ")",
+            *(
+                f"(deny file-read* file-write* (subpath {sbpl(path)}))"
+                for path in hidden
+            ),
+            *(
+                f"(deny file-write-unlink (literal {sbpl(parent)}))"
+                for parent in sorted({p for path in hidden for p in Path(path).parents})
+            ),
             "(deny network-outbound (remote unix-socket))",
             # One rule per path: several paths in one `remote unix-socket` do
             # not each allow theirs. Measured on macOS 26 (arm64): with the
@@ -258,6 +326,7 @@ def start_seatbelt(
         readable=readable,
         link=Path(str(sockets) + ".sock"),
         dialled=[] if platform is None else [platform],
+        hidden=[home / SEATS, home / ROOM_TRANSCRIPTS],
     )
     process = subprocess.Popen(
         [sandbox_exec, "-p", profile, *argv],
@@ -273,6 +342,19 @@ def start_seatbelt(
 # sandbox like the owner's home: they hold the owner's files, and a Windows
 # program would run outside it.
 HIDDEN_MOUNTS = ("/mnt", "/media", "/run/media", "/run/WSL")
+
+
+def image_user_namespace(userns=None):
+    """The root mapping shared by execution and numeric-owner root backups."""
+    return [
+        *(["--userns", str(userns)] if userns is not None else ["--unshare-user"]),
+        "--uid",
+        "0",
+        "--gid",
+        "0",
+        "--cap-add",
+        "ALL",
+    ]
 
 
 def sandbox_argv(
@@ -292,18 +374,22 @@ def sandbox_argv(
     platform=None,
     programs=(),
     network=True,
+    image_root=None,
+    image_lease=None,
+    userns=None,
 ):
-    """`argv` run in a bubblewrap sandbox: the room's processes see the machine
+    """Run `argv` with an image overlay on cloud hosts or the device's system
     read-only, and of the owner's home only what is bound back below.
 
     Writable: the room's home and its project's package store. Read-only: the
     machine's toolchain, the release store, the Claude build, and `programs`,
     what the connector placed under the owner's home for the room to run
-    where the system had none good enough (its git). Hidden: every
-    other room, every other project's store, the owner's own files (the
-    connector's credential is among them), the owner's runtime directory,
-    whose user bus would start processes outside, and the Docker daemon's
-    socket. `/tmp` and `/var/tmp` are a
+    where the system had none good enough (its git). Hidden: the seats
+    in the room's home and the transcripts written there before seats kept
+    their own (`ROOM_TRANSCRIPTS`), every other room, every other project's
+    store, the owner's own files (the connector's credential is among them),
+    the owner's runtime directory, whose user bus would start processes
+    outside, and the Docker daemon's socket. `/tmp` and `/var/tmp` are a
     directory of the room's own on disk, with the one directory of the
     machine's /tmp that holds this executor's sockets bound back, so the
     connector can still reach it, and the one that holds the platform socket
@@ -328,12 +414,41 @@ def sandbox_argv(
     """
     for directory in (store, toolchain, tmp):
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if image_root is not None:
+        tmp.chmod(0o1777)
     sockets.mkdir(exist_ok=True, mode=0o700)
     if platform is not None:
         own_directory(platform)
+    if image_root is not None:
+        layer = home / ".cheese/rootfs" / image_root.parent.name
+        upper, work = layer / "upper", layer / "work"
+        for directory in (upper, work):
+            # The upper's mode becomes `/`; service users must traverse it.
+            directory.mkdir(
+                parents=True, exist_ok=True, mode=0o755 if directory == upper else 0o700
+            )
+        root_mount = [
+            "--overlay-src",
+            str(image_root),
+            "--overlay",
+            str(upper),
+            str(work),
+            "/",
+        ]
+    else:
+        root_mount = ["--ro-bind", "/", "/"]
     command = [
         bwrap,
-        "--unshare-user",
+        *(
+            # Root of its own namespace, for what services need (chown,
+            # setuid), but not CAP_SYS_ADMIN, which every mount change takes:
+            # the mounts below are made in that namespace, and a root that
+            # could unmount or remount them would read the seats they hide or
+            # write the release store the machine runs as its owner.
+            [*image_user_namespace(userns), "--cap-drop", "CAP_SYS_ADMIN"]
+            if image_root is not None
+            else ["--unshare-user"]
+        ),
         "--unshare-pid",
         "--unshare-ipc",
         "--unshare-uts",
@@ -348,9 +463,8 @@ def sandbox_argv(
         str(fds["block"]),
         "--seccomp",
         str(fds["seccomp"]),
-        "--ro-bind",
-        "/",
-        "/",
+        *([] if image_lease is None else ["--sync-fd", str(image_lease)]),
+        *root_mount,
         "--dev",
         "/dev",
         "--proc",
@@ -373,25 +487,34 @@ def sandbox_argv(
     ]
     # Before the owner's home too, which may be kept on one of them.
     for mount in HIDDEN_MOUNTS:
-        if Path(mount).is_dir():
+        if image_root is None and Path(mount).is_dir():
             command += ["--tmpfs", mount]
     command += ["--tmpfs", str(owner)]
     names = resolv_conf()
-    if network and names != "/etc/resolv.conf":
+    if image_root is not None:
+        command += [
+            "--ro-bind",
+            names,
+            "/etc/resolv.conf",
+            "--ro-bind",
+            "/sys",
+            "/sys",
+        ]
+    elif network and names != "/etc/resolv.conf":
         # Onto the file it leads to: bwrap mounts on no link (systemd-resolved's).
         command += ["--ro-bind", names, os.path.realpath("/etc/resolv.conf")]
     command += bool(fd := fds.get("hosts")) * ["--ro-bind-data", str(fd), "/etc/hosts"]
     runtime_dir = Path(f"/run/user/{os.getuid()}")
-    if runtime_dir.is_dir():
+    if image_root is None and runtime_dir.is_dir():
         command += ["--tmpfs", str(runtime_dir)]
     # The docker group's socket is root on the machine, and a user namespace
     # keeps the owner's groups: a session would reach it through a read-only
     # mount as well, since connecting to a socket is not a write to the mount.
-    if Path("/run/docker.sock").exists():
+    if image_root is None and Path("/run/docker.sock").exists():
         command += ["--ro-bind", "/dev/null", "/run/docker.sock"]
-    # The Python the executor runs on, when the person keeps it in their home
-    # (pyenv, uv, conda): shown read-only, as the machine's own would be, at
-    # the path it is run by as well as where a link there leads.
+    # The Python the executor runs on, the connector's under the owner's home
+    # (`cli/internal/devenv`): shown read-only, at the path it is run by as
+    # well as where a link there leads.
     prefixes = {Path(sys.base_prefix), Path(sys.prefix)}
     for prefix in sorted(prefixes | {path.resolve() for path in prefixes}):
         if owner in prefix.parents:
@@ -405,6 +528,27 @@ def sandbox_argv(
         *(("--ro-bind", path) for path in programs if path.is_dir()),
     ):
         command += [option, str(path), str(path)]
+    # The directory the seats are in, anchored where it is: a mount point
+    # cannot be moved or removed. The seats are hidden by path, and the launch
+    # makes every later seat at that path (`machine_launcher`), so a room that
+    # moved this directory away would see each seat made after it.
+    command += ["--bind", str((home / SEATS).parent), str((home / SEATS).parent)]
+    if image_root is not None:
+        # The upper is charged to the home, but only overlayfs may modify it.
+        command += ["--tmpfs", str(home / ".cheese/rootfs")]
+    # The room's transcripts are hidden the same way, below `.claude` anchored
+    # where it is, so a room cannot move them away from under the mount and
+    # find them at its next start. A `.claude` the room made something other
+    # than a directory holds none of them: the launch made them in one.
+    transcripts = home / ROOM_TRANSCRIPTS
+    if not os.path.lexists(transcripts.parent):
+        transcripts.parent.mkdir(mode=0o700)
+    if transcripts.parent.is_dir() and not transcripts.parent.is_symlink():
+        if not os.path.lexists(transcripts):
+            transcripts.mkdir(mode=0o700)
+        command += ["--bind", str(transcripts.parent), str(transcripts.parent)]
+        command += ["--tmpfs", str(transcripts), "--remount-ro", str(transcripts)]
+    command += ["--tmpfs", str(home / SEATS), "--remount-ro", str(home / SEATS)]
     command += [
         "--bind",
         str(sockets),

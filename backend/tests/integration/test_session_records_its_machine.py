@@ -8,6 +8,7 @@ hydration and actual model recall are outside this fixture.
 """
 
 import json
+import time
 import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -18,11 +19,13 @@ import pytest
 from sqlalchemy import select
 
 from app.core.config import settings
+from app.core.sandbox_auth import scoped_token_claims
 from app.domain.agent import execution
 from app.domain.agent.central_provider import CentralChannel
 from app.domain.agent.device_provider import DeviceChannel
 from app.domain.agent.harness import SessionRef, harness_for
 from app.domain.agent.harness.claude_code import ClaudeLaunch
+from app.domain.agent_session.models import LAUNCH_ISSUED_AT, AgentSession
 from app.domain.agent_session.services import AgentSessionService
 from app.domain.device.supply import Supply
 from app.domain.device.wiring import sql_device_service
@@ -32,6 +35,7 @@ from app.domain.user.models import User
 from tests.integration.conftest import post_project, session_auth_headers
 from tests.integration.test_central_room_sessions import screen_for, sessions
 from tests.support.devices import enrollment_team, place_in_project_team
+from tests.support.environments import environment_of, remember_place
 
 INSTALLED = {
     "workspace": "/project",
@@ -225,6 +229,7 @@ async def test_a_room_that_moves_keeps_what_it_said(client, room, monkeypatch):
             agent_handle="ada",
             resume_token="conversation-1",
             harness=harness_for(None),
+            generation=0,
         )
         await db.commit()
 
@@ -234,7 +239,7 @@ async def test_a_room_that_moves_keeps_what_it_said(client, room, monkeypatch):
         row = await AgentSessionService(db).ensure(
             topic, "ada", harness=harness_for(None)
         )
-        before_resource = row.work_lease["resource_id"]
+        before_resource = (await environment_of(db, row.id) or {})["resource_id"]
     moved = client.put(
         f"/topics/{topic}/sessions/{row.id}/environment",
         headers=session_auth_headers("alice"),
@@ -249,9 +254,12 @@ async def test_a_room_that_moves_keeps_what_it_said(client, room, monkeypatch):
     }
     # 下一轮：续接指针是从这条会话行上读出来的，和 `chat.py` 读的是同一处。
     async with client.test_factory() as db:
-        resumes_by = await AgentSessionService(db).resume_token(
-            topic, "ada", harness=harness_for(None)
-        )
+        resumes_by = (
+            await AgentSessionService(db).conversation(
+                topic, "ada", harness=harness_for(None)
+            )
+            or (None,)
+        )[0]
     target = _open(central, project, topic, "ada", resume=resumes_by)
     assert target["device_id"] == client.session_test_devices["hands-b"]
     assert target["resource_id"] != before_resource
@@ -265,10 +273,11 @@ async def test_a_room_that_moves_keeps_what_it_said(client, room, monkeypatch):
     async with client.test_factory() as db:
         sessions = AgentSessionService(db)
         before = await sessions.place(topic, "ada", harness=harness_for(None))
-        await sessions.remember_place(
+        await remember_place(
+            db,
             conversation_id=topic,
             agent_handle="ada",
-            work_lease=before.lease,
+            environment=before.lease,
             runtime_location={
                 "device_id": "center-two",
                 "resource_id": before.resource_id,
@@ -277,9 +286,10 @@ async def test_a_room_that_moves_keeps_what_it_said(client, room, monkeypatch):
             harness=harness_for(None),
         )
         await db.commit()
-        resumes_by = await sessions.resume_token(
-            topic, "ada", harness=harness_for(None)
-        )
+        resumes_by = (
+            await sessions.conversation(topic, "ada", harness=harness_for(None))
+            or (None,)
+        )[0]
     on_new_host = _open(central, project, topic, "ada", resume=resumes_by)
 
     opened = central._ensure_screen.await_args.kwargs
@@ -295,10 +305,11 @@ async def test_a_room_with_no_resume_token_yet_has_not_run(business_db_factory, 
     del project
     async with business_db_factory() as db:
         sessions = AgentSessionService(db)
-        await sessions.remember_place(
+        await remember_place(
+            db,
             conversation_id=topic,
             agent_handle="ada",
-            work_lease=None,
+            environment=None,
             runtime_location={
                 "device_id": "center",
                 "resource_id": str(topic),
@@ -313,6 +324,7 @@ async def test_a_room_with_no_resume_token_yet_has_not_run(business_db_factory, 
             agent_handle="ada",
             resume_token="conversation-1",
             harness=harness_for(None),
+            generation=0,
         )
         await db.commit()
         assert await sessions.has_run(topic) is True
@@ -338,11 +350,12 @@ async def test_a_room_that_switched_harness_is_claimed_by_one_channel(
     project, topic = room
     for harness in ("claude-code", "pi"):
         async with client.test_factory() as db:
-            await AgentSessionService(db).remember_place(
+            await remember_place(
+                db,
                 conversation_id=topic,
                 agent_handle="ada",
                 harness=harness,
-                work_lease=None,
+                environment=None,
                 runtime_location={
                     "device_id": "center",
                     "resource_id": str(topic),
@@ -367,3 +380,59 @@ async def test_a_room_that_switched_harness_is_claimed_by_one_channel(
     runtime = sessions(central)
     assert client.portal.call(runtime.recover) == []
     central.restore_screens.assert_awaited_once_with([(project, topic, "center")])
+
+
+async def _launch_recorded(client, topic, agent):
+    async with client.test_factory() as db:
+        row = await db.scalar(
+            select(AgentSession).where(
+                AgentSession.conversation_id == topic,
+                AgentSession.agent_handle == agent,
+            )
+        )
+        return (row.runtime_location or {}).get(LAUNCH_ISSUED_AT)
+
+
+@pytest.mark.anyio
+async def test_a_later_turn_on_the_same_host_keeps_the_launch_its_process_started_with(
+    client, room, monkeypatch
+):
+    """Every turn prepares the session again, but the process already running
+    on the session host keeps the credential it was started with: the launch
+    the platform holds its memory calls to is still that one, so they are not
+    refused. Placed on another host, the session is a new launch there."""
+    project, topic = room
+    central = channel(client, monkeypatch, executors=("hands-a",))
+    await _on_the_room(client, topic, "hands-a")
+
+    _open(central, project, topic, "ada")
+    first = central._ensure_screen.await_args.kwargs["token"]
+    started = (scoped_token_claims(first) or {})["iat"]
+    time.sleep(1.1)
+    _open(central, project, topic, "ada")
+    on_the_same_host = await _launch_recorded(client, topic, "ada")
+
+    async with client.test_factory() as db:
+        before = await AgentSessionService(db).place(
+            topic, "ada", harness=harness_for(None)
+        )
+        assert before is not None
+        await remember_place(
+            db,
+            conversation_id=topic,
+            agent_handle="ada",
+            environment=before.lease,
+            runtime_location={
+                "device_id": "center-two",
+                "resource_id": before.resource_id,
+                "channel": before.channel,
+            },
+            harness=harness_for(None),
+        )
+        await db.commit()
+    time.sleep(1.1)
+    _open(central, project, topic, "ada")
+    on_another_host = await _launch_recorded(client, topic, "ada")
+
+    assert on_the_same_host is not None and on_the_same_host <= started
+    assert on_another_host is not None and on_another_host > started

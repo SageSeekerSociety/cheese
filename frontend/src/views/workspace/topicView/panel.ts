@@ -1,7 +1,7 @@
 // 右侧工作面板的收 / 开（三档见 useTopicPanel）。
 //
-// 支线开着时右边那一半是它，关掉支线就回到频道；其余情况收起面板、焦点回到打开它的那
-// 颗开关（键盘和读屏用户必须回得去）。窄档里二级侧栏浮层也可能同时开着，两层共用一个
+// 收起面板，焦点回到打开它的那颗开关（键盘和读屏用户必须回得去）；地址指着一条支线或一件
+// 交付时，同时回到频道的地址。窄档里二级侧栏浮层也可能同时开着，两层共用一个
 // Esc 栈：一下 Esc 只关最上面那层（后打开的那层）。见 useEscapeStack。
 import type { Ref } from 'vue'
 
@@ -26,6 +26,10 @@ export function useTopicPanelState(opts: {
   showing: () => string | undefined
   /** 支线页上收起面板等于离开支线，回频道。 */
   backToRoom: () => void
+  /** 开没开只算这一页的时候，此刻在哪一页（见 `useTopicPanel` 的 `scope`）。 */
+  scope?: () => string | null
+  /** 主区至少多宽，并排时没人选过面板就开着（见 `useTopicPanel` 的 `openMin`）。 */
+  openMin?: () => number
 }) {
   const panel = useTopicPanel({
     panes: opts.panes,
@@ -34,12 +38,15 @@ export function useTopicPanelState(opts: {
     thread: opts.thread,
     setTab: opts.setTab,
     showing: opts.showing,
+    scope: opts.scope,
+    openMin: opts.openMin,
   })
   const open = panel.open
   const float = panel.float
 
   function close() {
-    if (opts.thread.value) return opts.backToRoom()
+    // 支线或交付开在右栏的某一格里：收起右栏也离开那一处，回到频道。
+    if (opts.thread.value) opts.backToRoom()
     panel.hide()
     // Esc 关掉浮层，焦点回到打开它那颗开关。
     void nextTick(() => document.querySelector<HTMLElement>('[data-panel-toggle]')?.focus())

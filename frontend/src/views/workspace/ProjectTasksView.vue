@@ -2,16 +2,16 @@
 // 全部任务（画面）：这个项目里的任务，一张按状态分组的列表。项目总览的「全部任务」
 // 和频道下面那一行「全部任务」进的都是这一页，后者带着频道筛选。
 //
-// 分组的顺序是「下一步在谁手上」：待处理在最上面（下一步在人手上），然后检查中、
-// 进行中、未开始。等你的那几件在行上用暖色写出来，不单独拉一组——「需要我处理」
-// 只在首页「待办」一处。十四天没动静的收进最底下的「已停滞」，点开才列出来。
+// 按状态词分组：待协助、待回答在最上面（下一步在人手上），然后待审阅、进行中、
+// 未开始。等你的那几件在行上用暖色写出来，不单独拉一组——「需要我处理」只在首页
+// 「待办」一处。十四天没动静的收进最底下的「已停滞」，点开才列出来。
 //
 // 筛选：任务归谁、任务是否关闭、交付是否采纳、哪个频道。数据和
-// 去处都由容器 ProjectTasks 给。进行中的是整份，在这里分组、筛选、数；已关闭的只会越
+// 去处都由容器 ProjectTasks 给。未结束的是整份，在这里分组、筛选、数；已结束的只会越
 // 积越多，容器一页一页读（服务端筛好、数好），这里往下滚到底时要下一页（`more`）。
 import type { TaskDeliveryFilter, TaskFilter } from '@/api/tasks'
 import type { MenuAction } from '@/components/common/menuAction'
-import type { BoardColumn, RoomTask } from '@/cx_types'
+import type { RoomTask } from '@/cx_types'
 import type { TaskState } from '@/lib/taskState'
 
 import { computed, ref } from 'vue'
@@ -22,11 +22,13 @@ import BaseButton from '@/components/base/BaseButton.vue'
 import AdaptiveMenu from '@/components/common/AdaptiveMenu.vue'
 import AppPage from '@/components/common/AppPage.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
+import FoldChevron from '@/components/motion/FoldChevron.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
+import RollingNumber from '@/components/motion/RollingNumber.vue'
 import TaskStateMark from '@/components/task/TaskStateMark.vue'
 import { t } from '@/i18n'
-import { columnLabel } from '@/lib/board'
 import { relTime } from '@/lib/relTime'
-import { taskState } from '@/lib/taskState'
+import { STATUS_ORDER, statusLabel, taskState, taskStatus } from '@/lib/taskState'
 import { taskTitle } from '@/lib/topicState'
 
 const props = defineProps<{
@@ -114,23 +116,19 @@ const shown = computed(() => [...shownOpen.value, ...shownClosed.value])
 // 已关闭的滚到最底下那一行露出来时要下一页。
 const sentinel = useLoadMoreSentinel(() => emit('more'))
 
-const ORDER: BoardColumn[] = ['needs_you', 'delivering', 'building']
+// 未结束的按状态词分组，次序是 `STATUS_ORDER`：要人出手的在前。
 const groups = computed(() => {
-  const openGroups = ORDER.map((column) => ({
-    column,
-    label: columnLabel(column),
+  const openGroups: { key: string; label: string; count: number; tasks: RoomTask[] }[] = STATUS_ORDER.map((status) => ({
+    key: status as string,
+    label: statusLabel(status),
     count: 0,
-    tasks: shownOpen.value.filter(
-      (task) =>
-        !task.stalled &&
-        (task.presentation.column === column || (column === 'building' && task.presentation.column === 'done'))
-    ),
+    tasks: shownOpen.value.filter((task) => !task.stalled && taskStatus(task.presentation.phrase) === status),
   }))
     .filter((group) => group.tasks.length)
     .map((group) => ({ ...group, count: group.tasks.length }))
   if (shownClosed.value.length)
     openGroups.push({
-      column: 'done',
+      key: 'ended',
       label: t('work.channelTasks.closed'),
       count: props.closedCounts?.[whose.value] ?? shownClosed.value.length,
       tasks: shownClosed.value,
@@ -203,7 +201,7 @@ function stateOf(task: RoomTask): TaskState {
         >
           {{ f.label }}
           <!-- Unknown counts must not look like zero tasks. -->
-          <span v-if="!loading && !failed && counts" class="tasks__count">{{ counts[f.id] }}</span>
+          <span v-if="!loading && !failed && counts" class="tasks__count"><RollingNumber :value="counts[f.id]" /></span>
         </button>
       </div>
       <span class="tasks__spacer" />
@@ -255,116 +253,120 @@ function stateOf(task: RoomTask): TaskState {
       </div>
     </div>
 
-    <div v-if="loading" class="tasks__empty t-body c-muted">
-      <v-progress-circular indeterminate size="20" width="2" />
-    </div>
-    <div v-else-if="failed" class="tasks__empty t-body c-muted" role="alert">
-      {{ t('work.channelTasks.loadFailed') }}
-      <button type="button" class="tasks__retry" @click="emit('retry')">
-        {{ t('global.loadError.retry') }}
-      </button>
-    </div>
-    <div v-else-if="!shown.length && !(includesClosed && closedFailed)" class="tasks__empty t-body c-muted">
-      {{ t('work.channelTasks.empty') }}
-    </div>
-    <template v-else>
-      <section v-for="group in groups" :key="group.column" class="tasks__group">
-        <h2 class="tasks__group-head">
-          {{ group.label }}
-          <span class="tasks__count">{{ group.count }}</span>
-        </h2>
-        <ul class="tasks__list">
-          <li v-for="task in group.tasks" :key="task.id">
-            <button type="button" class="tasks__row" @click="emit('open-task', task)">
-              <span class="tasks__head">
-                <span class="tasks__title t-body" :data-user-content="task.title || undefined">{{
-                  taskTitle(task)
-                }}</span>
-                <span v-if="stateOf(task).line" class="tasks__line" data-testid="task-state-line">{{
-                  stateOf(task).line
-                }}</span>
-              </span>
-              <span class="tasks__channel c-faint" :data-user-content="channelTitle.get(task.room_id) || undefined"
-                ># {{ channelTitle.get(task.room_id) ?? '' }}</span
-              >
-              <span class="tasks__who">
-                <template v-if="task.owner_handle">
-                  <UserAvatar
-                    :size="20"
-                    :name="nameOf(task.owner_handle)"
-                    :avatar="avatars[task.owner_handle] || ''"
-                    :seed="task.owner_handle"
-                  />
-                  <span class="tasks__name" data-user-content>{{ nameOf(task.owner_handle) }}</span>
-                </template>
-                <span v-if="task.contributor_handles?.length" class="c-faint"
-                  >+{{ task.contributor_handles.length }}</span
-                >
-              </span>
-              <span class="tasks__state">
-                <TaskStateMark :state="stateOf(task)" :emphasis="task.awaits_me === true" />
-                <span v-if="task.accepted_at" class="tasks__accepted">{{ t('taskList.deliveryAccepted') }}</span>
-              </span>
-              <span class="tasks__when t-meta c-faint">{{ relTime(task.last_activity_at) }}</span>
-            </button>
-          </li>
-        </ul>
-      </section>
-
-      <div v-if="includesClosed && closedFailed" class="tasks__empty t-body c-muted" role="alert">
+    <Transition name="m-reveal">
+      <div v-if="loading" class="tasks__empty t-body c-muted">
+        <v-progress-circular indeterminate size="20" width="2" />
+      </div>
+      <div v-else-if="failed" class="tasks__empty t-body c-muted" role="alert">
         {{ t('work.channelTasks.loadFailed') }}
-        <button type="button" class="tasks__retry" @click="emit('more')">
+        <button type="button" class="tasks__retry" @click="emit('retry')">
           {{ t('global.loadError.retry') }}
         </button>
       </div>
-      <div v-else-if="includesClosed && closedHasMore" ref="sentinel" class="tasks__more" data-testid="tasks-more">
-        <v-progress-circular v-if="closedLoading" indeterminate size="16" width="2" />
+      <div v-else-if="!shown.length && !(includesClosed && closedFailed)" class="tasks__empty t-body c-muted">
+        {{ t('work.channelTasks.empty') }}
       </div>
-
-      <section v-if="stalled.length" class="tasks__group" data-testid="tasks-stalled">
-        <button
-          type="button"
-          class="tasks__fold t-body"
-          :aria-expanded="stalledOpen"
-          @click="stalledOpen = !stalledOpen"
-        >
-          <v-icon size="16">{{ stalledOpen ? 'mdi-chevron-down' : 'mdi-chevron-right' }}</v-icon>
-          {{ t('work.projectTasks.stalled') }} <span class="tasks__count">{{ stalled.length }}</span>
-          <span class="t-meta c-faint">{{ t('work.projectTasks.stalledNote') }}</span>
-        </button>
-        <ul v-if="stalledOpen" class="tasks__list">
-          <li v-for="task in stalled" :key="task.id">
-            <button type="button" class="tasks__row tasks__row--stalled" @click="emit('open-task', task)">
-              <span class="tasks__title t-body" :data-user-content="task.title || undefined">{{
-                taskTitle(task)
-              }}</span>
-              <span class="tasks__channel c-faint" :data-user-content="channelTitle.get(task.room_id) || undefined"
-                ># {{ channelTitle.get(task.room_id) ?? '' }}</span
-              >
-              <span class="tasks__who">
-                <template v-if="task.owner_handle">
-                  <UserAvatar
-                    :size="20"
-                    :name="nameOf(task.owner_handle)"
-                    :avatar="avatars[task.owner_handle] || ''"
-                    :seed="task.owner_handle"
-                  />
-                  <span class="tasks__name" data-user-content>{{ nameOf(task.owner_handle) }}</span>
-                </template>
-                <span v-if="task.contributor_handles?.length" class="c-faint"
-                  >+{{ task.contributor_handles.length }}</span
+      <div v-else>
+        <section v-for="group in groups" :key="group.key" class="tasks__group">
+          <h2 class="tasks__group-head">
+            {{ group.label }}
+            <span class="tasks__count"><RollingNumber :value="group.count" /></span>
+          </h2>
+          <ul class="tasks__list">
+            <li v-for="task in group.tasks" :key="task.id">
+              <button type="button" class="tasks__row" @click="emit('open-task', task)">
+                <span class="tasks__head">
+                  <span class="tasks__title t-body" :data-user-content="task.title || undefined">{{
+                    taskTitle(task)
+                  }}</span>
+                  <span v-if="stateOf(task).line" class="tasks__line" data-testid="task-state-line">{{
+                    stateOf(task).line
+                  }}</span>
+                </span>
+                <span class="tasks__channel c-faint" :data-user-content="channelTitle.get(task.room_id) || undefined"
+                  ># {{ channelTitle.get(task.room_id) ?? '' }}</span
                 >
-              </span>
-              <span class="tasks__state">
-                <TaskStateMark :state="stateOf(task)" />
-                <span v-if="task.accepted_at" class="tasks__accepted">{{ t('taskList.deliveryAccepted') }}</span>
-              </span>
-              <span class="tasks__when t-meta c-faint">{{ relTime(task.last_activity_at) }}</span>
-            </button>
-          </li>
-        </ul>
-      </section>
-    </template>
+                <span class="tasks__who">
+                  <template v-if="task.owner_handle">
+                    <UserAvatar
+                      :size="20"
+                      :name="nameOf(task.owner_handle)"
+                      :avatar="avatars[task.owner_handle] || ''"
+                      :seed="task.owner_handle"
+                    />
+                    <span class="tasks__name" data-user-content>{{ nameOf(task.owner_handle) }}</span>
+                  </template>
+                  <span v-if="task.contributor_handles?.length" class="c-faint"
+                    >+{{ task.contributor_handles.length }}</span
+                  >
+                </span>
+                <span class="tasks__state">
+                  <TaskStateMark :state="stateOf(task)" :emphasis="task.awaits_me === true" />
+                  <span v-if="task.accepted_at" class="tasks__accepted">{{ t('taskList.deliveryAccepted') }}</span>
+                </span>
+                <span class="tasks__when t-meta c-faint">{{ relTime(task.last_activity_at) }}</span>
+              </button>
+            </li>
+          </ul>
+        </section>
+
+        <div v-if="includesClosed && closedFailed" class="tasks__empty t-body c-muted" role="alert">
+          {{ t('work.channelTasks.loadFailed') }}
+          <button type="button" class="tasks__retry" @click="emit('more')">
+            {{ t('global.loadError.retry') }}
+          </button>
+        </div>
+        <div v-else-if="includesClosed && closedHasMore" ref="sentinel" class="tasks__more" data-testid="tasks-more">
+          <v-progress-circular v-if="closedLoading" indeterminate size="16" width="2" />
+        </div>
+
+        <section v-if="stalled.length" class="tasks__group" data-testid="tasks-stalled">
+          <button
+            type="button"
+            class="tasks__fold t-body"
+            :aria-expanded="stalledOpen"
+            @click="stalledOpen = !stalledOpen"
+          >
+            <FoldChevron :open="stalledOpen" />
+            {{ t('work.projectTasks.stalled') }} <span class="tasks__count">{{ stalled.length }}</span>
+            <span class="t-meta c-faint">{{ t('work.projectTasks.stalledNote') }}</span>
+          </button>
+          <FoldTransition :open="stalledOpen">
+            <ul class="tasks__list">
+              <li v-for="task in stalled" :key="task.id">
+                <button type="button" class="tasks__row tasks__row--stalled" @click="emit('open-task', task)">
+                  <span class="tasks__title t-body" :data-user-content="task.title || undefined">{{
+                    taskTitle(task)
+                  }}</span>
+                  <span class="tasks__channel c-faint" :data-user-content="channelTitle.get(task.room_id) || undefined"
+                    ># {{ channelTitle.get(task.room_id) ?? '' }}</span
+                  >
+                  <span class="tasks__who">
+                    <template v-if="task.owner_handle">
+                      <UserAvatar
+                        :size="20"
+                        :name="nameOf(task.owner_handle)"
+                        :avatar="avatars[task.owner_handle] || ''"
+                        :seed="task.owner_handle"
+                      />
+                      <span class="tasks__name" data-user-content>{{ nameOf(task.owner_handle) }}</span>
+                    </template>
+                    <span v-if="task.contributor_handles?.length" class="c-faint"
+                      >+{{ task.contributor_handles.length }}</span
+                    >
+                  </span>
+                  <span class="tasks__state">
+                    <TaskStateMark :state="stateOf(task)" />
+                    <span v-if="task.accepted_at" class="tasks__accepted">{{ t('taskList.deliveryAccepted') }}</span>
+                  </span>
+                  <span class="tasks__when t-meta c-faint">{{ relTime(task.last_activity_at) }}</span>
+                </button>
+              </li>
+            </ul>
+          </FoldTransition>
+        </section>
+      </div>
+    </Transition>
   </AppPage>
 </template>
 
@@ -407,6 +409,10 @@ function stateOf(task: RoomTask): TaskState {
   font-family: inherit;
   white-space: nowrap;
   cursor: pointer;
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    border-color var(--dur-quick) var(--ease-standard),
+    color var(--dur-quick) var(--ease-standard);
 }
 .tasks__chip--on {
   border-color: var(--text);
@@ -474,6 +480,7 @@ function stateOf(task: RoomTask): TaskState {
   font-family: inherit;
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 .tasks__row:hover {
   background: var(--fill);

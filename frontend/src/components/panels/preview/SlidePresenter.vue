@@ -193,10 +193,10 @@ watch(
       <span class="presenter__timer" :class="{ 'is-paused': pausedAt !== null }" aria-live="off">{{
         format(elapsed)
       }}</span>
-      <button type="button" class="presenter__tool" @click="togglePause">
+      <button type="button" class="presenter__tool pressable" @click="togglePause">
         {{ t(pausedAt === null ? 'slides.timerPause' : 'slides.timerResume') }}
       </button>
-      <button type="button" class="presenter__tool" @click="resetTimer">{{ t('slides.timerReset') }}</button>
+      <button type="button" class="presenter__tool pressable" @click="resetTimer">{{ t('slides.timerReset') }}</button>
       <span class="presenter__clock">{{ clock }}</span>
     </header>
     <div v-if="!count" class="presenter__wait" role="status">
@@ -208,14 +208,14 @@ watch(
           <div ref="currentHost" class="presenter__sheet" />
         </div>
         <nav class="presenter__nav">
-          <button type="button" class="presenter__chev" :disabled="page <= 1" @click="go(-1)">
+          <button type="button" class="presenter__chev pressable" :disabled="page <= 1" @click="go(-1)">
             ‹ {{ t('slides.previous') }}
           </button>
           <span class="presenter__page"
             >{{ page }} / {{ count
             }}<span v-if="hidden(page)" class="presenter__hidden">{{ t('slides.hiddenSlide') }}</span></span
           >
-          <button type="button" class="presenter__chev" :disabled="!nextPage" @click="go(1)">
+          <button type="button" class="presenter__chev pressable" :disabled="!nextPage" @click="go(1)">
             {{ t('slides.next') }} ›
           </button>
         </nav>
@@ -238,10 +238,20 @@ watch(
           :resizable="false"
         >
           <template #tools>
-            <button type="button" class="presenter__tool" :aria-label="t('slides.fontSmaller')" @click="font(-2)">
+            <button
+              type="button"
+              class="presenter__tool pressable"
+              :aria-label="t('slides.fontSmaller')"
+              @click="font(-2)"
+            >
               A−
             </button>
-            <button type="button" class="presenter__tool" :aria-label="t('slides.fontLarger')" @click="font(2)">
+            <button
+              type="button"
+              class="presenter__tool pressable"
+              :aria-label="t('slides.fontLarger')"
+              @click="font(2)"
+            >
               A+
             </button>
           </template>

@@ -61,6 +61,7 @@ from app.core.obs import (
     get_logger,
 )
 from app.core.ownership import keep_holding
+from app.core.policy import oversee_with
 from app.core.process_role import is_api_pool
 from app.core.query_watch import install as install_query_watch
 from app.core.request_limits import RequestLimits
@@ -72,10 +73,12 @@ from app.core.work_context import current_work_id, parse_work_id
 from app.core.ws_diagnostics import LogRefusedWebSockets
 from app.core.ws_handover import EndBusinessSocketsAtHandover, business_sockets
 from app.domain import backend_log  # module import: tests swap the intake singleton
+from app.domain.admin.services import is_platform_admin
 from app.domain.agent import gateway_catalog
 from app.domain.agent.device_hub import DeviceOffline, device_hub
 from app.domain.agent.device_hub import machine as machine_streams
 from app.domain.agent.gateway_models import roles as model_role_store
+from app.domain.agent.harness.claude_code import owner_login
 from app.domain.agent.preview_owner import reuse_preview_owner_connections
 from app.domain.agent.realtime.broker import get_broker
 from app.domain.agent.realtime.relay import relay_into
@@ -94,6 +97,7 @@ from app.domain.review.periodic import sweep_abandoned_gates
 from app.domain.room_cleanup.retire import sweep_retired_storage
 from app.domain.routine import builtin_triage
 from app.domain.skill_market import close_market_connections
+from app.domain.space import learning_live
 from app.periodic_jobs import gate_nudge_factory, periodic_jobs
 
 # Observable (可观测性军规): structlog + contextvars — every line timestamped,
@@ -420,10 +424,14 @@ async def lifespan(application: FastAPI):
             from app.domain.agent_instance.adapters import task_teammate
             from app.domain.delivery.agent import (  # deferred-import: startup cost
                 dispatch_pending,
+                record_seat_instruction,
                 record_task_instruction,
             )
             from app.domain.delivery.ledger import (  # deferred-import: startup cost
                 settle_card,
+            )
+            from app.domain.machine import (  # deferred-import: startup cost
+                hand_in,
             )
             from app.domain.review.events import (  # deferred-import: startup cost
                 listen,
@@ -444,8 +452,10 @@ async def lifespan(application: FastAPI):
                         announce,
                         settle_card=settle_card,
                         record_instruction=record_task_instruction,
+                        record_seat=record_seat_instruction,
                         dispatch_pending=pump_pending,
                         task_teammate=task_teammate,
+                        uncommitted=hand_in.uncommitted,
                     ),
                     name="forge events",
                 )
@@ -474,6 +484,14 @@ async def lifespan(application: FastAPI):
         get_consumptions().run() if not pool else asyncio.sleep(0),
         name="questions nobody reads",
     )
+    # 学情分析那两页的推送口（`space/learning_live.py`）：domain 不认识 broker，
+    # 这里把本进程的 `publish` 装给它。pool 进程装的是转发版（RelayBroker），帧经
+    # Valkey 到实时进程的 broker，再发给页面。
+    learning_live.install(get_broker().publish)
+    # A computer kept connected only for an environment placed on it is let
+    # go once a commit lets that environment go (`environment/released.py`):
+    # the domains that release environments cannot reach the device hub.
+    owner_login.let_go_when_environments_released(device_hub)
     # What pool processes publish reaches the room sockets through this
     # process's broker (`realtime/relay.py`).
     relaying = asyncio.create_task(
@@ -1100,6 +1118,11 @@ async def app_version() -> dict:
 # itself; with a connection owner, the owner relays them here over HTTP.
 if not settings.device_connection_url:
     machine_streams.serve(machine_relay.in_process(app))
+
+# The platform's admins manage every space and team (app/core/policy.py): the
+# policies cannot import the admin domain that knows who they are, so it is
+# named to them here, at import, before any request is judged.
+oversee_with(is_platform_admin)
 
 # Last, once every route is mounted: refuse to start with a write route that
 # does not say who may call it (app/api/write_access.py).

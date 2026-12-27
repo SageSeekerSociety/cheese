@@ -70,6 +70,16 @@ async def _thread_room(session: AsyncSession, conversation_id) -> uuid.UUID | No
     )
 
 
+async def to_publish(
+    session: AsyncSession, kept: RunRecord
+) -> tuple[dict, uuid.UUID | None]:
+    """What `publish` sends for a record the caller kept in its own transaction:
+    the payload, and the channel whose 支线 the record is in. Read before the
+    caller commits; `publish(*to_publish(...))` only after the commit, so a
+    rolled-back record is never pushed."""
+    return as_payload(kept), await _thread_room(session, kept.conversation_id)
+
+
 async def record_now(
     sessions: SessionFactory,
     *,

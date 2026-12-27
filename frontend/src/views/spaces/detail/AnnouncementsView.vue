@@ -6,6 +6,8 @@ import type { SpaceAnnouncement } from '@/types'
 import { computed, defineAsyncComponent, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import { pinLeaving } from '@/utils/motion'
+
 import { dayOfExpiry, expiryFromDay } from '../model'
 
 import AnnouncementCard from './AnnouncementCard.vue'
@@ -15,6 +17,8 @@ import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 import BaseLoadError from '@/components/base/BaseLoadError.vue'
 import AdaptiveDialog from '@/components/common/AdaptiveDialog.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
+import FoldChevron from '@/components/motion/FoldChevron.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 
 const TipTapEditor = defineAsyncComponent(() => import('@/components/common/Editor/TipTapEditor.vue'))
 
@@ -109,38 +113,38 @@ function submit() {
     </template>
   </PageHeader>
   <div class="ann">
-    <AnnouncementCard
-      v-for="a in current"
-      :key="a.id"
-      :announcement="a"
-      :manager="isManager"
-      @pin="emit('pin', a)"
-      @edit="openEdit(a)"
-      @remove="emit('remove', a)"
-    />
-
-    <button
-      v-if="expired.length"
-      type="button"
-      class="ann__fold t-body"
-      :aria-expanded="showExpired"
-      @click="showExpired = !showExpired"
-    >
-      {{ t('spaces.announcements.expiredFold', { count: expired.length }) }}
-      <v-icon :icon="showExpired ? 'mdi-chevron-up' : 'mdi-chevron-down'" size="18" class="ann__fold-icon" />
-    </button>
-
-    <template v-if="showExpired">
+    <TransitionGroup name="m-list" @before-leave="pinLeaving">
       <AnnouncementCard
-        v-for="a in expired"
+        v-for="a in current"
         :key="a.id"
         :announcement="a"
-        expired
         :manager="isManager"
+        @pin="emit('pin', a)"
         @edit="openEdit(a)"
         @remove="emit('remove', a)"
       />
-    </template>
+    </TransitionGroup>
+
+    <section v-if="expired.length">
+      <button type="button" class="ann__fold t-body" :aria-expanded="showExpired" @click="showExpired = !showExpired">
+        {{ t('spaces.announcements.expiredFold', { count: expired.length }) }}
+        <FoldChevron :open="showExpired" closed="down" :size="18" class="ann__fold-icon" />
+      </button>
+
+      <FoldTransition :open="showExpired">
+        <div class="ann__expired">
+          <AnnouncementCard
+            v-for="a in expired"
+            :key="a.id"
+            :announcement="a"
+            expired
+            :manager="isManager"
+            @edit="openEdit(a)"
+            @remove="emit('remove', a)"
+          />
+        </div>
+      </FoldTransition>
+    </section>
 
     <BaseLoadError
       v-if="failed"
@@ -152,6 +156,7 @@ function submit() {
     <BaseEmptyState
       v-else-if="loaded && !current.length && !expired.length"
       size="inline"
+      align="center"
       :title="t('spaces.announcements.empty')"
     />
 
@@ -203,6 +208,7 @@ function submit() {
 
 <style scoped>
 .ann {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -226,10 +232,18 @@ function submit() {
   font-family: inherit;
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 
 .ann__fold:hover {
   background: var(--fill);
+}
+
+.ann__expired {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
 }
 
 .ann__fold-icon {

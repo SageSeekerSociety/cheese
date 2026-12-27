@@ -69,6 +69,8 @@ const props = withDefaults(
     agentHandle?: string | null
     /** 账号 → 名字：正文和评论里的 `<@账号>` 标签上写的字。 */
     mentionNames?: Record<string, string>
+    /** 导出专用的公开名字；缺项保留账号，不回退个人展示名。 */
+    printMentionNames?: Record<string, string>
     /** 正文里打 @ 时列出来的人。 */
     mentionPeople?: MentionPoolEntry[]
     /** 这份文档 @ 到并通知过的人（只有他们的 `<@handle>` 画成 @chip）。 */
@@ -160,7 +162,7 @@ const props = withDefaults(
     restoreVersion?: (version: number, expected: number) => Promise<unknown>
     // ---- 我在文档里 @ 了打不开它的人 ----
     /** 要不要把他们加进频道：名字已经连成一串；没有就是 null。 */
-    mentionOutside?: { names: string; membersOnly: boolean; mayAdd: boolean; adding: boolean } | null
+    mentionOutside?: { names: string; count: number; membersOnly: boolean; mayAdd: boolean; adding: boolean } | null
   }>(),
   {
     document: null,
@@ -171,6 +173,7 @@ const props = withDefaults(
     agentName: () => t('work.room.defaultAgentName'),
     agentHandle: null,
     mentionNames: undefined,
+    printMentionNames: undefined,
     mentionPeople: () => [],
     notifiedMentions: () => [],
     fetchNotifiedMentions: undefined,
@@ -445,7 +448,7 @@ async function exportPdf() {
     const html = await documentPrintHtml({
       title: docTitle.value || 'document',
       markdown: exportMarkdown(props.session.doc),
-      names: { mentionNames: props.mentionNames ?? {}, topicTitles: {} },
+      names: { mentionNames: props.printMentionNames ?? {}, topicTitles: {} },
       image: props.imageData,
     })
     await props.savePdf(html, `${fileName(docTitle.value || 'document')}.pdf`)
@@ -550,6 +553,7 @@ defineExpose({
             :loading="loading"
             :connection="connection"
             :peers="peers"
+            :name-of="nameOf"
             :editable="editable"
             :read-only="readOnly"
             :last-edit="lastEdit"
@@ -592,7 +596,7 @@ defineExpose({
           @prev="stepFind(-1)"
           @close="setFindOpen(false)"
         />
-        <Transition name="doc-menu">
+        <Transition name="m-fade">
           <DocReviewStrip
             v-if="review.request.value"
             :agent-name="agentName"
@@ -601,7 +605,7 @@ defineExpose({
             @close="review.close"
           />
         </Transition>
-        <Transition name="doc-menu">
+        <Transition name="m-fade">
           <DocSuggestionStrip
             v-if="suggestionsOpen"
             :author="pendingSuggestionAuthor"
@@ -615,17 +619,20 @@ defineExpose({
             @dismiss="dismissSuggestions"
           />
         </Transition>
-        <MentionOutsidePrompt
-          v-if="mentionOutside"
-          class="doc-mention-outside"
-          in-document
-          :names="mentionOutside.names"
-          :members-only="mentionOutside.membersOnly"
-          :may-add="mentionOutside.mayAdd"
-          :adding="mentionOutside.adding"
-          @add="emit('mention-outside-add')"
-          @dismiss="emit('mention-outside-dismiss')"
-        />
+        <Transition name="m-fade">
+          <MentionOutsidePrompt
+            v-if="mentionOutside"
+            class="doc-mention-outside"
+            in-document
+            :names="mentionOutside.names"
+            :count="mentionOutside.count"
+            :members-only="mentionOutside.membersOnly"
+            :may-add="mentionOutside.mayAdd"
+            :adding="mentionOutside.adding"
+            @add="emit('mention-outside-add')"
+            @dismiss="emit('mention-outside-dismiss')"
+          />
+        </Transition>
         <!-- Editor surface — a Feishu Docs page: white, padded, centered column. -->
         <!-- 顶栏下面、正文上面的那一格：任务把芝士这一轮的清单放在这里。 -->
         <slot name="lead" />
@@ -744,16 +751,18 @@ defineExpose({
 
       <!-- Floating, never clipped: the old flow-layout alert sat below the
            scroll stage and rendered half-hidden at the panel edge. -->
-      <v-alert
-        v-if="errorMsg"
-        type="error"
-        density="compact"
-        class="doc-error-toast"
-        closable
-        @click:close="setError(null)"
-      >
-        {{ errorMsg }}
-      </v-alert>
+      <Transition name="m-fade">
+        <v-alert
+          v-if="errorMsg"
+          type="error"
+          density="compact"
+          class="doc-error-toast"
+          closable
+          @click:close="setError(null)"
+        >
+          {{ errorMsg }}
+        </v-alert>
+      </Transition>
     </template>
   </div>
 </template>
