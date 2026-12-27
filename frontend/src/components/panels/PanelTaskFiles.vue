@@ -356,9 +356,8 @@ function pickQuick(path: string) {
             </span>
             <!-- In the light form the path, and this mark beside it, are in the block's title bar. -->
             <CommittedCopyMark v-if="!props.light && f.committedCopy.value" />
-            <Transition name="m-swap" mode="out-in">
-              <span :key="status" class="task-files__status">{{ status }}</span>
-            </Transition>
+            <!-- 不做交接：旧字多留一拍，改完那一刻它还在说「已保存」。 -->
+            <span class="task-files__status">{{ status }}</span>
           </div>
           <div v-if="f.fileError.value" class="task-files__failed">
             <BaseLoadError

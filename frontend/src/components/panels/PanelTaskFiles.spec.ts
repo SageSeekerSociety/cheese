@@ -135,7 +135,7 @@ async function settle(ms = 0) {
   for (let i = 0; i < 6; i += 1) await Promise.resolve()
 }
 
-function mount(opts: { readOnly?: boolean } = {}) {
+function mount(opts: { readOnly?: boolean; transitions?: boolean } = {}) {
   const panel = ref<{ openFile: (path: string) => Promise<boolean> } | null>(null)
   const Host = defineComponent({
     setup: () => () =>
@@ -147,7 +147,9 @@ function mount(opts: { readOnly?: boolean } = {}) {
         readOnly: opts.readOnly ?? false,
       }),
   })
-  const view = render(Host, { global: { plugins: [vuetify] } })
+  const view = render(Host, {
+    global: { plugins: [vuetify], ...(opts.transitions ? { stubs: { transition: false } } : {}) },
+  })
   return { ...view, open: (path: string) => panel.value!.openFile(path) }
 }
 
@@ -187,6 +189,19 @@ describe('a person edits a task file while its machine is being brought back', (
     await settle(2500)
     expect(server.files.get('src/queue.c')!.content).toBe(MINE)
     expect(await screen.findByText('已保存')).toBeTruthy()
+  })
+
+  it('stops saying the file is saved the moment it is edited', async () => {
+    server.machine = 'ready'
+    const view = mount({ transitions: true })
+    await settle()
+    await view.open('src/queue.c')
+    await settle()
+    expect(await screen.findByText('已保存')).toBeTruthy()
+
+    await type(MINE)
+
+    expect(screen.queryByText('已保存')).toBeNull()
   })
 
   it('keeps the text after a failed bring-up and offers a retry', async () => {
