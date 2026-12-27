@@ -97,7 +97,7 @@ const applyPreset = (preset: '30d' | '180d' | 'all') => {
         加两个弹窗），离开时淡出那一步收不了尾，`out-in` 就一直等，新的一格永远进不来，
         正文一片空白。所以每一格都先包进一个按路由名换的元素里，再交给淡入淡出。
       -->
-      <transition name="fade" mode="out-in">
+      <transition name="m-swap" mode="out-in">
         <div v-if="page" :key="pageKey" class="analytics-layout__page">
           <component :is="page" />
         </div>
@@ -113,15 +113,5 @@ const applyPreset = (preset: '30d' | '180d' | 'all') => {
 
 .analytics-layout__body {
   margin-top: 24px;
-}
-
-.fade-enter-active,
-.fade-leave-active {
-  transition: opacity var(--dur-quick) var(--ease-standard);
-}
-
-.fade-enter-from,
-.fade-leave-to {
-  opacity: 0;
 }
 </style>

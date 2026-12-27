@@ -191,7 +191,7 @@ defineExpose({
             v-for="k in KINDS"
             :key="k"
             type="button"
-            class="team-library__kind t-meta"
+            class="team-library__kind t-meta pressable"
             :aria-pressed="kind === k"
             @click="kind = k"
           >
@@ -411,9 +411,6 @@ defineExpose({
   border: 1px solid var(--line-2);
   border-radius: var(--radius-pill);
   flex: none;
-  transition:
-    background-color var(--dur-quick) var(--ease-standard),
-    color var(--dur-quick) var(--ease-standard);
 }
 
 .team-library__kind:hover {

@@ -8,6 +8,8 @@ import type { AssistantMemoryItem } from '@/api'
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import { pinLeaving } from '@/utils/motion'
+
 import BaseButton from '@/components/base/BaseButton.vue'
 
 defineProps<{ items: AssistantMemoryItem[]; saving: boolean }>()
@@ -36,7 +38,7 @@ function save() {
 
 <template>
   <p v-if="!items.length" class="mem__none">{{ t('account.assistant.memory.empty') }}</p>
-  <ul v-else class="mem__list">
+  <TransitionGroup v-else tag="ul" name="m-list" class="mem__list" @before-leave="pinLeaving">
     <li v-for="item in items" :key="item.name" class="mem__row">
       <form v-if="editing?.name === item.name" class="mem__edit" @submit.prevent="save">
         <input
@@ -85,7 +87,7 @@ function save() {
         </div>
       </template>
     </li>
-  </ul>
+  </TransitionGroup>
 </template>
 
 <style scoped>

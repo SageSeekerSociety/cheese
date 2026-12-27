@@ -8,7 +8,7 @@
   <div>
     <v-progress-linear v-if="loading" indeterminate color="primary" height="2" />
 
-    <transition v-else-if="oauthState" name="account-page" mode="out-in">
+    <transition v-else-if="oauthState" name="m-swap" mode="out-in" appear>
       <EmailCodeStep
         v-if="step === 'code'"
         key="code"
@@ -25,9 +25,7 @@
           :lede="t('account.oauth.complete.lede', { provider: providerName })"
         />
 
-        <v-alert v-if="error" type="error" variant="tonal" density="comfortable" class="mb-6">
-          {{ error }}
-        </v-alert>
+        <FoldAlert :text="error" class="mb-6" />
 
         <v-btn-toggle
           v-model="selectedOption"
@@ -43,7 +41,7 @@
           <v-btn value="bind">{{ t('account.oauth.complete.bind') }}</v-btn>
         </v-btn-toggle>
 
-        <transition name="account-page" mode="out-in">
+        <transition name="m-swap" mode="out-in">
           <v-form v-if="selectedOption === 'create'" key="create" ref="createFormRef" @submit.prevent="submitCreate">
             <AccountField :label="t('account.field.username')" input-id="oauth-create-username">
               <v-text-field
@@ -86,18 +84,20 @@
               />
             </AccountField>
 
-            <AccountField v-if="showInviteCode" :label="t('account.invitationCode')" input-id="oauth-create-invite">
-              <v-text-field
-                id="oauth-create-invite"
-                v-model="createInviteCode"
-                autocomplete="off"
-                autocapitalize="none"
-                autocorrect="off"
-                spellcheck="false"
-                name="createInviteCode"
-                :rules="requireInviteCode ? inviteCodeRules : []"
-              />
-            </AccountField>
+            <FoldTransition :open="showInviteCode">
+              <AccountField :label="t('account.invitationCode')" input-id="oauth-create-invite">
+                <v-text-field
+                  id="oauth-create-invite"
+                  v-model="createInviteCode"
+                  autocomplete="off"
+                  autocapitalize="none"
+                  autocorrect="off"
+                  spellcheck="false"
+                  name="createInviteCode"
+                  :rules="requireInviteCode ? inviteCodeRules : []"
+                />
+              </AccountField>
+            </FoldTransition>
 
             <v-checkbox v-model="setPassword" density="compact" hide-details class="oauth-set-password">
               <template #label>
@@ -106,7 +106,7 @@
             </v-checkbox>
             <p class="account-hint">{{ t('account.oauth.complete.setPasswordHint') }}</p>
 
-            <template v-if="setPassword">
+            <FoldTransition :open="setPassword">
               <AccountField :label="t('account.field.password')" input-id="oauth-create-password">
                 <PasswordField
                   id="oauth-create-password"
@@ -128,7 +128,7 @@
                   :rules="confirmPasswordRules"
                 />
               </AccountField>
-            </template>
+            </FoldTransition>
 
             <LegalConsent
               ref="consentRef"
@@ -207,6 +207,8 @@ import AccountHeading from '@/components/account/AccountHeading.vue'
 import LegalConsent from '@/components/account/LegalConsent.vue'
 import PasswordField from '@/components/account/PasswordField.vue'
 import BaseButton from '@/components/base/BaseButton.vue'
+import FoldAlert from '@/components/motion/FoldAlert.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 
 /** What the create form was filled with when it was sent. */

@@ -172,7 +172,9 @@ function onPicked(event: Event) {
   font: inherit;
   font-size: 14px;
   cursor: pointer;
-  transition: background-color var(--dur-quick) var(--ease-standard);
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    opacity var(--dur-quick) var(--ease-standard);
 }
 
 .tsp__add:hover:not(:disabled) {

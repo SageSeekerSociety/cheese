@@ -25,6 +25,8 @@ import BaseButton from '@/components/base/BaseButton.vue'
 import BaseLoadError from '@/components/base/BaseLoadError.vue'
 import CheeseAvatar from '@/components/CheeseAvatar.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
+import RollingNumber from '@/components/motion/RollingNumber.vue'
+import SlidingMark from '@/components/motion/SlidingMark.vue'
 import TaskStageTimeline from '@/components/tasks/TaskStageTimeline.vue'
 import { userName } from '@/lib/agentNames'
 import { TASK_ROUTE_NAMES } from '@/lib/spaceRouteNames'
@@ -466,8 +468,9 @@ onMounted(() => {
         :class="{ 'td__tab--on': isActive(tab) }"
         :aria-current="isActive(tab) ? 'page' : undefined"
       >
-        {{ tab.label }}<span v-if="tab.count" class="td__tab-count t-num">{{ tab.count }}</span>
+        {{ tab.label }}<span v-if="tab.count" class="td__tab-count t-num"><RollingNumber :value="tab.count" /></span>
       </router-link>
+      <SlidingMark />
     </nav>
 
     <div class="td__body" :class="{ 'td__body--split': showSide && !(agentOpen && agentDocked && mdAndUp) }">
@@ -701,6 +704,7 @@ onMounted(() => {
 }
 
 .td__tabs {
+  position: relative;
   display: flex;
   gap: 22px;
   overflow-x: auto;
@@ -717,6 +721,7 @@ onMounted(() => {
   font-size: 14px;
   text-decoration: none;
   white-space: nowrap;
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 
 .td__tab:hover {
@@ -724,7 +729,6 @@ onMounted(() => {
 }
 
 .td__tab--on {
-  border-bottom-color: var(--ink);
   color: var(--ink);
   font-weight: 600;
 }

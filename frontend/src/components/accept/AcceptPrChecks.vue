@@ -11,6 +11,7 @@ import type { AcceptCard, PrChecks } from '@/cx_types'
 
 import { isFailed, isNoVerdict } from './checkVerdict'
 
+import SwapIcon from '@/components/motion/SwapIcon.vue'
 import { t } from '@/i18n'
 
 defineProps<{
@@ -46,8 +47,9 @@ defineProps<{
       :key="chk.name"
       class="d-flex align-center ga-1 text-caption text-medium-emphasis mt-1"
     >
-      <v-icon size="14" :color="chk.conclusion === 'success' ? 'success' : isFailed(chk) ? 'error' : undefined">
-        {{
+      <SwapIcon
+        size="14"
+        :icon="
           chk.conclusion === 'success'
             ? 'mdi-check-circle'
             : isFailed(chk)
@@ -55,8 +57,9 @@ defineProps<{
               : isNoVerdict(chk)
                 ? 'mdi-cancel'
                 : 'mdi-progress-clock'
-        }}
-      </v-icon>
+        "
+        :class="{ 'text-success': chk.conclusion === 'success', 'text-error': isFailed(chk) }"
+      />
       {{ chk.name }}
       <span v-if="chk.status !== 'completed'">{{ t('work.room.accept.checkRunning') }}</span>
       <span v-else-if="isNoVerdict(chk)">{{ t('work.room.accept.checkCancelled') }}</span>

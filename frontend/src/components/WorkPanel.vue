@@ -2133,7 +2133,7 @@ defineExpose({
   min-height: 0;
 }
 .tabpane-in {
-  animation: tabpane-in var(--dur-base) var(--ease-standard);
+  animation: tabpane-in var(--dur-base) var(--ease-out);
 }
 .tabpane-in--right {
   --tabpane-from: 20px;

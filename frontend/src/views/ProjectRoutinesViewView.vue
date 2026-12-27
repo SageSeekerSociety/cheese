@@ -55,55 +55,57 @@ defineEmits<{
 
 <template>
   <AppPage :title="t('navigation.project.routines')">
-    <RoutineCompose
-      v-if="formOpen"
-      :model-value="formOpen"
-      :routine="editing"
-      :room-name="roomName"
-      :agent-name="agentName"
-      :templates="templates"
-      :saving="saving"
-      :error="formError"
-      @update:model-value="(open) => $emit('update:model-value', open)"
-      @save="(payload) => $emit('save', payload)"
-      @update-template="(payload) => $emit('update-template', payload)"
-      @delete-template="(tpl) => $emit('delete-template', tpl)"
-    />
-
-    <RoutineRecords
-      v-else-if="records"
-      :title="records.title"
-      :runs="records.runs"
-      :total="records.total"
-      :page="records.page"
-      :pages="records.pages"
-      :failed-only="records.failedOnly"
-      :loading="records.loading"
-      :room-to="records.roomTo"
-      @back="$emit('records-back')"
-      @page="(p) => $emit('records-page', p)"
-      @failed-only="(v) => $emit('records-failed-only', v)"
-    />
-
-    <div v-else>
-      <p class="t-body c-muted mb-6">{{ t('routines.intro', { name: agentName }) }}</p>
-
-      <RoutineBoard
-        :routines="routines"
-        :runs="runs"
-        :open-id="openId"
-        :busy="busy"
-        :loading="loading"
-        :error="error"
-        :room-names="roomNames"
-        @pause="(r) => $emit('pause', r)"
-        @resume="(r) => $emit('resume', r)"
-        @run-now="(r) => $emit('run-now', r)"
-        @edit="(r) => $emit('edit', r)"
-        @delete="(r) => $emit('delete', r)"
-        @toggle-runs="(r) => $emit('toggle-runs', r)"
-        @open-records="(r) => $emit('open-records', r)"
+    <Transition name="m-swap" leave-active-class="d-none">
+      <RoutineCompose
+        v-if="formOpen"
+        :model-value="formOpen"
+        :routine="editing"
+        :room-name="roomName"
+        :agent-name="agentName"
+        :templates="templates"
+        :saving="saving"
+        :error="formError"
+        @update:model-value="(open) => $emit('update:model-value', open)"
+        @save="(payload) => $emit('save', payload)"
+        @update-template="(payload) => $emit('update-template', payload)"
+        @delete-template="(tpl) => $emit('delete-template', tpl)"
       />
-    </div>
+
+      <RoutineRecords
+        v-else-if="records"
+        :title="records.title"
+        :runs="records.runs"
+        :total="records.total"
+        :page="records.page"
+        :pages="records.pages"
+        :failed-only="records.failedOnly"
+        :loading="records.loading"
+        :room-to="records.roomTo"
+        @back="$emit('records-back')"
+        @page="(p) => $emit('records-page', p)"
+        @failed-only="(v) => $emit('records-failed-only', v)"
+      />
+
+      <div v-else>
+        <p class="t-body c-muted mb-6">{{ t('routines.intro', { name: agentName }) }}</p>
+
+        <RoutineBoard
+          :routines="routines"
+          :runs="runs"
+          :open-id="openId"
+          :busy="busy"
+          :loading="loading"
+          :error="error"
+          :room-names="roomNames"
+          @pause="(r) => $emit('pause', r)"
+          @resume="(r) => $emit('resume', r)"
+          @run-now="(r) => $emit('run-now', r)"
+          @edit="(r) => $emit('edit', r)"
+          @delete="(r) => $emit('delete', r)"
+          @toggle-runs="(r) => $emit('toggle-runs', r)"
+          @open-records="(r) => $emit('open-records', r)"
+        />
+      </div>
+    </Transition>
   </AppPage>
 </template>

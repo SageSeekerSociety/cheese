@@ -141,7 +141,7 @@ function onFile(event: Event) {
         >
           <button
             type="button"
-            class="pav__opt pav__opt--letters"
+            class="pav__opt pav__opt--letters pressable pressable--icon"
             :aria-pressed="current.kind === null"
             :aria-label="t('work.projectSettings.avatar.default')"
             :title="t('work.projectSettings.avatar.default')"
@@ -155,7 +155,7 @@ function onFile(event: Event) {
             v-for="(iconClass, icon) in PROJECT_ICONS"
             :key="icon"
             type="button"
-            class="pav__opt"
+            class="pav__opt pressable pressable--icon"
             :aria-pressed="current.kind === 'icon' && current.glyph === icon"
             :aria-label="icon"
             :title="icon"
@@ -254,7 +254,7 @@ function onFile(event: Event) {
             v-for="(s, i) in swatches"
             :key="String(s.hue)"
             type="button"
-            class="pav__swatch"
+            class="pav__swatch pressable pressable--icon"
             :style="{ backgroundColor: s.color }"
             :aria-pressed="s.hue === hue"
             :aria-label="
@@ -309,7 +309,6 @@ function onFile(event: Event) {
   border: 1px solid var(--line-2);
   color: var(--text);
   background: var(--surface);
-  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 .pav__opt--letters {
   font-weight: 600;

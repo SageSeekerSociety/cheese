@@ -9,6 +9,7 @@
 import { usePushPermissionPrompt } from '@/composables/usePushPermissionPrompt'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 
 const props = defineProps<{
@@ -20,50 +21,25 @@ const { shown, busy, accept, decline } = usePushPermissionPrompt(() => props.wor
 </script>
 
 <template>
-  <!-- 它插在话题头和面板之间，出现时下面整个房间让出一条。0.2s 折叠，看得出是
-       这里多了一条，而不是整页往下跳了一截；外边距在折叠的那一层里面，跟着一起长。 -->
-  <Transition name="push-fold">
-    <div v-if="shown" class="push-fold">
-      <div class="push-fold__inner">
-        <div class="push-ask">
-          <span class="push-ask__text">{{ t('work.push.ask') }}</span>
-          <div class="push-ask__actions">
-            <BaseButton kind="primary" size="sm" :loading="busy" @click="accept">{{
-              t('work.push.enable')
-            }}</BaseButton>
-            <BaseButton kind="ghost" size="sm" :disabled="busy" @click="decline">{{
-              t('work.push.decline')
-            }}</BaseButton>
-          </div>
+  <!-- It sits between the topic header and the panels: when it appears the whole room below gives way,
+       so it folds out instead of pushing the page down in one step. The margin is inside the fold and
+       grows with it. -->
+  <div class="push-prompt">
+    <FoldTransition :open="shown">
+      <div class="push-ask">
+        <span class="push-ask__text">{{ t('work.push.ask') }}</span>
+        <div class="push-ask__actions">
+          <BaseButton kind="primary" size="sm" :loading="busy" @click="accept">{{ t('work.push.enable') }}</BaseButton>
+          <BaseButton kind="ghost" size="sm" :disabled="busy" @click="decline">{{ t('work.push.decline') }}</BaseButton>
         </div>
       </div>
-    </div>
-  </Transition>
+    </FoldTransition>
+  </div>
 </template>
 
 <style scoped>
-.push-fold {
-  display: grid;
+.push-prompt {
   flex: 0 0 auto;
-  grid-template-rows: 1fr;
-}
-.push-fold__inner {
-  min-height: 0;
-}
-.push-fold-enter-active,
-.push-fold-leave-active {
-  transition:
-    grid-template-rows 0.2s ease,
-    opacity 0.2s ease;
-}
-.push-fold-enter-active .push-fold__inner,
-.push-fold-leave-active .push-fold__inner {
-  overflow: hidden;
-}
-.push-fold-enter-from,
-.push-fold-leave-to {
-  grid-template-rows: 0fr;
-  opacity: 0;
 }
 .push-ask {
   margin: 8px 12px 0;

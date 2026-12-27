@@ -3,11 +3,14 @@ import type { MyDevice } from '@/types/devices'
 
 import { computed, ref, watch } from 'vue'
 
+import { pinLeaving } from '@/utils/motion'
+
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 import BaseLoadError from '@/components/base/BaseLoadError.vue'
 import AdaptiveDialog from '@/components/common/AdaptiveDialog.vue'
 import DeviceSandboxCallout from '@/components/DeviceSandboxCallout.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 import { relTime } from '@/lib/relTime'
 import { lastSeenOf } from '@/types/devices'
@@ -91,22 +94,26 @@ watch(
       }}</BaseButton>
     </header>
     <v-alert v-if="error" type="error" closable @click:close="error = null">{{ error }}</v-alert>
-    <section v-if="adding && canManage" class="settings-card compute-add">
-      <p class="t-body">{{ t('teams.compute.enrollHint') }}</p>
-      <BaseButton v-if="desktop" kind="primary" class="compute-add__btn" @click="emit('connect')">{{
-        t('teams.compute.connectHere')
-      }}</BaseButton>
-      <p class="compute-add__note">{{ t('teams.compute.cliHint') }}</p>
-      <BaseButton kind="secondary" class="compute-add__btn" to="/download">{{
-        t('teams.compute.downloadDesktop')
-      }}</BaseButton>
-      <p class="compute-add__note">{{ t('account.devices.os.unix') }}</p>
-      <pre>{{ command }}</pre>
-      <template v-if="windowsCommand">
-        <p class="compute-add__note">{{ t('account.devices.os.windows') }}</p>
-        <pre>{{ windowsCommand }}</pre>
-      </template>
-    </section>
+    <FoldTransition :open="adding && canManage">
+      <div class="compute-fold">
+        <section class="settings-card compute-add">
+          <p class="t-body">{{ t('teams.compute.enrollHint') }}</p>
+          <BaseButton v-if="desktop" kind="primary" class="compute-add__btn" @click="emit('connect')">{{
+            t('teams.compute.connectHere')
+          }}</BaseButton>
+          <p class="compute-add__note">{{ t('teams.compute.cliHint') }}</p>
+          <BaseButton kind="secondary" class="compute-add__btn" to="/download">{{
+            t('teams.compute.downloadDesktop')
+          }}</BaseButton>
+          <p class="compute-add__note">{{ t('account.devices.os.unix') }}</p>
+          <pre>{{ command }}</pre>
+          <template v-if="windowsCommand">
+            <p class="compute-add__note">{{ t('account.devices.os.windows') }}</p>
+            <pre>{{ windowsCommand }}</pre>
+          </template>
+        </section>
+      </div>
+    </FoldTransition>
     <div v-if="loading" class="py-12 text-center"><v-progress-circular indeterminate /></div>
     <BaseLoadError
       v-else-if="loadFailed"
@@ -121,7 +128,7 @@ watch(
       icon="mdi-laptop-off"
       :title="t('teams.compute.selfHostedEmptyTitle')"
     />
-    <ul v-else class="settings-card compute-list">
+    <TransitionGroup v-else tag="ul" name="m-list" class="settings-card compute-list" @before-leave="pinLeaving">
       <li v-for="device in devices" :key="device.device_id" class="compute-row">
         <v-icon class="compute-row__icon" icon="mdi-laptop" size="20" aria-hidden="true" />
         <div class="compute-row__main">
@@ -156,7 +163,7 @@ watch(
           @recheck="emit('recheck', device)"
         />
       </li>
-    </ul>
+    </TransitionGroup>
 
     <AdaptiveDialog
       :model-value="!!renaming"
@@ -317,5 +324,18 @@ watch(
   .compute-row__sandbox {
     grid-column: 1 / -1;
   }
+}
+
+/* 卡片之间的 20px 挪进展开的那一块里：留在外面的话，刚一点开整页先跳 20px 再长。 */
+.settings-page > :deep(.m-fold) {
+  margin-top: -20px;
+}
+
+.compute-fold {
+  padding-top: 20px;
+}
+
+.compute-list {
+  position: relative;
 }
 </style>

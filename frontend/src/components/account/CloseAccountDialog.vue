@@ -233,81 +233,85 @@ function reasons(team: CloseBlockingTeam): string[] {
         </ul>
       </template>
 
-      <form v-else-if="preview" :id="formId" class="cad__form" @submit.prevent="submit">
-        <p class="cad__lead cad__lead--danger">
-          <v-icon icon="mdi-alert-circle" size="16" aria-hidden="true" />
-          <span>{{ nothingStops ? t('account.security.closeLeadEmpty') : t('account.security.closeLead') }}</span>
-        </p>
+      <Transition v-else-if="preview" name="m-fade" appear>
+        <form :id="formId" class="cad__form" @submit.prevent="submit">
+          <p class="cad__lead cad__lead--danger">
+            <v-icon icon="mdi-alert-circle" size="16" aria-hidden="true" />
+            <span>{{ nothingStops ? t('account.security.closeLeadEmpty') : t('account.security.closeLead') }}</span>
+          </p>
 
-        <section v-if="connections.length" class="cad-group" :aria-label="t('account.security.closeConnections')">
-          <h3 class="cad-group__head">
-            <span class="cad-group__title">{{ t('account.security.closeConnections') }}</span>
-            <span class="cad-group__count">{{ connections.length }}</span>
-          </h3>
-          <ul class="cad__list">
-            <li v-for="c in shownConnections" :key="c.id" class="cad-item" :data-connection="c.id">
-              <div class="cad-item__top">
-                <span class="cad-item__name">{{ connectionName(c) }}</span>
-                <span class="cad-item__kind">{{ connectionKind(c) }}</span>
-              </div>
-              <div v-if="c.teams.length" class="cad-chips">
-                <span v-for="team in c.teams" :key="team.id" class="cad-chip">{{ teamLabel(team) }}</span>
-              </div>
-              <p v-if="c.logged_in_by_you" class="cad-item__warn">
-                {{ t('account.security.closeTeamLogin', { team: relogTeam(c) }) }}
-              </p>
-              <p v-if="c.assistants.length" class="cad-item__stops">
-                {{ assistantsLine[0]
-                }}<template v-for="(part, i) in assistantParts(c.assistants)" :key="i"
-                  ><b v-if="part.name">{{ part.text }}</b
-                  ><template v-else>{{ part.text }}</template></template
-                >{{ assistantsLine[1] }}
-              </p>
-            </li>
-            <li v-if="connections.length > FOLD_AFTER" class="cad-item cad-item--more">
-              <button type="button" class="cad-more" @click="showAllConnections = !showAllConnections">
-                {{
-                  showAllConnections
-                    ? t('account.security.closeLess')
-                    : t('account.security.closeMore', { n: connections.length - FOLD_AFTER })
-                }}
-              </button>
-            </li>
-          </ul>
-        </section>
+          <section v-if="connections.length" class="cad-group" :aria-label="t('account.security.closeConnections')">
+            <h3 class="cad-group__head">
+              <span class="cad-group__title">{{ t('account.security.closeConnections') }}</span>
+              <span class="cad-group__count">{{ connections.length }}</span>
+            </h3>
+            <ul class="cad__list">
+              <li v-for="c in shownConnections" :key="c.id" class="cad-item" :data-connection="c.id">
+                <div class="cad-item__top">
+                  <span class="cad-item__name">{{ connectionName(c) }}</span>
+                  <span class="cad-item__kind">{{ connectionKind(c) }}</span>
+                </div>
+                <div v-if="c.teams.length" class="cad-chips">
+                  <span v-for="team in c.teams" :key="team.id" class="cad-chip">{{ teamLabel(team) }}</span>
+                </div>
+                <p v-if="c.logged_in_by_you" class="cad-item__warn">
+                  {{ t('account.security.closeTeamLogin', { team: relogTeam(c) }) }}
+                </p>
+                <p v-if="c.assistants.length" class="cad-item__stops">
+                  {{ assistantsLine[0]
+                  }}<template v-for="(part, i) in assistantParts(c.assistants)" :key="i"
+                    ><b v-if="part.name">{{ part.text }}</b
+                    ><template v-else>{{ part.text }}</template></template
+                  >{{ assistantsLine[1] }}
+                </p>
+              </li>
+              <li v-if="connections.length > FOLD_AFTER" class="cad-item cad-item--more">
+                <button type="button" class="cad-more" @click="showAllConnections = !showAllConnections">
+                  {{
+                    showAllConnections
+                      ? t('account.security.closeLess')
+                      : t('account.security.closeMore', { n: connections.length - FOLD_AFTER })
+                  }}
+                </button>
+              </li>
+            </ul>
+          </section>
 
-        <section v-if="computers.length" class="cad-group" :aria-label="t('account.security.closeComputers')">
-          <h3 class="cad-group__head">
-            <span class="cad-group__title">{{ t('account.security.closeComputers') }}</span>
-            <span class="cad-group__count">{{ computers.length }}</span>
-          </h3>
-          <ul class="cad__list">
-            <li v-for="m in shownComputers" :key="m.id" class="cad-device" :data-computer="m.id">
-              <v-icon icon="mdi-laptop" size="18" class="cad-device__icon" aria-hidden="true" />{{ m.name }}
-            </li>
-            <li v-if="computers.length > FOLD_AFTER" class="cad-item cad-item--more">
-              <button type="button" class="cad-more" @click="showAllComputers = !showAllComputers">
-                {{
-                  showAllComputers
-                    ? t('account.security.closeLess')
-                    : t('account.security.closeMore', { n: computers.length - FOLD_AFTER })
-                }}
-              </button>
-            </li>
-          </ul>
-          <p class="cad-group__foot">{{ t('account.security.closeOtherTeamsStay') }}</p>
-        </section>
+          <section v-if="computers.length" class="cad-group" :aria-label="t('account.security.closeComputers')">
+            <h3 class="cad-group__head">
+              <span class="cad-group__title">{{ t('account.security.closeComputers') }}</span>
+              <span class="cad-group__count">{{ computers.length }}</span>
+            </h3>
+            <ul class="cad__list">
+              <li v-for="m in shownComputers" :key="m.id" class="cad-device" :data-computer="m.id">
+                <v-icon icon="mdi-laptop" size="18" class="cad-device__icon" aria-hidden="true" />{{ m.name }}
+              </li>
+              <li v-if="computers.length > FOLD_AFTER" class="cad-item cad-item--more">
+                <button type="button" class="cad-more" @click="showAllComputers = !showAllComputers">
+                  {{
+                    showAllComputers
+                      ? t('account.security.closeLess')
+                      : t('account.security.closeMore', { n: computers.length - FOLD_AFTER })
+                  }}
+                </button>
+              </li>
+            </ul>
+            <p class="cad-group__foot">{{ t('account.security.closeOtherTeamsStay') }}</p>
+          </section>
 
-        <div class="cad__confirm">
-          <!-- Vuetify points the input's aria-labelledby at "<id>-label", as BaseField does. -->
-          <label :id="`${fieldId}-label`" :for="fieldId" class="cad__label">
-            {{ typeNameLine[0] }}<b class="cad__username">{{ username }}</b
-            >{{ typeNameLine[1] }}
-          </label>
-          <v-text-field :id="fieldId" v-model="typed" autocomplete="off" hide-details class="cad__input" />
-          <p v-if="error" class="cad__error" role="alert">{{ error }}</p>
-        </div>
-      </form>
+          <div class="cad__confirm">
+            <!-- Vuetify points the input's aria-labelledby at "<id>-label", as BaseField does. -->
+            <label :id="`${fieldId}-label`" :for="fieldId" class="cad__label">
+              {{ typeNameLine[0] }}<b class="cad__username">{{ username }}</b
+              >{{ typeNameLine[1] }}
+            </label>
+            <v-text-field :id="fieldId" v-model="typed" autocomplete="off" hide-details class="cad__input" />
+            <Transition v-if="error" name="m-fade" appear>
+              <p class="cad__error" role="alert">{{ error }}</p>
+            </Transition>
+          </div>
+        </form>
+      </Transition>
     </div>
 
     <template v-if="!blocked" #actions>

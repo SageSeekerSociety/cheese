@@ -6,20 +6,22 @@
 -->
 <template>
   <div>
-    <template v-if="failed">
-      <AccountHeading :title="t('account.oauth.error.title')" />
-      <v-alert type="error" variant="tonal" density="comfortable" class="mb-6">
-        {{ t('account.oauth.app.expired') }}
-      </v-alert>
-      <BaseButton block kind="primary" size="lg" to="/account/signin" class="account-submit">
-        {{ t('account.backToSignIn') }}
-      </BaseButton>
-    </template>
+    <Transition name="m-swap" mode="out-in">
+      <div v-if="failed" key="failed">
+        <AccountHeading :title="t('account.oauth.error.title')" />
+        <v-alert type="error" variant="tonal" density="comfortable" class="mb-6">
+          {{ t('account.oauth.app.expired') }}
+        </v-alert>
+        <BaseButton block kind="primary" size="lg" to="/account/signin" class="account-submit">
+          {{ t('account.backToSignIn') }}
+        </BaseButton>
+      </div>
 
-    <template v-else>
-      <AccountHeading :title="t('account.oauth.success.processing')" />
-      <v-progress-linear indeterminate color="primary" height="2" />
-    </template>
+      <div v-else key="processing">
+        <AccountHeading :title="t('account.oauth.success.processing')" />
+        <v-progress-linear indeterminate color="primary" height="2" />
+      </div>
+    </Transition>
   </div>
 </template>
 

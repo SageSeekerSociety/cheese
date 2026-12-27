@@ -45,7 +45,7 @@ const overflow = computed(() => Math.max(0, members.value.length - MAX_FACES))
 <template>
   <button
     type="button"
-    class="members-mini tap-target"
+    class="members-mini tap-target pressable"
     :title="t('global.labelWithAside', { label: t('work.room.roster.title'), aside: countLabel })"
     data-testid="channel-members"
     @click="emit('open')"
@@ -93,8 +93,9 @@ const overflow = computed(() => Math.max(0, members.value.length - MAX_FACES))
   background: transparent;
   cursor: pointer;
   transition:
-    background 0.12s ease,
-    border-color 0.12s ease;
+    background-color var(--dur-quick) var(--ease-standard),
+    border-color var(--dur-quick) var(--ease-standard),
+    transform var(--dur-quick) var(--ease-out);
 }
 .members-mini:hover {
   background: var(--fill);

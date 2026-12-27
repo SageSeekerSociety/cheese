@@ -52,6 +52,8 @@ const emit = defineEmits<{
   grid-area: 1 / 1;
   align-self: end;
   justify-self: end;
+  /* 从右下角那颗「更多」长出来。 */
+  transform-origin: 100% 100%;
   width: 260px;
   max-height: calc(64vh - 52px);
   margin: 8px 10px 44px 0;
