@@ -12,7 +12,8 @@ defineOptions({ inheritAttrs: false })
 
 const props = defineProps<{ open: boolean; colspan: number }>()
 
-// 调用方的 scoped 标记只到得了 <tr>，class 却落在折叠的内层：一并递进去（同 FoldTransition）。
+// 调用方的 scoped 标记只到得了 <tr>，页面给单元格写的字号、颜色和落在
+// 折叠内层的 class 都够不着：这两处一并补上（同 FoldTransition）。
 const scopeId = getCurrentInstance()?.vnode.scopeId
 const scope = scopeId ? { [scopeId]: '' } : {}
 
@@ -38,7 +39,7 @@ function onClosed(): void {
 
 <template>
   <tr v-if="mounted" style="height: 0">
-    <td :colspan="colspan" style="padding: 0">
+    <td v-bind="scope" :colspan="colspan" style="padding: 0">
       <FoldTransition v-bind="{ ...scope, ...$attrs }" :open="shown" @closed="onClosed">
         <slot />
       </FoldTransition>
