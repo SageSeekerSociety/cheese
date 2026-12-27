@@ -133,6 +133,9 @@ export const vuetifyOptions: VuetifyOptions = {
   // Defaults aligned to tokens: 8px-grid radii, no shouty uppercase, hairline
   // borders, NO card shadows. Shadows are reserved for menus/dialogs/drawers.
   defaults: {
+    // Pressing is answered by a small scale (style.css, `.v-btn:active`), one answer for every
+    // button. Material's ripple would be a second one, and it outlives the press by 300ms.
+    global: { ripple: false },
     VBtn: {
       // radius 8 (controls), weight 500, no uppercase, no shadow.
       rounded: 'lg',
@@ -185,6 +188,7 @@ export const vuetifyOptions: VuetifyOptions = {
       rounded: 'lg',
       color: 'primary',
       itemColor: 'on-surface',
+      transition: 'm-pop',
     },
     VAutocomplete: {
       variant: 'outlined',
@@ -192,8 +196,9 @@ export const vuetifyOptions: VuetifyOptions = {
       rounded: 'lg',
       color: 'primary',
       itemColor: 'on-surface',
+      transition: 'm-pop',
     },
-    VCombobox: { itemColor: 'on-surface' },
+    VCombobox: { itemColor: 'on-surface', transition: 'm-pop' },
     // VCheckbox keeps it: a checkbox's label sits beside the box, not on a
     // border, so there is no collision to fix here — only 28px to lose.
     VCheckbox: { density: 'compact', hideDetails: 'auto', color: 'primary' },
@@ -207,8 +212,10 @@ export const vuetifyOptions: VuetifyOptions = {
     // right. Here: 4px off its activator instead of touching it, and a v-card
     // placed in a menu drops its own card border so there is one edge, not two.
     // (VMenu has no `rounded` prop — the old `rounded: 'lg'` did nothing.)
-    VMenu: { offset: 4, VCard: { border: false } },
-    VDialog: { rounded: 'xl' },
+    // `m-pop` / `m-dialog` are the shared floating-layer motions (styles/motion.css). Vuetify's own
+    // default grows the panel out of the activator's exact box, stretching its text on the way.
+    VMenu: { offset: 4, transition: 'm-pop', VCard: { border: false } },
+    VDialog: { rounded: 'xl', transition: 'm-dialog' },
     VTooltip: { location: 'top' },
     VTable: { density: 'comfortable' },
     VDataTable: { density: 'comfortable' },

@@ -52,9 +52,9 @@ import MessageEditor from './MessageEditor.vue'
 import MessageFileCard from './MessageFileCard.vue'
 import MessageQuote from './MessageQuote.vue'
 import ReadReceipt from './ReadReceipt.vue'
-import RollingNumber from './RollingNumber.vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import RollingNumber from '@/components/motion/RollingNumber.vue'
 import { t } from '@/i18n'
 
 const props = defineProps<{

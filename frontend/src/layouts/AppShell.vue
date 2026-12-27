@@ -279,7 +279,7 @@ const router = useRouter()
 const appTheme = useAppTheme()
 const workspace = useWorkspaceStore()
 
-// 手机上换页的那一下（桌面上没有）：新页从右边（往里走一层）或左边（退回一层）
+// 换页的那一下（桌面上只有快一档的淡入，见下面的 mdAndUp）。手机上：新页从右边（往里走一层）或左边（退回一层）
 // 挪进来 24px 并淡入，平级切换（底栏换格）只淡入。方向由 lib/pageMotion 按路由声明的
 // 上一层（backTo）算，不按浏览器历史。
 //
@@ -292,9 +292,15 @@ const workspaceLayout = useWorkspaceLayout()
 const contentRef = ref<HTMLElement | null>(null)
 const MOTION_CLASSES = ['page-enter--forward', 'page-enter--back', 'page-enter--fade']
 const stopPageMotion = router.afterEach((to, from, failure) => {
-  if (failure || display.mdAndUp.value) return
-  const motion = pageMotion(to, from, router, workspaceLayout.value === 'split')
+  if (failure) return
+  let motion = pageMotion(to, from, router, workspaceLayout.value === 'split')
   if (!motion) return
+  if (display.mdAndUp.value) {
+    // 桌面上侧栏一直在，换的只是右边这一块：不分里外层，只淡入。话题之间已经由
+    // lib/viewTransition 交叉淡化，不叠第二层。
+    if (to.name === 'workspace-topic' && from.name === 'workspace-topic') return
+    motion = 'fade'
+  }
   // 等新页画进 DOM（同一个微任务里、浏览器上屏之前）再起步，第一帧就是它的起点。
   void nextTick(() => {
     const el = contentRef.value
@@ -719,13 +725,13 @@ onBeforeUnmount(
   padding-bottom: calc(var(--v-layout-bottom, 0px) + env(safe-area-inset-bottom, 0px));
 }
 .page-enter--forward {
-  animation: page-enter-forward var(--dur-base) var(--ease-standard) backwards;
+  animation: page-enter-forward var(--dur-base) var(--ease-out) backwards;
 }
 .page-enter--back {
-  animation: page-enter-back var(--dur-base) var(--ease-standard) backwards;
+  animation: page-enter-back var(--dur-base) var(--ease-out) backwards;
 }
 .page-enter--fade {
-  animation: page-enter-fade var(--dur-base) var(--ease-standard) backwards;
+  animation: page-enter-fade var(--dur-quick) var(--ease-out) backwards;
 }
 @keyframes page-enter-forward {
   from {

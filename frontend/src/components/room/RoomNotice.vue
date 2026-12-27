@@ -29,9 +29,9 @@ import NavLink from '../common/NavLink.vue'
 import DocEditLine from './DocEditLine.vue'
 import MailDraftCard from './MailDraftCard.vue'
 import PersonSaid from './PersonSaid.vue'
-import RollingNumber from './RollingNumber.vue'
 import WorkCard from './WorkCard.vue'
 
+import RollingNumber from '@/components/motion/RollingNumber.vue'
 import { t } from '@/i18n'
 
 const props = defineProps<{
