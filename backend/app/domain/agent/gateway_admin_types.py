@@ -13,6 +13,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 
 # 一条线路自己的 model_info 键：不跟着模型走，加新线路时也不从别的线路抄。名字与网关
 # 侧读它们的钩子（deploy/gateway 的 upstream_headers.py）逐字一致。
@@ -175,6 +176,17 @@ class AdminKey:
     budget_duration: str | None
     blocked: bool
     created_at: str | None
+
+
+@dataclass(frozen=True)
+class RouteRow:
+    """A database route row's name and when it was created and last changed
+    (the gateway's ``/cheese/route-rows``, ``deploy/gateway/route_rows.py``)."""
+
+    model_id: str
+    model_name: str
+    created_at: datetime
+    updated_at: datetime
 
 
 @dataclass(frozen=True)

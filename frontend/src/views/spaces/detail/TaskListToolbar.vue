@@ -11,6 +11,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import SegmentedControl from '@/components/common/SegmentedControl.vue'
+import SwapIcon from '@/components/motion/SwapIcon.vue'
 
 const props = defineProps<{
   scope: TaskScope
@@ -76,13 +77,13 @@ watch(
     <button
       v-if="scope === 'publishing'"
       type="button"
-      class="tlt__field tlt__toggle"
+      class="tlt__field tlt__toggle pressable"
       :class="{ 'tlt__toggle--on': pendingOnly }"
       :aria-pressed="pendingOnly"
       data-testid="pending-only"
       @click="emit('update:pendingOnly', !pendingOnly)"
     >
-      <v-icon size="16">{{ pendingOnly ? 'mdi-checkbox-marked' : 'mdi-checkbox-blank-outline' }}</v-icon>
+      <SwapIcon :icon="pendingOnly ? 'mdi-checkbox-marked' : 'mdi-checkbox-blank-outline'" :size="16" />
       {{ t('spaces.detail.tasks.pendingOnly') }}
     </button>
 
@@ -91,7 +92,7 @@ watch(
         <button
           v-bind="menu"
           type="button"
-          class="tlt__field tlt__drop"
+          class="tlt__field tlt__drop pressable"
           :class="{ 'tlt__drop--set': selectedTopics.length }"
           data-testid="topic-filter"
         >
@@ -110,9 +111,11 @@ watch(
           @click="toggleTopic(topic.id)"
         >
           <template #prepend>
-            <v-icon size="18">
-              {{ selectedTopics.includes(topic.id) ? 'mdi-checkbox-marked' : 'mdi-checkbox-blank-outline' }}
-            </v-icon>
+            <SwapIcon
+              :icon="selectedTopics.includes(topic.id) ? 'mdi-checkbox-marked' : 'mdi-checkbox-blank-outline'"
+              :size="18"
+              class="tlt__check"
+            />
           </template>
         </v-list-item>
         <template v-if="selectedTopics.length">
@@ -135,7 +138,7 @@ watch(
 
     <v-menu v-if="scope !== 'publishing'" location="bottom end">
       <template #activator="{ props: menu }">
-        <button v-bind="menu" type="button" class="tlt__field tlt__drop" data-testid="sort">
+        <button v-bind="menu" type="button" class="tlt__field tlt__drop pressable" data-testid="sort">
           <v-icon size="16">mdi-sort-variant</v-icon>
           <span class="tlt__drop-label">{{ t(`spaces.detail.tasks.sortOptions.${sort}`) }}</span>
           <v-icon size="16">mdi-chevron-down</v-icon>
@@ -176,9 +179,12 @@ watch(
   background: var(--surface);
   border: 1px solid var(--line-2);
   border-radius: var(--radius-md);
-  transition: border-color var(--dur-quick) var(--ease-standard);
+  transition:
+    border-color var(--dur-quick) var(--ease-standard),
+    color var(--dur-quick) var(--ease-standard),
+    transform var(--dur-quick) var(--ease-out);
 }
-.tlt__field .v-icon {
+.tlt__field :deep(.v-icon) {
   color: var(--faint);
 }
 button.tlt__field {
@@ -202,7 +208,7 @@ button.tlt__field:hover {
   color: var(--ink);
   font-weight: 600;
 }
-.tlt__toggle--on .v-icon {
+.tlt__toggle--on :deep(.v-icon) {
   color: var(--ink);
 }
 .tlt__search {

@@ -15,6 +15,8 @@ import logging
 import time
 import uuid
 from collections.abc import AsyncIterator
+from dataclasses import replace
+from functools import partial
 from typing import TYPE_CHECKING
 
 from app.domain.agent import gateway_catalog
@@ -30,11 +32,13 @@ from app.domain.agent.turn.steps.prepared import PreparedSend
 from app.domain.agent.turn.steps.send import send_prepared
 from app.domain.agent_session.services import AgentSessionService
 from app.domain.prompts import (
+    PRIVATE_INDEX_TOLD,
     PROFILES,
     TALK_TOLD,
     NoticeType,
     blocked_report_reminder,
     platform_prompt,
+    private_index_note,
     render_notice,
     render_opening,
     resume_notice,
@@ -103,7 +107,6 @@ async def converse(
     project_id = prepared.project_id
     prompt_text = prepared.prompt_text
     provider = prepared.provider
-    resume_session_id = prepared.resume_session_id
     role = prepared.role
     roster = prepared.roster
     topic_refs_for_prompt = prepared.topic_refs_for_prompt
@@ -128,8 +131,7 @@ async def converse(
         # 队友自己带的技能正文接在平台那份指引后面（`context.carried_skills`）。
         carried=prepared.skill_bodies,
     )
-    opening = render_opening(
-        prepared.kind,
+    sections = dict(
         thread=prepared.thread_context,
         channel=prepared.channel_context,
         tasks=prepared.thread_tasks,
@@ -148,30 +150,41 @@ async def converse(
         teaching=teaching,
         stages=prepared.stages,
         package=prepared.task_package,
-        environment=_session_opening_lines(
-            unconnected_mcp=(
-                await unconnected_mcp(
-                    prep.sessions,
-                    project_id,
-                    prepared.room_id,
-                    acting_agent,
-                    inner_id=prepared.inner_id,
-                )
-                if needs_place
-                else ()
-            ),
-            # Only a session that keeps a checklist is shown the last one.
-            progress=prior_progress
-            if holds(PROFILES[prepared.kind].tools, "todo_write")
-            else None,
-            sandbox=_sandbox_limits(provider),
-            # A resumed conversation already holds what was said in it.
-            earlier_messages=(
-                prepared.earlier_messages if resume_session_id is None else 0
-            ),
-        ),
         keeps_memory=keeps_memory(runtime.harness),
     )
+    lines = partial(
+        _session_opening_lines,
+        unconnected_mcp=(
+            await unconnected_mcp(
+                prep.sessions,
+                project_id,
+                prepared.room_id,
+                acting_agent,
+                inner_id=prepared.inner_id,
+            )
+            if needs_place
+            else ()
+        ),
+        # Only a session that keeps a checklist is shown the last one.
+        progress=prior_progress
+        if holds(PROFILES[prepared.kind].tools, "todo_write")
+        else None,
+        sandbox=_sandbox_limits(provider),
+    )
+    # The whole opening is handed only to a new conversation, and whether this
+    # one is new is known only once its session starts: a resume can find
+    # nothing to take up, as when the conversation stayed on the computer its
+    # session left (`session_move`). So it always says how much of the chat
+    # the conversation has not read.
+    opening = render_opening(
+        prepared.kind,
+        **sections,
+        environment=lines(earlier_messages=prepared.earlier_messages),
+    )
+    # The same state as a conversation that goes on holds it: it has read the
+    # chat it was in. What it is told again after a compaction, and what is
+    # compared with what it was last told.
+    going_on = render_opening(prepared.kind, **sections, environment=lines())
     async with prep.sessions() as session:
         sessions = AgentSessionService(session)
         # A conversation started under rules this kind has replaced is given
@@ -195,7 +208,11 @@ async def converse(
     if untitled:
         # 每一轮都提醒，直到起了名：哪一轮才弄清要做什么，事先不知道。
         prompt_text = f"{platform_prompt(untitled_task(TITLE_CHARS), NoticeType.turn)}\n\n{prompt_text}"
-    private, talk_told = _talk_notes(prepared.talk_for, told, runtime.harness)
+    talk, talk_told = _talk_notes(prepared.talk_for, told, runtime.harness)
+    owned, owned_told = _private_index(
+        prepared.private_for, prepared.private_index, told, runtime.harness
+    )
+    private, talk_told = (*talk, *owned), (*talk_told, *owned_told)
     # 这一轮按那位成员的钟点说现在几号（`clock_zone`）：会话机的钟在别的时区，
     # 记忆里写下的日期跟着这一句走（`pieces/memory/types_*.md`）。
     prompt_text = f"{platform_prompt(now_line(prepared.clock_zone), NoticeType.turn)}\n\n{prompt_text}"
@@ -236,6 +253,11 @@ async def converse(
     # What the kind of session differs by in its launch (`session_env`): the
     # same for the prewarm (`launch.py`), so a prewarmed session is kept.
     model_kwargs["env"] = {**model_kwargs.get("env", {}), **session_env(prepared.kind)}
+    cold = _when_cold(prepared.kind, model_kwargs.get("model"))
+    if cold is not None:
+        # Compacted before it reads this, a conversation that goes on is told
+        # the state again, as one that has read its chat.
+        cold = replace(cold, retold=going_on.text)
     logger.info(
         "chat_preparation_timing topic=%s turn=%s phase=model_ready "
         "elapsed_ms=%.3f unix_ms=%.3f",
@@ -274,9 +296,11 @@ async def converse(
             keeps_nothing=prepared.keeps_nothing,
             sender=runtime,
             activate=activate,
-            cold=_when_cold(prepared.kind, model_kwargs.get("model")),
+            cold=cold,
             private=private,
             talk_told=talk_told,
+            private_for=prepared.private_for,
+            speakers=prepared.speakers,
         ),
         topic_id=topic_id,
         turn_id=turn_id,
@@ -292,6 +316,7 @@ async def converse(
         prompt_text=prompt_text,
         system_prompt=system_prompt,
         opening=opening,
+        going_on=going_on,
         told=told,
     ):
         yield frame
@@ -310,7 +335,7 @@ def _talk_notes(
     conversation holds goes along marked ``held``, said only if the session
     turns out to be a new conversation (`room.sessions.speaking.send`). Only a
     harness whose records the platform stamps for privacy carries them: the
-    same one that keeps memory as files."""
+    same one that keeps memory (`Harness.keeps_memory`)."""
     if not people or not keeps_memory(harness):
         return (), ()
     private: list[PrivateText] = []
@@ -330,6 +355,40 @@ def _talk_notes(
         )
         digests.append((key, digest))
     return tuple(private), tuple(digests)
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _private_index(
+    owner: str | None, index: str, told: dict | None, harness: str
+) -> tuple[tuple[PrivateText, ...], tuple[tuple[str, str], ...]]:
+    """In a private chat, its person's private memory index this turn hands
+    the conversation (1A), and what it holds of it once given
+    (``private_index/<handle>`` -> digest).
+
+    Given like a `communication` note (`_talk_notes`): the first time, and
+    again only when it changed since; one the conversation holds goes along
+    marked ``held``. An index that has become empty after one was given is
+    not left standing in the conversation's history: what is given then says
+    the memory was cleared, so the entries of the old one are not acted on.
+    An empty index the conversation was never given, or was already told is
+    cleared, says nothing. Only a harness
+    whose records the platform stamps for privacy carries it."""
+    if owner is None or not keeps_memory(harness):
+        return (), ()
+    key = f"{PRIVATE_INDEX_TOLD}{owner}"
+    given = (told or {}).get(key)
+    digest = _digest(index.strip())
+    if not index.strip() and given in (None, digest):
+        return (), ()
+    held = given == digest
+    text = private_index_note(owner, index, replaces=given is not None and not held)
+    return (
+        (PrivateText(owner, platform_prompt(text, NoticeType.state), held=held),),
+        ((key, digest),),
+    )
 
 
 def _when_cold(kind: Kind, model: str | None) -> ColdCompaction | None:

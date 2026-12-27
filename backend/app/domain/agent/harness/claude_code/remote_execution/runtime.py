@@ -186,6 +186,17 @@ class Executor:
                 self.upgrading = pending["ready"]
         self.root = Path(self.config["workspace"]).resolve(strict=True)
         self.env = dict(os.environ, **self.config.get("env", {}))
+        # The platform's own programs here (its CLI, pi's reading of the
+        # project) run on the Python `CHEESE_PYTHON` names
+        # (`place.PLATFORM_PYTHON`). A connector names the one it placed; where
+        # nothing named one (a private chat's image, an executor its owner
+        # started), it is the Python this executor runs on, which is the
+        # platform's on this machine and has everything those programs import.
+        # An executor from an earlier release names none and is never told
+        # one; pi's commands there run on its `python3`
+        # (`place.EXECUTOR_PYTHON`). Named as empty is named as nothing.
+        if not self.env.get("CHEESE_PYTHON"):
+            self.env["CHEESE_PYTHON"] = sys.executable
         self.forge_bridge = None
         if sys.platform != "win32":
             platform_dir = Path(platform_socket_directory(self.state))

@@ -31,7 +31,7 @@ onMounted(() => requestAnimationFrame(() => (on.value = true)))
       </div>
     </div>
 
-    <!-- Overlay appearing: the scrim fades in first, the dialog grows from 92% to 100%. -->
+    <!-- Overlay appearing: the scrim fades in first, the dialog rises 8px and grows from 98% to 100%. -->
     <div v-else-if="id === 'dialog'" class="scrim">
       <div class="dialog">
         <p class="dialog-head">归档这个频道？</p>
@@ -151,7 +151,7 @@ onMounted(() => requestAnimationFrame(() => (on.value = true)))
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-2);
   opacity: 0;
-  transform: scale(0.92);
+  transform: translateY(8px) scale(0.98);
   transition:
     transform var(--dur-base) var(--ease-out),
     opacity var(--dur-base) var(--ease-out);
@@ -222,7 +222,7 @@ onMounted(() => requestAnimationFrame(() => (on.value = true)))
   background: var(--surface);
   border-radius: var(--radius-sm);
   box-shadow: var(--shadow-1);
-  transition: transform var(--dur-base) var(--ease-standard);
+  transition: transform var(--dur-base) var(--ease-move);
 }
 
 .sample[data-on='on'] .tabs-pill {

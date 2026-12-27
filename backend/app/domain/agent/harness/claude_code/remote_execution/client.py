@@ -26,6 +26,7 @@ import io
 import json
 import os
 import shlex
+import shutil
 import signal
 import subprocess
 import threading
@@ -163,6 +164,35 @@ PRIVATE_INSTRUCTIONS = (
     "through cheese show. Scratch files can disappear when execution "
     "is released; they are not permanent storage. No project checkout is mounted."
 )
+# Where the runner has the bootstrap mark its steps for the platform's log
+# (`claude_code.runner.LAUNCH_MARKS_FILE`, which this file cannot import).
+LAUNCH_MARKS_FILE = "CHEESE_LAUNCH_MARKS_FILE"
+# What the launcher's floor check got from the binary it chose: the version,
+# a space, and that binary's path (`device_launch`). Asking a build its version
+# costs a start of it, about a fifth of a second; the bootstrap is handed the
+# same binary moments later, so it takes the answer rather than ask again.
+CLAUDE_CHECKED = "CHEESE_CLAUDE_CHECKED"
+
+
+def checked_version(claude: str) -> str | None:
+    """The version the launcher read off ``claude``, or None when it read it
+    off another binary or did not say: then the bootstrap asks for itself."""
+    version, _, path = os.environ.get(CLAUDE_CHECKED, "").partition(" ")
+    return version if version and path == claude else None
+
+
+def mark_launch(phase: str) -> None:
+    """Note that the bootstrap reached ``phase``: a name and the time, never
+    anything else. Nothing to do outside a launch the runner started, and a
+    mark that cannot be written is only a gap in a log line."""
+    path = os.environ.get(LAUNCH_MARKS_FILE)
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as marks:
+            marks.write(f"{time.time():.6f} {phase}\n")
+    except OSError:
+        pass
 
 
 def write_plugin(plugin: Path, target: dict, platform_tools: list, target_path) -> Path:
@@ -264,15 +294,30 @@ def prepare(
     home_override=None,
     config_override=None,
     workspace_override=None,
+    version=None,
 ):
-    version = subprocess.check_output([claude, "--version"], text=True).split()[0]
+    """``version``: what ``claude --version`` already answered for this binary,
+    when its caller asked; asked here otherwise."""
+    if version is None:
+        version = subprocess.check_output([claude, "--version"], text=True).split()[0]
     if version != PINNED_VERSION:
         raise RuntimeError(
             f"Remote execution requires Claude Code {PINNED_VERSION}; found {version}"
         )
+    mark_launch("bootstrap_version_checked")
     directory = Path(directory).resolve()
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if target.get("kind") == "private":
+    # The memory tree an earlier launch laid down beside the seat, and what
+    # it handed back from it: memory is read and written through the memory
+    # tool, and that tree may still hold an earlier turn's private notes,
+    # some of them another person's (`runner.remove_memory_tree`).
+    for stale in ("memory", "memory-handoff"):
+        shutil.rmtree(directory / stale, ignore_errors=True)
+    # A private chat's scratch is started here, beside the session, unless it
+    # is on the platform's session host and this session reaches it through
+    # the platform (``relayed``): the platform started it there.
+    relayed = target.get("kind") == "private" and bool(target.get("relayed"))
+    if target.get("kind") == "private" and not relayed:
         if __package__:
             # deferred-import: private scratch requires fcntl, absent on Windows
             from .private import ensure, webfetch_egress
@@ -282,15 +327,20 @@ def prepare(
         ensure(target, directory, os.environ)
     if target.get("kind") == "deferred" and target["workspace"] != DEFERRED_WORKSPACE:
         target = _take_leased_machine(target)
+        mark_launch("bootstrap_lease_taken")
     unavailable = target.get("kind") in {"unavailable", "deferred"}
     forwarded = target.get("kind") not in {"private", "unavailable"}
     device_forwarded = target.get("kind") in {"device", "deferred"}
-    # A member's own Claude Code on their own computer (`owner_provider`): no
-    # view, no namespace. It sees the project where an executor on this machine
-    # holds it; before its lease, and with the executor elsewhere (`apart`), in
-    # a directory of its own (`context_copy`), its placeholder here.
+    # A member's own Claude Code on the machine holding its subscription
+    # (`owner_provider`): no view. It sees the project where an executor on
+    # this machine holds it; before its lease, and with the executor elsewhere
+    # (`apart`), in a directory of its own (`context_copy`), its placeholder
+    # here. It is kept to its own seat there (`enter`) unless its session holds
+    # that machine whole (`whole_machine`), or the machine is Windows, which
+    # has nothing to keep it with.
     local = bool(target.get("local"))
     apart = local and bool(target.get("apart"))
+    kept = not local or not (target.get("whole_machine") or sys.platform == "win32")
     placeholder = str(directory / "workspace") if local else DEFERRED_WORKSPACE
     workspace = (
         directory / "workspace"
@@ -319,10 +369,13 @@ def prepare(
     temporary.mkdir(exist_ok=True, mode=0o700)
     client = RemoteClient(target)
     info = {"workspace": target["workspace"]} if unavailable else client.call("ping")
+    mark_launch("bootstrap_executor_answered")
     # The credential the lease handed a session that took its machine here; it
     # is kept beside the target, never in it, which the plugin is given.
     execution_token = target.pop("execution_token", None)
-    if target.get("kind") == "private":
+    # A relayed scratch is where its executor says it holds it (the
+    # container's `/work`), which this computer does not have.
+    if target.get("kind") == "private" and not relayed:
         info["workspace"] = "/work"
     # Where the session sees the project: at the executor's own path, so that
     # every path the build prints is the one it prints running there (`enter`).
@@ -383,25 +436,12 @@ def prepare(
         central_workspace=str(workspace),
         central_config=str(config),
         central_tmp=str(temporary),
-        # The seat's memory tree, beside its execution config on this host:
-        # the runner lays the platform's copy down and collects the agent's
-        # edits there (`runner.memory_root`, from the same file), so its file
-        # tools reach it here and not on the executor (`proxy.js`
-        # `memoryPath`). Not in the room's home, which the room's seats share:
-        # two seats can be working for two people at once.
-        central_memory=str(directory / "memory"),
-        # What the session's namespace leaves it of the room's seats and of the
-        # session host's rooms (`namespace._keep_only`): its own seat, which
-        # holds its memory tree, and its own room's home. The launch names
-        # both roots (`device_launch`); a session it did not launch has none.
-        seat_only=[
-            [os.environ[root], str(own)]
-            for root, own in (
-                ("CHEESE_SEATS_ROOT", directory.parent),
-                ("CHEESE_HOMES_ROOT", home),
-            )
-            if os.environ.get(root) and not local
-        ],
+        seat_only=_seat_only(
+            home,
+            directory.parent,
+            [seen, start] if local and not at_placeholder else [],
+            claude,
+        ),
         helper=[sys.executable, str(Path(__file__).resolve())],
         central_hooks=(base_settings or {}).get("hooks", {}),
         target_file=str(directory / "execution.json"),
@@ -421,10 +461,12 @@ def prepare(
         token_path.chmod(0o600)
     if forwarded:
         context_tree = sync_context(target_path, context_tree)
+        mark_launch("bootstrap_context_synced")
     if forwarded and not local:
         failure = take_view(directory, target_path, workspace)
         if failure is not None:
             raise RuntimeError("Forwarded project mount failed: " + failure)
+        mark_launch("bootstrap_view_taken")
     if forwarded or unavailable:
         link_forwarded_user_context(
             directory,
@@ -566,7 +608,7 @@ def prepare(
     dispatch = (
         'case "$1" in\n'
         + "".join(
-            f'  {shlex.quote(command)}) exec sh -c "$1" ;;\n'
+            f'  {shlex.quote(command)}) exec /bin/sh -c "$1" ;;\n'
             for command in sorted(local_commands)
         )
         + "esac\n"
@@ -604,11 +646,15 @@ def prepare(
         # WebSearch runs at the model's provider, so it opens no route here.
         # WebFetch reads the page from this host, so it is let in only where the
         # transport preload will send that read through the chat's egress proxy;
-        # without the preload it would leave by the host's own network.
+        # without the preload it would leave by the host's own network. A
+        # member's own Claude Code reaching its scratch through the platform
+        # (``relayed``) runs on that member's computer, which is not the
+        # platform's: its WebFetch reads the page from there, on the member's
+        # own network, as it does in a room.
         refused = ["Agent", "Task", "EnterWorktree", "ExitWorktree"]
-        if PAGE_TRANSPORT in os.environ.get("BUN_OPTIONS", ""):
+        if not relayed and PAGE_TRANSPORT in os.environ.get("BUN_OPTIONS", ""):
             env["CHEESE_WEBFETCH_EGRESS"] = webfetch_egress()
-        else:
+        elif not relayed:
             refused.append("WebFetch")
         command.extend(["--disallowedTools", ",".join(refused)])
     # A kind of session that holds fewer tools than the table (`CHEESE_TOOLS`,
@@ -623,7 +669,9 @@ def prepare(
     launch = {
         # The session enters its own namespace first, where the project is at
         # `workspace`; `cwd` is where this host holds it, for starting there.
-        "command": command if local else [*helper, "enter", str(target_path), *command],
+        # A member's own sits where it is, kept to its own seat (`enter`)
+        # unless it is not kept at all.
+        "command": [*helper, "enter", str(target_path), *command] if kept else command,
         "env": env,
         "cwd": start if local else str(workspace),
         "workspace": start,
@@ -631,6 +679,119 @@ def prepare(
     }
     (directory / "launch.json").write_text(json.dumps(launch))
     return launch
+
+
+def _seat_only(home, seat, beside, claude="claude"):
+    """What the session's namespace leaves it of each root on this host
+    (`namespace._keep_only`, `namespace._keep_own`), as ``[root, [kept...],
+    [kept read-only...]]``, an outer root before one inside what it keeps. A
+    kept path may be a file. The launch names the roots (`device_launch`,
+    `machine_launcher`); a session it did not launch has none.
+
+    A member's own Claude Code keeps, of its machine owner's home, only what it
+    runs on: the enrollment's root, narrowed below; the build it runs
+    (``claude``), the file alone and the file a link to it names, read-only;
+    on a Mac the login Keychain, which the seat's `security` opens to read and
+    renew its login; and the project where an executor on this machine holds
+    it (``beside``). Of the enrollment's root it keeps the rooms, the runners'
+    state and the logins, each narrowed below, and the programs the platform
+    placed there (`runtime`, among them the Python this client and the hooks
+    run on, `place.PLATFORM_PYTHON`, and `toolchain`), read-only. The rest of
+    the root is nothing it needs and some of it is not its to read: the forge
+    proxy's signing key, the machine's other enrollments, every seat's
+    launcher. The rest of the owner's home, their own keys and documents among
+    it, is nothing it needs either, and `SendUserFile` hands a person any file
+    it can read.
+
+    Of the rooms, its own room's home, and that project when it is among them,
+    but none of that room's own transcript directory, which holds the seats'
+    transcripts from before each kept its own; of the room's seats, its own,
+    which holds its transcripts, each of them what its session was given as
+    sent, a person's private input among it; of the runners' state, its own
+    runner's, whose journal records what its tools read and were told; of the
+    rooms' temporary directories, its own room's. A member's own
+    Claude Code also keeps, of the machine's logins, the one it signs in with,
+    and nothing of the checkouts rooms kept there."""
+    owner = os.environ.get("CHEESE_OWNER_HOME")
+    homes = os.environ.get("CHEESE_HOMES_ROOT")
+
+    def within(path, root):
+        return bool(root) and (path == root or path.startswith(root + "/"))
+
+    build = os.path.abspath(shutil.which(claude) or claude)
+    builds = sorted({build, os.path.realpath(build)})
+    enrollment = (
+        os.path.join(owner, os.environ.get("CHEESE_PROFILE_ROOT", ".cheese"))
+        if owner
+        else None
+    )
+    runs_on = [
+        enrollment,
+        *(
+            [os.path.join(owner or "", "Library/Keychains")]
+            if sys.platform == "darwin"
+            else []
+        ),
+        *beside,
+    ]
+
+    def under(root, paths):
+        return sorted(
+            {path for path in paths if path and path != root and within(path, root)}
+        )
+
+    # The room's transcripts are every seat's from before each kept its own
+    # (`device_launch`); a seat still linked to them is not kept from them.
+    room_transcripts = os.path.join(str(home), ".claude", "projects")
+    own_transcripts = os.path.realpath(os.path.join(str(seat), ".claude", "projects"))
+    if within(own_transcripts, os.path.realpath(room_transcripts)):
+        room_transcripts = None
+    env = os.environ.get
+    roots = (
+        (
+            owner,
+            under(owner, runs_on),
+            under(owner, [path for path in builds if not within(path, enrollment)]),
+        ),
+        (
+            enrollment,
+            under(
+                enrollment,
+                [homes, env("CHEESE_RUNNERS_ROOT"), env("CHEESE_LOGINS_ROOT"), *beside],
+            ),
+            under(
+                enrollment,
+                [
+                    os.path.join(enrollment or "", "runtime"),
+                    os.path.join(enrollment or "", "toolchain"),
+                    *builds,
+                ],
+            ),
+        ),
+        (homes, [home] + [path for path in beside if within(path, homes)], []),
+        (room_transcripts, [], []),
+        (env("CHEESE_SEATS_ROOT"), [seat], []),
+        (env("CHEESE_RUNNERS_ROOT"), [env("CHEESE_RUNNER_STATE")], []),
+        (env("CHEESE_TMPS_ROOT"), [env("TMPDIR")], []),
+        (env("CHEESE_LOGINS_ROOT"), [env("CLAUDE_SECURESTORAGE_CONFIG_DIR")], []),
+        (env("CHEESE_WORKS_ROOT"), [], []),
+    )
+    narrowed = []
+    for cover, kept, read_only in roots:
+        kept = [str(path) for path in kept if path]
+        read_only = [str(path) for path in read_only]
+        # A root an outer one hides, beside everything that one keeps (`work`
+        # under the enrollment's root), is hidden with it: nothing to narrow.
+        if cover and not any(
+            within(cover, outer)
+            and not any(within(cover, keep) for keep in [*keeps, *unwritable])
+            for outer, keeps, unwritable in narrowed
+        ):
+            narrowed.append((cover, kept, read_only))
+    return [
+        [cover, kept, *([read_only] if read_only else [])]
+        for cover, kept, read_only in narrowed
+    ]
 
 
 #: The build's own tools a narrowed session is refused unless it holds them.
@@ -1137,28 +1298,6 @@ def probed(config, call):
     return bool(named) and (call.get("tool_input") or {}).get("file_path") == named
 
 
-def own_memory(config, call):
-    """A file tool on the session's memory tree, which lives on this host
-    (`prepare`'s `central_memory`). The plugin has already spelled the path
-    out; it is admitted only when it is the very file that path names inside
-    the tree. Nothing that resolves outside it, and nothing reached through a
-    link inside it: whose memory a call touches is read off the path it names
-    (`memory.files.private_owner`), so a `team/` path that leads into somebody's
-    `private/` would hand that person's memory to whoever reads the call."""
-    if call.get("tool_name") not in NATIVE_TOOLS or not config.get("central_memory"):
-        return False
-    tool_input = call.get("tool_input") or {}
-    path = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
-    root = os.path.normpath(config["central_memory"])
-    named = os.path.normpath(path)
-    if not named.startswith(root + os.sep):
-        return False
-    real_root = os.path.realpath(root)
-    return os.path.realpath(named) == os.path.join(
-        real_root, os.path.relpath(named, root)
-    )
-
-
 def gateway(config):
     """Serve this session's MCP servers to its Claude Code (`mcp_gateway`).
 
@@ -1269,7 +1408,7 @@ def main():
             print(json.dumps(decision))
     elif args.mode == "guard":
         call = json.load(sys.stdin)
-        if own_output(config, call) or own_memory(config, call) or probed(config, call):
+        if own_output(config, call) or probed(config, call):
             return
         print(
             json.dumps(
@@ -1305,12 +1444,17 @@ def main():
             home_override=os.environ["HOME"],
             config_override=config_dir,
             workspace_override=os.environ["CHEESE_WORK"],
+            version=checked_version(args.args[0]),
         )
+        mark_launch("bootstrap_prepared")
         os.chdir(launch["cwd"])
-        run_in_place(
-            launch["command"],
-            with_gateway(launch["execution"], dict(os.environ, **launch["env"])),
-        )
+        # The marks are the runner's to report, not the session's to inherit.
+        env = dict(os.environ, **launch["env"])
+        env.pop(LAUNCH_MARKS_FILE, None)
+        env.pop(CLAUDE_CHECKED, None)
+        env = with_gateway(launch["execution"], env)
+        mark_launch("bootstrap_gateway_started")
+        run_in_place(launch["command"], env)
     elif args.mode == "context":
         sync_context(args.config)
     elif args.mode == "catch-up":

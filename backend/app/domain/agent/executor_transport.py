@@ -87,10 +87,10 @@ READ_ONLY_REFUSED = (
 # 而这一次要把改动带出机器（同步、项目的 MCP 服务），或者机器不归它独占、它只能读
 # （`routes/execution.py`）。两种都不是故障。
 SCRATCH_REFUSED = (
-    "这个会话在支线里，改动留不下：不能同步改动，也不能用项目的 MCP 服务；工作机器"
+    "这个会话在讨论串里，改动留不下：不能同步改动，也不能用项目的 MCP 服务；工作机器"
     "不归这个会话独占时（整台机器授权的设备、整台云虚拟机），只能读文件。这由会话所在"
     "的位置决定，不由机器决定：不是故障，重试或换机器结果都一样；有人要做这件事时，"
-    "用 cheese_task(action=open) 把支线转为任务。"
+    "用 cheese_task(action=open) 把讨论串转为任务。"
 )
 
 # 链路断在这次调用的半路（`_link_interrupted`）。机器多半几秒后就回来，所以不是
@@ -424,11 +424,29 @@ def to_machine(text, seen, workspace):
     of its own (``seen``: the placeholder a session starts at before its
     lease, or a member's own Claude Code's directory when its executor is on
     another machine) spelled where the executor holds the project. A Windows
-    session host's shell spells that directory the Git Bash way, so both
-    spellings are."""
-    for spelled in {seen, session_path(seen)}:
+    session host's shell spells that directory the Git Bash way and its file
+    tools with forward slashes (`proxy.js`), so all three spellings are."""
+    for spelled in {seen, session_path(seen), seen.replace("\\", "/")}:
         text = text.replace(spelled, workspace)
     return text
+
+
+def spelled_on_machine(method, params, seen, workspace):
+    """``params`` of one executor call with the paths the session names from
+    ``seen`` (`to_machine`) spelled where the executor holds them: a file
+    tool's paths and a command, and a shell's body, directory and path."""
+    if params and method == "invoke":
+        params = {**params, "args": dict(params.get("args", {}))}
+        for field in ("file_path", "path", "notebook_path", "command"):
+            value = params["args"].get(field)
+            if isinstance(value, str):
+                params["args"][field] = to_machine(value, seen, workspace)
+    if params and method == "control":
+        params = dict(params)
+        for field in ("body", "cwd", "path"):
+            if isinstance(params.get(field), str):
+                params[field] = to_machine(params[field], seen, workspace)
+    return params
 
 
 def read_file_on_the_machine(invoke, path, request_id):
@@ -1410,21 +1428,7 @@ class RemoteClient:
                 # own path into it for every call, not only the one that
                 # resolved. A room's session has the two equal.
                 original_workspace, workspace = workspace, working
-            if params and method == "invoke":
-                params = {**params, "args": dict(params.get("args", {}))}
-                for field in ("file_path", "path", "notebook_path", "command"):
-                    value = params["args"].get(field)
-                    if isinstance(value, str):
-                        params["args"][field] = to_machine(
-                            value, original_workspace, workspace
-                        )
-            if params and method == "control":
-                params = dict(params)
-                for field in ("body", "cwd", "path"):
-                    if isinstance(params.get(field), str):
-                        params[field] = to_machine(
-                            params[field], original_workspace, workspace
-                        )
+            params = spelled_on_machine(method, params, original_workspace, workspace)
             target_file = self.config.get("target_file")
             if target_file and changed_lease:
                 tree = self.call("context_fs", {"operation": "tree"})
@@ -1454,6 +1458,16 @@ class RemoteClient:
                             else "The project's tool hooks now apply; issue it again."
                         )
                     )
+        elif self.config.get("relayed") and self.config.get("virtual_workspace"):
+            # A member's own Claude Code sees its private chat's scratch from a
+            # directory of its own on its computer (`client.prepare`,
+            # ``apart``); the scratch is the container's `/work`.
+            params = spelled_on_machine(
+                method,
+                params,
+                self.config["virtual_workspace"],
+                self.config["workspace"],
+            )
         if method == "take":
             # Only the hands: whoever asked (pi's `Machine.take`) reads the
             # project's instructions itself.
@@ -1482,7 +1496,9 @@ class RemoteClient:
             params = {**params, "spec": self.config["mcp_commands"][params["server"]]}
         if method in {"invoke", "mcp"} and params and self.local(params.get("server")):
             params = {**params, **self._local_start(params["server"])}
-        if self.config.get("kind") == "device":
+        # A private chat's scratch reached through the platform (``relayed``)
+        # is called the way a machine's executor is: over the platform's route.
+        if self.config.get("kind") == "device" or self.config.get("relayed"):
             deadline = min(
                 operation_deadline, time.monotonic() + CONNECT_RETRY_WINDOW_S
             )

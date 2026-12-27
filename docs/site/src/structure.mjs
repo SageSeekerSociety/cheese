@@ -18,7 +18,7 @@ export const SECTIONS = [
     ['协作', ['teams', 'projects', 'rooms', 'agents', 'tasks', 'inbox', 'routines']],
     ['交付', ['files', 'submissions', 'accept', 'sites']],
     ['教学', ['challenges', 'spaces']],
-    ['资源', ['environment', 'devices', 'quota', 'rewards', 'feedback']],
+    ['资源', ['environment', 'devices', 'models', 'quota', 'rewards', 'feedback']],
     ['扩展', ['connections', 'skills']],
     ['账号', ['account']],
   ]],
@@ -54,6 +54,12 @@ export const REDIRECTS = {
   ...Object.fromEntries(SPACE_SECTIONS.map((a) => [`challenges#${a}`, a === 'spaces' ? 'spaces' : `spaces#${a}`])),
   // 设备与环境 was split: choosing an environment moved to its own page.
   ...Object.fromEntries(['topic-environment', 'cloud-busy'].map((a) => [`devices#${a}`, `environment#${a}`])),
+  // 团队的模型连接 moved off 自有设备 to a page of its own.
+  ...Object.fromEntries(
+    ['own-claude-code', 'own-claude-code-connections', 'own-claude-code-account', 'own-claude-code-model-service'].map(
+      (a) => [`devices#${a}`, `models#${a}`]
+    )
+  ),
   // 频道 was tightened: the routine-run section became its own page, and two sections folded into others.
   'rooms#routine-runs': 'routines#runs',
   'rooms#channel-overview': 'rooms#topic-layout',

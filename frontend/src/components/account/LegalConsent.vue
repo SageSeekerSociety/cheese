@@ -8,7 +8,9 @@
         </span>
       </template>
     </v-checkbox>
-    <p v-if="loadError" class="legal-consent__error">{{ loadError }}</p>
+    <Transition v-if="loadError" name="m-fade" appear>
+      <p class="legal-consent__error">{{ loadError }}</p>
+    </Transition>
 
     <ConfirmDialog
       v-model="prompting"

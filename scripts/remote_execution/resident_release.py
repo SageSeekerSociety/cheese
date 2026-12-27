@@ -12,6 +12,7 @@ from model_fixture import log
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
 
+from app.domain.agent import device_link
 from app.domain.agent.device_hub import HubScreen
 from app.domain.agent.device_provider import DeviceChannel
 from app.domain.agent.harness.claude_code.remote_execution import release
@@ -24,6 +25,40 @@ def claude_of(session):
     ).stdout.split()
     assert len(children) == 1, children
     return children[0]
+
+
+class Connector:
+    """The machine's connector as a release reaches it: its commands run here,
+    and its calls go to the session the runner holds."""
+
+    def __init__(self, session):
+        self.session = session
+        self.calls = 0
+
+    async def exec(self, device, command, *, stdin, timeout):
+        self.calls += 1
+        # The connector runs the platform's Python by its wire name on the one
+        # it placed (`host.execArgv`); here, this one.
+        if command[0] == device_link.PYTHON:
+            command = [sys.executable, *command[1:]]
+        result = await asyncio.to_thread(
+            subprocess.run,
+            command,
+            input=stdin,
+            text=True,
+            capture_output=True,
+            timeout=timeout,
+        )
+        return {
+            "exit": result.returncode,
+            "stdout": result.stdout,
+            "stderr": result.stderr,
+        }
+
+    async def call_executor(self, device, state, method, params, timeout):
+        # What the connector relays to the runner's socket.
+        assert state == str(self.session.state)
+        return await asyncio.to_thread(self.session.call, method, params, timeout)
 
 
 def main():
@@ -61,32 +96,8 @@ def main():
     def before_turn(session, home):
         release.sources = lambda: current
 
-        class Hub:
-            calls = 0
-
-            async def exec(self, device, command, *, stdin, timeout):
-                self.calls += 1
-                result = await asyncio.to_thread(
-                    subprocess.run,
-                    command,
-                    input=stdin,
-                    text=True,
-                    capture_output=True,
-                    timeout=timeout,
-                )
-                return {
-                    "exit": result.returncode,
-                    "stdout": result.stdout,
-                    "stderr": result.stderr,
-                }
-
-            async def call_executor(self, device, state, method, params, timeout):
-                # What the connector relays to the runner's socket.
-                assert state == str(session.state)
-                return await asyncio.to_thread(session.call, method, params, timeout)
-
         channel = object.__new__(DeviceChannel)
-        channel._hub = hub = Hub()
+        channel._hub = hub = Connector(session)
         # The seat a release lands in is the screen's (`place.seat_dir`), and
         # the session this fixture started is the one acceptance's place names
         # — no teammate, so the seat an empty handle names. A release aimed at

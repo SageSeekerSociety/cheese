@@ -10,9 +10,7 @@
       <NavLink to="/account/signin" class="account-link">{{ t('account.signUp.signIn') }}</NavLink>
     </AccountHeading>
 
-    <v-alert v-if="error" closable type="error" variant="tonal" density="comfortable" class="mb-6">
-      {{ error }}
-    </v-alert>
+    <FoldAlert :text="error" closable class="mb-6" />
 
     <v-form @submit.prevent="submit">
       <AccountField :label="t('account.field.username')" input-id="signup-username">
@@ -76,17 +74,19 @@
         />
       </AccountField>
 
-      <AccountField v-if="showInviteCode" :label="t('account.invitationCode')" input-id="signup-invite-code">
-        <v-text-field
-          id="signup-invite-code"
-          v-model="inviteCode"
-          autocomplete="off"
-          autocapitalize="none"
-          autocorrect="off"
-          spellcheck="false"
-          v-bind="inviteCodeProps"
-        />
-      </AccountField>
+      <FoldTransition :open="showInviteCode">
+        <AccountField :label="t('account.invitationCode')" input-id="signup-invite-code">
+          <v-text-field
+            id="signup-invite-code"
+            v-model="inviteCode"
+            autocomplete="off"
+            autocapitalize="none"
+            autocorrect="off"
+            spellcheck="false"
+            v-bind="inviteCodeProps"
+          />
+        </AccountField>
+      </FoldTransition>
 
       <LegalConsent
         ref="consentRef"
@@ -126,6 +126,8 @@ import LegalConsent from '@/components/account/LegalConsent.vue'
 import PasswordField from '@/components/account/PasswordField.vue'
 import BaseButton from '@/components/base/BaseButton.vue'
 import NavLink from '@/components/common/NavLink.vue'
+import FoldAlert from '@/components/motion/FoldAlert.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 import { toTypedSchema } from '@/lib/zodTypedSchema'
 

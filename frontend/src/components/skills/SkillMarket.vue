@@ -15,6 +15,7 @@
 import { computed } from 'vue'
 
 import BaseLoadError from '@/components/base/BaseLoadError.vue'
+import SlidingMark from '@/components/motion/SlidingMark.vue'
 import { t } from '@/i18n'
 import { skillIcon } from '@/lib/skillIcons'
 
@@ -117,6 +118,7 @@ const cards = computed(() => {
         >
           {{ t(tab.label) }}
         </button>
+        <SlidingMark kind="pill" class="market__mark" />
       </div>
     </div>
 
@@ -158,7 +160,7 @@ const cards = computed(() => {
           <button
             v-if="card.kind !== 'mcp' && card.url !== ''"
             type="button"
-            class="mcard__add"
+            class="mcard__add pressable pressable--icon"
             :disabled="scanning || !deviceId || saving"
             :aria-label="t('work.room.skills.marketInstall')"
             :title="deviceId ? t('work.room.skills.marketInstall') : t('work.room.skills.noMachine')"
@@ -171,7 +173,7 @@ const cards = computed(() => {
           }}</span>
         </article>
       </div>
-      <p v-if="market.notes.length" class="market__note t-meta-read">{{ market.notes.join('；') }}</p>
+      <p v-for="note in market.notes" :key="note" class="market__note t-meta-read">{{ note }}</p>
     </template>
   </section>
 </template>
@@ -199,19 +201,25 @@ const cards = computed(() => {
    按钮自己挂 .t-meta-read 会被它按回继承值（16px）。放在容器上，按钮 font:inherit
    正好接住。 */
 .market__tabs {
+  position: relative;
   display: flex;
   gap: 4px;
   margin-inline-start: auto;
 }
 .market__tab {
+  position: relative;
+  z-index: 1;
   padding: 4px 10px;
   border: 0;
   border-radius: var(--radius-pill);
   background: transparent;
   cursor: pointer;
 }
-.market__tab--on {
+.sliding-mark.market__mark {
   background: var(--fill);
+  border-radius: var(--radius-pill);
+}
+.market__tab--on {
   font-weight: 600;
 }
 .market__note {

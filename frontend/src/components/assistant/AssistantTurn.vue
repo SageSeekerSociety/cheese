@@ -11,23 +11,28 @@
         :aria-expanded="checklistOpen"
         @click="checklistOpen = !checklistOpen"
       >
-        <v-icon size="16" class="at__chev" :class="{ 'at__chev--open': checklistOpen }">mdi-chevron-right</v-icon>
+        <FoldChevron :open="checklistOpen" />
         {{ t('tasks.assistant.checklist.folded', { done: checklistDone, total: checklist.length }) }}
       </button>
-      <ol v-if="!checklistFoldable || checklistOpen" class="at__todo-list">
-        <li v-for="(item, i) in checklist" :key="i" class="at__todo-item" :class="`at__todo-item--${item.status}`">
-          <span class="at__todo-mark" role="img" :aria-label="t(CHECKLIST_SAID[item.status])">
-            <v-icon v-if="item.status === 'completed'" size="14">mdi-check</v-icon>
-            <span v-else-if="item.status === 'in_progress'" class="at__todo-dot" />
-            <span v-else class="at__todo-ring" />
-          </span>
-          <span data-user-content>{{ item.content }}</span>
-        </li>
-      </ol>
+      <FoldTransition :open="!checklistFoldable || checklistOpen">
+        <ol class="at__todo-list" :class="{ 'at__todo-list--under': checklistFoldable }">
+          <li v-for="(item, i) in checklist" :key="i" class="at__todo-item" :class="`at__todo-item--${item.status}`">
+            <span class="at__todo-mark" role="img" :aria-label="t(CHECKLIST_SAID[item.status])">
+              <Transition name="m-fade">
+                <v-icon v-if="item.status === 'completed'" size="14">mdi-check</v-icon>
+                <span v-else-if="item.status === 'in_progress'" class="at__todo-dot" />
+                <span v-else class="at__todo-ring" />
+              </Transition>
+            </span>
+            <span data-user-content>{{ item.content }}</span>
+          </li>
+        </ol>
+      </FoldTransition>
     </section>
     <template v-for="piece in pieces" :key="piece.key">
       <slot v-if="piece.kind === 'text'" name="text" :text="piece.text" />
-      <template v-else>
+      <!-- Answered: the steps fold up under one line; the line and its list are one block, so no gap is left over. -->
+      <div v-else class="at__piece">
         <button
           v-if="foldable(piece.steps)"
           type="button"
@@ -36,60 +41,73 @@
           :data-testid="'turn-steps-fold'"
           @click="toggle(piece.key)"
         >
-          <v-icon size="16" class="at__chev" :class="{ 'at__chev--open': opened.has(piece.key) }"
-            >mdi-chevron-right</v-icon
-          >
+          <FoldChevron :open="opened.has(piece.key)" />
           {{ folded(piece.steps) }}
         </button>
-        <ul v-if="!foldable(piece.steps) || opened.has(piece.key)" class="at__steps">
-          <template v-for="row in stepRows(piece.steps)" :key="row.key">
-            <li v-if="row.kind === 'reads'" class="at__step" :class="`at__step--${readsState(row.steps)}`">
-              <span class="at__ico" aria-hidden="true">
-                <span v-if="readsState(row.steps) === 'run'" class="at__spin" />
-                <v-icon v-else size="14">mdi-check</v-icon>
-              </span>
-              <span class="at__verb">{{ readsLine(row.steps) }}</span>
-              <ul class="at__steps at__reads">
-                <li v-for="read in row.steps" :key="read.key" class="at__step">
-                  <span>{{ read.verb }}</span>
-                  <span v-if="read.arg" class="at__arg" data-user-content>{{ read.arg }}</span>
-                </li>
-              </ul>
-            </li>
-            <li v-else class="at__step" :class="[`at__step--${row.step.state}`, { 'at__step--act': acts(row.step) }]">
-              <span class="at__ico" aria-hidden="true">
-                <span v-if="row.step.state === 'run'" class="at__spin" />
-                <v-icon v-else-if="row.step.state === 'done'" size="14">mdi-check</v-icon>
-                <v-icon v-else size="14">mdi-close</v-icon>
-              </span>
-              <button
-                v-if="row.step.subagent?.steps.length"
-                type="button"
-                class="at__sub-open"
-                :aria-expanded="opened.has(`sub-${row.step.key}`)"
-                @click="toggle(`sub-${row.step.key}`)"
+        <FoldTransition :open="!foldable(piece.steps) || opened.has(piece.key)">
+          <ul class="at__steps" :class="{ 'at__steps--under': foldable(piece.steps) }">
+            <template v-for="row in stepRows(piece.steps)" :key="row.key">
+              <li v-if="row.kind === 'reads'" class="at__step" :class="`at__step--${readsState(row.steps)}`">
+                <span class="at__ico" aria-hidden="true">
+                  <Transition name="m-fade">
+                    <span v-if="readsState(row.steps) === 'run'" class="at__spin" />
+                    <v-icon v-else size="14">mdi-check</v-icon>
+                  </Transition>
+                </span>
+                <span class="at__verb">{{ readsLine(row.steps) }}</span>
+                <ul class="at__steps at__reads">
+                  <li v-for="read in row.steps" :key="read.key" class="at__step">
+                    <span>{{ read.verb }}</span>
+                    <span v-if="read.arg" class="at__arg" data-user-content>{{ read.arg }}</span>
+                  </li>
+                </ul>
+              </li>
+              <li
+                v-else
+                class="at__step"
+                :class="[
+                  `at__step--${row.step.state}`,
+                  { 'at__step--act': acts(row.step), 'at__step--sub': row.step.subagent },
+                ]"
               >
-                <span class="at__verb">{{ row.step.verb }}</span>
-                <span v-if="row.step.arg" class="at__arg" data-user-content>{{ row.step.arg }}</span>
-              </button>
-              <template v-else>
-                <span class="at__verb">{{ row.step.verb }}</span>
-                <span v-if="row.step.arg" class="at__arg" data-user-content>{{ row.step.arg }}</span>
-              </template>
-              <span v-if="row.step.subagent" class="at__sub-state">{{
-                t(`tasks.assistant.subagent.${row.step.subagent.status}`)
-              }}</span>
-              <span v-if="row.step.state === 'failed' && row.step.error" class="at__err">{{ row.step.error }}</span>
-              <ul v-if="row.step.subagent && opened.has(`sub-${row.step.key}`)" class="at__steps at__sub-steps">
-                <li v-for="done in row.step.subagent.steps" :key="done.key" class="at__step">
-                  <span class="at__verb">{{ done.verb }}</span>
-                  <span v-if="done.arg" class="at__arg" data-user-content>{{ done.arg }}</span>
-                </li>
-              </ul>
-            </li>
-          </template>
-        </ul>
-      </template>
+                <span class="at__ico" aria-hidden="true">
+                  <Transition name="m-fade">
+                    <span v-if="row.step.state === 'run'" class="at__spin" />
+                    <v-icon v-else-if="row.step.state === 'done'" size="14">mdi-check</v-icon>
+                    <v-icon v-else size="14">mdi-close</v-icon>
+                  </Transition>
+                </span>
+                <button
+                  v-if="row.step.subagent?.steps.length"
+                  type="button"
+                  class="at__sub-open"
+                  :aria-expanded="opened.has(`sub-${row.step.key}`)"
+                  @click="toggle(`sub-${row.step.key}`)"
+                >
+                  <span class="at__verb">{{ row.step.verb }}</span>
+                  <span v-if="row.step.arg" class="at__arg" data-user-content>{{ row.step.arg }}</span>
+                </button>
+                <template v-else>
+                  <span class="at__verb">{{ row.step.verb }}</span>
+                  <span v-if="row.step.arg" class="at__arg" data-user-content>{{ row.step.arg }}</span>
+                </template>
+                <span v-if="row.step.subagent" class="at__sub-state">{{
+                  t(`tasks.assistant.subagent.${row.step.subagent.status}`)
+                }}</span>
+                <span v-if="row.step.state === 'failed' && row.step.error" class="at__err">{{ row.step.error }}</span>
+                <FoldTransition v-if="row.step.subagent" :open="opened.has(`sub-${row.step.key}`)">
+                  <ul class="at__steps at__sub-steps">
+                    <li v-for="done in row.step.subagent.steps" :key="done.key" class="at__step">
+                      <span class="at__verb">{{ done.verb }}</span>
+                      <span v-if="done.arg" class="at__arg" data-user-content>{{ done.arg }}</span>
+                    </li>
+                  </ul>
+                </FoldTransition>
+              </li>
+            </template>
+          </ul>
+        </FoldTransition>
+      </div>
     </template>
 
     <section
@@ -153,6 +171,9 @@
         <BaseButton size="sm" kind="ghost" @click="emit('undoAll', undoRows(change))">{{
           t('tasks.assistant.changes.undoAll')
         }}</BaseButton>
+      </footer>
+      <footer v-else-if="change.noUndo" class="at__card-f">
+        <span>{{ change.noUndo }}</span>
       </footer>
     </section>
 
@@ -229,6 +250,8 @@ import { useI18n } from 'vue-i18n'
 import AgentProposal from '@/components/agent/AgentProposal.vue'
 import AssistantRuleCard from '@/components/assistant/AssistantRuleCard.vue'
 import BaseButton from '@/components/base/BaseButton.vue'
+import FoldChevron from '@/components/motion/FoldChevron.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { foldedLine, readsLine, stepRows } from '@/lib/assistantView'
 import { fmtBytes } from '@/lib/changesTree'
 import { leafOf } from '@/lib/libraryFolders'
@@ -348,17 +371,16 @@ function undoable(change: PanelChange): number {
 }
 
 /* 分身做过的几步：缩在它那一行下面，左边一条细线连着。 */
+
 .at__steps.at__sub-steps {
-  flex-basis: 100%;
   padding-left: 12px;
-  margin: 2px 0 2px 6px;
+  margin: 8px 0 2px 6px;
   border-left: 1px solid var(--line);
 }
 
 .at__todo {
   display: flex;
   flex-direction: column;
-  gap: 4px;
   padding: 8px 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
@@ -373,6 +395,10 @@ function undoable(change: PanelChange): number {
   list-style: none;
 }
 
+.at__todo-list--under {
+  margin-top: 4px;
+}
+
 .at__todo-item {
   display: flex;
   gap: 8px;
@@ -380,6 +406,7 @@ function undoable(change: PanelChange): number {
   font-size: 13px;
   line-height: var(--lh-13);
   color: var(--text);
+  transition: color var(--dur-base) var(--ease-standard);
 }
 
 .at__todo-item--completed {
@@ -391,14 +418,20 @@ function undoable(change: PanelChange): number {
   color: var(--ink);
 }
 
-.at__todo-mark {
-  display: inline-flex;
+.at__todo-mark,
+.at__ico {
+  display: inline-grid;
   flex-shrink: 0;
-  align-items: center;
+  place-items: center;
   align-self: center;
-  justify-content: center;
   width: 14px;
   height: 14px;
+}
+
+/* 一步做完：转圈和勾在同一格里交接。 */
+.at__todo-mark > *,
+.at__ico > * {
+  grid-area: 1 / 1;
 }
 
 .at__todo-item--completed .at__todo-mark {
@@ -436,18 +469,17 @@ function undoable(change: PanelChange): number {
   line-height: var(--lh-13);
   color: var(--muted);
   border-radius: var(--radius-sm);
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 
 .at__fold:hover {
   color: var(--ink);
 }
 
-.at__chev {
-  transition: transform var(--dur-quick) var(--ease-standard);
-}
-
-.at__chev--open {
-  transform: rotate(90deg);
+.at__piece {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
 
 .at__steps {
@@ -457,6 +489,10 @@ function undoable(change: PanelChange): number {
   padding: 0;
   margin: 0;
   list-style: none;
+}
+
+.at__steps--under {
+  margin-top: 8px;
 }
 
 .at__step {
@@ -469,14 +505,17 @@ function undoable(change: PanelChange): number {
   color: var(--muted);
 }
 
-.at__ico {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  align-self: center;
+/* 分身那一行底下能展开：行距由展开的那块自己带着，收完不会剩 6px 再一跳。 */
+.at__step--sub {
+  row-gap: 0;
+}
+
+.at__step--sub > .m-fold {
+  flex-basis: 100%;
+}
+
+.at__step--sub > .at__err {
+  margin-top: 6px;
 }
 
 .at__step--done .at__ico {
@@ -583,6 +622,7 @@ function undoable(change: PanelChange): number {
   gap: 2px;
   align-items: center;
   border-radius: var(--radius-sm);
+  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 
 .at__row:hover {

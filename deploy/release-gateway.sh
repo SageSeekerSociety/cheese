@@ -32,6 +32,15 @@ export GATEWAY_CONFIG="$release_dir/config.yaml"
 export GATEWAY_PROXY_DIR="$gateway_home/proxy"
 export GATEWAY_PROXY_STATE_DIR="$gateway_home/proxy-state"
 project=cheese-gateway
+# The app network (compose project `cheese`) and the host's own address on it.
+# The proxy lets only requests from that subnet, other than the host's, write
+# to the gateway (deploy/compose/gateway-proxy.cfg): the backend is on it.
+read -r GATEWAY_APP_SUBNET GATEWAY_APP_HOST < <(
+  docker network inspect cheese_default --format '{{range .IPAM.Config}}{{.Subnet}} {{.Gateway}}{{"\n"}}{{end}}' | head -n 1
+) || true
+[[ -n "${GATEWAY_APP_SUBNET:-}" && -n "${GATEWAY_APP_HOST:-}" ]] \
+  || { echo 'Cannot read the app network (cheese_default) subnet and gateway.' >&2; exit 1; }
+export GATEWAY_APP_SUBNET GATEWAY_APP_HOST
 compose=(docker compose --env-file "$env_file" -f "$here/compose/docker-compose.gateway.yml" -p "$project")
 # How long the color traffic left may keep serving the streams it already has.
 # The proxy's own inactivity timeouts are the same length, and a soft-stopped

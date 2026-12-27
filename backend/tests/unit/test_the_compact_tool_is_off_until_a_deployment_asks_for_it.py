@@ -81,10 +81,13 @@ def test_the_table_holds_the_row_whether_or_not_a_deployment_offers_it():
 
 
 def test_a_deployment_that_has_not_asked_is_offered_everything_else():
-    asked = offered({"CHEESE_COMPACT_TOOL": "1"})
+    # A session whose harness keeps room memory is offered every tool there is
+    # (`cheese_memory` follows its own switch), so only this switch differs.
+    keeps = {"CHEESE_KEEPS_MEMORY": "1"}
+    asked = offered({**keeps, "CHEESE_COMPACT_TOOL": "1"})
     assert cheese.COMPACT_TOOL in asked
     assert asked == _keys(cheese.PLATFORM_TOOLS.schemas())
-    assert offered({}) == asked - {cheese.COMPACT_TOOL}
+    assert offered(keeps) == asked - {cheese.COMPACT_TOOL}
 
 
 @pytest.mark.parametrize(

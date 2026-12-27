@@ -122,7 +122,7 @@ const TOOL_ICON: Record<SketchTool, string> = {
     <div class="sketch-toolbar__scroll">
       <button
         type="button"
-        class="sketch-toolbar__tool"
+        class="sketch-toolbar__tool pressable pressable--icon"
         :class="{ 'is-active': props.tool === 'select' }"
         :disabled="props.canSelect === false"
         :aria-pressed="props.tool === 'select'"
@@ -137,7 +137,7 @@ const TOOL_ICON: Record<SketchTool, string> = {
         v-for="item in DRAW_TOOLS"
         :key="item"
         type="button"
-        class="sketch-toolbar__tool"
+        class="sketch-toolbar__tool pressable pressable--icon"
         :class="{ 'is-active': props.tool === item }"
         :aria-pressed="props.tool === item"
         :aria-label="t(`design.tools.${item}`)"
@@ -187,7 +187,7 @@ const TOOL_ICON: Record<SketchTool, string> = {
       <span class="sketch-toolbar__gap" />
       <button
         type="button"
-        class="sketch-toolbar__tool"
+        class="sketch-toolbar__tool pressable pressable--icon"
         :disabled="!canUndo"
         aria-keyshortcuts="Meta+Z Control+Z"
         :aria-label="canUndo ? t('design.undo') : t('design.reasonNoUndo')"
@@ -198,7 +198,7 @@ const TOOL_ICON: Record<SketchTool, string> = {
       </button>
       <button
         type="button"
-        class="sketch-toolbar__tool"
+        class="sketch-toolbar__tool pressable pressable--icon"
         :disabled="!canRedo"
         aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z Control+Y"
         :aria-label="canRedo ? t('design.redo') : t('design.reasonNoRedo')"
@@ -209,7 +209,7 @@ const TOOL_ICON: Record<SketchTool, string> = {
       </button>
       <button
         type="button"
-        class="sketch-toolbar__tool"
+        class="sketch-toolbar__tool pressable pressable--icon"
         :disabled="!hasStrokes"
         :aria-label="clearTitle"
         :title="clearTitle"
@@ -218,16 +218,18 @@ const TOOL_ICON: Record<SketchTool, string> = {
         <i class="mdi mdi-delete-sweep-outline sketch-toolbar__icon" aria-hidden="true" />
       </button>
     </div>
-    <input
-      v-if="hasStrokes"
-      v-model="note"
-      type="text"
-      class="sketch-toolbar__note"
-      autocomplete="off"
-      :placeholder="t('design.notePlaceholder')"
-      :aria-label="t('design.notePlaceholder')"
-      @keydown.enter="onNoteEnter"
-    />
+    <Transition name="m-fade">
+      <input
+        v-if="hasStrokes"
+        v-model="note"
+        type="text"
+        class="sketch-toolbar__note"
+        autocomplete="off"
+        :placeholder="t('design.notePlaceholder')"
+        :aria-label="t('design.notePlaceholder')"
+        @keydown.enter="onNoteEnter"
+      />
+    </Transition>
     <button
       type="button"
       class="is-primary"

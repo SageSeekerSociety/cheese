@@ -24,6 +24,8 @@ import ReviewCommentCard from '../review/ReviewCommentCard.vue'
 import ChangesDiff from './ChangesDiff.vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import FoldChevron from '@/components/motion/FoldChevron.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 import { whenIdle } from '@/lib/idle'
 
@@ -222,7 +224,7 @@ defineExpose({ scrollTo })
           :title="d.path"
           @click="emit('toggle-section', d.path)"
         >
-          <v-icon size="16" class="c-faint">{{ opened(d.path) ? 'mdi-chevron-down' : 'mdi-chevron-right' }}</v-icon>
+          <FoldChevron :open="opened(d.path)" class="c-faint" />
           <span class="diff-file__path"
             ><span class="diff-file__dir">{{ dirOf(d.path) }}</span
             >{{ nameOf(d.path) }}</span
@@ -240,7 +242,7 @@ defineExpose({ scrollTo })
           {{ t('work.room.changes.openFile') }}
         </BaseButton>
       </div>
-      <template v-if="opened(d.path)">
+      <FoldTransition :open="opened(d.path)">
         <ReviewCommentCard
           v-for="c in atHead(d.path)"
           :key="c.id"
@@ -287,7 +289,7 @@ defineExpose({ scrollTo })
             />
           </template>
         </ChangesDiff>
-      </template>
+      </FoldTransition>
     </section>
   </div>
 </template>
@@ -329,6 +331,7 @@ defineExpose({ scrollTo })
   border-radius: var(--radius-sm);
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 .diff-file__toggle:hover {
   background: var(--fill-2);

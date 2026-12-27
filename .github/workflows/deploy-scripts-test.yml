@@ -144,6 +144,13 @@ jobs:
           python3 backend/scripts/test_gateway_conformance.py
           bash .github/scripts/test-plan-image-builds.sh
 
+      # The proxy's own configuration in the image the box runs
+      # (docker-compose.gateway.yml), in front of a stand-in gateway.
+      - name: Only the backend writes to the gateway
+        env:
+          HAPROXY_IMAGE: mirror.gcr.io/library/haproxy:3.2.25-alpine
+        run: python3 deploy/tests/test_gateway_proxy_writes.py
+
       - name: Claude failover preserves HTTP/1.1 and HTTP/2 streaming
         run: |
           docker run --rm --network none --memory 512m --entrypoint python \

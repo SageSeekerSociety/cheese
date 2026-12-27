@@ -1,11 +1,11 @@
-"""记忆文件的读、写、删 —— 给界面和 agent 用的那一面。
+"""记忆的读、写、删 —— 给面板和文档芝士用的那一面。
 
 真相在 `memory_files`（见 `app/domain/memory/files_store.py`），这里只是把它露
 出来。两条规矩，都是产品决定，不是实现细节：
 
 - **team 是项目里读得到它的人共读的，改它要有配置 AI 队友的权限**（#3830）。
-  agent 一轮对账改了 team，会在写它的那段对话的现场里留一条带 diff 的记录，所以
-  「谁删的」追得回来。
+  agent 用 `cheese_memory` 改了 team，会在写它的那段对话的现场里留一条带 diff 的
+  记录，所以「谁删的」追得回来。
 - **private 只有本人看得见、写得动，项目管理员也不例外。** 它多半是芝士从这个人
   的私聊里记下的，私聊管理员进不去，记忆也不该是后门；「这是谁的判断」正是
   private 这一层唯一要保住的东西。越权读写一律 403。
@@ -33,17 +33,12 @@ from app.core.errors import (
     ValidationError,
 )
 from app.core.sentences import say
+from app.domain.day_windows import utc_now
 from app.domain.memory import history
-from app.domain.memory.files import (
-    INDEX_NAME,
-    MemoryFileError,
-    MemoryFileScope,
-    check_path,
-    fit_index,
-    parse_memory_file,
-)
+from app.domain.memory.files import Memory, MemoryFileScope, MemoryType, clean_name
 from app.domain.memory.files_store import MemoryFileMissing, MemoryFileStore
-from app.domain.memory.models import MemoryFileRecord
+from app.domain.memory.index import render_index
+from app.domain.memory.models import MemoryFileChange, MemoryFileRecord
 from app.domain.memory.writers import MemoryWriter
 from app.domain.project_permissions import Permission
 
@@ -55,8 +50,10 @@ def _file_out(row: MemoryFileRecord) -> dict:
         "id": str(row.id),
         "scope": row.scope.value,
         "owner_handle": row.owner_handle,
-        "path": row.path,
-        "content": row.content,
+        "name": row.name,
+        "type": row.memory_type.value,
+        "description": row.description,
+        "body": row.body,
         "version": row.version,
         "updated_by": row.updated_by,
         "created_at": row.created_at.isoformat(),
@@ -90,6 +87,10 @@ async def _readable(
     它多半是芝士从这个人的私聊里记下的，私聊管理员进不去，记忆也不该是后门。
     别人问起一个 private 作用域时答 403 而不是 404——private 的存在本身不是
     秘密，里面的内容才是，而 404 会让本人也以为自己的记忆不见了。
+
+    文档芝士读 team 也走这一道（`cheese_memory.project`）：它拿的是委托凭证，
+    `resolve` / `authorize_project` 按它的答案读者复核项目读权限，所以它读到的
+    team 就是这次问题的每个读者都读得到的那一份。
     """
     actor = await resolver.resolve(project_id=project_id)
     await resolver.authorize_project(actor, project_id=project_id)
@@ -120,18 +121,30 @@ async def _writable(
     return actor.handle
 
 
-def _checked_path(raw: str) -> str:
-    """路径先在这一层过一关，把它变成一个说得清的拒绝。
+def _name_of(body: dict) -> str:
+    """要写、要删的是哪一条。名字合不合规矩由写入边界判（`files.breach`），
+    这里只拦一个空名字：它连「哪一条」都没说。"""
+    name = str(body.get("name") or "").strip()
+    if not name:
+        raise ValidationError(say("memoryNameEmpty"))
+    return name
 
-    `MemoryFileStore` 也查一次（它是最后一道），但那一次抛的是 `MemoryFileError`
-    ——一个 `ValueError`，没有对应的处理器，于是「路径写成了 `../x.md`」会读成服务器
-    内部错误。写路径的是 agent 自己，它会照着那句拒绝改。
-    """
-    path = str(raw or "").strip()
+
+def _version_of(body: dict) -> int | None:
+    raw_version = body.get("version")
+    if raw_version is None:
+        return None
     try:
-        return check_path(path)
-    except MemoryFileError as exc:
-        raise ValidationError(str(exc)) from exc
+        return int(raw_version)
+    except (TypeError, ValueError) as exc:
+        raise ValidationError(say("versionMustBeInteger")) from exc
+
+
+def _text_of(body: dict, field: str) -> str:
+    value = body.get(field)
+    if not isinstance(value, str):
+        raise ValidationError(say("memoryFieldMustBeString", field=field))
+    return value
 
 
 def _owner_of(scope: MemoryFileScope, owner: str | None) -> str | None:
@@ -151,27 +164,34 @@ async def list_memory_files(
     scope: str = Query("team"),
     owner_handle: str | None = None,
 ) -> dict:
-    """一个作用域下的全部文件（含索引），带内容和版本号。
+    """一个作用域下的全部记忆，带字段和版本号，外加平台现拼的那份索引。
 
-    一次性给全，不是分页：一个作用域的记忆就是几十个文件，而界面要拿它画索引
-    和条目——分页只会把一个整块的东西切碎又让人拼回去。
+    一次性给全，不是分页：一个作用域的记忆就是几十条，而面板要拿它画条目，
+    文档芝士要拿 ``index`` 先看有哪些——分页只会把一个整块的东西切碎又让人拼回去。
+    ``index`` 和注入给房间里芝士的那一份是同一个生成器（`index.render_index`）。
     """
     which = _scope_of(scope)
     owner = _owner_of(which, owner_handle)
     await _readable(db, resolver, project_id, owner)
     rows = await MemoryFileStore(db).list(project_id, which, owner)
-    return ok(page([_file_out(r) for r in rows], len(rows)))
+    return ok(
+        {
+            **page([_file_out(r) for r in rows], len(rows)),
+            "index": render_index(rows, which),
+        }
+    )
 
 
 @router.put("", dependencies=[ROUTE_DECIDES])
 async def write_memory_file(
     body: dict, db: DbSession, resolver: ActorResolverDep
 ) -> dict:
-    """写入一版。`version` 缺省 = 新建（重名就是冲突，见 `MemoryFileStore.write`）。
+    """写下一条整的：``version`` 缺省是新建（同名已在就是冲突），否则替换那一版
+    （对不上就是冲突，`MemoryFileStore.put`）。
 
-    格式不对**不拒绝**，只回一条警告：要是把格式变成闸，第一条记忆就得同时写对
-    frontmatter、索引行和路径——三样里错一样就一个字都存不下。**超了单条上限拒绝**
-    （422，`MemoryFileStore.write`）：写的人手上就有这一条，当场就改得短。
+    名字、类型、一句话描述、正文分开给；写不进去就拒绝（422），一个字都不写：
+    写的人手上就有这一条，当场就改得对。判据和 agent 那一路是同一道
+    （`files_store.reason_not_written`）。
 
     谁写得动由 `_writable` 答：team 要配置 AI 队友的权限，private 只认本人。
     """
@@ -182,69 +202,40 @@ async def write_memory_file(
     which = _scope_of(str(body.get("scope") or "team"))
     owner = _owner_of(which, (body.get("owner_handle") or "").strip() or None)
     actor = await _writable(db, resolver, project_id, owner)
-    path = _checked_path(str(body.get("path") or ""))
-    content = body.get("content")
-    if not isinstance(content, str):
-        raise ValidationError(say("contentMustBeString"))
-    raw_version = body.get("version")
-    expected: int | None = None
-    if raw_version is not None:
-        try:
-            expected = int(raw_version)
-        except (TypeError, ValueError) as exc:
-            raise ValidationError(say("versionMustBeInteger")) from exc
-    store = MemoryFileStore(db)
-    if path == INDEX_NAME:
-        row = await store.write(
-            project_id=project_id,
-            scope=which,
-            owner_handle=owner,
-            path=path,
-            content=content,
-            updated_by=actor,
-            expected_version=None if expected is None else expected,
-            writer=MemoryWriter.panel,
-        )
-        _, warning = fit_index(content)
-        return ok({"file": _file_out(row), "warning": warning})
+    name = _name_of(body)
     try:
-        memory = parse_memory_file(content)
-    except MemoryFileError as exc:
-        row = await store.write(
-            project_id=project_id,
-            scope=which,
-            owner_handle=owner,
-            path=path,
-            content=content,
-            updated_by=actor,
-            expected_version=expected if expected is not None else None,
-            writer=MemoryWriter.panel,
-        )
-        return ok({"file": _file_out(row), "warning": str(exc)})
-    row = await store.write(
+        memory_type = MemoryType(str(body.get("type") or ""))
+    except ValueError as exc:
+        raise ValidationError(say("memoryTypeInvalid")) from exc
+    memory = Memory(
+        name=name,
+        type=memory_type,
+        description=_text_of(body, "description").strip(),
+        body=_text_of(body, "body"),
+    )
+    written = await MemoryFileStore(db).put(
         project_id=project_id,
         scope=which,
         owner_handle=owner,
-        path=path,
-        content=content,
-        updated_by=actor,
-        expected_version=expected,
+        memory=memory,
+        expected_version=_version_of(body),
+        by=actor,
         writer=MemoryWriter.panel,
+        provenance={
+            "source_kind": "panel",
+            "actor_handle": actor,
+            "recorded_at": utc_now().isoformat(),
+        },
     )
-    warning = None
-    if memory.description and len(memory.description) > 150:
-        warning = "description 超过 150 字符：它只用来判相关性，长的那部分放正文里。"
-    return ok({"file": _file_out(row), "warning": warning})
+    assert written.row is not None
+    return ok({"file": _file_out(written.row)})
 
 
 @router.post("/delete", dependencies=[ROUTE_DECIDES])
 async def delete_memory_file(
     body: dict, db: DbSession, resolver: ActorResolverDep
 ) -> dict:
-    """删掉一条记忆。
-
-    路径是索引时必须一起点出被它指着的那一条也删了没有 —— 平台不替写入方推：
-    索引里留着一条指向不存在文件的指针，读起来像「这条记忆在」，而它不在。
+    """删掉一条记忆。``version`` 给了就只删那一版（对不上是冲突）。
 
     删除和写入同一道闸：team 读得到就删得动，private 只认本人（`_writable`）。
     """
@@ -255,32 +246,20 @@ async def delete_memory_file(
     which = _scope_of(str(body.get("scope") or "team"))
     owner = _owner_of(which, (body.get("owner_handle") or "").strip() or None)
     actor = await _writable(db, resolver, project_id, owner)
-    raw_path = str(body.get("path") or "").strip()
-    if not raw_path:
-        raise ValidationError(say("pathEmpty"))
-    path = _checked_path(raw_path)
-    if path == INDEX_NAME:
-        raise ValidationError(say("memoryIndexNotDeleted"))
-    raw_version = body.get("version")
-    expected: int | None = None
-    if raw_version is not None:
-        try:
-            expected = int(raw_version)
-        except (TypeError, ValueError) as exc:
-            raise ValidationError(say("versionMustBeInteger")) from exc
+    name = _name_of(body)
     try:
         await MemoryFileStore(db).delete(
             project_id=project_id,
             scope=which,
             owner_handle=owner,
-            path=path,
-            expected_version=expected,
-            updated_by=actor,
+            name=name,
+            expected_version=_version_of(body),
+            by=actor,
             writer=MemoryWriter.panel,
         )
     except MemoryFileMissing as exc:
         raise ValidationError(str(exc)) from exc
-    return ok({"deleted": path, "deleted_by": actor})
+    return ok({"deleted": clean_name(name), "deleted_by": actor})
 
 
 class MemoryChangeOut(BaseModel):
@@ -289,7 +268,7 @@ class MemoryChangeOut(BaseModel):
     id: str
     scope: str
     owner_handle: str
-    path: str
+    name: str
     writer: str
     changed_by: str
     created_at: str
@@ -309,8 +288,10 @@ class MemoryFileOut(BaseModel):
     id: str
     scope: str
     owner_handle: str
-    path: str
-    content: str
+    name: str
+    type: str
+    description: str
+    body: str
     version: int
     updated_by: str
     created_at: str
@@ -323,17 +304,17 @@ class MemoryRestoredOut(BaseModel):
     file: MemoryFileOut
 
 
-def _change_out(row: history.Change) -> dict:
+def _change_out(row: MemoryFileChange) -> dict:
     return {
         "id": str(row.id),
         "scope": row.scope.value,
         "owner_handle": row.owner_handle,
-        "path": row.path,
+        "name": row.name,
         "writer": row.writer.value,
         "changed_by": row.changed_by,
         "created_at": row.created_at.isoformat(),
         # 是新建还是删除，面板据此说这一行做了什么、恢复按钮在不在（新建没有
-        # 「改之前」可恢复）。正文不整份给：一个改动很密的索引一个月能有几百版，
+        # 「改之前」可恢复）。正文不整份给：一条改动很密的记忆一个月能有几百版，
         # 面板要画的只是差在哪。
         "created": row.before is None,
         "deleted": row.after is None,
@@ -341,7 +322,7 @@ def _change_out(row: history.Change) -> dict:
     }
 
 
-def _change_cursor(row: history.Change) -> str:
+def _change_cursor(row: MemoryFileChange) -> str:
     return f"{row.created_at.isoformat()}|{row.id}"
 
 
@@ -367,7 +348,7 @@ async def list_memory_changes(
     ``before`` 是上一页的 ``next``，``next`` 为空就是读到头了。保留期内的每一条
     都翻得到。
 
-    谁读得到和读记忆文件同一道门（`_readable`）：team 是项目里的人，某个人的
+    谁读得到和读记忆同一道门（`_readable`）：team 是项目里的人，某个人的
     private 只有他本人，管理员也一样答 403。
     """
     which = _scope_of(scope)
@@ -410,6 +391,6 @@ async def restore_memory_change(
     if row is None or row.project_id != at.project.id:
         raise NotFoundError(say("memoryChangeNotFound"))
     owner = row.owner_handle or None
-    actor = await _writable(db, resolver, row.project_id, owner)
+    actor = await _writable(db, resolver, at.project.id, owner)
     written = await history.restore(db, row, by=actor)
     return ok({"file": _file_out(written)})

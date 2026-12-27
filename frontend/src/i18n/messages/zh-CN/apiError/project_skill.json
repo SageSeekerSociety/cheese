@@ -1,7 +1,6 @@
 {
   "personOnlyAction": "{what}要由人来做，AI 队友只能起草和修改",
-  "skillAbsorbsMissing": "team 下没有这条记忆：{path}。absorbs 只写已经存在的 team 记忆",
-  "skillAbsorbsTeamOnly": "只能吸收 team 下的记忆（形如 team/xxx.md）：项目技能是全项目共用的，个人的偏好不并进去：{path}",
+  "skillAbsorbsMissing": "项目共享记忆（team）里没有这一条：{path}。absorbs 只写已经存在的 team 记忆的名字",
   "skillAdd": "添加技能",
   "skillConfirmSave": "确认保存",
   "skillDecline": "拒绝{agent}提议的技能",

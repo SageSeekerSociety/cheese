@@ -18,9 +18,9 @@ from app.domain.agent.device_hub_rpc import RemoteDeviceHub  # noqa: E402
 OWNER_ENV_DEFAULTS = {
     "ACCEPTANCE_OWNER_IMAGE": (
         "ghcr.io/sageseekersociety/cheese/backend@sha256:"
-        "5e5dc5b19bd3aae0a8e74db9a9aed9bba5ff721031e4ca3ab0c462c932d42d8b"
+        "a2501c1c3dea3c5c8eebb328ccef1d1a1d8b06c91b122953bca12f101236b6cc"
     ),
-    "ACCEPTANCE_OWNER_REVISION": "b65e9f364c97a6b9f44d03c812c1728b8e57c599",
+    "ACCEPTANCE_OWNER_REVISION": "bf16410a185552a2894d86a163901fdcdf76bc64",
     "ACCEPTANCE_OWNER_PORT": "18783",
 }
 

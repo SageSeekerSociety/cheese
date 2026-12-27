@@ -20,6 +20,8 @@ import TaskRow from './TaskRow.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 import BaseLoadError from '@/components/base/BaseLoadError.vue'
 import InfiniteScroll from '@/components/common/InfiniteScroll.vue'
+import FoldChevron from '@/components/motion/FoldChevron.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 
 defineProps<{
   scope: TaskScope
@@ -177,23 +179,22 @@ const { t } = useI18n()
           :aria-expanded="closedOpen"
           @click="closedOpen = !closedOpen"
         >
-          <v-icon size="18" class="tasks-closed__chevron" :class="{ 'tasks-closed__chevron--open': closedOpen }"
-            >mdi-chevron-right</v-icon
-          >
+          <FoldChevron :open="closedOpen" :size="18" />
           <span>{{ t('spaces.detail.tasks.closed', { n: closedTotal }) }}</span>
         </button>
-        <InfiniteScroll
-          v-if="closedOpen"
-          :loading="closedLoadingMore"
-          :has-more="closedHasMore"
-          :initial-loading="false"
-          :is-empty="closedTasks.length === 0"
-          :shown="closedTasks.length"
-          :total="closedTotal"
-          @load-more="emit('loadMoreClosed')"
-        >
-          <TaskRow v-for="task in closedTasks" :key="task.id" :task="task" :to="rowTo(task)" />
-        </InfiniteScroll>
+        <FoldTransition :open="closedOpen">
+          <InfiniteScroll
+            :loading="closedLoadingMore"
+            :has-more="closedHasMore"
+            :initial-loading="false"
+            :is-empty="closedTasks.length === 0"
+            :shown="closedTasks.length"
+            :total="closedTotal"
+            @load-more="emit('loadMoreClosed')"
+          >
+            <TaskRow v-for="task in closedTasks" :key="task.id" :task="task" :to="rowTo(task)" />
+          </InfiniteScroll>
+        </FoldTransition>
       </section>
     </div>
   </v-sheet>
@@ -239,18 +240,13 @@ const { t } = useI18n()
   color: var(--muted);
   text-align: left;
   border-bottom: 1px solid var(--line);
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    color var(--dur-quick) var(--ease-standard);
 }
 
 .tasks-closed__toggle:hover {
   color: var(--ink);
   background: var(--fill);
-}
-
-.tasks-closed__chevron {
-  transition: transform var(--dur-quick) var(--ease-standard);
-}
-
-.tasks-closed__chevron--open {
-  transform: rotate(90deg);
 }
 </style>

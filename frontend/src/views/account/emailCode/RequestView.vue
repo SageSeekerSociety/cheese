@@ -7,9 +7,7 @@
   <div>
     <AccountHeading :title="t('account.emailCode.title')" />
 
-    <v-alert v-if="error" type="error" variant="tonal" density="comfortable" class="mb-6">
-      {{ error }}
-    </v-alert>
+    <FoldAlert :text="error" class="mb-6" />
 
     <v-form @submit.prevent="submit">
       <AccountField :label="t('account.field.email')" input-id="email-code-email">
@@ -60,6 +58,7 @@ import AccountField from '@/components/account/AccountField.vue'
 import AccountHeading from '@/components/account/AccountHeading.vue'
 import BaseButton from '@/components/base/BaseButton.vue'
 import NavLink from '@/components/common/NavLink.vue'
+import FoldAlert from '@/components/motion/FoldAlert.vue'
 import { t } from '@/i18n'
 import { toTypedSchema } from '@/lib/zodTypedSchema'
 

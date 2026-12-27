@@ -7,7 +7,15 @@
       <span data-user-content>{{ t('spaces.detail.publishTask.strip.from', { file: source }) }}</span>
     </p>
     <div class="strip__row">
-      <ol class="strip__chips">
+      <!-- No enter animation: saving gives the new draft its id, which is a new key for the same chip. -->
+      <TransitionGroup
+        tag="ol"
+        name="m-list"
+        enter-active-class=""
+        enter-from-class=""
+        class="strip__chips"
+        @before-leave="pinLeaving"
+      >
         <li
           v-for="(item, i) in items"
           :key="item.id ?? 'new'"
@@ -69,7 +77,7 @@
             </button>
           </template>
         </li>
-      </ol>
+      </TransitionGroup>
       <BaseButton
         v-if="left > 1"
         kind="secondary"
@@ -90,6 +98,8 @@
 // 只拿 props、只发事件：读草稿、删、发布都在容器里。
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+
+import { pinLeaving } from '@/utils/motion'
 
 import BaseButton from '@/components/base/BaseButton.vue'
 
@@ -162,6 +172,7 @@ function remove(id: number | null) {
 }
 
 .strip__chips {
+  position: relative;
   display: flex;
   flex: 1;
   flex-wrap: wrap;

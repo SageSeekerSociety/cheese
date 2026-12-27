@@ -21,9 +21,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -139,7 +141,11 @@ func authCmd(cfgPath *string, withConfig func(*cobra.Command) *cobra.Command) *c
 			if err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
-			if previous != nil && previous.Token != "" {
+			// A profile connected only for subscription logins is enrolled
+			// on its own connection, keeping its token (`completeLogin`):
+			// one computer, one profile.
+			inPlace := subscriptionsOnly(previous, serverArg)
+			if previous != nil && previous.Token != "" && !inPlace {
 				if cmd.Flags().Changed("profile") || cmd.Flags().Changed("config") || config.CLIProfileSet {
 					return fmt.Errorf("profile %s is already enrolled; choose a new --profile", config.Profile(*cfgPath))
 				}
@@ -166,7 +172,7 @@ func authCmd(cfgPath *string, withConfig func(*cobra.Command) *cobra.Command) *c
 					return err
 				}
 			}
-			if _, err := completeLogin(*cfgPath, serverArg); err != nil {
+			if _, err := completeLogin(cfgPath, serverArg, inPlace); err != nil {
 				return err
 			}
 			ui.OK("Logged in.")
@@ -209,42 +215,74 @@ func authCmd(cfgPath *string, withConfig func(*cobra.Command) *cobra.Command) *c
 
 // doLogin runs the device flow and persists the result. serverArg overrides the
 // stored base; an empty serverArg requires a stored base (e.g. from install.sh).
-func doLogin(cfgPath, serverArg string) (*config.Config, error) {
-	if err := os.MkdirAll(filepath.Dir(cfgPath), 0700); err != nil {
+//
+// The token the profile holds is asked about again under the lock: another
+// connect may have completed its browser approval before this call. A
+// server that cannot say is an error, not the old credential: the caller
+// would report connected a machine it set out to approve.
+func doLogin(cfgPath *string, serverArg string) (*config.Config, error) {
+	if err := os.MkdirAll(filepath.Dir(*cfgPath), 0700); err != nil {
 		return nil, err
 	}
-	unlock, err := lockEnrollment(filepath.Join(filepath.Dir(cfgPath), ".enrollment.lock"))
+	unlock, err := lockEnrollment(filepath.Join(filepath.Dir(*cfgPath), ".enrollment.lock"))
 	if err != nil {
 		return nil, fmt.Errorf("cannot lock this profile for enrollment: %w", err)
 	}
 	defer unlock()
-	// Another connect may have completed its browser approval before this call.
-	if cfg, err := config.Load(cfgPath); err == nil && cfg.Token != "" && (serverArg == "" || cfg.Base == serverArg) && !auth.Forgotten(context.Background(), cfg.Base, cfg.Token) {
-		return cfg, nil
+	if cfg, err := config.Load(*cfgPath); err == nil && cfg.Token != "" && (serverArg == "" || cfg.Base == serverArg) {
+		switch auth.Enrollment(context.Background(), cfg.Base, cfg.Token) {
+		case auth.Enrolled:
+			return cfg, nil
+		case auth.SubscriptionsOnly:
+			return completeLogin(cfgPath, serverArg, true)
+		case auth.Unanswered:
+			return nil, fmt.Errorf("could not ask %s about this machine's credential; nothing was changed — try again", cfg.Base)
+		}
 	}
-	return completeLogin(cfgPath, serverArg)
+	return completeLogin(cfgPath, serverArg, false)
 }
 
-func completeLogin(cfgPath, serverArg string) (*config.Config, error) {
+// subscriptionsOnly reports whether cfg holds a token the server, at the
+// server this command is for, accepts as a computer connected only for
+// subscription logins: one to enroll on its own connection rather than skip
+// or give a second profile. A server that does not say (one built before
+// this) answers no, and the command goes on as it always did.
+func subscriptionsOnly(cfg *config.Config, serverArg string) bool {
+	return cfg != nil && cfg.Token != "" && (serverArg == "" || cfg.Base == serverArg) &&
+		auth.Unenrolled(context.Background(), cfg.Base, cfg.Token)
+}
+
+// completeLogin runs the device flow for the profile at *cfgPath. inPlace:
+// the profile holds a token the server accepts as a computer connected only
+// for subscription logins, and the flow carries it, to enroll that computer
+// on its own connection and keep the token. Should the server enroll a new
+// machine instead (it does when that computer cannot be enrolled under its
+// old id), the new credential goes to a profile of its own, *cfgPath is set
+// to it, and the subscriptions keep theirs.
+func completeLogin(cfgPath *string, serverArg string, inPlace bool) (*config.Config, error) {
 	// A config outside the profiles is the default profile's: its workspace,
 	// service and screens are the default's. A second credential there would
 	// run as the same machine on the same files.
-	if config.Profile(cfgPath) == "default" && !samePath(cfgPath, config.DefaultPath()) {
+	if config.Profile(*cfgPath) == "default" && !samePath(*cfgPath, config.DefaultPath()) {
 		if enrolled, err := config.Load(config.DefaultPath()); err == nil && enrolled.Token != "" {
 			return nil, fmt.Errorf("the default profile is already enrolled (%s); enroll this one with --profile <name> instead of --config", config.DefaultPath())
 		}
 	}
-	cfg, _ := config.Load(cfgPath)
+	cfg, _ := config.Load(*cfgPath)
 	if cfg == nil {
 		cfg = &config.Config{}
 	}
 	if serverArg != "" {
 		cfg.Base = serverArg
 	}
+	held := ""
+	if inPlace {
+		held = cfg.Token
+	}
 	if cfg.Base == "" {
 		return nil, fmt.Errorf("no server known yet — run `cheesehost auth login <server-url>` once (installers can pre-set it)")
 	}
-	res, err := auth.Login(context.Background(), cfg.Base, func(approveURL string) {
+	res, err := auth.Login(context.Background(), cfg.Base, held, func(approveURL string) {
 		fmt.Println("Open this link and approve this machine:")
 		fmt.Println("\n    " + approveURL + "\n")
 		fmt.Println("Waiting for approval…")
@@ -252,9 +290,21 @@ func completeLogin(cfgPath, serverArg string) (*config.Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	if held != "" && res.Token != held {
+		path, err := config.ReserveEnrollment()
+		if err != nil {
+			return nil, err
+		}
+		if err := config.Activate(path); err != nil {
+			return nil, err
+		}
+		*cfgPath = path
+		cfg = &config.Config{Base: cfg.Base, WS: cfg.WS}
+		ui.Warn("This computer could not be enrolled on its subscription connection; it was enrolled as a new machine in profile %s.", config.Profile(path))
+	}
 	cfg.Token = res.Token
 	cfg.DeviceID = res.DeviceID
-	if err := config.Save(cfgPath, cfg); err != nil {
+	if err := config.Save(*cfgPath, cfg); err != nil {
 		return nil, err
 	}
 	return cfg, nil
@@ -319,25 +369,33 @@ func linkCmd(cfgPath *string, withConfig func(*cobra.Command) *cobra.Command) *c
 			// dial while this command reported it connected.
 			forgotten := cfg != nil && cfg.Token != "" && (serverArg == "" || cfg.Base == serverArg) &&
 				auth.Forgotten(context.Background(), cfg.Base, cfg.Token)
-			if forgotten {
+			// A computer connected only for subscription logins is approved
+			// as an execution machine on that same connection.
+			subscriptions := !forgotten && subscriptionsOnly(cfg, serverArg)
+			switch {
+			case forgotten:
 				fmt.Println("This machine's earlier approval is no longer valid — approving it again.")
+			case subscriptions:
+				fmt.Println("This computer is connected for subscriptions only — approving it to run work too.")
 			}
-			if forgotten || cfg == nil || cfg.Token == "" || serverArg != "" && cfg != nil && cfg.Base != serverArg {
-				if !forgotten {
+			if forgotten || subscriptions || cfg == nil || cfg.Token == "" || serverArg != "" && cfg != nil && cfg.Base != serverArg {
+				if !forgotten && !subscriptions {
 					fmt.Println("Not logged in yet — starting login first.")
 				}
 				var err error
-				if cfg, err = doLogin(*cfgPath, serverArg); err != nil {
+				if cfg, err = doLogin(cfgPath, serverArg); err != nil {
 					return err
 				}
 				ui.OK("Logged in.")
 			}
-			// What the server's commands need and this system lacks (on Windows:
-			// python3 and a POSIX shell; elsewhere a python3 new enough for the
-			// session's runner, and on Linux also tmux, git and what a sandbox is
-			// made with: `devenv`) is placed now, so the first command sent to a
-			// machine announced as ready finds it. Windows cannot run anything
-			// without it; elsewhere the service tries again when it starts.
+			// What the server's commands need (the platform's own Python; on
+			// Windows a POSIX shell; on Linux tmux and git where the system's are
+			// missing or too old, and what a sandbox is made with: `devenv`) is
+			// placed now, so the first command sent to a
+			// machine announced as ready finds it. Windows runs nothing without
+			// its shell, the one thing it fails for there; elsewhere, and for a
+			// Python that could not be placed, the service tries again when it
+			// starts.
 			if err := devenv.Ensure(context.Background(), cfg.Base, os.Stdout); err != nil {
 				if runtime.GOOS == "windows" {
 					return fmt.Errorf("prepare this machine: %w", err)
@@ -354,10 +412,23 @@ func linkCmd(cfgPath *string, withConfig func(*cobra.Command) *cobra.Command) *c
 			if err := service.Control(*cfgPath, "install"); err != nil {
 				return err
 			}
+			// What the machine answered before this start, so the answer it
+			// gives as the service connects is told apart from an older one.
+			// A server that cannot say is not asked again below.
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			previous, sandboxKnown := readSandbox(ctx, cfg.Base, cfg.Token)
+			cancel()
+			// A service already running is left running by `start` (systemd
+			// keeps an active unit as it is), so it does not connect again and
+			// what it answered on its connection is the answer that stands.
+			status, _ := serviceStatus(*cfgPath)
 			if err := service.Control(*cfgPath, "start"); err != nil {
 				return err
 			}
 			ui.OK("Connected. The server can now run work on this machine.")
+			if sandboxKnown {
+				reportSandbox(os.Stdout, cfg.Base, cfg.Token, previous, status == "running")
+			}
 			// Say what is true. Without linger this machine hosts until the
 			// session that started it ends, and a success line promising boot
 			// survival would be a lie the owner only catches after a reboot.
@@ -422,10 +493,109 @@ func linkCmd(cfgPath *string, withConfig func(*cobra.Command) *cobra.Command) *c
 	})
 	noAutoConnect.Flags().BoolVar(&force, "force", false, "proceed even if screens are running")
 
+	var detached bool
+	revoked := withConfig(&cobra.Command{
+		Use:    "revoked",
+		Short:  "Stop and remove this connector once the platform has revoked its credential",
+		Hidden: true,
+		Long: "Run by the connector itself, and by the server, when the platform has revoked\n" +
+			"this computer's credential: it held only subscription logins, and its owner\n" +
+			"removed the last of them. Asks the server first and changes nothing unless the\n" +
+			"server says the credential was revoked; then forgets the credential, removes\n" +
+			"the background service and stops it. Files and logins on disk stay.",
+		Args: cobra.NoArgs,
+		RunE: func(_ *cobra.Command, _ []string) error {
+			if detached {
+				return removeRevoked(*cfgPath)
+			}
+			cfg, err := config.Load(*cfgPath)
+			if err != nil || cfg.Token == "" {
+				fmt.Println("This connector holds no credential; nothing to remove.")
+				return nil
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			if !revokedCheck(ctx, cfg.Base, cfg.Token) {
+				return fmt.Errorf("the server has not revoked this connector's credential; nothing was changed")
+			}
+			// Stopping the service may end whatever it started, this command
+			// included, so the removal runs on in a process of its own.
+			self, err := os.Executable()
+			if err != nil {
+				return err
+			}
+			cmd := exec.Command(self, "link", "revoked", "--detached", "--config", *cfgPath)
+			detach(cmd)
+			if err := cmd.Start(); err != nil {
+				return err
+			}
+			fmt.Println("The platform revoked this connector's credential; stopping and removing its service.")
+			return cmd.Process.Release()
+		},
+	})
+	revoked.Flags().BoolVar(&detached, "detached", false, "already confirmed with the server; remove now")
+	_ = revoked.Flags().MarkHidden("detached")
+
 	group := &cobra.Command{Use: "link", Short: "Manage this machine's connection to the server"}
-	group.AddCommand(connect, disconnect, autoConnect, noAutoConnect)
+	group.AddCommand(connect, disconnect, autoConnect, noAutoConnect, revoked)
 	return group
 }
+
+// removeRevoked takes a connector whose credential the platform revoked off
+// this machine: the autostart entry, then the running process, and once the
+// autostart entry is gone the credential. It first asks the server about the
+// credential on disk, not the one its caller dialled with: a subscription
+// added on this computer again since then saved a new one there, and that
+// one is left alone. The credential is kept until the autostart entry is
+// gone, so a removal that failed partway is asked for again; repeated over a
+// removal that already got that far, it finishes the rest. Files and the
+// platform's model logins on disk are left; `cheesehost uninstall` removes
+// those.
+func removeRevoked(cfgPath string) error {
+	cfg, err := config.Load(cfgPath)
+	if err != nil || cfg.Token == "" {
+		// Nothing to dial with: an earlier run already got this far.
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if !revokedCheck(ctx, cfg.Base, cfg.Token) {
+		return fmt.Errorf("the server has not revoked the credential this connector holds; nothing was changed")
+	}
+	// One already removed (by hand, or by an earlier run) is not a failure,
+	// and its service manager would refuse to remove it again.
+	if status, _ := serviceStatus(cfgPath); status != "not installed" {
+		if err := controlService(cfgPath, "uninstall"); err != nil {
+			return fmt.Errorf("remove the autostart entry: %w", err)
+		}
+	}
+	// launchd's uninstall has already unloaded the agent, and a connector run
+	// by hand has no service to stop: either way the stop's error is no
+	// reason to keep the credential.
+	if err := controlService(cfgPath, "stop"); err != nil {
+		fmt.Fprintf(os.Stderr, "stop the connector: %v\n", err)
+	}
+	// Read again: a subscription added meanwhile saved a new credential,
+	// which stays.
+	revoked := cfg.Token
+	cfg, err = config.Load(cfgPath)
+	if err != nil || cfg.Token != revoked {
+		return nil
+	}
+	cfg.Token, cfg.DeviceID = "", ""
+	return config.Save(cfgPath, cfg)
+}
+
+// revokedCheck and serviceStatus are auth.Revoked and service.Status,
+// variables so a test can answer for the service manager.
+var (
+	revokedCheck  = auth.Revoked
+	serviceStatus = service.Status
+)
+
+// controlService is service.Control, a variable so a test can see what the
+// removal asked of the service manager without touching the real one.
+var controlService = service.Control
 
 // statusCmd is the top-level `cheese status`: a compact, colored overview of
 // login, connection, and the screens this machine is hosting.
@@ -774,5 +944,5 @@ func confirm(q string) bool {
 // screens in.
 func noScreens(err error) error {
 	return fmt.Errorf("this machine cannot run the connector yet: %w\n"+
-		"Install tmux (on a Mac: brew install tmux), or connect a Mac with the desktop app, which brings its own", err)
+		"On Linux the connector places its own tmux when it starts; on a Mac, connect with the desktop app, which brings its own", err)
 }

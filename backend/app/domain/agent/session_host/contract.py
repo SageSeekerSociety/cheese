@@ -14,6 +14,8 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from app.domain.agent.harness.claude_code import Restore
+
 
 class SessionError(RuntimeError):
     """The session could not be started or reached; the message says why."""
@@ -143,6 +145,18 @@ class SessionSpec:
     #: keeps to it; the Codex and pi runners keep one conversation per state
     #: directory and go on with it.
     retired_token: str | None = None
+    #: It starts a new conversation, whatever conversation a runner still
+    #: running for it is on: its conversation stayed on another computer
+    #: (`agent.session_move`), so any it had here is older than that one and
+    #: was given up on. A runner still running is started afresh once idle,
+    #: as one on ``retired_token`` is.
+    fresh: bool = False
+    #: ``resume_token`` as the platform rebuilt it from its record, which the
+    #: runner lays down before it resumes it: the session starts away from
+    #: where it last ran (`agent.session_restore`). A runner still running for
+    #: it, which holds an older copy, is started afresh once idle, as one on
+    #: ``retired_token`` is. Claude Code only.
+    restore: Restore | None = None
     #: What its tools read of where they act (the project, the room).
     env: Mapping[str, str] = field(default_factory=dict)
     #: Who it acts as, when that is a teammate's handle.
@@ -225,13 +239,19 @@ class ColdCompaction:
 
     idle_s: float
     above_tokens: int = COLD_COMPACT_ABOVE_TOKENS
+    #: The project state the conversation is told again once compacted, as a
+    #: conversation that has read its chat holds it: the summary keeps less
+    #: than the conversation was told.
+    retold: str = ""
 
 
 @dataclass(frozen=True)
 class PrivateText:
     """Words said to a session that only ``owner`` may read in its records: a
     member's `communication` notes, given in a multi-person place
-    (`prompts.talk_notes`). The runner puts them in the input as a block of
+    (`prompts.talk_notes`), and in a private chat the index of that member's
+    private memory (`prompts.private_index_note`), or the word that it was
+    cleared. The runner puts them in the input as a block of
     their own and stamps every record that carries that block with ``owner``
     (``cheese.private_text``), so `session_record.privacy.for_reader` empties
     it for anyone else. ``held``: the conversation was given this very text
@@ -313,6 +333,8 @@ class SessionStatus:
     #: How the runner's last few works ended (its ping's ``endings``): how a
     #: runner this release does not read says what its work came to.
     endings: tuple[Ending, ...] = ()
+    #: ``start`` started the session's process rather than finding it running.
+    started: bool = False
 
 
 class InputUnconfirmed(SessionError):

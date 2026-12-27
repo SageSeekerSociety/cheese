@@ -88,10 +88,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .slides__spinner {
-    animation-duration: 2.4s;
-  }
-  .slides__sheet {
-    transition: none;
+    animation: none;
   }
 }
 .slides__notice {

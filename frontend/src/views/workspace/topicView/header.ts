@@ -8,8 +8,10 @@
 // 拼好：任务那一半（这件任务和能对它做的事）来自任务页那一份，另一半——在哪个房间、
 // 谁在场、面板开没开——是这一页的。
 import type { ComputedRef, Ref } from 'vue'
+import type { TaskBlockButton } from '@/components/task/taskBlocks'
 import type { HandInState } from '@/composables/acceptCard/handIn'
 import type { RoomTask, Topic, TopicMemberRow } from '@/cx_types'
+import type { TaskForm } from './editorForm'
 import type { TopicPlace } from './shared'
 
 import { computed, onUnmounted, watch } from 'vue'
@@ -43,8 +45,20 @@ export function useTopicHeader<TaskHalf extends Record<string, unknown>>(opts: {
   handIn: HandInState
   /** 读者挪过这一页的摆法时，⋯ 里「恢复默认摆法」做的事；没挪过是 null。 */
   resetLayout: () => (() => void) | null
-  /** 「概览」开合的那几块的 id。 */
+  /** 页头开关开合的那几块的 id。 */
   panelControls: () => string
+  /** 频道页页头右边那一组按钮（概览、支线、文件，例行事务在 ⋯ 里），和点了其中一颗。 */
+  channelBlocks: () => TaskBlockButton[]
+  toggleChannelBlock: (key: string) => void
+  /** 任务页：此刻摆的是哪一种（对话 / 编辑器）；没得选时 null，页头不摆那个开关。 */
+  form?: () => TaskForm | null
+  chooseForm?: (form: TaskForm) => void
+  /** 编辑器里页头右边那三颗按下没有。 */
+  editorParts?: () => { left: boolean; terminal: boolean; conversation: boolean }
+  toggleEditorPart?: (part: 'left' | 'terminal' | 'conversation') => void
+  /** 对话那一种摆法里页头右边那一组按钮（编辑器里是 ⋯ 里在中间打开的那几样），和点了其中一颗。 */
+  blocks?: () => TaskBlockButton[]
+  toggleBlock?: (key: string) => void
 }) {
   const store = useWorkspaceStore()
 
@@ -83,9 +97,15 @@ export function useTopicHeader<TaskHalf extends Record<string, unknown>>(opts: {
       handIn: opts.handIn.action.value,
       resetLayout: opts.resetLayout() ?? undefined,
       panelControls: opts.panelControls(),
+      form: opts.form?.() ?? null,
+      editorParts: opts.editorParts?.(),
+      blocks: opts.blocks?.() ?? [],
       'onOpen-room': opts.backToRoom,
       'onHand-in': opts.handIn.openPanel,
       'onToggle-panel': opts.togglePanel,
+      onForm: opts.chooseForm,
+      'onToggle-part': opts.toggleEditorPart,
+      'onToggle-block': opts.toggleBlock,
     }
   })
   const topicHeaderBinding = computed(() => {
@@ -96,10 +116,10 @@ export function useTopicHeader<TaskHalf extends Record<string, unknown>>(opts: {
       members: store.members,
       me: opts.me,
       connected: opts.roomConnected.value,
-      panelOpen: opts.panelOpen.value,
+      blocks: opts.channelBlocks(),
       resetLayout: opts.resetLayout() ?? undefined,
       panelControls: opts.panelControls(),
-      'onToggle-panel': opts.togglePanel,
+      'onToggle-block': opts.toggleChannelBlock,
       'onOpen-topic': opts.openTopic,
       onRename: (title: string) => store.renameTopic(opts.place().topicId, title),
     }

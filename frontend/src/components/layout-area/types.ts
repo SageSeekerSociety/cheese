@@ -1,14 +1,17 @@
 import type { Component } from 'vue'
 
-/** A width the cell keeps on its own, in px, instead of sharing the area's width by weight. */
+/**
+ * An extent the cell keeps on its own, in px, instead of sharing its split by weight: a
+ * width (`LayoutPanel.width`) or a height (`LayoutPanel.height`).
+ */
 export interface LayoutPanelWidth {
   /** Before the reader has dragged it. */
   initial: number
   min: number
   max: number
   /**
-   * Where the dragged width is remembered in the browser. Every area that places this
-   * panel under the same key opens it at the same width, whatever arrangement it is in.
+   * Where the dragged extent is remembered in the browser. Every area that places this
+   * panel under the same key opens it at the same extent, whatever arrangement it is in.
    */
   storageKey?: string
 }
@@ -54,6 +57,11 @@ export interface LayoutPanel {
   transient?: boolean
   /** A transient panel that appears in a cell of its own, beside the cell of this panel. */
   beside?: string
+  /**
+   * A transient panel of a group with no cell yet appears in a cell of its own below the
+   * cell of this panel; once that cell exists, the group's next panels join it.
+   */
+  below?: string
   /** The cell's folded state is the same wherever the panel is placed, remembered under this key. */
   foldKey?: string
   /** What to render. Without it the layer renders the area's `panel` slot with `{ id }`. */
@@ -69,7 +77,7 @@ export interface LayoutPanel {
   closable?: boolean
   /**
    * A kind of panel the reader may open any number of: listed under "+" where the panels it
-   * spawns would land, and never placed itself. Its `group` and `beside` say where that is,
+   * spawns would land, and never placed itself. Its `group`, `beside` and `below` say where that is,
    * as they say it for a transient panel. Picking it asks the page for a new one (`spawn`),
    * which the page then declares as a transient panel of that group.
    */
@@ -84,6 +92,13 @@ export interface LayoutPanel {
    */
   width?: LayoutPanelWidth
   /**
+   * In a column, the cell keeps this height when its neighbours come and go or the area
+   * changes size; only a drag of its own divider changes it. It takes no part in the
+   * weights of its split, so a neighbour shown or hidden takes its room from the others:
+   * a strip under the main cells (a terminal) stays the size the reader gave it.
+   */
+  height?: LayoutPanelWidth
+  /**
    * The cell is exactly as tall as the panel's content and cannot be resized: a strip
    * such as a page head above other cells. It draws no divider of its own; the content
    * draws its edge.
@@ -91,6 +106,16 @@ export interface LayoutPanel {
   fitHeight?: boolean
   /** The cell shows the panel alone, with no tab strip above it, and takes no dropped tab. */
   bare?: boolean
+  /**
+   * The panel carries a title bar of its own instead of a tab: what the area's `head` slot
+   * renders for it (its `title` without one), its `actions`, then pop out (or dock back), maximize and close. A
+   * cell of titled panels draws no tab strip and takes no dropped tab; it shows one of them
+   * at a time, the one last opened. Closing asks the page (`close`), whatever the panel is.
+   * In the wide layout the bar also pops the panel out into a window floating over the area
+   * and docks it back (`LayoutArea`'s `float`); a floating panel's cell is in the
+   * arrangement's `floating`, and the page hiding the panel hides the window.
+   */
+  titled?: boolean
   /**
    * While it is the only panel in its cell, the cell shows no tab strip: the page around
    * it already says what it is. A tab dropped there brings the strip back, and the panel
@@ -103,6 +128,13 @@ export interface LayoutPanel {
    * when every panel in it is. Not remembered: the page decides it each time.
    */
   hidden?: boolean
+  /**
+   * When the cell is shown or hidden, the cells in sight in its split go back to the shares
+   * the page's default gives them (a cell with a width of its own keeps the width it has), as
+   * double-clicking a divider does: blocks that come and go beside a conversation never leave
+   * one squeezed and another wide. A drag between them lasts until the next one comes or goes.
+   */
+  evensOut?: boolean
   /**
    * Keep the panel's DOM laid out even while its tab is hidden (dockview's
    * `renderer: 'always'`): iframes and terminals reload when they are detached.

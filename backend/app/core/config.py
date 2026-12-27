@@ -291,6 +291,18 @@ class Settings(BaseSettings, SandboxSettings, MachineSettings, DatabaseSettings)
     # much available.
     agent_session_memory_max_mb: int = 3072
     private_chat_executor_image: str = "cheese-private-executor:2.1.316"
+    # A member's own Claude Code in a private chat runs on their computer and
+    # its commands run in the chat's container on the session host, through
+    # the platform (`private_chat.relay_targets`). How many such containers
+    # one member keeps there: the oldest goes when one more is needed, and its
+    # chat gets an empty one at its next command (`private.make_room`).
+    private_relay_containers_per_member: int = Field(default=3, ge=1)
+    # How often one such session may call its container through the platform
+    # (`routes/execution.py`): a sustained rate per second with a burst on top.
+    # A Claude Code session making tool calls and reading a running command's
+    # output stays well under it; a script driving the route does not.
+    private_relay_rate_per_s: float = Field(default=5.0, gt=0)
+    private_relay_rate_burst: int = Field(default=30, ge=1)
     anthropic_base_url: str | None = None
     anthropic_auth_token: str | None = None
     # 骨架设置，不是设计约束（结论 33）：活在房间里是平的，没有子卡，谁能开活也
@@ -440,16 +452,16 @@ class Settings(BaseSettings, SandboxSettings, MachineSettings, DatabaseSettings)
     environment_diagnosis_budget_usd: float = 10.0
     environment_diagnosis_timeout_seconds: float = 60.0
     # 出题页「涉及的知识点」那一块的 AI 建议：读一道题的题面，给出一组知识点
-    # （app/domain/space/knowledge_suggestions.py）。它的虚拟 key 不带预算：问一次
-    # 由发问的那个人付钱（与问芝士同一口径），所以模型必须在网关上计价。
-    # Fallback of the platform model role of the same name: read only while
-    # no administrator has pointed the role (app.core.model_roles).
+    # （knowledge_suggestions.py）。它的虚拟 key 不带预算：问一次由发问的人付钱。
+    # 学情分析（中文说明在上面那一段）：上限、汇总预留、冷却、停顿与批大小。
+    # Fallback of the platform model role: read only while no administrator has
+    # pointed the role (app.core.model_roles).
     learning_analysis_model: str = "deepseek-flash"
     learning_analysis_timeout_seconds: float = 60.0
-    # 每晚学情分析（space/learning_insight_analysis.py）：每块板每天的调用上限（费用记在开启者
-    # 名下，这是刹车）、几点（Asia/Shanghai）开跑、一次调用最多读一个成员的几条发言。
-    learning_analysis_daily_calls_per_space: int = 200
-    learning_analysis_run_hour: int = 2
+    learning_analysis_daily_calls_per_space: int = 2000
+    learning_analysis_aggregate_reserve_calls: int = 200
+    learning_analysis_member_cooldown_seconds: int = 240
+    learning_analysis_settle_seconds: int = 120
     learning_analysis_batch_messages: int = 40
     # What a conversation's sandboxes may spend a day on models, per budget
     # holder (`gateway_usage.MachineGatewayKey`): their calls go out on a key
@@ -812,6 +824,10 @@ class Settings(BaseSettings, SandboxSettings, MachineSettings, DatabaseSettings)
     # ledger, saying on the alert webhook when one crosses 80% or reaches it
     # (`app.domain.agent.spend_cap_alerts`). 0 turns it off.
     model_spend_cap_alert_interval_s: float = 300.0
+    # Seconds between comparisons of the gateway's route rows with the admin
+    # page's audit, naming on the alert webhook a row created or changed with
+    # no audit row (`app.domain.agent.gateway_route_audit`). 0 turns it off.
+    gateway_route_audit_interval_s: float = 300.0
     # Seconds between passes over the three credit caps (team plan, project
     # budget, member cap), telling the people a nearly spent one will stop
     # (`usage.alerts`, #:credit-warning). A crossing is said once by the
@@ -910,10 +926,8 @@ class Settings(BaseSettings, SandboxSettings, MachineSettings, DatabaseSettings)
     gate_sweep_interval_s: int = 300
 
     # --- 记忆整理 dream (2026-09-27) ---
-    # 多久问一次「有没有项目该整理记忆了」。这一档**不是**整理的周期：该不该跑由
-    # 项目自己的花销和上次整理的时刻决定（`domain/memory/dream.py`），这里只是那
-    # 台钟走多快。所以它可以跑得勤（问一次很便宜，不该整理的项目问完就返回），而
-    # 真正跑起来的整理是几分钟一轮的会话。0 关掉这个 job。
+    # 多久问一次「有没有项目该整理记忆了」（`agent/memory_ledger.py`）。这一档
+    # 只是那台钟走多快，不是整理的周期。0 关掉这个 job。
     memory_dream_sweep_interval_s: int = 600
 
     # --- 旧表迁移 (2026-09-27) ---

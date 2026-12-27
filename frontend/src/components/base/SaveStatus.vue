@@ -12,6 +12,8 @@
  *
  * 读屏：成功/进行中用 `role="status"`（不打断），失败用 `role="alert"`（要出声）。
  *
+ * 换一态时先淡掉旧的那句、新的再浮上来（m-swap），不在原地跳字。
+ *
  * 文案可被调用方覆盖（`savedText` / `failedText`），给那些已经有自己说法的地方用；
  * 不给就是全局的「已保存」/「保存失败」。
  */
@@ -52,15 +54,18 @@ const text = computed(() => {
 </script>
 
 <template>
-  <Transition name="save-status">
+  <Transition name="m-swap" mode="out-in">
     <span
       v-if="kind !== 'idle'"
+      :key="kind"
       class="save-status"
       :class="`save-status--${kind}`"
       :role="kind === 'error' ? 'alert' : 'status'"
     >
       {{ text }}
     </span>
+    <!-- What stands here while there is nothing to report (SaveBar: "unsaved changes"). -->
+    <slot v-else name="idle" />
   </Transition>
 </template>
 
@@ -81,19 +86,5 @@ const text = computed(() => {
 
 .save-status--error {
   color: var(--danger-ink);
-}
-
-/* 淡出，不推挤旁边的东西（§9.2 位置的变化要连续）。 */
-.save-status-enter-active {
-  transition: opacity var(--dur-base) var(--ease-out);
-}
-
-.save-status-leave-active {
-  transition: opacity var(--dur-quick) var(--ease-in);
-}
-
-.save-status-enter-from,
-.save-status-leave-to {
-  opacity: 0;
 }
 </style>

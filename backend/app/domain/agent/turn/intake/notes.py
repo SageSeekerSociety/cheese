@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from app.core.obs import scrub_secrets
 from app.core.sentences import say
 from app.domain.agent.prompt import _compaction_notice
 from app.domain.agent.run_records import record_now, restate_now
@@ -106,7 +107,8 @@ async def _note_retry(
         said = " ".join(
             part
             for part in (
-                event.error,
+                # What the service answered, shown to everyone in the room.
+                scrub_secrets(event.error),
                 f"HTTP {event.status}" if event.status is not None else "",
             )
             if part

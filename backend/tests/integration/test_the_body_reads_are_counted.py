@@ -1,7 +1,9 @@
-"""Memory read counts use complete native Read paths, including sealed records.
+"""Memory body reads are counted from session records, sealed ones included.
 
-Read calls below .cheese/memory/ count by UTC day; MEMORY.md indexes, other
-tools and paths outside that directory do not. The time window is half-open.
+A successful `cheese_memory(action="read")` counts, and so does a successful
+Read of a file below .cheese/memory/ from before the cutover; MEMORY.md indexes,
+other tools, paths outside that directory and calls that failed do not. Counts
+are per UTC day, and the time window is half-open.
 """
 
 import uuid
@@ -45,40 +47,78 @@ def _call(
     tool: object = "Read",
     detail: object = None,
     arg: object = None,
+    args: dict | None = None,
+    failed: bool = False,
     at: datetime = _NOW,
     kind: BlockKind = BlockKind.event,
 ) -> SessionRecord:
-    """A native tool call or ordinary text record."""
-    sequence = uuid.uuid4().int % (2**62)
-    content = (
-        [
+    """A native tool call and the result it got back, or an ordinary text record.
+
+    ``args`` is the call's whole input; without it the call names ``detail`` as
+    its file path. ``failed`` makes the result an error."""
+    sequence = uuid.uuid4().int % (2**61)
+    call_id = str(sequence)
+    if kind == BlockKind.event:
+        records = [
             {
-                "type": "tool_use",
-                "name": tool,
-                "id": str(sequence),
-                "input": {"file_path": detail},
+                "sequence": sequence,
+                "at": at.isoformat(),
+                "record": {
+                    "type": "assistant",
+                    "message": {
+                        "content": [
+                            {
+                                "type": "tool_use",
+                                "name": tool,
+                                "id": call_id,
+                                "input": args
+                                if args is not None
+                                else {"file_path": detail},
+                            }
+                        ]
+                    },
+                },
+            },
+            {
+                "sequence": sequence + 1,
+                "at": at.isoformat(),
+                "record": {
+                    "type": "user",
+                    "message": {
+                        "content": [
+                            {
+                                "type": "tool_result",
+                                "tool_use_id": call_id,
+                                "content": "refused" if failed else "the body",
+                                "is_error": failed,
+                            }
+                        ]
+                    },
+                },
+            },
+        ]
+    else:
+        records = [
+            {
+                "sequence": sequence,
+                "at": at.isoformat(),
+                "record": {
+                    "type": "assistant",
+                    "message": {"content": [{"type": "text", "text": str(detail)}]},
+                },
             }
         ]
-        if kind == BlockKind.event
-        else [{"type": "text", "text": str(detail)}]
-    )
     return SessionRecord(
         conversation_id=project.root_topic_id,
         agent_handle="cheese",
         harness="claude_code",
         first_sequence=sequence,
-        last_sequence=sequence,
+        last_sequence=records[-1]["sequence"],
         first_at=at,
         last_at=at,
-        count=1,
+        count=len(records),
         bytes=1,
-        records=[
-            {
-                "sequence": sequence,
-                "at": at.isoformat(),
-                "record": {"type": "assistant", "message": {"content": content}},
-            }
-        ],
+        records=records,
     )
 
 
@@ -101,6 +141,25 @@ async def test_only_reads_of_body_files_are_counted(business_db_factory):
                 # 不算：预览是给人看的短文本（长路径被剪成 `…/team/x.md`），
                 # 拿它判目录是不准的 —— 判据必须是未截断的 `detail`。
                 _call(project, arg="…/team/x.md"),
+                # 算：经平台工具读一条正文。
+                _call(
+                    project,
+                    tool="cheese_memory",
+                    args={"action": "read", "scope": "team", "name": "release-steps"},
+                ),
+                # 不算：被拒的那一次没有读到正文。
+                _call(
+                    project,
+                    tool="cheese_memory",
+                    args={"action": "read", "scope": "private", "name": "x"},
+                    failed=True,
+                ),
+                # 不算：平台工具的别的动作。
+                _call(
+                    project,
+                    tool="cheese_memory",
+                    args={"action": "list", "scope": "team"},
+                ),
                 # 不算：普通文本不算工具调用。
                 _call(
                     project,
@@ -116,8 +175,8 @@ async def test_only_reads_of_body_files_are_counted(business_db_factory):
         assert [row.as_dict() for row in rows] == [
             {
                 "project_id": str(project.id),
-                "total": 1,
-                "days": [{"day": "2026-09-27", "reads": 1}],
+                "total": 2,
+                "days": [{"day": "2026-09-27", "reads": 2}],
             }
         ]
 
@@ -158,7 +217,10 @@ async def test_the_pure_predicate_and_the_query_agree(business_db_factory):
                 project_id=project.id,
             )
             counted = bool(rows and rows[0].total)
-            assert counted == is_body_read(tool, detail), (tool, detail)
+            assert counted == is_body_read(tool, {"file_path": detail}), (
+                tool,
+                detail,
+            )
 
 
 # --- 按项目、按天 -----------------------------------------------------------

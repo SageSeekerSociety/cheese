@@ -1135,31 +1135,39 @@
       "note": "The third step: list this set of backup codes, remind that they're shown only this once and each works once, and offer a button to copy the whole set."
     },
     "s10": {
-      "name": "Closing refused: still a team's only owner",
-      "note": "The server refuses the close: this person is still the only owner of a team that others are in, or that someone can still enter through a pending invitation or joining without approval. The reason stays in the dialog, names the team, and says to transfer ownership, or cancel the invitations and turn on join approval, first."
+      "name": "Closing: what stops",
+      "note": "What the close dialog reads first: one red line saying closing can't be undone, then two groups — the model connections and the devices in “Personal” that stop — each folding after three. A team subscription the person logged in also says the team has to log its own in. The username is typed at the bottom before “Close for good” can be pressed."
+    },
+    "s11": {
+      "name": "Can't close yet: still a team's only owner",
+      "note": "Shown as soon as the dialog opens: one row per team saying what holds it — other members, pending invitations, or joining without approval — with buttons to the page that transfers ownership, withdraws invitations or turns on join approval. A team with other members offers only “Transfer ownership”."
+    },
+    "s12": {
+      "name": "The list could not be read",
+      "note": "What closing would stop could not be read: that place shows the failure and a retry, and “Close for good” cannot be pressed."
     }
   },
   "modelConnectionsView": {
-    "about": "Team Models lists platform models, device logins, and encrypted API keys and model services. Administrators add, recheck, rename and remove connections, and choose their available models.",
+    "about": "Team Models lists platform models, subscription logins on computers, and encrypted API keys and model services. Administrators add, recheck, rename and remove connections, and choose their available models.",
     "s1": {
       "name": "No connections",
       "note": "Each connection card shows its own empty state and keeps its add actions."
     },
     "s2": {
-      "name": "Removing on an offline device",
-      "note": "Removed while its device is offline: no longer used, and its line is marked as removing; opened, it says it logs out when the device comes online, with no check or remove buttons."
+      "name": "A subscription whose computer is offline",
+      "note": "The computer holding the subscription is off: its line says offline; opened, it names the computer that has to be on, checking waits for the computer, and removing works as usual, the line disappearing once removed."
     },
     "s3": {
       "name": "A stored key failed its check",
       "note": "The service refused the key when it was tested again: its line is marked in red as failing the check; opened, it shows what the service said, and it can still be tested again, renamed or removed."
     },
     "s4": {
-      "name": "Two logins on one device",
+      "name": "Two logins on one computer",
       "note": "Two Claude accounts logged in on the workstation: one line each, each opened, checked again, renamed and removed on its own; removing one leaves the other in use."
     },
     "s5": {
       "name": "Both kinds of connection",
-      "note": "Sample data includes device subscriptions, services and API keys, plus platform-held keys and services, one row per connection."
+      "note": "Sample data includes subscriptions on computers, services and API keys, plus platform-held keys and services, one row per connection."
     },
     "s6": {
       "name": "Adding my connection",
@@ -1287,29 +1295,6 @@
     "s5": {
       "name": "No permission",
       "note": "401/403 means \"you may not see this\", not \"this read failed\": it says so and offers no retry."
-    }
-  },
-  "adminIntegrationsPageView": {
-    "about": "The admin \"Feishu app\" page: an admin fills in the platform App ID / Secret / domain once and members connect with one click. The Secret is write-only and never echoed.",
-    "s1": {
-      "name": "Already configured",
-      "note": "Default state: the status line reads \"Configured · App ID · domain\" and who last updated it; App ID and domain are filled in, the Secret is always empty."
-    },
-    "s2": {
-      "name": "Never configured",
-      "note": "Never set up: the status line reads \"Not configured\" and the three fields wait to be filled."
-    },
-    "s3": {
-      "name": "Could not load",
-      "note": "A failed read shows only \"could not load\" with a retry — no status line and no form, because only a successful read knows whether it is configured."
-    },
-    "s4": {
-      "name": "App ID blank",
-      "note": "Saving with a blank App ID: it says \"Enter the App ID first\" and the request is never sent."
-    },
-    "s5": {
-      "name": "Save failed",
-      "note": "A rejected save shows the server's own words and leaves every field untouched."
     }
   },
   "adminSpacesPageView": {
@@ -1609,8 +1594,8 @@
   },
   "teamAgentPicker": {
     "name": "Choose a team connection",
-    "note": "Choose a connection, an available model, and the device that will execute tasks.",
-    "about": "AI teammates in project settings choose a team connection, one of its models, and an execution device."
+    "note": "Choose a connection, an available model and the execution environment; for a subscription, it names the computer that has to be on.",
+    "about": "AI teammates in project settings choose a team connection, one of its models, and an execution environment."
   },
   "assistantPanel": {
     "about": "The app's one Cheese panel, held by the app shell; its header just says Cheese. Each step of a turn is one line, folded into one when the answer is done; what it wrote into a draft is a card where every field can be undone; a message or task it drafted for the person is a card waiting for them, which they can edit and only then send; things left for the person to confirm and published results are cards too. Earlier topics sit above, set apart by New topic.",

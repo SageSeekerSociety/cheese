@@ -7,6 +7,7 @@ import AdminAuditDiff from '@/components/admin/AdminAuditDiff.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 import BaseLoadError from '@/components/base/BaseLoadError.vue'
 import UserRef from '@/components/common/UserRefLink.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { relTime } from '@/lib/relTime'
 
 // 最近操作那一段：谁改了什么。写操作是危险动作，改完要留痕、要能回看。
@@ -79,38 +80,38 @@ function auditActionLabel(action: string): string {
       class="amd__auditEmpty"
       :title="t('models.audit.empty')"
     />
-    <ol v-else class="amd__auditRows">
-      <li v-for="(item, i) in props.items" :key="i" class="amd__auditRow">
-        <div class="amd__auditLine">
-          <span class="amd__auditTime t-meta-read t-num">{{ relTime(item.created_at) }}</span>
-          <span class="amd__auditWho t-body"><UserRef :handle="item.actor_handle" /></span>
-          <span class="amd__auditWhat t-body">
-            {{ auditActionLabel(item.action) }}
-            <span class="amd__auditTarget t-num">{{ item.target }}</span>
-          </span>
-          <span class="t-meta-read" :class="item.result === 'ok' ? 'amd__ok' : 'amd__fail'">
-            {{ item.result === 'ok' ? t('models.audit.result.ok') : t('models.audit.result.failed') }}
-          </span>
-          <span v-if="item.detail" class="amd__auditDetail t-meta-read" :title="item.detail">{{ item.detail }}</span>
-          <!-- 「查看改动」只在有快照可 diff 时出现：before/after 都为空的那几项
-           操作没有字段变化可看，按钮摆在那儿只会点出一句「没有变化」。 -->
-          <button
-            v-if="item.before || item.after"
-            type="button"
-            class="amd__textbtn amd__auditDiffBtn"
-            :aria-expanded="props.expanded.has(i)"
-            @click="emit('toggle', i)"
-          >
-            {{ props.expanded.has(i) ? t('models.audit.diff.hide') : t('models.audit.diff.show') }}
-          </button>
-        </div>
-        <AdminAuditDiff
-          v-if="props.expanded.has(i) && (item.before || item.after)"
-          :before="item.before"
-          :after="item.after"
-        />
-      </li>
-    </ol>
+    <Transition v-else name="m-fade" appear>
+      <ol class="amd__auditRows">
+        <li v-for="(item, i) in props.items" :key="i" class="amd__auditRow">
+          <div class="amd__auditLine">
+            <span class="amd__auditTime t-meta-read t-num">{{ relTime(item.created_at) }}</span>
+            <span class="amd__auditWho t-body"><UserRef :handle="item.actor_handle" /></span>
+            <span class="amd__auditWhat t-body">
+              {{ auditActionLabel(item.action) }}
+              <span class="amd__auditTarget t-num">{{ item.target }}</span>
+            </span>
+            <span class="t-meta-read" :class="item.result === 'ok' ? 'amd__ok' : 'amd__fail'">
+              {{ item.result === 'ok' ? t('models.audit.result.ok') : t('models.audit.result.failed') }}
+            </span>
+            <span v-if="item.detail" class="amd__auditDetail t-meta-read" :title="item.detail">{{ item.detail }}</span>
+            <!-- 「查看改动」只在有快照可 diff 时出现：before/after 都为空的那几项
+             操作没有字段变化可看，按钮摆在那儿只会点出一句「没有变化」。 -->
+            <button
+              v-if="item.before || item.after"
+              type="button"
+              class="amd__textbtn amd__auditDiffBtn"
+              :aria-expanded="props.expanded.has(i)"
+              @click="emit('toggle', i)"
+            >
+              {{ props.expanded.has(i) ? t('models.audit.diff.hide') : t('models.audit.diff.show') }}
+            </button>
+          </div>
+          <FoldTransition v-if="item.before || item.after" :open="props.expanded.has(i)">
+            <AdminAuditDiff :before="item.before" :after="item.after" />
+          </FoldTransition>
+        </li>
+      </ol>
+    </Transition>
   </div>
 </template>
 

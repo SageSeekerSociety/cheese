@@ -38,13 +38,15 @@ const emptyLineHint = computed(() => JSON.stringify(t('work.room.doc.emptyLineHi
 </script>
 
 <template>
-  <EditorContent
-    v-if="editor"
-    v-show="!loading"
-    :editor="editor"
-    class="doc-editor"
-    :class="{ 'doc-editor--keyfocus': keyFocus }"
-  />
+  <Transition name="m-fade">
+    <EditorContent
+      v-if="editor"
+      v-show="!loading"
+      :editor="editor"
+      class="doc-editor"
+      :class="{ 'doc-editor--keyfocus': keyFocus }"
+    />
+  </Transition>
 </template>
 
 <style scoped>

@@ -12,6 +12,12 @@ import (
 	"github.com/SageSeekerSociety/cheese/cli/internal/procscreen"
 )
 
+// detachProcess keeps cmd windowless and out of this connector's console
+// group; stopping the connector ends only the connector's own pid.
+func detachProcess(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000 | 0x00000200} // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+}
+
 // CanHostScreens: a Windows machine keeps its screens as background processes
 // and needs nothing installed for it.
 func CanHostScreens() error { return nil }

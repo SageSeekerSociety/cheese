@@ -17,25 +17,27 @@ export function listAwaitingMe(): Promise<ListPayload<WaitingItem>> {
   return request<ListPayload<WaitingItem>>('/awaiting-me')
 }
 
-/** 新手引导最后一步「建好项目」：回答存到账号上，按回答建项目
- *  （`POST /users/me/onboarding`）。`project_id` 每走一遍引导选一次，重试补完同一个项目。
- *  带 `starter` 是领一道平台的新手题：项目由题目建，再领同一道打开的是同一个项目。
- *  `teammate` 是建好的项目里默认队友的名字，第一句点名用它。 */
-export interface OnboardingAnswers {
-  project_id: string
-  project_name: string
-  intent: string
+/** 新手引导最后一步（`POST /users/me/onboarding`）：回答存到账号上，人成为「新手题」空间的
+ *  成员。带 `to_starters` 不建项目，去空间里领题；不带就按回答建项目（跳过引导时那个
+ *  以名字命名的项目），`project_id` 每走一遍引导选一次，重试补完同一个项目。 */
+interface GuideAnswers {
   work_role?: WorkRole | null
   organization?: string
-  starter?: StarterKey
 }
-/** 三道新手题，和后端 `app/domain/onboarding/starters.py` 的 `StarterKey` 一致。 */
-export type StarterKey = 'web' | 'slides' | 'lesson'
+export type OnboardingAnswers =
+  | (GuideAnswers & { to_starters: true })
+  | (GuideAnswers & { project_id: string; project_name: string; intent: string; to_starters?: false })
 export type WorkRole = 'student' | 'highschool' | 'teacher' | 'office' | 'research' | 'maker' | 'other'
+/** 新手题空间里的四道题，和后端 `app/domain/onboarding/starters.py` 的 `StarterKey` 一致。 */
+export type StarterKey = 'web' | 'slides' | 'lesson' | 'own'
 
-export function finishOnboarding(
-  answers: OnboardingAnswers
-): Promise<{ project_id: string; root_topic_id: string | null; teammate: string }> {
+export function finishOnboarding(answers: OnboardingAnswers): Promise<{
+  project_id: string | null
+  root_topic_id: string | null
+  /** 「新手题」空间，人已经是它的成员。 */
+  space_id: number
+  teammate: string | null
+}> {
   return request('/users/me/onboarding', { method: 'POST', body: JSON.stringify(answers) })
 }
 
@@ -67,12 +69,6 @@ export function createProject(
       agent_name: agentName,
     }),
   })
-}
-
-// The 2.0 projects created from one 赛题 — what the 赛题 page shows instead of
-// blindly offering to create another.
-export function listProjectsForTask(taskId: number): Promise<ListPayload<Project>> {
-  return request<ListPayload<Project>>(`/projects/by-task/${taskId}`)
 }
 
 // Single project card.

@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 from tenacity import AsyncRetrying, RetryCallState, retry_if_exception_type
 
+from app.domain.agent import device_link
 from app.domain.agent.device_contract import (
     EXEC_REPLY_SLACK_S,
     RECONNECT_GRACE_S,
@@ -22,7 +23,9 @@ from app.domain.agent.device_contract import (
     DeviceOffline,
     HubScreen,
     LinkInterrupted,
+    still_updating,
 )
+from app.domain.agent.place import NO_PLATFORM_PYTHON
 
 logger = logging.getLogger(__name__)
 
@@ -166,6 +169,29 @@ def screen_from_json(value: dict[str, Any]) -> HubScreen:
         if data.get(key):
             data[key] = uuid.UUID(data[key])
     return HubScreen(**data)
+
+
+def _platform_python_unknown(argv: list[str], result: dict[str, Any]) -> bool:
+    """Whether a connector that does not know the platform's Python was asked
+    to run something on it. An owner released before it asked the
+    connector's `hello` (`calls.exec`) forwards such a call, and a routine
+    release keeps the running owner, so this side tells the answer for what
+    it is: the connector is still updating. Either it looked the program's
+    name up and found nothing (no machine has one of that name, so nothing
+    ran), or a shell command stopped at the variable that names that Python
+    (`place.PLATFORM_PYTHON`) before it ran anything."""
+    stderr = str(result.get("stderr") or "")
+    if not argv or result.get("exit") == 0:
+        return False
+    if argv[0] == device_link.PYTHON:
+        return (
+            result.get("exit") == -1
+            and f'"{device_link.PYTHON}"' in stderr
+            and "not found" in stderr
+        )
+    return any("CHEESE_PYTHON" in part for part in argv) and (
+        f"CHEESE_PYTHON: {NO_PLATFORM_PYTHON}" in stderr
+    )
 
 
 def _device_call_failure(response: httpx.Response) -> DeviceCallError | None:
@@ -358,7 +384,7 @@ class RemoteDeviceHub:
                         httpx.Response(
                             failure["status"],
                             headers=failure.get("headers") or {},
-                            json={"detail": failure["detail"]},
+                            json=failure.get("body") or {"detail": failure["detail"]},
                             request=response.request,
                         )
                     )
@@ -446,7 +472,13 @@ class RemoteDeviceHub:
     ) -> Any:
         response = await self._call_owner(name, payload, on_stderr)
         result = response.json().get("result")
-        if name in {"open_screen", "reassert_screen", "adopt_screen", "close_screen"}:
+        if name in {
+            "open_screen",
+            "reassert_screen",
+            "adopt_screen",
+            "close_screen",
+            "disconnect_device",
+        }:
             # The owner has already done it. Reading the new snapshot here is
             # for our own view of the world, and a hiccup in that read must not
             # turn a completed screen operation into a failure the caller sees
@@ -524,6 +556,22 @@ class RemoteDeviceHub:
     async def list_screens(self, device_id: str) -> list[dict[str, Any]]:
         return await self._call("list_screens", {"device_id": device_id})
 
+    async def disconnect_device(self, device_id: str) -> None:
+        try:
+            await self._call("disconnect_device", {"device_id": device_id})
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code != 404:
+                raise
+            # An owner still on a release from before it could hang up on a
+            # machine (a routine release keeps the running owner) does not
+            # know the call. Whatever revoked the machine has happened all the
+            # same, and the machine is turned away the next time it dials.
+            logger.warning(
+                "device connection owner cannot disconnect device %s yet; "
+                "it stays connected until its link drops",
+                device_id,
+            )
+
     async def push_local_fs_grants(
         self,
         device_id: str,
@@ -548,7 +596,7 @@ class RemoteDeviceHub:
         # Spelled out rather than left to the owner's own default: this side now
         # bounds its wait by what the payload declares, so a deadline it cannot
         # see is one it would wait the wrong amount of time for.
-        return await self._call(
+        result = await self._call(
             "exec",
             {
                 "device_id": device_id,
@@ -558,6 +606,9 @@ class RemoteDeviceHub:
             },
             on_stderr,
         )
+        if _platform_python_unknown(argv, result):
+            raise still_updating()
+        return result
 
     async def call_executor(
         self,
@@ -585,6 +636,26 @@ class RemoteDeviceHub:
         except DeviceCallError as error:
             _name_gone_runner_asker(device_id, state, method, error)
             raise
+
+    async def run(
+        self,
+        device_id: str,
+        command: list[str],
+        *,
+        stdin: str,
+        timeout: float = 660,
+        trace_id: str | None = None,
+    ) -> str:
+        return await self._call(
+            "run",
+            {
+                "device_id": device_id,
+                "command": command,
+                "stdin": stdin,
+                "timeout": timeout,
+                "trace_id": trace_id or "execution-" + uuid.uuid4().hex,
+            },
+        )
 
 
 def _jsonable(value: dict[str, Any]) -> dict[str, Any]:

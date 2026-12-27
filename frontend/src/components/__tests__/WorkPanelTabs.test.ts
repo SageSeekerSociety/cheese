@@ -325,21 +325,25 @@ describe('工作面板 · Tab 容器', () => {
     // 落在「文件」那一格上，开着的正是被点的那个文件：这件任务工作树上的那一份。
     expect(visible(container, '.task-files')).toBe(true)
     expect(visible(container, '.test-overview')).toBe(false)
-    await vi.waitFor(() => expect(container.querySelector('.task-files__path')?.textContent?.trim()).toBe('src/b.ts'))
+    await vi.waitFor(() =>
+      expect(container.querySelector<HTMLTextAreaElement>('.task-files .stub-editor')?.value).toBe(
+        'export const b = 1\n'
+      )
+    )
   })
 
   // 规则 1: 几格永远都在、位置不变，这一格此刻有没有东西只决定它的字深浅。判定
   // 读的是「这件任务手上有什么」。
   const isEmpty = (tab: Element | undefined) => !!tab?.classList.contains('tabbar__tab--empty')
 
-  it('频道是人说话的地方：只有总览、支线、文件、例行事务', async () => {
+  it('频道是人说话的地方：只有总览、讨论串、文件、例行事务', async () => {
     const { container } = mountChannel()
     await flush()
 
     // 总览上挂着这个频道有几件任务；这里只看有哪几格。
     expect(tabLabels(container).map((label) => label.replace(/\s*\d+$/, ''))).toEqual([
       '概览',
-      '支线',
+      '讨论串',
       '文件',
       '例行事务',
     ])

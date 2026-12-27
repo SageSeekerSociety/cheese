@@ -21,8 +21,8 @@ What is typed arrives through a named pipe beside the job (``fifo``, the first
 argument), opened read-write here so a writer never blocks and the terminal
 never sees an end of input between two writes.
 
-Run on the machine as a script (`python3 - <fifo> <cwd> <command>`, its source
-on stdin): standard library only, importing nothing of ours. Its exit status is
+Run on the machine as a script on the platform's Python (`- <fifo> <cwd>
+<command>`, its source on stdin, `jobs.py`): standard library only, importing nothing of ours. Its exit status is
 the command's, or 128 plus the signal that ended it.
 """
 

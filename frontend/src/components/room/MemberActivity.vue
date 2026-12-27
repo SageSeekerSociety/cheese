@@ -108,37 +108,41 @@ const workingAria = computed(() =>
 </script>
 
 <template>
-  <div v-if="lines.length > 0" class="member-activity" data-testid="member-activity" aria-live="polite">
-    <div v-for="line in working" :key="line.handle" class="member-activity__line" :data-kind="line.kind">
-      <span
-        v-if="line.kind === 'retrying'"
-        class="status-dot member-activity__dot status-dot--warn"
-        aria-hidden="true"
-      />
-      <!-- 和任务行同一套图标：在跑＝绿色旋转圈；很久没变＝不转的空心环 + 橙点（`taskState.ts`）。 -->
-      <span
-        v-else
-        class="member-activity__mark"
-        :class="{ 'member-activity__mark--stale': isStale(line) }"
-        :title="workingTitle(line)"
-        data-testid="member-activity-mark"
-        aria-hidden="true"
-      >
-        <i class="mdi member-activity__glyph" :class="isStale(line) ? 'mdi-circle-outline' : 'mdi-timelapse'" />
-        <span v-if="isStale(line)" class="member-activity__stale" />
-      </span>
-      <!-- The step and the elapsed seconds churn on their own; keep both out of the live region. -->
-      <span class="member-activity__text" aria-hidden="true">{{ workingHead(line) }}</span>
-      <span v-if="workingTotal(line)" class="member-activity__meta" aria-hidden="true"
-        >{{ separator }}{{ workingTotal(line) }}</span
-      >
+  <Transition name="m-fold">
+    <div v-if="lines.length > 0" class="member-activity m-fold" data-testid="member-activity" aria-live="polite">
+      <div class="member-activity__lines m-fold__inner">
+        <div v-for="line in working" :key="line.handle" class="member-activity__line" :data-kind="line.kind">
+          <span
+            v-if="line.kind === 'retrying'"
+            class="status-dot member-activity__dot status-dot--warn"
+            aria-hidden="true"
+          />
+          <!-- 和任务行同一套图标：在跑＝绿色旋转圈；很久没变＝不转的空心环 + 橙点（`taskState.ts`）。 -->
+          <span
+            v-else
+            class="member-activity__mark"
+            :class="{ 'member-activity__mark--stale': isStale(line) }"
+            :title="workingTitle(line)"
+            data-testid="member-activity-mark"
+            aria-hidden="true"
+          >
+            <i class="mdi member-activity__glyph" :class="isStale(line) ? 'mdi-circle-outline' : 'mdi-timelapse'" />
+            <span v-if="isStale(line)" class="member-activity__stale" />
+          </span>
+          <!-- The step and the elapsed seconds churn on their own; keep both out of the live region. -->
+          <span class="member-activity__text" aria-hidden="true">{{ workingHead(line) }}</span>
+          <span v-if="workingTotal(line)" class="member-activity__meta" aria-hidden="true"
+            >{{ separator }}{{ workingTotal(line) }}</span
+          >
+        </div>
+        <!-- What a screen reader hears: who and which phase only, so it changes on the phase, not per frame. -->
+        <p v-if="workingAria" class="visually-hidden">{{ workingAria }}</p>
+        <div v-if="typingText" class="member-activity__line" data-kind="typing">
+          <span class="member-activity__dots" aria-hidden="true"><span /><span /><span /></span>{{ typingText }}
+        </div>
+      </div>
     </div>
-    <!-- What a screen reader hears: who and which phase only, so it changes on the phase, not per frame. -->
-    <p v-if="workingAria" class="visually-hidden">{{ workingAria }}</p>
-    <div v-if="typingText" class="member-activity__line" data-kind="typing">
-      <span class="member-activity__dots" aria-hidden="true"><span /><span /><span /></span>{{ typingText }}
-    </div>
-  </div>
+  </Transition>
 </template>
 
 <style scoped>
@@ -147,13 +151,33 @@ const workingAria = computed(() =>
    挤成一行叠在一起。 */
 .member-activity {
   flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
   padding: 2px 12px 4px;
   font-size: 13px;
   line-height: var(--lh-13);
   color: var(--muted);
+}
+.member-activity__lines {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+/* 上下的留白由用它的地方定（输入框上面、现场顶上各不一样），收的时候一起收掉，不留到最后跳
+   一下。 */
+.member-activity.m-fold-enter-active {
+  transition:
+    grid-template-rows var(--dur-base) var(--ease-out),
+    padding-block var(--dur-base) var(--ease-out),
+    opacity var(--dur-base) var(--ease-out);
+}
+.member-activity.m-fold-leave-active {
+  transition:
+    grid-template-rows var(--dur-quick) var(--ease-in),
+    padding-block var(--dur-quick) var(--ease-in),
+    opacity var(--dur-quick) var(--ease-in);
+}
+.member-activity.m-fold-enter-from,
+.member-activity.m-fold-leave-to {
+  padding-block: 0 !important;
 }
 .member-activity__line {
   flex: none;

@@ -5,8 +5,7 @@
 // 而「来了几条新的」只是它顺便说的话：往上翻着又来了新消息时报条数，
 // 只是翻上去看、没有新消息时写「回到最新」（那会儿底部只是这一段的底部）。
 // 到不到底部由 `atBottom` 说（useChatScroll，阈值 80px），这里不自己量。
-import RollingNumber from '../room/RollingNumber.vue'
-
+import RollingNumber from '@/components/motion/RollingNumber.vue'
 import { t } from '@/i18n'
 
 defineProps<{

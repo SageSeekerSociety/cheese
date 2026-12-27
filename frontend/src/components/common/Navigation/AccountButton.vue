@@ -7,7 +7,6 @@
     open-on-click
     :location="placement === 'bar' ? 'bottom end' : 'top start'"
     :offset="8"
-    transition="scale-transition"
   >
     <template #activator="{ props }">
       <!-- button，不是 div：菜单里有设置和退出登录，只用键盘的人也得够得着。 -->

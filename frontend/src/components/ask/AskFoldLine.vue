@@ -19,6 +19,7 @@ import { computed } from 'vue'
 import { t } from '../../i18n'
 import { askMultiSelect } from '../../lib/askGroups'
 import { askAnswers, replySnippet } from '../../lib/blockDisplay'
+import FoldChevron from '../motion/FoldChevron.vue'
 
 const props = defineProps<{
   /** 这一行收着的题：单题就一道，一组就整组。 */
@@ -73,7 +74,7 @@ const multi = computed(() => askMultiSelect(first.value))
     <span v-if="!expanded" class="ask-fold__title">{{ title }}</span>
     <span class="ask-fold__state">{{ state }}</span>
     <span v-if="multi && count === 1" class="ask-fold__multi">{{ t('ask.fold.multi') }}</span>
-    <v-icon size="16" class="ask-fold__chevron">{{ expanded ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
+    <FoldChevron :open="expanded" closed="down" class="ask-fold__chevron" />
   </button>
 </template>
 

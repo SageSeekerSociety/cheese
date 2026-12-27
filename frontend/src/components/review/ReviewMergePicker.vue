@@ -65,7 +65,7 @@ function resolve() {
       >
         <span class="merge-picker__head">
           {{ t('work.room.review.mergeMine') }}
-          <v-icon v-if="picks[n] === 'mine'" size="14">mdi-check</v-icon>
+          <Transition name="m-fade"><v-icon v-if="picks[n] === 'mine'" size="14">mdi-check</v-icon></Transition>
         </span>
         <pre class="merge-picker__code">{{ c.region.mine || ' ' }}</pre>
       </button>
@@ -78,7 +78,7 @@ function resolve() {
       >
         <span class="merge-picker__head">
           {{ t('work.room.review.mergeTheirs', { agent: agentName }) }}
-          <v-icon v-if="picks[n] === 'theirs'" size="14">mdi-check</v-icon>
+          <Transition name="m-fade"><v-icon v-if="picks[n] === 'theirs'" size="14">mdi-check</v-icon></Transition>
         </span>
         <pre class="merge-picker__code">{{ c.region.theirs || ' ' }}</pre>
       </button>
@@ -133,6 +133,9 @@ function resolve() {
 }
 .merge-picker__col--pick {
   cursor: pointer;
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    border-color var(--dur-quick) var(--ease-standard);
 }
 .merge-picker__col--pick:hover {
   background: var(--fill);

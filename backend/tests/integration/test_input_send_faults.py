@@ -8,7 +8,6 @@ import uuid
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import event, select, text
@@ -69,7 +68,7 @@ class Runtime(RoomSessions):
 
 def _seated(ref: SessionRef, host: Host) -> Runtime:
     """A room whose seat ``ref`` has a live session, working on the host's work."""
-    runtime = Runtime(SimpleNamespace(name="fault-channel"), CLAUDE_CODE, host)
+    runtime = Runtime(_platform_channel("fault-channel"), CLAUDE_CODE, host)
     seat = (ref.topic_id, ref.agent_handle)
     runtime.live[seat] = Live(
         ref, CoreRef(CLAUDE_CODE, "fault"), ref.agent_handle, "conversation"
@@ -131,7 +130,6 @@ def test_commit_fault_does_not_turn_an_admitted_input_into_a_new_send(
         runtime.report_to(
             room_reader(receipts=receipt),
             unread=lambda _topic: None,
-            memory=AsyncMock(),
         )
         injected = []
 
@@ -230,7 +228,6 @@ def test_live_chat_retains_uncertain_input_instead_of_authorizing_queue(
         runtime.report_to(
             room_reader(receipts=chat.confirm_prompt_receipt),
             unread=lambda _topic: None,
-            memory=AsyncMock(),
         )
         monkeypatch.setattr(chat._compute, "_runtimes", lambda: [runtime])
         injected = []
@@ -305,3 +302,13 @@ def test_live_chat_retains_uncertain_input_instead_of_authorizing_queue(
             assert len(channel.admitted) == 1
 
     client.portal.call(run)
+
+
+def _platform_channel(name: str) -> SimpleNamespace:
+    """A channel whose sessions the platform runs, kept as every one is:
+    nothing they were started with is taken back."""
+
+    async def grant_holds(_session) -> bool:
+        return True
+
+    return SimpleNamespace(name=name, grant_holds=grant_holds)

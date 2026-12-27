@@ -54,6 +54,7 @@ import { useI18n } from 'vue-i18n'
 
 import AdminSourceFields from '@/components/admin/models/AdminSourceFields.vue'
 import AdaptiveDialog from '@/components/common/AdaptiveDialog.vue'
+import FoldAlert from '@/components/motion/FoldAlert.vue'
 import { draftPriced, draftToFields, draftValid, emptySourceDraft } from '@/lib/adminSources'
 
 // 新增 / 编辑一个**运行时**模型的表单（契约 §3.3）。
@@ -308,9 +309,7 @@ function submit() {
       </div>
     </div>
 
-    <v-alert v-if="error" type="error" density="compact" variant="tonal" class="amf__alert" role="alert">
-      {{ error }}
-    </v-alert>
+    <FoldAlert :text="error" density="compact" class="mt-3" />
   </AdaptiveDialog>
 </template>
 
@@ -344,9 +343,5 @@ function submit() {
   display: flex;
   flex-wrap: wrap;
   gap: 16px;
-}
-
-.amf__alert {
-  margin-top: 12px;
 }
 </style>

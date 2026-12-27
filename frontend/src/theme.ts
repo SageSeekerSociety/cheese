@@ -25,6 +25,7 @@ import { computed, onScopeDispose, readonly, ref, watch } from 'vue'
 import { useTheme } from 'vuetify'
 
 import { storageGet, storageSet } from '@/lib/browserStorage'
+import { withThemeTransition } from '@/lib/viewTransition'
 
 export type ThemePreference = 'system' | 'light' | 'dark'
 export type ResolvedTheme = 'light' | 'dark'
@@ -156,8 +157,9 @@ export function useAppTheme() {
   vuetifyTheme.change(resolved.value)
 
   function setPreference(next: ThemePreference): void {
-    preference.value = next
     writeStoredPreference(next)
+    if (resolvePreference(next) === resolved.value) preference.value = next
+    else withThemeTransition(() => (preference.value = next))
   }
 
   /** Cycle system → light → dark → system. */

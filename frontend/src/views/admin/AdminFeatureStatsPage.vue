@@ -83,20 +83,22 @@ onMounted(load)
 
       <BaseEmptyState v-else-if="rows.length === 0" :title="t('featureStats.page.empty')" />
 
-      <ul v-else class="afs__list">
-        <li v-for="row in rows" :key="row.id" class="afs__item">
-          <RouterLink v-if="row.to" :to="row.to" class="afs__link">
-            <span class="afs__name">{{ row.title }}</span>
-            <span class="afs__desc">{{ row.summary }}</span>
-            <span class="afs__go" aria-hidden="true">→</span>
-          </RouterLink>
-          <div v-else class="afs__link afs__link--dim">
-            <span class="afs__name">{{ row.title }}</span>
-            <span class="afs__desc">{{ row.summary }}</span>
-            <span class="afs__soon t-meta-read">{{ t('featureStats.page.notBuilt') }}</span>
-          </div>
-        </li>
-      </ul>
+      <Transition v-else name="m-fade" appear>
+        <ul class="afs__list">
+          <li v-for="row in rows" :key="row.id" class="afs__item">
+            <RouterLink v-if="row.to" :to="row.to" class="afs__link">
+              <span class="afs__name">{{ row.title }}</span>
+              <span class="afs__desc">{{ row.summary }}</span>
+              <span class="afs__go" aria-hidden="true">→</span>
+            </RouterLink>
+            <div v-else class="afs__link afs__link--dim">
+              <span class="afs__name">{{ row.title }}</span>
+              <span class="afs__desc">{{ row.summary }}</span>
+              <span class="afs__soon t-meta-read">{{ t('featureStats.page.notBuilt') }}</span>
+            </div>
+          </li>
+        </ul>
+      </Transition>
     </div>
   </AdminPage>
 </template>

@@ -6,19 +6,21 @@
   it never shows.
 -->
 <template>
-  <!-- eslint-disable-next-line vue/no-restricted-syntax -- nav bar button whose look this component styles exactly (design-system §3.6 exception) -->
-  <v-btn
-    v-if="status?.state === 'ready'"
-    class="update-ready"
-    variant="text"
-    color="primary"
-    :loading="restarting"
-    :title="t('navigation.desktopApp.ready', { version: status.version })"
-    @click="restart"
-  >
-    <v-icon size="14" aria-hidden="true">mdi-arrow-up-circle-outline</v-icon>
-    <span class="update-ready__label">{{ t('navigation.desktopApp.restart') }}</span>
-  </v-btn>
+  <Transition name="m-fade">
+    <!-- eslint-disable-next-line vue/no-restricted-syntax -- nav bar button whose look this component styles exactly (design-system §3.6 exception) -->
+    <v-btn
+      v-if="status?.state === 'ready'"
+      class="update-ready"
+      variant="text"
+      color="primary"
+      :loading="restarting"
+      :title="t('navigation.desktopApp.ready', { version: status.version })"
+      @click="restart"
+    >
+      <v-icon size="14" aria-hidden="true">mdi-arrow-up-circle-outline</v-icon>
+      <span class="update-ready__label">{{ t('navigation.desktopApp.restart') }}</span>
+    </v-btn>
+  </Transition>
 </template>
 
 <script setup lang="ts">

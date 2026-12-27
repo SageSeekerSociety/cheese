@@ -121,7 +121,7 @@ export function useRoomRoster(options: {
   /** 界面上称呼它用的名字。名册没到时谁也不猜，就写「芝士」。 */
   const agentName = computed(() => agentSeat.value?.label || t('work.room.defaultAgentName'))
 
-  /** @ 得到的人：这个频道里的，加上项目里还没加入这个频道的**人**（带 `outsideTopic`，排在后面）。 */
+  /** @ 得到的人：这个频道里的，加上项目里还没加入这个频道的人和 @ 了就入座的队友（带 `outsideTopic`，排在后面）。 */
   const mentionPool = computed<MentionPoolEntry[]>(() => {
     // 名册没到（切话题的那一瞬间）房间那半就是空的：宁可少一行，也不能把**上一个
     // 房间**的座位留在名单里——那一位的名字也写着「芝士」，@ 出来却是个不在这儿的
@@ -139,9 +139,10 @@ export function useRoomRoster(options: {
       role: m.role,
     }))
     const inRoom = new Set(room.map((r) => r.handle))
-    // 不在这间房里的 AI 队友不列：它只在自己坐着的房间里被 @ 叫得动，在这里 @ 它
-    // 什么也不会发生（后端点名只认这间房的席位），列出来就是一个点了没反应的名字。
-    // 已停用的也不列：停用就是为了挡住新的活，补全菜单是派活的入口。
+    // 不在这间房里的 AI 队友，只列 @ 了就入座的两种：成员的助手（`owner_handle`）和
+    // 用团队连接的队友（`team_connection`，后端 `own_calls.seat_if_named`）。项目自己的
+    // 队友只在自己坐着的房间里被 @ 叫得动，在这里 @ 它什么也不会发生，列出来就是一个
+    // 点了没反应的名字。已停用的也不列：停用就是为了挡住新的活，补全菜单是派活的入口。
     //
     // 这些人 @ 得到：频道人人能读，被 @ 的人收得到通知，在支线里回得了话。只是他们
     // 没加入这个频道，所以排在频道里的人后面。名册没到时说不准谁在谁不在，那一刻不分
@@ -149,12 +150,15 @@ export function useRoomRoster(options: {
     //
     // 私密频道只有名册上的人看得到。别人的私人 Claude Code 不在名册上，@ 它会让它
     // 入座、读到这里的内容，等于把频道外的人拉进来；主人自己在频道里时不算，他的
-    // 助手本来就在替一个能看的人干活。公开频道照旧，项目里的人都能 @ 它。
+    // 助手本来就在替一个能看的人干活。用团队连接的队友不是谁的助手，频道里有人 @ 它
+    // 就入座（#5477），私密频道里也照列。公开频道照旧，项目里的人都能 @ 它们。
     const privateChannel = !!options.topic()?.members_only
     const rest = options
       .members()
-      .filter((m) => !inRoom.has(m.user_handle) && (!m.agent || m.owner_handle) && m.active !== false)
-      .filter((m) => !privateChannel || !m.agent || inRoom.has(m.owner_handle ?? ''))
+      .filter(
+        (m) => !inRoom.has(m.user_handle) && (!m.agent || m.owner_handle || m.team_connection) && m.active !== false
+      )
+      .filter((m) => !privateChannel || !m.agent || m.team_connection || inRoom.has(m.owner_handle ?? ''))
       .map((m) => ({
         handle: m.user_handle,
         label: memberName(m) || m.user_handle,

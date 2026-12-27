@@ -262,7 +262,7 @@ const bone = (column: number): string => props.boneWidths?.[column] ?? BONE_FALL
      是下限，成员管理那一格的按钮（32px）会把那一行撑到 48。 */
   height: 39px;
   /* 悬停只换底色、不位移（`.claude/rules/frontend.md`）。 */
-  transition: background-color 0.12s ease;
+  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 
 .agrid__body :deep(tr:hover) {
@@ -286,9 +286,12 @@ const bone = (column: number): string => props.boneWidths?.[column] ?? BONE_FALL
 }
 
 /* 取下一页时把上一页压暗。用透明度而不是换骨架：内容还在，只是不新鲜了。 */
+.agrid__body {
+  transition: opacity var(--dur-quick) var(--ease-standard);
+}
+
 .agrid--busy .agrid__body {
   opacity: 0.55;
-  transition: opacity 0.12s ease;
 }
 
 .agrid__bone {

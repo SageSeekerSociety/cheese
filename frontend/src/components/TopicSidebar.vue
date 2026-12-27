@@ -7,6 +7,7 @@
 // `composables/useTopicRailRoutes.ts`（我在哪、点一下去哪儿、行的 ⋯ 里有哪几项）——
 // 分这两半是为了让组件不认识 `vue-router`（.claude/rules/architecture.md），也让
 // 折叠记不记得住、红灯会不会自己亮这些事能离开「画」单独测。
+import type { TaskActionTask } from '@/commands/taskActions'
 import type { Project, Topic } from '../cx_types'
 import type { RowLight } from '../lib/roomLight'
 import type { TopicUnread } from '../types/channels'
@@ -16,7 +17,8 @@ import type { MoreTasks, RailTask } from './topic-sidebar/moreTasks'
 
 import { computed, ref, unref, watch } from 'vue'
 
-import { vGuideAnchor } from '@/composables/useGuideAnchors'
+import { pinLeaving } from '@/utils/motion'
+
 import { useLongPress } from '@/composables/useLongPress'
 import { useScreenHeader } from '@/composables/useScreenHeader'
 import { useTopicRail } from '@/composables/useTopicRail'
@@ -41,13 +43,14 @@ import TopicRailMoreTasksRow from './topic-sidebar/TopicRailMoreTasksRow.vue'
 import TopicRailPinnedRows from './topic-sidebar/TopicRailPinnedRows.vue'
 import TopicRailRootRow from './topic-sidebar/TopicRailRootRow.vue'
 import TopicRailRow from './topic-sidebar/TopicRailRow.vue'
-import TopicRailTaskRow from './topic-sidebar/TopicRailTaskRow.vue'
+import TopicRailTaskBlock from './topic-sidebar/TopicRailTaskBlock.vue'
 import LeaveProjectDialog from './LeaveProjectDialog.vue'
 import TransferProjectDialog from './TransferProjectDialog.vue'
 
 import { menuActionOf } from '@/commands'
 import { openPalette } from '@/commands/palette/state'
 import BaseLoadError from '@/components/base/BaseLoadError.vue'
+import CloseTaskDialog from '@/components/task/CloseTaskDialog.vue'
 import { t } from '@/i18n'
 
 const props = defineProps<{
@@ -158,6 +161,8 @@ const {
   topicById,
 } = useTopicRail(props, { scrollToIndex: (key, index) => railLists.get(key)?.scrollToIndex(index) })
 
+const shownSections = computed(() => railSections.value.filter((section) => section.rows.length > 0))
+
 // 项目里我看得到的、没归档的频道只有一个（没加入的也算进总数）：不画「频道」这一组的标题
 // 和「全部频道」，那一个频道的行写「对话」，新建频道的 ＋ 挂在那一行上。有了第二个就回到
 // 分组的样子。清单还没读回来（或读失败）时不下这个结论，免得先画一种再跳成另一种。电脑、
@@ -182,10 +187,6 @@ function hiddenTasks(channelId: string): number {
   return Math.max(0, (props.roomTaskTotals?.[channelId] ?? 0) - ownTasks(channelId).length)
 }
 
-function moreTaskRows(channelId: string) {
-  const more = props.moreTasks?.[channelId]
-  return !tasksFoldOf(channelId) && more?.state === 'ready' ? more.rows : []
-}
 function moreLabel(channelId: string): string {
   const more = props.moreTasks?.[channelId]
   if (!more) return t('work.sidebar.moreTasks', { count: hiddenTasks(channelId) })
@@ -202,9 +203,21 @@ function moreLabel(channelId: string): string {
 function tasksFoldOf(channelId: string): boolean {
   return props.foldedChannels?.[channelId] === true
 }
-/** 展开着才挂任务行：收起来时一条都不画。 */
+// 这个项目的任务清单到齐过没有：第一次整份到来直接就位，之后多一条、少一条才演。
+const tasksSettledFor = ref<string | null>(null)
+const tasksSettled = computed(() => tasksSettledFor.value === props.selectedProjectId)
+watch(
+  () => [props.selectedProjectId, Object.keys(props.roomTasks ?? {}).length > 0] as const,
+  ([project, any]) => {
+    if (project && any) tasksSettledFor.value = project
+  },
+  { immediate: true, flush: 'post' }
+)
+
+/** 这一块里的行：和我有关的几条，接着是就地展开的其余几条。 */
 function taskRows(channelId: string): RailTask[] {
-  return tasksFoldOf(channelId) ? [] : ownTasks(channelId)
+  const more = props.moreTasks?.[channelId]
+  return more?.state === 'ready' ? [...ownTasks(channelId), ...more.rows] : ownTasks(channelId)
 }
 /** 侧栏只挂与当前用户有关的任务，不再在底部挂「展开其余 N 个」。 */
 function showMoreRow(): boolean {
@@ -227,11 +240,32 @@ function tasksLight(channelId: string): RowLight | null {
 // 一行在改，而草稿放在这一层的话，改两行时上一次的草稿会漏到下一行。
 const renamingTopicId = ref<string | null>(null)
 
-const { routeName, openPage, prefetchPage, cancelPrefetch, openProject, actionsFor, taskActionsFor } =
+const { routeName, openPage, prefetchPage, cancelPrefetch, openProject, actionsFor, taskActionsFor, closeTask } =
   useTopicRailRoutes(() => props.selectedProjectId, {
     rename: (topic) => (renamingTopicId.value = topic.id),
     renameTask: (task) => startTaskRename(task),
+    closeTask: (task) => (closingTask.value = task),
   })
+
+// 任务行右键里的「关闭任务」：先在这张确认框里留一句结论，关成了再收起。
+const closingTask = ref<TaskActionTask | null>(null)
+const closeOpen = computed({
+  get: () => closingTask.value !== null,
+  set: (open: boolean) => {
+    if (!open) closingTask.value = null
+  },
+})
+const closingBusy = ref(false)
+async function confirmCloseTask(conclusion: string) {
+  const task = closingTask.value
+  if (!task) return
+  closingBusy.value = true
+  try {
+    if (await closeTask(task, conclusion)) closingTask.value = null
+  } finally {
+    closingBusy.value = false
+  }
+}
 
 // 项目级页面：项目名下那一行是总览和资料库，其余几页（全部任务、项目文档、项目设置、
 // 转让或退出）都在点项目名弹出的菜单里。它们和这个侧栏里的其他一切一样，只换内容区。
@@ -576,6 +610,8 @@ function keepFor(section: { rows: { topic: Topic }[] }): readonly number[] | und
         :title="rowSheetTask ? taskTitle(rowSheetTask) : rowSheetTopic ? topicTitle(rowSheetTopic) : undefined"
       />
 
+      <CloseTaskDialog v-model="closeOpen" :loading="closingBusy" @confirm="confirmCloseTask" />
+
       <!-- 中段：这个侧栏里唯一会滚的东西 -->
       <div ref="railScroll" class="rail-scroll flex-grow-1 overflow-y-auto">
         <template v-if="!selectedProjectId">
@@ -609,7 +645,7 @@ function keepFor(section: { rows: { topic: Topic }[] }): readonly number[] | und
             <button
               v-if="canCreate"
               type="button"
-              class="side-subhead__add tap-target"
+              class="side-subhead__add pressable pressable--icon tap-target"
               data-testid="new-channel-entry"
               :title="t('work.projectSettings.channels.create')"
               :aria-label="t('work.projectSettings.channels.create')"
@@ -619,89 +655,90 @@ function keepFor(section: { rows: { topic: Topic }[] }): readonly number[] | und
             </button>
           </div>
 
-          <!-- 频道的第一行：项目自带的「综合」，固定在最上面，和其他频道同一组。 -->
-          <TopicRailRootRow
-            v-if="!error"
-            :root-topic="rootTopic"
-            :selected-topic-id="selectedTopicId"
-            :page="page === true"
-            :unread-of="unreadOf"
-            :fresh-of="freshOf"
-            :light-of="lightOf"
-            :root-actions="rootTopic ? actionsFor(rootTopic).map(menuActionOf) : []"
-            :tasks-collapsed="!!rootTopic && tasksFoldOf(rootTopic.id)"
-            :task-count="rootTopic ? taskCountOf(rootTopic.id) : undefined"
-            :task-light="rootTopic ? tasksLight(rootTopic.id) : null"
-            :single="singleChannel"
-            :can-create="canCreate === true"
-            @select-topic="emit('select-topic', $event)"
-            @new-channel="emit('new-channel')"
-            @hover-topic="emit('hover-topic', $event)"
-            @press-topic="emit('press-topic', $event)"
-            @leave-topic="emit('leave-topic')"
-            @toggle-tasks="rootTopic && emit('toggle-tasks-fold', rootTopic.id)"
+          <!-- One group around the root row, each section and the last row, so when a block grows or
+               goes (a task joins the root channel, the skeleton gives way to the list) the blocks under
+               it slide instead of snapping. Keyed by project for the reason given at the list below. -->
+          <TransitionGroup
+            :key="selectedProjectId"
+            tag="div"
+            name="m-list"
+            class="rail-blocks"
+            @before-leave="pinLeaving"
           >
-            <template #root-tasks>
-              <TopicRailTaskRow
-                v-for="(task, i) in rootTopic ? taskRows(rootTopic.id) : []"
-                :key="task.id"
-                v-guide-anchor="i === 0 ? 'task-row' : ''"
-                :task="task"
-                :selected="task.id === selectedTaskId"
-                :light="taskRowLight(task)"
-                :state="taskStateOf(task)"
-                :unread="unreadOf(task.id)"
-                :actions="taskActionsFor"
-                :page="page === true"
-                :renaming="renamingTaskId === task.id"
-                @select="emit('select-task', $event)"
-                @press="emit('press-task', $event)"
-                @commit-rename="(draft: string) => commitTaskRename(task, draft)"
-                @cancel-rename="cancelTaskRename()"
-              />
-              <TopicRailTaskRow
-                v-for="task in rootTopic ? moreTaskRows(rootTopic.id) : []"
-                :key="task.id"
-                :task="task"
-                :selected="task.id === selectedTaskId"
-                :light="taskRowLight(task)"
-                :state="taskStateOf(task)"
-                :unread="unreadOf(task.id)"
-                :actions="taskActionsFor"
-                :page="page === true"
-                :renaming="renamingTaskId === task.id"
-                @select="emit('select-task', $event)"
-                @press="emit('press-task', $event)"
-                @commit-rename="(draft: string) => commitTaskRename(task, draft)"
-                @cancel-rename="cancelTaskRename()"
-              />
-              <TopicRailMoreTasksRow
-                v-if="rootTopic && showMoreRow()"
-                :channel-id="rootTopic.id"
-                :label="moreLabel(rootTopic.id)"
-                :expanded="!!moreTasks?.[rootTopic.id]"
-                @toggle="emit('toggle-tasks', $event)"
-              />
-            </template>
-          </TopicRailRootRow>
+            <!-- 频道的第一行：项目自带的「综合」，固定在最上面，和其他频道同一组。 -->
+            <TopicRailRootRow
+              v-if="!error"
+              :root-topic="rootTopic"
+              :selected-topic-id="selectedTopicId"
+              :page="page === true"
+              :unread-of="unreadOf"
+              :fresh-of="freshOf"
+              :light-of="lightOf"
+              :root-actions="rootTopic ? actionsFor(rootTopic).map(menuActionOf) : []"
+              :tasks-collapsed="!!rootTopic && tasksFoldOf(rootTopic.id)"
+              :task-count="rootTopic ? taskCountOf(rootTopic.id) : undefined"
+              :task-light="rootTopic ? tasksLight(rootTopic.id) : null"
+              :single="singleChannel"
+              :can-create="canCreate === true"
+              @select-topic="emit('select-topic', $event)"
+              @new-channel="emit('new-channel')"
+              @hover-topic="emit('hover-topic', $event)"
+              @press-topic="emit('press-topic', $event)"
+              @leave-topic="emit('leave-topic')"
+              @toggle-tasks="rootTopic && emit('toggle-tasks-fold', rootTopic.id)"
+            >
+              <template #root-tasks>
+                <TopicRailTaskBlock
+                  v-if="rootTopic"
+                  :still="!tasksSettled"
+                  guide
+                  :tasks="taskRows(rootTopic.id)"
+                  :open="!tasksFoldOf(rootTopic.id)"
+                  :selected-task-id="selectedTaskId"
+                  :renaming-task-id="renamingTaskId"
+                  :page="page === true"
+                  :light-of="taskRowLight"
+                  :state-of="taskStateOf"
+                  :unread-of="unreadOf"
+                  :actions="taskActionsFor"
+                  @select="emit('select-task', $event)"
+                  @press="emit('press-task', $event)"
+                  @commit-rename="commitTaskRename"
+                  @cancel-rename="cancelTaskRename"
+                />
+                <TopicRailMoreTasksRow
+                  v-if="rootTopic && showMoreRow()"
+                  :channel-id="rootTopic.id"
+                  :label="moreLabel(rootTopic.id)"
+                  :expanded="!!moreTasks?.[rootTopic.id]"
+                  @toggle="emit('toggle-tasks', $event)"
+                />
+              </template>
+            </TopicRailRootRow>
 
-          <!-- Topic list failed to load: replace this block in place with an error
-               and a retry (docs/design-system.md §3.10), not a toast that is gone in
-               seconds — once it is, this block looks exactly like "no topics" and
-               you cannot tell broken from empty. -->
-          <BaseLoadError
-            v-if="error"
-            :title="t('shell.workspaceErrors.loadTopics')"
-            :error="error"
-            class="rail-error"
-            @retry="emit('retry')"
-          />
+            <!-- Topic list failed to load: replace this block in place with an error
+                 and a retry (docs/design-system.md §3.10), not a toast that is gone in
+                 seconds — once it is, this block looks exactly like "no topics" and
+                 you cannot tell broken from empty. -->
+            <BaseLoadError
+              v-if="error"
+              :title="t('shell.workspaceErrors.loadTopics')"
+              :error="error"
+              class="rail-error"
+              @retry="emit('retry')"
+            />
 
-          <LoadingSkeleton v-else-if="loadingTopics" variant="list" class="rail-skel" />
+            <LoadingSkeleton v-else-if="loadingTopics" variant="list" class="rail-skel" />
 
-          <template v-else>
-            <template v-for="section in railSections" :key="section.key">
-              <v-list v-if="section.rows.length" density="compact" nav class="py-0" tabindex="-1">
+            <template v-else>
+              <v-list
+                v-for="section in shownSections"
+                :key="section.key"
+                density="compact"
+                nav
+                class="py-0"
+                tabindex="-1"
+              >
                 <!-- Rows are ordered by most recent activity, so a new message pushes a room
                      to the top. Below the threshold the whole column is in the DOM and
                      TransitionGroup slides the row there (FLIP) instead of snapping the
@@ -728,7 +765,7 @@ function keepFor(section: { rows: { topic: Topic }[] }): readonly number[] | und
                   :estimated-size="36"
                   :buffer-size="320"
                   :keep-mounted="keepFor(section)"
-                  transition="rail-row"
+                  transition="m-list"
                   :transition-key="selectedProjectId ?? undefined"
                 >
                   <template #item="{ item }">
@@ -759,39 +796,22 @@ function keepFor(section: { rows: { topic: Topic }[] }): readonly number[] | und
                         @update:menu-open="(open: boolean) => setActionsMenu(item.topic.id, open)"
                         @toggle-tasks="emit('toggle-tasks-fold', $event)"
                       />
-                      <TopicRailTaskRow
-                        v-for="task in taskRows(item.topic.id)"
-                        :key="task.id"
-                        :task="task"
+                      <TopicRailTaskBlock
+                        :tasks="taskRows(item.topic.id)"
+                        :open="!tasksFoldOf(item.topic.id)"
+                        :still="!tasksSettled"
                         :depth="item.depth"
-                        :selected="task.id === selectedTaskId"
-                        :light="taskRowLight(task)"
-                        :state="taskStateOf(task)"
-                        :unread="unreadOf(task.id)"
-                        :actions="taskActionsFor"
+                        :selected-task-id="selectedTaskId"
+                        :renaming-task-id="renamingTaskId"
                         :page="page === true"
-                        :renaming="renamingTaskId === task.id"
+                        :light-of="taskRowLight"
+                        :state-of="taskStateOf"
+                        :unread-of="unreadOf"
+                        :actions="taskActionsFor"
                         @select="emit('select-task', $event)"
                         @press="emit('press-task', $event)"
-                        @commit-rename="(draft: string) => commitTaskRename(task, draft)"
-                        @cancel-rename="cancelTaskRename()"
-                      />
-                      <TopicRailTaskRow
-                        v-for="task in moreTaskRows(item.topic.id)"
-                        :key="task.id"
-                        :task="task"
-                        :depth="item.depth"
-                        :selected="task.id === selectedTaskId"
-                        :light="taskRowLight(task)"
-                        :state="taskStateOf(task)"
-                        :unread="unreadOf(task.id)"
-                        :actions="taskActionsFor"
-                        :page="page === true"
-                        :renaming="renamingTaskId === task.id"
-                        @select="emit('select-task', $event)"
-                        @press="emit('press-task', $event)"
-                        @commit-rename="(draft: string) => commitTaskRename(task, draft)"
-                        @cancel-rename="cancelTaskRename()"
+                        @commit-rename="commitTaskRename"
+                        @cancel-rename="cancelTaskRename"
                       />
                       <TopicRailMoreTasksRow
                         v-if="showMoreRow()"
@@ -805,19 +825,20 @@ function keepFor(section: { rows: { topic: Topic }[] }): readonly number[] | und
                   </template>
                 </VirtualList>
               </v-list>
-            </template>
 
-            <!-- 「全部频道」：侧栏只列我加入了的频道时，别的频道从这儿找。2026-10-13 起
-                 底下只剩这一行——「进行中的任务」那一行撤了，它的位置换成了项目名下面的
-                 「总览」（.claude/rules/project-sidebar.md）。 -->
-            <TopicRailBrowseRow
-              v-if="!singleChannel"
-              :label="t('work.channel.browse')"
-              icon="mdi-magnify"
-              :selected="browsingChannels === true"
-              @select="emit('browse-channels')"
-            />
-          </template>
+              <!-- 「全部频道」：侧栏只列我加入了的频道时，别的频道从这儿找。2026-10-13 起
+                   底下只剩这一行——「进行中的任务」那一行撤了，它的位置换成了项目名下面的
+                   「总览」（.claude/rules/project-sidebar.md）。 -->
+              <div v-if="!singleChannel" key="browse">
+                <TopicRailBrowseRow
+                  :label="t('work.channel.browse')"
+                  icon="mdi-magnify"
+                  :selected="browsingChannels === true"
+                  @select="emit('browse-channels')"
+                />
+              </div>
+            </template>
+          </TransitionGroup>
         </template>
       </div>
 
@@ -866,7 +887,8 @@ function keepFor(section: { rows: { topic: Topic }[] }): readonly number[] | und
   border-radius: var(--radius-sm);
   transition:
     color var(--dur-quick) var(--ease-standard),
-    background-color var(--dur-quick) var(--ease-standard);
+    background-color var(--dur-quick) var(--ease-standard),
+    transform var(--dur-quick) var(--ease-out);
 }
 .side-subhead__add:hover {
   color: var(--accent-ink);
@@ -885,24 +907,17 @@ function keepFor(section: { rows: { topic: Topic }[] }): readonly number[] | und
   padding: 8px 16px 4px;
 }
 
-/* 行换位置、进出（见模板里 TransitionGroup 那段）。走掉的那一行脱离文档流，否则
-   下面几行要等它淡完才补位，那是一次跳；左右 8px 是 `.v-list--nav` 自己的内边距。
-   减弱动效时全局那条把时长压到 0.001ms，进出瞬间完成，不用在这儿单独关。 */
-.rail-row-move {
-  transition: transform var(--dur-base) var(--ease-standard);
+/* 离开的那一块脱出排版（m-list），要一个跟着列表滚的定位基准。 */
+.rail-blocks {
+  position: relative;
 }
-.rail-row-enter-active {
-  transition: opacity var(--dur-base) var(--ease-out);
-}
-.rail-row-leave-active {
+/* <v-list> 自己写了 position: relative，压得过 m-list 那一条。 */
+.rail-blocks > .m-list-leave-active {
   position: absolute;
-  left: 8px;
-  right: 8px;
-  transition: opacity var(--dur-quick) var(--ease-in);
 }
-.rail-row-enter-from,
-.rail-row-leave-to {
-  opacity: 0;
+/* 骨架让给真的列表时当帧就走（§9.3），不和淡入的那几行叠在一起。 */
+.rail-blocks > .rail-skel.m-list-leave-active {
+  display: none;
 }
 
 /* 手机项目菜单里的「切换项目」：一行的尺寸、字号和面板里的操作行一样（手指点得中），

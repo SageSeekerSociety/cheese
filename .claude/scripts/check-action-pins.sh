@@ -6,9 +6,9 @@
 # after we reviewed it. For a project whose CI runs on ephemeral hosted VMs that
 # costs one throwaway VM. Ours does not: `nick-fields/retry@v3`,
 # `docker/build-push-action@v5`, `docker/setup-buildx-action@v3` and
-# `docker/metadata-action@v5` execute on `[self-hosted, cheese-dev]` and
-# `[self-hosted, cheese-prod]` — the dev and production boxes themselves, with
-# the docker socket, the ghcr credentials and the deploy path right there.
+# `docker/metadata-action@v5` execute on `[self-hosted, cheese-dev]` — the dev
+# box itself, with the docker socket, the ghcr credentials and the deploy path
+# right there.
 #
 # So: a 40-character commit SHA, with the human-readable version in a trailing
 # comment (`@<sha> # v4`). Upgrading is then a reviewable diff instead of

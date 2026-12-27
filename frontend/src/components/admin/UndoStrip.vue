@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { onBeforeUnmount, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 /**
@@ -9,10 +9,8 @@ import { useI18n } from 'vue-i18n'
  * 刚才那条 —— 这条横幅存在的全部理由就是这个，所以它**自己会走**（5s），栈深 1：
  * 第二次分诊把上一条顶掉，不是排队。
  *
- * 计时器分两只，这是这个组件唯一不显然的地方：`dismiss` 只能交给父组件去撤（组件
- * 没资格在自己的树里把自己删掉），而父组件收到 `dismiss` 通常是**直接卸载** —— 那时
- * 淡出根本没机会播。所以 5s 到点之前 0.2s 就开始淡，5s 那一刻淡完、同时 emit：
- * 「5s 后消失」这条验收（5.0s ± 0.3s）在两个方向上都不吃亏。
+ * 到点只 emit `dismiss`；出现和收走的动画由父组件的 `<Transition name="ustrip">` 播 ——
+ * 组件没资格在自己的树里把自己删掉，点「撤销」、点关闭、到点三条路因此收得一样。
  */
 defineOptions({ name: 'UndoStrip' })
 
@@ -30,27 +28,10 @@ const emit = defineEmits<{ (e: 'undo'): void; (e: 'dismiss'): void }>()
 
 const { t } = useI18n()
 
-/** 和 `.ustrip-enter-active` / `.ustrip-leave-active` 里的 0.2s 是同一件事，一起改。 */
-const FADE_MS = 200
-
-const shown = ref(true)
-let fadeTimer: ReturnType<typeof setTimeout> | undefined
 let dismissTimer: ReturnType<typeof setTimeout> | undefined
 
-function clearTimers() {
-  clearTimeout(fadeTimer)
-  clearTimeout(dismissTimer)
-  fadeTimer = undefined
-  dismissTimer = undefined
-}
-
 function arm() {
-  clearTimers()
-  // 小到 200ms 以下的 timeout（测试会这么调）不能让「提前 0.2s 开始淡」变成负数。
-  const fadeAt = Math.max(0, props.timeoutMs - FADE_MS)
-  fadeTimer = setTimeout(() => {
-    shown.value = false
-  }, fadeAt)
+  clearTimeout(dismissTimer)
   dismissTimer = setTimeout(() => emit('dismiss'), props.timeoutMs)
 }
 
@@ -59,30 +40,25 @@ arm()
 // 同一个实例被复用（父组件没换 key）时，`message` 变了就是**换了一条撤销**。旧计时器
 // 必须作废：不然上一条的 5s 会把这一条提前收走，用户看到的是「按了 1，提示闪一下没了」，
 // 而这条 bug 只在「两次分诊间隔 < 5s」时出现 —— 恰恰是最常见的用法。
-watch([() => props.message, () => props.timeoutMs], () => {
-  shown.value = true
-  arm()
-})
+watch([() => props.message, () => props.timeoutMs], arm)
 
-onBeforeUnmount(clearTimers)
+onBeforeUnmount(() => clearTimeout(dismissTimer))
 </script>
 
 <template>
-  <Transition name="ustrip" appear>
-    <div v-if="shown" class="ustrip" role="status" aria-live="polite">
-      <span class="ustrip__msg">{{ props.message }}</span>
-      <button type="button" class="ustrip__undo" @click="emit('undo')">{{ t('feedback.undo.action') }}</button>
-      <!-- 关闭是纯图标，名字只能挂在 aria-label 上。 -->
-      <button
-        type="button"
-        class="ustrip__close tap-target"
-        :aria-label="t('navigation.shell.close')"
-        @click="emit('dismiss')"
-      >
-        <v-icon icon="mdi-close" size="16" />
-      </button>
-    </div>
-  </Transition>
+  <div class="ustrip" role="status" aria-live="polite">
+    <span class="ustrip__msg">{{ props.message }}</span>
+    <button type="button" class="ustrip__undo pressable" @click="emit('undo')">{{ t('feedback.undo.action') }}</button>
+    <!-- 关闭是纯图标，名字只能挂在 aria-label 上。 -->
+    <button
+      type="button"
+      class="ustrip__close tap-target"
+      :aria-label="t('navigation.shell.close')"
+      @click="emit('dismiss')"
+    >
+      <v-icon icon="mdi-close" size="16" />
+    </button>
+  </div>
 </template>
 
 <style scoped>
@@ -138,9 +114,6 @@ onBeforeUnmount(clearTimers)
   border-top-right-radius: var(--radius-sm);
   border-bottom-right-radius: var(--radius-sm);
   border-bottom-left-radius: var(--radius-sm);
-  transition:
-    background-color 0.12s ease,
-    color 0.12s ease;
 }
 
 .ustrip__undo:hover {
@@ -169,13 +142,19 @@ onBeforeUnmount(clearTimers)
   opacity: 1;
 }
 
-/* 出现 / 消失各 0.2s（规格 §7.7 那一档）。`transform` 里必须把居中的 translateX
-   一起写上：只写 translateY 会让它先跳到屏幕左边再升上来。 */
-.ustrip-enter-active,
-.ustrip-leave-active {
+/* `transform` 里必须把居中的 translateX 一起写上：只写 translateY 会让它先跳到屏幕左边
+   再升上来。 */
+.ustrip-enter-active {
   transition:
-    opacity 0.2s ease,
-    transform 0.2s ease;
+    opacity var(--dur-base) var(--ease-out),
+    transform var(--dur-base) var(--ease-out);
+}
+
+.ustrip-leave-active {
+  pointer-events: none;
+  transition:
+    opacity var(--dur-quick) var(--ease-in),
+    transform var(--dur-quick) var(--ease-in);
 }
 
 .ustrip-enter-from,

@@ -13,6 +13,7 @@ import { useDisplay } from 'vuetify'
 import ChangesMoreMenu from './ChangesMoreMenu.vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import SlidingMark from '@/components/motion/SlidingMark.vue'
 import { t } from '@/i18n'
 
 const props = defineProps<{
@@ -68,10 +69,12 @@ const { mdAndUp } = useDisplay()
          both. A document has neither: its diff is the one line "binary file
          differs". -->
     <div v-if="props.openDiff && !props.openIsDocument" class="seg seg--sm">
+      <SlidingMark kind="pill" class="seg__mark" />
       <button
         type="button"
         class="seg__btn"
         :class="{ 'seg__btn--on': props.effectiveView === 'diff' }"
+        :aria-pressed="props.effectiveView === 'diff'"
         @click="emit('view-changed', 'diff')"
       >
         {{ t('work.room.changes.diffView') }}
@@ -80,6 +83,7 @@ const { mdAndUp } = useDisplay()
         type="button"
         class="seg__btn"
         :class="{ 'seg__btn--on': props.effectiveView === 'text' }"
+        :aria-pressed="props.effectiveView === 'text'"
         @click="emit('view-changed', 'text')"
       >
         {{ t('work.room.changes.fullText') }}
@@ -153,10 +157,15 @@ const { mdAndUp } = useDisplay()
    亮于 fill #f4f5f7，深色 surface #1b1d20 反而暗于 fill #212429），只差 6 级，
    深色下几乎看不出来 —— #526 修的侧栏选中态就是栽在这一条上。 */
 .seg {
+  position: relative;
   display: inline-flex;
   gap: 2px;
 }
+.seg__mark {
+  border: 1px solid var(--line-2);
+}
 .seg__btn {
+  position: relative;
   padding: 2px 12px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
@@ -164,13 +173,12 @@ const { mdAndUp } = useDisplay()
   color: var(--muted);
   font-size: 12px;
   cursor: pointer;
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 .seg__btn:hover {
   color: var(--ink);
 }
 .seg__btn--on {
-  background: var(--surface);
-  border-color: var(--line-2);
   color: var(--ink);
   font-weight: 600;
 }

@@ -247,6 +247,7 @@ function segments(item: PaletteItem): { text: string; hit: boolean }[] {
   border-bottom: 1px solid var(--line);
   color: var(--text);
   text-decoration: none;
+  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 .search-row:hover {
   background: var(--fill);

@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 
 import BaseButton from '@/components/base/BaseButton.vue'
 import AdaptiveDialog from '@/components/common/AdaptiveDialog.vue'
+import FoldAlert from '@/components/motion/FoldAlert.vue'
 import { fmtCost } from '@/lib/usageFormat'
 
 // 给一个项目的网关 key 设「刹车值」（`max_budget`，契约 §3.4）。
@@ -107,9 +108,7 @@ function submit() {
       class="mt-3"
     />
 
-    <v-alert v-if="error" type="error" density="compact" variant="tonal" class="amb__alert" role="alert">
-      {{ error }}
-    </v-alert>
+    <FoldAlert :text="error" density="compact" class="mt-3" />
 
     <template #actions>
       <!-- Clear only makes sense when an override actually exists (otherwise it is a no-op). -->
@@ -133,9 +132,5 @@ function submit() {
 .amb__meta {
   margin: 0;
   color: var(--faint);
-}
-
-.amb__alert {
-  margin-top: 12px;
 }
 </style>

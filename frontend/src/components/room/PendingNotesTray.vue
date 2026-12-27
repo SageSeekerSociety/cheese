@@ -8,7 +8,12 @@ import type { PendingNote } from '@/lib/pendingNotes'
 
 import { computed, inject, ref } from 'vue'
 
+import { pinLeaving } from '@/utils/motion'
+
 import BaseButton from '@/components/base/BaseButton.vue'
+import FoldChevron from '@/components/motion/FoldChevron.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
+import RollingNumber from '@/components/motion/RollingNumber.vue'
 import { t } from '@/i18n'
 import { PENDING_NOTES, pendingWhere, sendableCount } from '@/lib/pendingNotes'
 
@@ -39,55 +44,77 @@ function sendAll() {
 </script>
 
 <template>
-  <div v-if="pending && count" class="pending">
-    <!-- 标题那一行：左半边收放，右边那颗「全部发送」是并列的另一个按钮——
+  <Transition name="m-fold">
+    <div v-if="pending && count" class="m-fold">
+      <div class="m-fold__inner">
+        <div class="pending">
+          <!-- 标题那一行：左半边收放，右边那颗「全部发送」是并列的另一个按钮——
          按钮里不能再套一个按钮。 -->
-    <div class="pending__head">
-      <button
-        type="button"
-        class="pending__toggle"
-        :aria-expanded="open"
-        data-testid="pending-notes-head"
-        @click="open = !open"
-      >
-        <span class="pending__badge" aria-hidden="true">{{ count }}</span>
-        <b class="pending__title">{{ t('work.room.preview.pendingCount', { count }) }}</b>
-        <span class="pending__why t-meta">{{ t('work.room.preview.pendingWhy') }}</span>
-        <v-icon size="16">{{ open ? 'mdi-chevron-down' : 'mdi-chevron-up' }}</v-icon>
-      </button>
-      <BaseButton kind="primary" size="sm" :disabled="!sendable" data-testid="pending-notes-send-all" @click="sendAll">
-        {{ t('work.room.preview.sendQueued', { count: sendable }) }}
-      </BaseButton>
-    </div>
-    <ul v-if="open" class="pending__list" data-testid="pending-notes-list">
-      <li v-for="(note, i) in notes" :key="note.id" class="pending__row" data-testid="pending-note">
-        <span class="pending__pin" aria-hidden="true">{{ i + 1 }}</span>
-        <div class="pending__main">
-          <div class="pending__where t-meta" :title="pendingWhere(note)">
-            <v-icon size="13" class="pending__where-icon">mdi-crosshairs-gps</v-icon>
-            <span class="pending__where-text">{{ pendingWhere(note) }}</span>
+          <div class="pending__head">
+            <button
+              type="button"
+              class="pending__toggle"
+              :aria-expanded="open"
+              data-testid="pending-notes-head"
+              @click="open = !open"
+            >
+              <span class="pending__badge" aria-hidden="true"><RollingNumber :value="count" /></span>
+              <b class="pending__title">{{ t('work.room.preview.pendingCount', { count }) }}</b>
+              <span class="pending__why t-meta">{{ t('work.room.preview.pendingWhy') }}</span>
+              <FoldChevron :open="open" closed="up" />
+            </button>
+            <BaseButton
+              kind="primary"
+              size="sm"
+              :disabled="!sendable"
+              data-testid="pending-notes-send-all"
+              @click="sendAll"
+            >
+              {{ t('work.room.preview.sendQueued', { count: sendable }) }}
+            </BaseButton>
           </div>
-          <div v-if="note.quote" class="pending__quote" :title="note.quote">「{{ note.quote }}」</div>
-          <div class="pending__text">{{ note.text }}</div>
+          <FoldTransition :open="open">
+            <TransitionGroup
+              tag="ul"
+              name="m-list"
+              class="pending__list"
+              data-testid="pending-notes-list"
+              @before-leave="pinLeaving"
+            >
+              <li v-for="(note, i) in notes" :key="note.id" class="pending__row" data-testid="pending-note">
+                <span class="pending__pin" aria-hidden="true">{{ i + 1 }}</span>
+                <div class="pending__main">
+                  <div class="pending__where t-meta" :title="pendingWhere(note)">
+                    <v-icon size="13" class="pending__where-icon">mdi-crosshairs-gps</v-icon>
+                    <span class="pending__where-text">{{ pendingWhere(note) }}</span>
+                  </div>
+                  <div v-if="note.quote" class="pending__quote" :title="note.quote">「{{ note.quote }}」</div>
+                  <div class="pending__text">{{ note.text }}</div>
+                </div>
+                <div class="pending__side">
+                  <span class="pending__chip">{{ audienceLabel(note) }}</span>
+                  <button
+                    type="button"
+                    class="pending__x pressable pressable--icon"
+                    :title="t('work.room.preview.pendingRemove')"
+                    :aria-label="t('work.room.preview.pendingRemove')"
+                    data-testid="pending-note-remove"
+                    @click="pending?.remove(note.id)"
+                  >
+                    <v-icon size="14">mdi-close</v-icon>
+                  </button>
+                </div>
+              </li>
+            </TransitionGroup>
+          </FoldTransition>
+          <FoldTransition :open="!open">
+            <p class="pending__hint t-meta">{{ t('work.room.preview.pendingCollapsedHint') }}</p>
+          </FoldTransition>
+          <p v-if="sendError" class="pending__error" role="alert">{{ sendError }}</p>
         </div>
-        <div class="pending__side">
-          <span class="pending__chip">{{ audienceLabel(note) }}</span>
-          <button
-            type="button"
-            class="pending__x"
-            :title="t('work.room.preview.pendingRemove')"
-            :aria-label="t('work.room.preview.pendingRemove')"
-            data-testid="pending-note-remove"
-            @click="pending?.remove(note.id)"
-          >
-            <v-icon size="14">mdi-close</v-icon>
-          </button>
-        </div>
-      </li>
-    </ul>
-    <p v-else class="pending__hint t-meta">{{ t('work.room.preview.pendingCollapsedHint') }}</p>
-    <p v-if="sendError" class="pending__error" role="alert">{{ sendError }}</p>
-  </div>
+      </div>
+    </div>
+  </Transition>
 </template>
 
 <style scoped>
@@ -143,6 +170,7 @@ function sendAll() {
   white-space: nowrap;
 }
 .pending__list {
+  position: relative;
   margin: 0;
   padding: 0;
   list-style: none;

@@ -77,18 +77,20 @@ function dwellDetail(stage: { p90Seconds?: number | null; maxSeconds?: number | 
 
     <template v-else>
       <!-- 四站并排。移动端退成两列网格 —— 一条横向导轨在窄屏上会把四站压成四条短线。 -->
-      <ol class="als__rail">
-        <li v-for="stage in stages" :key="stage.key" class="als__station">
-          <span class="als__label t-eyebrow-read">{{ stage.label }}</span>
-          <span class="als__track" aria-hidden="true">
-            <span class="als__ribbon" :style="{ width: ribbonWidth(stage.count) }" />
-          </span>
-          <span class="als__count t-console-title t-num">{{ stage.count }}</span>
-          <span class="als__dwell t-meta-read t-num" :title="dwellDetail(stage)">{{
-            dwellText(stage.dwellSeconds)
-          }}</span>
-        </li>
-      </ol>
+      <Transition name="m-fade" appear>
+        <ol class="als__rail">
+          <li v-for="stage in stages" :key="stage.key" class="als__station">
+            <span class="als__label t-eyebrow-read">{{ stage.label }}</span>
+            <span class="als__track" aria-hidden="true">
+              <span class="als__ribbon" :style="{ width: ribbonWidth(stage.count) }" />
+            </span>
+            <span class="als__count t-console-title t-num">{{ stage.count }}</span>
+            <span class="als__dwell t-meta-read t-num" :title="dwellDetail(stage)">{{
+              dwellText(stage.dwellSeconds)
+            }}</span>
+          </li>
+        </ol>
+      </Transition>
 
       <p v-if="stuck.length" class="als__stuck t-meta">
         <span v-for="s in stuck" :key="s.label" class="als__badge"> {{ s.label }} {{ s.count }} </span>

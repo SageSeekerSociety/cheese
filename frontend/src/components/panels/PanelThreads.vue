@@ -7,11 +7,14 @@ import type { ThreadReply, ThreadRow } from '../../types/threads'
 
 import { ref } from 'vue'
 
+import { pinLeaving } from '@/utils/motion'
+
 import { replyBlock, replySnippet } from '../../lib/blockDisplay'
 import LoadingSkeleton from '../common/LoadingSkeleton.vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 
 const props = defineProps<{
@@ -73,52 +76,56 @@ function mayRestore(row: ThreadRow): boolean {
         {{ t('work.room.thread.new') }}
       </BaseButton>
     </div>
-    <LoadingSkeleton v-if="loading && !rows.length" variant="list" />
-    <p v-else-if="error && !rows.length" class="threads__note t-meta" role="alert">{{ error }}</p>
-    <BaseEmptyState
-      v-else-if="!rows.length"
-      size="compact"
-      class="threads__note"
-      :title="t('work.room.thread.empty')"
-      :desc="t('work.room.thread.emptyHint')"
-      :action="canCreate ? t('work.room.thread.new') : undefined"
-      @action="emit('new')"
-    />
-    <template v-else>
-      <p class="threads__caption t-meta">{{ t('work.room.thread.listCaption') }}</p>
-      <ul class="threads__list">
-        <li v-for="row in rows" :key="row.id">
-          <button type="button" class="thread-row" data-testid="thread-row" @click="emit('open', row.id)">
-            <span class="thread-row__head">
-              <span
-                class="thread-row__dot"
-                :class="{ 'thread-row__dot--on': row.unread }"
-                :aria-label="row.unread ? t('work.room.thread.unread') : undefined"
-              />
-              <span class="thread-row__root">{{ said(row.root, 80) }}</span>
-              <span v-if="row.last_reply_at" class="thread-row__time t-meta">{{ fmtTime(row.last_reply_at) }}</span>
-            </span>
-            <span v-for="task in row.tasks" :key="task.id" class="thread-row__task">
-              <span
-                class="thread-row__task-link"
-                role="link"
-                tabindex="0"
-                @click.stop="emit('open-task', task.id)"
-                @keydown.enter.stop="emit('open-task', task.id)"
-                >{{ t('work.room.thread.taskLink', { title: task.title }) }}</span
-              >
-              <span class="thread-row__chip">{{
-                task.status === 'open' ? t('work.room.thread.taskStatus.open') : t('work.room.thread.taskStatus.closed')
+    <Transition name="m-reveal">
+      <LoadingSkeleton v-if="loading && !rows.length" variant="list" />
+      <p v-else-if="error && !rows.length" class="threads__note t-meta" role="alert">{{ error }}</p>
+      <BaseEmptyState
+        v-else-if="!rows.length"
+        size="compact"
+        class="threads__note"
+        :title="t('work.room.thread.empty')"
+        :desc="t('work.room.thread.emptyHint')"
+        :action="canCreate ? t('work.room.thread.new') : undefined"
+        @action="emit('new')"
+      />
+      <div v-else>
+        <p class="threads__caption t-meta">{{ t('work.room.thread.listCaption') }}</p>
+        <TransitionGroup tag="ul" role="list" name="m-list" class="threads__list" @before-leave="pinLeaving">
+          <li v-for="row in rows" :key="row.id">
+            <button type="button" class="thread-row" data-testid="thread-row" @click="emit('open', row.id)">
+              <span class="thread-row__head">
+                <span
+                  class="thread-row__dot"
+                  :class="{ 'thread-row__dot--on': row.unread }"
+                  :aria-label="row.unread ? t('work.room.thread.unread') : undefined"
+                />
+                <span class="thread-row__root">{{ said(row.root, 80) }}</span>
+                <span v-if="row.last_reply_at" class="thread-row__time t-meta">{{ fmtTime(row.last_reply_at) }}</span>
+              </span>
+              <span v-for="task in row.tasks" :key="task.id" class="thread-row__task">
+                <span
+                  class="thread-row__task-link"
+                  role="link"
+                  tabindex="0"
+                  @click.stop="emit('open-task', task.id)"
+                  @keydown.enter.stop="emit('open-task', task.id)"
+                  >{{ t('work.room.thread.taskLink', { title: task.title }) }}</span
+                >
+                <span class="thread-row__chip">{{
+                  task.status === 'open'
+                    ? t('work.room.thread.taskStatus.open')
+                    : t('work.room.thread.taskStatus.closed')
+                }}</span>
+              </span>
+              <span v-if="!row.tasks.length && row.last_reply" class="thread-row__last">{{
+                said(row.last_reply, 200)
               }}</span>
-            </span>
-            <span v-if="!row.tasks.length && row.last_reply" class="thread-row__last">{{
-              said(row.last_reply, 200)
-            }}</span>
-            <span class="thread-row__people t-meta">{{ people(row) }}</span>
-          </button>
-        </li>
-      </ul>
-    </template>
+              <span class="thread-row__people t-meta">{{ people(row) }}</span>
+            </button>
+          </li>
+        </TransitionGroup>
+      </div>
+    </Transition>
     <!-- 已回收（`thread/recycle.py`）：报错满三天、没人回来的支线。平时收着，要看才点开；
          每一行读得到、也点得进去，能恢复的旁边有一颗「恢复」。 -->
     <template v-if="recycled.length">
@@ -131,7 +138,7 @@ function mayRestore(row: ThreadRow): boolean {
       >
         {{ t('work.room.thread.recycled') }} · {{ recycled.length }}
       </button>
-      <template v-if="showingRecycled">
+      <FoldTransition :open="showingRecycled">
         <p class="threads__caption t-meta">{{ t('work.room.thread.recycledCaption') }}</p>
         <ul class="threads__list">
           <li v-for="row in recycled" :key="row.id">
@@ -158,7 +165,7 @@ function mayRestore(row: ThreadRow): boolean {
             </div>
           </li>
         </ul>
-      </template>
+      </FoldTransition>
     </template>
   </div>
 </template>
@@ -182,6 +189,7 @@ function mayRestore(row: ThreadRow): boolean {
   color: var(--muted);
 }
 .threads__list {
+  position: relative;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -214,6 +222,7 @@ function mayRestore(row: ThreadRow): boolean {
   color: var(--muted);
   text-align: left;
   cursor: pointer;
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 .threads__recycled-head:hover {
   color: var(--text);
@@ -249,6 +258,7 @@ function mayRestore(row: ThreadRow): boolean {
   width: 8px;
   height: 8px;
   border-radius: var(--radius-pill);
+  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 .thread-row__dot--on {
   background: var(--accent);

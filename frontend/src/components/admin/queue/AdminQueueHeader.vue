@@ -4,6 +4,7 @@ import type { QueueView } from '@/composables/useAdminQueue'
 import { useI18n } from 'vue-i18n'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import SlidingMark from '@/components/motion/SlidingMark.vue'
 
 // 队列页页头右边那排工具 —— 未读徽标、「标为已读」、刷新、视图切换（F-05）。标题和
 // 说明由页面交给 `AdminPage`。
@@ -54,7 +55,7 @@ const VIEWS: QueueView[] = ['list', 'table']
 
   <button
     type="button"
-    class="qpage__icon-btn"
+    class="qpage__icon-btn pressable pressable--icon"
     :aria-label="t('feedback.queue.refresh')"
     :title="t('feedback.queue.refresh')"
     @click="emit('refresh')"
@@ -65,6 +66,7 @@ const VIEWS: QueueView[] = ['list', 'table']
   <!-- 视图切换（F-05）：24px 高，落在页头右上角。**切换不重新取数** —— 两个视图
            读的是同一份 `adminItems`（§13 C-10）。 -->
   <div class="qpage__seg" role="group" :aria-label="t('feedback.queue.label')">
+    <SlidingMark kind="pill" class="qpage__mark" />
     <button
       v-for="option in VIEWS"
       :key="option"
@@ -112,9 +114,6 @@ const VIEWS: QueueView[] = ['list', 'table']
   border-bottom-left-radius: var(--radius-sm);
   color: var(--muted);
   cursor: pointer;
-  transition:
-    background-color 0.12s ease,
-    color 0.12s ease;
 }
 
 .qpage__icon-btn:hover {
@@ -128,6 +127,7 @@ const VIEWS: QueueView[] = ['list', 'table']
    选中态是**中性**的（`--surface` 底 + 1px `--line`），不是琥珀 —— 队列是全站唯一一处
    amber 数等于 0 的视图（§7.4）。 */
 .qpage__seg {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -141,6 +141,7 @@ const VIEWS: QueueView[] = ['list', 'table']
 }
 
 .qpage__seg-btn {
+  position: relative;
   height: 24px;
   padding: 0 12px;
   background: transparent;
@@ -154,14 +155,14 @@ const VIEWS: QueueView[] = ['list', 'table']
   font-weight: 600;
   line-height: var(--lh-12);
   cursor: pointer;
-  transition:
-    background-color 0.12s ease,
-    color 0.12s ease;
+  transition: color var(--dur-quick) var(--ease-standard);
+}
+
+.qpage__mark {
+  border: 1px solid var(--line);
 }
 
 .qpage__seg-btn--on {
-  background: var(--surface);
-  border-color: var(--line);
   color: var(--ink);
 }
 </style>

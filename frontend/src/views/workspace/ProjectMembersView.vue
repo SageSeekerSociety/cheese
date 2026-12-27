@@ -21,6 +21,7 @@ import { useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
 
 import { getAvatarUrl } from '@/utils/materials'
+import { pinLeaving } from '@/utils/motion'
 
 import { useAccountLookup } from '@/composables/useAccountLookup'
 import { useMoveProject } from '@/composables/useMoveProject'
@@ -558,12 +559,14 @@ useCommands(() => [
       </v-alert>
 
       <div class="mb-6" data-section="people">
-        <div v-if="pendingTransfer" class="pending-transfer mb-2" data-testid="pending-transfer">
-          <span class="t-meta c-muted">{{ t('work.members.pendingTransfer', { name: pendingName }) }}</span>
-          <BaseButton kind="ghost" size="sm" :loading="withdrawing" @click="withdrawTransfer">
-            {{ t('work.members.cancelTransfer') }}
-          </BaseButton>
-        </div>
+        <Transition name="m-fade">
+          <div v-if="pendingTransfer" class="pending-transfer mb-2" data-testid="pending-transfer">
+            <span class="t-meta c-muted">{{ t('work.members.pendingTransfer', { name: pendingName }) }}</span>
+            <BaseButton kind="ghost" size="sm" :loading="withdrawing" @click="withdrawTransfer">
+              {{ t('work.members.cancelTransfer') }}
+            </BaseButton>
+          </div>
+        </Transition>
         <v-card
           v-for="m in people"
           :key="m.user_handle"
@@ -662,35 +665,37 @@ useCommands(() => [
           <span>{{ t('work.members.sectionPending') }}</span
           ><span class="c-muted">{{ invitations.length }}</span>
         </div>
-        <v-card v-for="inv in invitations" :key="inv.id" class="mb-2" variant="outlined">
-          <div class="d-flex align-center pa-3">
-            <UserAvatar
-              :name="inv.invitee_name || inv.invitee_handle"
-              :avatar="inv.invitee_avatar_id == null ? '' : getAvatarUrl(inv.invitee_avatar_id)"
-              :size="36"
-              class="mr-3"
-            />
-            <div class="min-w-0">
-              <div class="d-flex align-center ga-2">
-                <span class="t-title text-truncate">{{ inv.invitee_name || inv.invitee_handle }}</span>
-                <ExternalTag />
+        <TransitionGroup name="m-list" tag="div" class="position-relative" @before-leave="pinLeaving">
+          <v-card v-for="inv in invitations" :key="inv.id" class="mb-2" variant="outlined">
+            <div class="d-flex align-center pa-3">
+              <UserAvatar
+                :name="inv.invitee_name || inv.invitee_handle"
+                :avatar="inv.invitee_avatar_id == null ? '' : getAvatarUrl(inv.invitee_avatar_id)"
+                :size="36"
+                class="mr-3"
+              />
+              <div class="min-w-0">
+                <div class="d-flex align-center ga-2">
+                  <span class="t-title text-truncate">{{ inv.invitee_name || inv.invitee_handle }}</span>
+                  <ExternalTag />
+                </div>
+                <div v-if="inv.invitee_name" class="t-meta c-muted">{{ inv.invitee_handle }}</div>
+                <i18n-t keypath="work.members.pendingBy" tag="div" class="t-meta c-muted">
+                  <template #inviter>
+                    <i18n-t v-if="inv.invited_by_assistant" keypath="work.onBehalf.who" tag="span">
+                      <template #name><UserRef :handle="inv.inviter_handle" /></template>
+                    </i18n-t>
+                    <UserRef v-else :handle="inv.inviter_handle" />
+                  </template>
+                </i18n-t>
               </div>
-              <div v-if="inv.invitee_name" class="t-meta c-muted">{{ inv.invitee_handle }}</div>
-              <i18n-t keypath="work.members.pendingBy" tag="div" class="t-meta c-muted">
-                <template #inviter>
-                  <i18n-t v-if="inv.invited_by_assistant" keypath="work.onBehalf.who" tag="span">
-                    <template #name><UserRef :handle="inv.inviter_handle" /></template>
-                  </i18n-t>
-                  <UserRef v-else :handle="inv.inviter_handle" />
-                </template>
-              </i18n-t>
+              <v-spacer />
+              <BaseButton v-if="canManage" kind="ghost" size="sm" :loading="revoking === inv.id" @click="takeBack(inv)">
+                {{ t('work.members.revoke') }}
+              </BaseButton>
             </div>
-            <v-spacer />
-            <BaseButton v-if="canManage" kind="ghost" size="sm" :loading="revoking === inv.id" @click="takeBack(inv)">
-              {{ t('work.members.revoke') }}
-            </BaseButton>
-          </div>
-        </v-card>
+          </v-card>
+        </TransitionGroup>
       </div>
 
       <div v-if="agents.length" class="mb-6">
@@ -799,20 +804,22 @@ useCommands(() => [
         @keyup.enter="submitInvite"
       />
       <!-- eslint-enable vuejs-accessibility/no-autofocus -->
-      <div v-if="found" class="found-user mb-2" data-testid="found-user">
-        <UserAvatar
-          :name="found.name || found.handle"
-          :avatar="found.avatar_id == null ? '' : getAvatarUrl(found.avatar_id)"
-          :size="32"
-          class="mr-3"
-        />
-        <div class="min-w-0">
-          <div class="t-body found-user__name">{{ found.name || found.handle }}</div>
-          <div class="t-meta c-muted">{{ found.handle }}</div>
+      <Transition name="m-fade">
+        <div v-if="found" class="found-user mb-2" data-testid="found-user">
+          <UserAvatar
+            :name="found.name || found.handle"
+            :avatar="found.avatar_id == null ? '' : getAvatarUrl(found.avatar_id)"
+            :size="32"
+            class="mr-3"
+          />
+          <div class="min-w-0">
+            <div class="t-body found-user__name">{{ found.name || found.handle }}</div>
+            <div class="t-meta c-muted">{{ found.handle }}</div>
+          </div>
+          <v-spacer />
+          <span v-if="alreadyIn" class="t-meta c-muted">{{ t('work.members.alreadyIn') }}</span>
         </div>
-        <v-spacer />
-        <span v-if="alreadyIn" class="t-meta c-muted">{{ t('work.members.alreadyIn') }}</span>
-      </div>
+      </Transition>
     </AdaptiveDialog>
 
     <LeaveProjectDialog v-model="leaveOpen" :project-id="props.projectId" />

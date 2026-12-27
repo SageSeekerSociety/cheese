@@ -334,6 +334,30 @@ def test_the_task_page_directory_is_not_open_to_strangers(client):
         assert anon.get(f"/projects/by-task/{task_id}").status_code == 401
 
 
+def test_a_claimant_lists_only_their_own_project_of_the_task(client):
+    """题目页「我的进度」读这扇门：领题的人只拿到自己有份的项目。
+
+    出过的错：它把这道题开出的每个项目都给了每个领题人 —— 名字都是题目名，
+    一列十几行，大多点进去 403，还把别人项目的 id 递了出去。出题者照旧看全部。
+    """
+    task_id = _task_by(client, "teacher")
+    mine = _project_from_task(client, task_id, student="student")
+    theirs = _project_from_task(client, task_id, student="rival")
+
+    for who, expected in (
+        ("student", {mine}),
+        ("rival", {theirs}),
+        ("teacher", {mine, theirs}),
+    ):
+        r = client.get(
+            f"/projects/by-task/{task_id}", headers=_bearer(seed_user(client, who))
+        )
+        assert r.status_code == 200, r.text
+        body = r.json()["data"]
+        assert {p["id"] for p in body["data"]} == expected, who
+        assert body["total"] == len(expected), who
+
+
 def test_a_team_project_is_not_a_directory_by_path(client):
     """同一条查询 ``/projects?team_id=`` 一直被小队门守着，``/projects/by-team/``
     却谁都能问 —— 同一个项目、同一个可猜的 id，两条路两个答案。"""

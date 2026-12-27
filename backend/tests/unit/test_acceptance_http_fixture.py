@@ -334,3 +334,31 @@ def test_room_cli_worktree_and_sync_use_platform_socket_without_room_token(
         for thread in threads:
             thread.join()
         shutil.rmtree(socket_dir, ignore_errors=True)
+
+
+def test_the_release_case_runs_the_platforms_python_as_a_connector_does(
+    monkeypatch,
+):
+    """The resident-release case stands in for the machine's connector, and is
+    sent a release step on the platform's Python by its wire name, as the
+    connector is: it runs the step there, as the connector runs it on the
+    Python it placed."""
+    import asyncio
+
+    from app.domain.agent import device_link
+    from app.domain.agent.harness.claude_code.remote_execution import release
+
+    monkeypatch.syspath_prepend(str(ROOT / "scripts/remote_execution"))
+    connector = load("resident_release").Connector(session=None)
+
+    done = asyncio.run(
+        connector.exec(
+            "fixture",
+            [device_link.PYTHON, "-"],
+            stdin=release.script("digest", {"client.py": "new client"}),
+            timeout=30,
+        )
+    )
+
+    assert done["exit"] == 0, done["stderr"]
+    assert json.loads(done["stdout"]) == release.digest({"client.py": "new client"})

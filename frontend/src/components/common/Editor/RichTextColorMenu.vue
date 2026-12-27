@@ -20,7 +20,7 @@ const current = computed(() => (props.kind === 'color' ? state.value.color : sta
       <button
         v-bind="menu"
         type="button"
-        class="rt-tb rt-tb--swatch"
+        class="rt-tb rt-tb--swatch pressable"
         :aria-label="label(kind)"
         :title="label(kind)"
         :disabled="!state.editable"

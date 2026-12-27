@@ -76,86 +76,93 @@ function originLabel(s: ProjectSkill): string {
   <AppPage :title="t('navigation.project.skills')">
     <p v-if="loadError" role="alert" class="t-body c-danger mb-4">{{ loadError }}</p>
 
-    <div v-if="loading && !skills.length" class="py-8 text-center" role="status" :aria-label="t('work.skills.loading')">
-      <v-progress-circular indeterminate size="28" color="primary" />
-    </div>
+    <Transition name="m-reveal">
+      <div
+        v-if="loading && !skills.length"
+        class="py-8 text-center"
+        role="status"
+        :aria-label="t('work.skills.loading')"
+      >
+        <v-progress-circular indeterminate size="28" color="primary" />
+      </div>
 
-    <template v-else>
-      <section v-if="drafts.length" class="skills-group">
-        <h2 class="t-eyebrow c-muted skills-group__head">
-          {{ t('work.skills.awaiting') }}<span class="c-faint skills-group__count">{{ drafts.length }}</span>
-        </h2>
-        <ul class="skills-list">
-          <!-- 整行可点；键盘落在名称那颗按钮上。行里提到的人是链接，点它不开详情。 -->
-          <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- the pointer's shortcut over the whole row; the row's title button below is the keyboard path. -->
-          <li
-            v-for="s in drafts"
-            :key="s.id"
-            class="skills-row"
-            :class="{ 'is-selected': s.id === selectedId }"
-            :data-skill="s.id"
-            @click="emit('open', s.id)"
-          >
-            <span class="skills-row__main">
-              <button type="button" class="t-body skills-row__title" @click.stop="emit('open', s.id)">
-                {{ s.title }}
-              </button>
-              <span class="t-meta c-muted skills-row__use">{{ s.description }}</span>
-            </span>
-            <span class="t-meta c-faint skills-row__meta" @click.stop>
-              <i18n-t
-                scope="global"
-                :keypath="s.shipped_revision ? 'work.skills.list.draftEdit' : 'work.skills.list.draftNew'"
-                tag="span"
-              >
-                <template #name><UserRef :handle="s.proposed_by" /></template>
-              </i18n-t>
-              <span>{{ fmt(s.updated_at) }}</span>
-            </span>
-          </li>
-        </ul>
-      </section>
-
-      <section v-if="active.length" class="skills-group">
-        <h2 class="t-eyebrow c-muted skills-group__head">
-          {{ t('work.skills.mine') }}<span class="c-faint skills-group__count">{{ active.length }}</span>
-          <span v-if="active.length > CROWDED" class="t-meta c-muted skills-group__note">
-            {{ t('work.skills.crowded') }}
-          </span>
-        </h2>
-        <ul class="skills-list">
-          <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- the pointer's shortcut over the whole row; the row's title button below is the keyboard path. -->
-          <li
-            v-for="s in active"
-            :key="s.id"
-            class="skills-row"
-            :class="{ 'is-selected': s.id === selectedId }"
-            :data-skill="s.id"
-            @click="emit('open', s.id)"
-          >
-            <span class="skills-row__main">
-              <button type="button" class="t-body skills-row__title" @click.stop="emit('open', s.id)">
-                {{ s.title }}
-              </button>
-              <span class="t-meta c-muted skills-row__use">{{ s.description }}</span>
-            </span>
-            <span class="t-meta c-faint skills-row__meta" @click.stop>
-              <span v-if="s.origin === 'cheese'">
-                <i18n-t scope="global" keypath="work.skills.list.originCheese" tag="span">
+      <div v-else>
+        <section v-if="drafts.length" class="skills-group">
+          <h2 class="t-eyebrow c-muted skills-group__head">
+            {{ t('work.skills.awaiting') }}<span class="c-faint skills-group__count">{{ drafts.length }}</span>
+          </h2>
+          <ul class="skills-list">
+            <!-- 整行可点；键盘落在名称那颗按钮上。行里提到的人是链接，点它不开详情。 -->
+            <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- the pointer's shortcut over the whole row; the row's title button below is the keyboard path. -->
+            <li
+              v-for="s in drafts"
+              :key="s.id"
+              class="skills-row"
+              :class="{ 'is-selected': s.id === selectedId }"
+              :data-skill="s.id"
+              @click="emit('open', s.id)"
+            >
+              <span class="skills-row__main">
+                <button type="button" class="t-body skills-row__title" @click.stop="emit('open', s.id)">
+                  {{ s.title }}
+                </button>
+                <span class="t-meta c-muted skills-row__use">{{ s.description }}</span>
+              </span>
+              <span class="t-meta c-faint skills-row__meta" @click.stop>
+                <i18n-t
+                  scope="global"
+                  :keypath="s.shipped_revision ? 'work.skills.list.draftEdit' : 'work.skills.list.draftNew'"
+                  tag="span"
+                >
                   <template #name><UserRef :handle="s.proposed_by" /></template>
                 </i18n-t>
+                <span>{{ fmt(s.updated_at) }}</span>
               </span>
-              <span v-else>{{ originLabel(s) }}</span>
-              <span>{{
-                t('work.skills.list.revision', { revision: s.shipped_revision, date: fmt(s.confirmed_at) })
-              }}</span>
-            </span>
-          </li>
-        </ul>
-      </section>
+            </li>
+          </ul>
+        </section>
 
-      <BaseEmptyState v-if="!skills.length && !loadError" :title="t('work.skills.empty')" />
-    </template>
+        <section v-if="active.length" class="skills-group">
+          <h2 class="t-eyebrow c-muted skills-group__head">
+            {{ t('work.skills.mine') }}<span class="c-faint skills-group__count">{{ active.length }}</span>
+            <span v-if="active.length > CROWDED" class="t-meta c-muted skills-group__note">
+              {{ t('work.skills.crowded') }}
+            </span>
+          </h2>
+          <ul class="skills-list">
+            <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- the pointer's shortcut over the whole row; the row's title button below is the keyboard path. -->
+            <li
+              v-for="s in active"
+              :key="s.id"
+              class="skills-row"
+              :class="{ 'is-selected': s.id === selectedId }"
+              :data-skill="s.id"
+              @click="emit('open', s.id)"
+            >
+              <span class="skills-row__main">
+                <button type="button" class="t-body skills-row__title" @click.stop="emit('open', s.id)">
+                  {{ s.title }}
+                </button>
+                <span class="t-meta c-muted skills-row__use">{{ s.description }}</span>
+              </span>
+              <span class="t-meta c-faint skills-row__meta" @click.stop>
+                <span v-if="s.origin === 'cheese'">
+                  <i18n-t scope="global" keypath="work.skills.list.originCheese" tag="span">
+                    <template #name><UserRef :handle="s.proposed_by" /></template>
+                  </i18n-t>
+                </span>
+                <span v-else>{{ originLabel(s) }}</span>
+                <span>{{
+                  t('work.skills.list.revision', { revision: s.shipped_revision, date: fmt(s.confirmed_at) })
+                }}</span>
+              </span>
+            </li>
+          </ul>
+        </section>
+
+        <BaseEmptyState v-if="!skills.length && !loadError" :title="t('work.skills.empty')" />
+      </div>
+    </Transition>
 
     <SkillDetailDrawer
       :skill="selected"

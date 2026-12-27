@@ -1,6 +1,5 @@
 {
   "offline": "离线",
-  "online": "在线",
   "os": {
     "unix": "Mac / Linux",
     "windows": "Windows（PowerShell）"

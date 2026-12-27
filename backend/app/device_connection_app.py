@@ -17,7 +17,12 @@ from app.api.routes.execution import router as execution_router
 from app.core.config import settings
 from app.core.errors import register_exception_handlers
 from app.core.obs import configure_logging
-from app.domain.agent.device_hub import DeviceOffline, device_hub, offline_headers
+from app.domain.agent.device_hub import (
+    DeviceCallError,
+    DeviceOffline,
+    device_hub,
+    offline_headers,
+)
 from app.domain.agent.device_hub import machine as machine_streams
 from app.domain.agent.device_hub_rpc import STREAMED_EXEC, screen_to_json
 
@@ -47,11 +52,13 @@ _RPC_METHODS = {
     "adopt_screen",
     "call_executor",
     "close_screen",
+    "disconnect_device",
     "exec",
     "list_screens",
     "open_screen",
     "push_local_fs_grants",
     "reassert_screen",
+    "run",
     "update_screen",
 }
 
@@ -256,6 +263,25 @@ def _streamed_exec(body: dict[str, Any]) -> StreamingResponse:
         except (DeviceOffline, TimeoutError) as exc:
             failure = _unanswered("exec", body, exc)
             yield json.dumps({"error": _failure_frame(failure)}) + "\n"
+        except DeviceCallError as exc:
+            # The machine's own failure, or a connector not ready to be asked:
+            # what the call answered at once says (`errors`), as a 502 whose
+            # body names it, so the caller raises the same exception.
+            body_error = {"name": "DeviceCallError", "message": str(exc)}
+            if exc.failure_code is not None:
+                body_error["failure_code"] = exc.failure_code
+            yield (
+                json.dumps(
+                    {
+                        "error": {
+                            "status": 502,
+                            "detail": str(exc),
+                            "body": {"error": body_error},
+                        }
+                    }
+                )
+                + "\n"
+            )
         except Exception:
             logger.exception("streamed exec failed")
             yield json.dumps({"error": {"status": 500, "detail": "exec failed"}}) + "\n"

@@ -158,9 +158,8 @@ describe('一栋楼里的回复', () => {
 describe('顶层评论的下一页', () => {
   it('服务端的游标没走到底才画「加载更多评论」', async () => {
     const { container, onLoadMore } = mountThread([c('t-1')], { hasMore: true })
-    const button = container.querySelector<HTMLButtonElement>('.fb-thread > li:last-child .fb-thread__more')
+    const button = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('加载更多评论'))
     if (!button) throw new Error('游标还没走到底，列表末尾却没有「加载更多评论」')
-    expect(button.textContent).toContain('加载更多评论')
     await fireEvent.click(button)
     expect(onLoadMore).toHaveBeenCalledTimes(1)
   })

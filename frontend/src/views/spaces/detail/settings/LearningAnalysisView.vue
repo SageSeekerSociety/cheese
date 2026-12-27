@@ -19,6 +19,8 @@ import type { SpaceKnowledgePoint } from '@/types'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import { pinLeaving } from '@/utils/motion'
+
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 import BaseField from '@/components/base/BaseField.vue'
@@ -73,7 +75,11 @@ function revert() {
   draft.value = props.enabled
 }
 
-/** 点了预览：把成员进空间时看到的那一张原样弹出来。 */
+/** 点了预览：把成员进空间时看到的那一张原样弹出来。
+ *
+ *  这张卡只有「我已阅读并知悉」一条路能关掉（没有 ✕、按 Esc 不关、点遮罩也不关），
+ *  所以预览里那一步不能省：按钮点了就把预览收起来，不调服务端 —— 预览不是真告知，
+ *  不该在「已读」上留痕（成员看到的那张走 `views/spaces/Detail.vue`）。 */
 const previewOpen = ref(false)
 
 /** 「新建知识点」/「改个名字」那一张。`editing` 为空就是新建。 */
@@ -200,26 +206,33 @@ async function removePoint(point: SpaceKnowledgePoint) {
       </div>
 
       <v-list v-if="knowledgePoints.length > 0" class="settings-list" bg-color="transparent">
-        <v-list-item v-for="point in knowledgePoints" :key="point.id" :title="point.name" data-testid="learning-point">
-          <template #append>
-            <template v-if="canManage">
-              <BaseButton
-                kind="ghost"
-                icon="mdi-pencil-outline"
-                size="sm"
-                :aria-label="t('spaces.learningAnalysis.knowledgePoint.rename', { name: point.name })"
-                @click="openRename(point)"
-              />
-              <BaseButton
-                kind="ghost"
-                icon="mdi-delete-outline"
-                size="sm"
-                :aria-label="t('spaces.learningAnalysis.knowledgePoint.remove', { name: point.name })"
-                @click="removePoint(point)"
-              />
+        <TransitionGroup name="m-list" @before-leave="pinLeaving">
+          <v-list-item
+            v-for="point in knowledgePoints"
+            :key="point.id"
+            :title="point.name"
+            data-testid="learning-point"
+          >
+            <template #append>
+              <template v-if="canManage">
+                <BaseButton
+                  kind="ghost"
+                  icon="mdi-pencil-outline"
+                  size="sm"
+                  :aria-label="t('spaces.learningAnalysis.knowledgePoint.rename', { name: point.name })"
+                  @click="openRename(point)"
+                />
+                <BaseButton
+                  kind="ghost"
+                  icon="mdi-delete-outline"
+                  size="sm"
+                  :aria-label="t('spaces.learningAnalysis.knowledgePoint.remove', { name: point.name })"
+                  @click="removePoint(point)"
+                />
+              </template>
             </template>
-          </template>
-        </v-list-item>
+          </v-list-item>
+        </TransitionGroup>
       </v-list>
 
       <BaseEmptyState
@@ -242,7 +255,7 @@ async function removePoint(point: SpaceKnowledgePoint) {
     </section>
   </template>
 
-  <LearningNoticeDialog v-model:open="previewOpen" />
+  <LearningNoticeDialog v-model:open="previewOpen" @acknowledge="previewOpen = false" />
 
   <AdaptiveDialog
     v-model="nameOpen"

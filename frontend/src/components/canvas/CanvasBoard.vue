@@ -26,6 +26,8 @@ import { computed, getCurrentInstance, nextTick, ref, shallowRef, watch } from '
 import { ConnectionMode, ErrorCode, Handle, MarkerType, Position, useVueFlow, VueFlow } from '@vue-flow/core'
 import { NodeResizer } from '@vue-flow/node-resizer'
 
+import { reducedMotion } from '@/utils/motion'
+
 import CanvasCardNode from './CanvasCardNode.vue'
 
 import { t } from '@/i18n'
@@ -261,11 +263,15 @@ watch(
   () => nextTick(fitOnce)
 )
 
+/** How the view travels when a button moves it: --dur-base, so the eye can follow where the cards went. */
+const glide = () => ({ duration: reducedMotion() ? 0 : 220 })
+const fit = () => fitView({ padding: 0.2, maxZoom: 1, ...glide() })
+
 // Going full screen or back changes how much of the board fits: show all of it
 // again, once the board has measured its new size (a frame later).
 watch(
   () => props.full,
-  () => setTimeout(() => void fitView({ padding: 0.2, maxZoom: 1 }), 60)
+  () => setTimeout(() => void fit(), 60)
 )
 
 /** What the board cannot measure is not a fault where nothing has a size (a test, a closed panel). */
@@ -274,7 +280,7 @@ function onFlowError(error: VueFlowError) {
   console.warn(error.message)
 }
 
-defineExpose({ fit: () => fitView({ padding: 0.2, maxZoom: 1 }), addCard })
+defineExpose({ fit, addCard })
 </script>
 
 <template>
@@ -335,34 +341,38 @@ defineExpose({ fit: () => fitView({ padding: 0.2, maxZoom: 1 }), addCard })
       </template>
     </VueFlow>
 
-    <p v-if="!board.cards.length" class="canvas-board__empty">{{ t('work.room.doc.canvas.empty') }}</p>
+    <Transition name="m-fade">
+      <p v-if="!board.cards.length" class="canvas-board__empty">{{ t('work.room.doc.canvas.empty') }}</p>
+    </Transition>
 
-    <div
-      v-if="labelling"
-      class="canvas-board__label nodrag"
-      :style="{ left: `${labelling.x}px`, top: `${labelling.y}px` }"
-    >
-      <input
-        ref="labelInput"
-        v-model="labelling.text"
-        autocomplete="off"
-        class="canvas-board__label-input"
-        :aria-label="t('work.room.doc.canvas.lineLabel')"
-        maxlength="200"
-        @keydown.enter.prevent="saveLabel"
-        @keydown.esc.prevent="labelling = null"
-        @blur="saveLabel"
-      />
-      <button type="button" class="canvas-board__tool" @mousedown.prevent @click="removeLabelled">
-        {{ t('work.room.doc.canvas.removeLine') }}
-      </button>
-    </div>
+    <Transition name="m-reveal">
+      <div
+        v-if="labelling"
+        class="canvas-board__label nodrag"
+        :style="{ left: `${labelling.x}px`, top: `${labelling.y}px` }"
+      >
+        <input
+          ref="labelInput"
+          v-model="labelling.text"
+          autocomplete="off"
+          class="canvas-board__label-input"
+          :aria-label="t('work.room.doc.canvas.lineLabel')"
+          maxlength="200"
+          @keydown.enter.prevent="saveLabel"
+          @keydown.esc.prevent="labelling = null"
+          @blur="saveLabel"
+        />
+        <button type="button" class="canvas-board__tool pressable" @mousedown.prevent @click="removeLabelled">
+          {{ t('work.room.doc.canvas.removeLine') }}
+        </button>
+      </div>
+    </Transition>
 
     <div class="canvas-board__tools">
       <button
         v-if="editable"
         type="button"
-        class="canvas-board__tool"
+        class="canvas-board__tool pressable"
         :title="t('work.room.doc.canvas.addCard')"
         @click="addCard()"
       >
@@ -371,28 +381,28 @@ defineExpose({ fit: () => fitView({ padding: 0.2, maxZoom: 1 }), addCard })
       </button>
       <button
         type="button"
-        class="canvas-board__tool canvas-board__tool--icon"
+        class="canvas-board__tool canvas-board__tool--icon pressable"
         :aria-label="t('work.room.doc.canvas.zoomOut')"
         :title="t('work.room.doc.canvas.zoomOut')"
-        @click="zoomOut()"
+        @click="zoomOut(glide())"
       >
         <i class="mdi mdi-minus" aria-hidden="true" />
       </button>
       <button
         type="button"
-        class="canvas-board__tool canvas-board__tool--icon"
+        class="canvas-board__tool canvas-board__tool--icon pressable"
         :aria-label="t('work.room.doc.canvas.zoomIn')"
         :title="t('work.room.doc.canvas.zoomIn')"
-        @click="zoomIn()"
+        @click="zoomIn(glide())"
       >
         <i class="mdi mdi-plus" aria-hidden="true" />
       </button>
       <button
         type="button"
-        class="canvas-board__tool canvas-board__tool--icon"
+        class="canvas-board__tool canvas-board__tool--icon pressable"
         :aria-label="t('work.room.doc.canvas.fit')"
         :title="t('work.room.doc.canvas.fit')"
-        @click="fitView({ padding: 0.2, maxZoom: 1 })"
+        @click="fit"
       >
         <i class="mdi mdi-fit-to-screen-outline" aria-hidden="true" />
       </button>
