@@ -26,16 +26,12 @@
         </p>
         <p v-if="myDeadlineText" class="ts__deadline t-meta-read" data-testid="my-deadline">{{ myDeadlineText }}</p>
 
-        <template v-if="identity.approved === 'APPROVED'">
-          <p v-if="projectsFailed" class="ts__note">
-            {{ t('tasks.side.projectsFailed') }}
-            <BaseButton kind="secondary" size="sm" @click="loadProjects">{{ t('tasks.side.retry') }}</BaseButton>
-          </p>
-          <router-link v-for="p in projects" :key="p.id" :to="`/projects/${p.id}`" class="ts__project">
-            <v-icon size="14">mdi-folder-outline</v-icon>
-            <span>{{ p.name }}</span>
-          </router-link>
-        </template>
+        <!-- 只列我这一份报名开出来的项目（和页头「继续做」同一个），不列这道题的全部项目：
+             那份全量是出题人的，领题人看到的会是别人的项目。 -->
+        <router-link v-if="myProject" :to="`/projects/${myProject.id}`" class="ts__project" data-testid="my-project">
+          <v-icon size="14">mdi-folder-outline</v-icon>
+          <span data-user-content>{{ myProject.name }}</span>
+        </router-link>
       </div>
     </section>
 
@@ -91,11 +87,10 @@
 
 <script setup lang="ts">
 import type { MenuAction } from '@/components/common/menuAction'
-import type { Project } from '@/cx_types'
 import type { Task, TaskProgress, TaskSubmissionReview } from '@/types'
 import type { TaskParticipationIdentity } from '@/types/taskBoard'
 
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import dayjs from 'dayjs'
 
@@ -105,7 +100,6 @@ import { useTaskInheritance } from '../composables/useTaskInheritance'
 
 import TaskInheritance from './TaskInheritance.vue'
 
-import { listProjectsForTask } from '@/api'
 import BaseButton from '@/components/base/BaseButton.vue'
 import AdaptiveMenu from '@/components/common/AdaptiveMenu.vue'
 import { STAGE_TONE } from '@/lib/taskStages'
@@ -238,26 +232,8 @@ const claimedText = computed(() => {
 
 // ── 从这道题开出来的项目 ─────────────────────────────────────────────────────────
 
-const projects = ref<Project[]>([])
-const projectsFailed = ref(false)
-
-async function loadProjects() {
-  projectsFailed.value = false
-  try {
-    projects.value = (await listProjectsForTask(props.task.id)).data
-  } catch {
-    projects.value = []
-    projectsFailed.value = true
-  }
-}
-
-watch(
-  () => [props.task.id, props.identity?.approved] as const,
-  ([, approved]) => {
-    if (approved === 'APPROVED') loadProjects()
-  },
-  { immediate: true }
-)
+/** 我这一份报名开出来的项目：报名批过了才有（`myProject` 服务端只给批过的报名算）。 */
+const myProject = computed(() => (props.identity?.approved === 'APPROVED' ? props.task.myProject ?? null : null))
 </script>
 
 <style scoped>
@@ -367,12 +343,6 @@ watch(
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-}
-
-.ts__note {
-  margin: 4px 0 0;
-  color: var(--muted);
-  font-size: 13px;
 }
 
 .ts__facts {

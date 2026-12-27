@@ -130,13 +130,32 @@ _HAS_CJK = re.compile(r"[一-鿿]")
 _REQUEST_REFUSED = re.compile(r"^API Error:\s*400\b")
 
 
+#: An organisation's model gateway refusing a call because the member's monthly
+#: quota for the organisation's paid models is spent: 「API Error: 400
+#: litellm.BadRequestError: AnthropicException - {"error":"本月成员额度已用完，
+#: 无法继续使用组织付费资源，请申请临时额度或调整成员额度后重试。"}」 (dev,
+#: 2026-11-28). The gateway sends it with status 400 and a bare string, no
+#: error code, so its words are all there is to read. Nothing in the
+#: conversation is wrong: once an administrator grants temporary quota or raises
+#: the member's quota, the same request goes through.
+_MEMBER_QUOTA_EXHAUSTED = re.compile(r"^API Error:\s*4\d\d\b[^\n]*成员额度已用完")
+
+
+def is_member_quota_exhausted(text: str | None) -> bool:
+    """A call refused because the member's monthly quota is spent."""
+    return bool(_MEMBER_QUOTA_EXHAUSTED.match((text or "").strip()))
+
+
 def is_request_refused(text: str) -> bool:
     """A failure the model's API refused as an invalid request.
 
     Retrying sends the same conversation again, and it is refused the same way:
     what it refuses is already in the conversation, an image that does not
-    decode being the case that ended a conversation for good."""
-    return bool(_REQUEST_REFUSED.match(text.strip()))
+    decode being the case that ended a conversation for good. A spent member
+    quota arrives with the same status and is not one of these."""
+    return bool(_REQUEST_REFUSED.match(text.strip())) and not is_member_quota_exhausted(
+        text
+    )
 
 
 def classify_cli_notice(text: str) -> str | None:
@@ -194,3 +213,27 @@ def is_compaction_refused(text: str | None) -> bool:
     if not said:
         return False
     return bool(_COMPACT_REFUSED.search(said))
+
+
+#: The login the session runs on has expired and could not be refreshed, in the
+#: words the build puts on the turn's ending: `Failed to authenticate: OAuth
+#: session expired and could not be refreshed (authentication_failed)`.
+#:
+#: Anchored at the start like every line this module reads. A retry cannot get
+#: past it: the same login is used again, so the only thing that helps is the
+#: person signing in again on the machine the teammate runs on. Read after
+#: ``is_compaction_refused``, which also begins `Failed to authenticate` when
+#: the summarising call is the one refused.
+_LOGIN_EXPIRED = re.compile(
+    r"^Failed to authenticate\b[^\n]*"
+    r"(?:\bOAuth (?:session|token)\b[^\n]*\bexpired\b|\bauthentication_failed\b)",
+    re.I,
+)
+
+
+def is_login_expired(text: str | None) -> bool:
+    """Whether this failure is a login that expired and cannot be refreshed."""
+    said = (text or "").strip()
+    if not said:
+        return False
+    return bool(_LOGIN_EXPIRED.search(said))

@@ -56,12 +56,21 @@ vi.mock('@/api', async (importOriginal) => ({
   listFeedbackProposals: vi.fn(() => Promise.resolve([...server.live])),
   // 频道概览里的任务：这里没有。
   listRoomTasks: vi.fn(async () => ({ data: [], total: 0 })),
+  // 频道的文件：概览里列着，这里没有。
+  listRoomAttachments: vi.fn(async () => ({ data: [], total: 0 })),
+  listRoomFiles: vi.fn(async () => ({ data: [], total: 0, truncated: false })),
+  listRoomOutputs: vi.fn(async () => ({ data: [], total: 0 })),
+  listRoomDocuments: vi.fn(async () => ({ data: [], total: 0 })),
+}))
+vi.mock('@/api/routines', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/routines')>()),
+  listProjectRoutines: vi.fn(async () => ({ data: [], total: 0 })),
 }))
 
 const store = vi.hoisted(() => ({ value: null as unknown }))
 vi.mock('@/stores/workspace', () => ({ useWorkspaceStore: () => store.value }))
 vi.mock('@/me', () => ({ myHandle: () => 'alice' }))
-// 频道的支线清单：这几条测试不看它。
+// 频道的讨论串清单：这几条测试不看它。
 vi.mock('@/api/threads', () => ({ listThreads: async () => [], openThread: async () => ({ id: 'th' }) }))
 // 频道概览的置顶：这几条测试不看它。
 vi.mock('@/api/pins', () => ({ listPins: async () => [], pinBlock: vi.fn(), unpinBlock: vi.fn() }))

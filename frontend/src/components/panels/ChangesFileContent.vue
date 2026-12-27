@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 改动面板里「打开着的那一份文件」的正文：文档、逐文件 diff、图、放不下的二进制、
-// 或者编辑器，五选一。
+// 或者全文，五选一。全文只读：编辑在任务的「文件」那一格。
 //
 // 从 `PanelChangesView` 里分出来的（那个文件到了行数上限）。这一支只认「哪一份、以
 // 什么形态看」，和另外两面（顶部横条、全部改动）没有关系。
@@ -8,8 +8,6 @@ import type { DocumentRevisionsBundle } from '../../composables/useDocumentRevis
 import type { DiffLine } from '../../lib/diff'
 import type { FileKind } from '../../lib/fileKind'
 import type { OfficeComparison, ReviewBundle } from '../../types/reviewComment'
-
-import { useDisplay } from 'vuetify'
 
 import { fmtBytes } from '../../lib/changesTree'
 import CodeEditor from '../CodeEditor.vue'
@@ -40,7 +38,7 @@ const props = defineProps<{
   comparison?: OfficeComparison | null
   comparisonLoading?: boolean
   comparisonError?: string
-  effectiveView: 'diff' | 'edit'
+  effectiveView: 'diff' | 'text'
   openDiffLines: DiffLine[]
   openIsImage: boolean
   openImageSrc: string
@@ -49,18 +47,13 @@ const props = defineProps<{
   fileBinary: boolean
   fileTooLarge: boolean
   fileBytes: number
-  fileDraft: string
-  fileReadOnly: boolean
+  fileText: string
 }>()
 
 const emit = defineEmits<{
   download: []
-  save: []
-  'draft-changed': [content: string]
   'toggle-compare': []
 }>()
-
-const { mdAndUp } = useDisplay()
 </script>
 
 <template>
@@ -68,45 +61,48 @@ const { mdAndUp } = useDisplay()
      beside it. It comes before the diff because a .docx diff is the one line
      "binary file differs". -->
   <div v-if="props.openPath && props.openIsDocument" class="doc-view">
-    <div v-if="props.docLoading && !props.docBytes" class="file-blob">
-      <v-progress-circular indeterminate color="primary" size="24" />
-    </div>
-    <div v-else-if="props.docRendererMissing && !props.docBytes" class="file-blob">
-      <v-icon size="30" class="c-faint mb-2">mdi-eye-off-outline</v-icon>
-      <div class="file-blob__title">{{ t('work.room.changes.docPreviewDisabled') }}</div>
-      <BaseButton kind="secondary" size="sm" class="mt-3" @click="emit('download')">
-        <v-icon size="16" class="me-1">mdi-download-outline</v-icon>
-        {{ t('work.room.changes.downloadOriginal') }}
-      </BaseButton>
-    </div>
-    <div v-else-if="props.docError && !props.docBytes" class="file-blob">
-      <v-icon size="30" class="text-warning mb-2">mdi-file-alert-outline</v-icon>
-      <div class="file-blob__title">{{ t('work.room.changes.cantDisplay') }}</div>
-      <div class="file-blob__note">{{ props.docError }}</div>
-      <BaseButton kind="secondary" size="sm" class="mt-3" @click="emit('download')">
-        <v-icon size="16" class="me-1">mdi-download-outline</v-icon>
-        {{ t('work.room.changes.downloadOriginal') }}
-      </BaseButton>
-    </div>
-    <ReviewDocument
-      v-else
-      class="doc-view__body"
-      :path="props.openPath"
-      :document-type="props.openDocumentType"
-      :doc-bytes="props.docBytes"
-      :revs="props.revs"
-      :revision-path="props.revisionPath"
-      :review="props.review"
-      :can-compare="props.canCompare"
-      :comparing="props.comparing"
-      :comparison="props.comparison"
-      :comparison-loading="props.comparisonLoading"
-      :comparison-error="props.comparisonError"
-      @toggle-compare="emit('toggle-compare')"
-      @comment="(d) => void props.review?.add(d)"
-      @edit-comment="(id, b, s) => void props.review?.edit(id, b, s)"
-      @remove-comment="(id) => void props.review?.remove(id)"
-    />
+    <!-- The spinner goes at once and the content fades in: waiting for the spinner to fade would delay the read. -->
+    <Transition name="m-reveal">
+      <div v-if="props.docLoading && !props.docBytes" class="file-blob">
+        <v-progress-circular indeterminate color="primary" size="24" />
+      </div>
+      <div v-else-if="props.docRendererMissing && !props.docBytes" class="file-blob">
+        <v-icon size="30" class="c-faint mb-2">mdi-eye-off-outline</v-icon>
+        <div class="file-blob__title">{{ t('work.room.changes.docPreviewDisabled') }}</div>
+        <BaseButton kind="secondary" size="sm" class="mt-3" @click="emit('download')">
+          <v-icon size="16" class="me-1">mdi-download-outline</v-icon>
+          {{ t('work.room.changes.downloadOriginal') }}
+        </BaseButton>
+      </div>
+      <div v-else-if="props.docError && !props.docBytes" class="file-blob">
+        <v-icon size="30" class="text-warning mb-2">mdi-file-alert-outline</v-icon>
+        <div class="file-blob__title">{{ t('work.room.changes.cantDisplay') }}</div>
+        <div class="file-blob__note">{{ props.docError }}</div>
+        <BaseButton kind="secondary" size="sm" class="mt-3" @click="emit('download')">
+          <v-icon size="16" class="me-1">mdi-download-outline</v-icon>
+          {{ t('work.room.changes.downloadOriginal') }}
+        </BaseButton>
+      </div>
+      <ReviewDocument
+        v-else
+        class="doc-view__body"
+        :path="props.openPath"
+        :document-type="props.openDocumentType"
+        :doc-bytes="props.docBytes"
+        :revs="props.revs"
+        :revision-path="props.revisionPath"
+        :review="props.review"
+        :can-compare="props.canCompare"
+        :comparing="props.comparing"
+        :comparison="props.comparison"
+        :comparison-loading="props.comparisonLoading"
+        :comparison-error="props.comparisonError"
+        @toggle-compare="emit('toggle-compare')"
+        @comment="(d) => void props.review?.add(d)"
+        @edit-comment="(id, b, s) => void props.review?.edit(id, b, s)"
+        @remove-comment="(id) => void props.review?.remove(id)"
+      />
+    </Transition>
   </div>
   <!-- Per-file diff: one section per file, additions and deletions coloured.
      A single bare diff block cannot be read or located by file, which is why
@@ -125,7 +121,9 @@ const { mdAndUp } = useDisplay()
     </BaseButton>
   </div>
   <div v-else-if="props.openPath && props.openIsImage" class="file-image-view">
-    <img v-if="props.openImageSrc" :src="props.openImageSrc" :alt="props.openPath" />
+    <Transition name="m-fade">
+      <img v-if="props.openImageSrc" :src="props.openImageSrc" :alt="props.openPath" />
+    </Transition>
   </div>
   <!-- Binary / oversized: no editor. Opening one in Monaco meant every
      byte utf-8 could not decode came back as U+FFFD, and the save button
@@ -143,16 +141,8 @@ const { mdAndUp } = useDisplay()
       {{ t('work.room.changes.downloadOriginal') }}
     </BaseButton>
   </div>
-  <!-- Read-only on a phone: a soft keyboard with Monaco is not a combination
-       worth saving; saying so plainly beats an editor nobody can use. -->
-  <CodeEditor
-    v-else-if="props.openPath"
-    :model-value="props.fileDraft"
-    :filename="props.openPath"
-    :readonly="!mdAndUp || props.fileReadOnly"
-    @update:model-value="emit('draft-changed', $event)"
-    @save="emit('save')"
-  />
+  <!-- The whole text, to read: editing it is the task's 文件 panel's. -->
+  <CodeEditor v-else-if="props.openPath" :model-value="props.fileText" :filename="props.openPath" readonly />
 </template>
 
 <style scoped>

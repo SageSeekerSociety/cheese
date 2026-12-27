@@ -52,7 +52,7 @@ it('closes on Back and keeps the reader on the page', async () => {
   history.back()
   await popped
 
-  expect(onClose).toHaveBeenCalledTimes(1)
+  await vi.waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
   expect(location.href).toBe(href)
   expect(history.state).toEqual(PAGE)
 })
@@ -83,7 +83,7 @@ it('does not step back a second time after Back already closed it', async () => 
   await popped
 
   // 只退了自己压的那一格：人还在房间页，没被多退回列表页。
-  expect(onClose).toHaveBeenCalledTimes(1)
+  await vi.waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
   expect(history.state).toEqual(PAGE)
 
   // 这一次返回已经替它退过了。再退一次就把读者退回列表页，所以卸载时不许再请求。

@@ -78,13 +78,18 @@ hands back a durable credential representing this device (it does not expire —
 revoke it server-side). The credential is stored at
 `~/.config/cheese/config.json`; both the long-running host and `cheese api` read
 it, so a machine is configured once. How the user authenticates on that link is
-entirely the server's business.
+entirely the server's business. A profile that so far only holds subscription
+logins (the server says `enrolled: false` for its credential) runs the same flow
+carrying that credential, and on approval keeps it: the same profile, credential
+and machine id, now also running work.
 
-**Self-contained tmux.** The host prefers a private tmux at
-`~/.config/cheese/bin/tmux` (placed there by an installer; `$CHEESE_TMUX`
-overrides) and only falls back to the system tmux — so a machine without tmux
-works, and a machine with a quirky one is never at its mercy. Sockets live in a
-private per-run directory either way.
+**Self-contained tmux.** The host takes its tmux only from places it trusts:
+the copy it placed itself (`<root>/runtime/tmux/bin`, which it places on Linux
+when the system has none new enough), on a Mac the copy the desktop app ships
+(`~/Library/Application Support/cheese/bin`), then the system's own
+directories; never from the PATH it was started with. A link there counts only
+when the file it leads to is in one of those places or in the nix store.
+Sockets live in a private per-run directory either way.
 
 **`cheese api`** mounts the server's OpenAPI (fetched live from
 `<base>/openapi.json`) as subcommands, rebuilt each run so it never goes stale.
@@ -106,8 +111,26 @@ GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o cheese-darwin-arm64 .
 Runtime needs `tmux` and a pty on Linux and macOS. Windows has neither: the
 screens it hosts there (a member's own Claude Code, #2991) are background
 processes it keeps by a small file each (`internal/procscreen`), adopted again
-after a restart or an update, with no terminal to watch. It fetches python3 and
-Git for Windows from the server at `link connect` and keeps itself running with
-a per-user login entry. On Linux and macOS it fetches a Python from the
-server only when the system's python3 is older than 3.11, as on every Mac,
-whose /usr/bin/python3 is 3.9; sessions start with that Python first on PATH.
+after a restart or an update, with no terminal to watch. It fetches Git for
+Windows from the server at `link connect` and keeps itself running with a
+per-user login entry. On every system it fetches a pinned Python from the
+server whatever the system has (the musl build on a musl Linux, the embeddable
+build on Windows), checks that it runs the platform's programs, and exports its
+path as `CHEESE_PYTHON`: every program of the platform's on the machine runs on
+it by that path, never on a python3 found on PATH — the `cheese` CLI a room
+runs by name and the end-of-turn checkpoint that runs it, and pi's helpers on
+the room's machine, included (pi's helpers fall back to the room's `python3`
+only in an executor started by an earlier release, which names none). When it cannot be fetched or does not run, the
+connector still connects (on Windows too) and tries again at the service's
+next start, but until then no session starts on the machine and the server's
+programs are refused, saying why (`CHEESE_NO_PYTHON`), which the connector's
+log also has. The connector says why in the `hello` of every connection, so a
+server sends it no screen's launch, and it refuses one itself, answering with
+that reason; a screen whose terminal is still running is taken back all the
+same, and only one that would have to be launched again is refused. Only when the system's
+python3 is missing or older than 3.11,
+as on every Mac, whose /usr/bin/python3 is 3.9, or does not answer within ten
+seconds, is that Python also put first on PATH, so a room's `python3` is it; on
+Windows every other PATH entry is kept as written, quotes included. That is decided again at every start, an
+update in place included, so a machine whose own python3 has become new enough
+finds it by name again.

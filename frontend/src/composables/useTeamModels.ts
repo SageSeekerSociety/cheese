@@ -115,7 +115,11 @@ export function useTeamModels() {
     loginCommand,
     login,
     recheck: (id: string) => act(`${id}:check`, () => checkModelConnection(teamId.value, id)),
-    revoke: (id: string) => act(`${id}:revoke`, () => revokeModelConnection(teamId.value, id)),
+    revoke: (id: string) =>
+      act(`${id}:revoke`, async () => {
+        await revokeModelConnection(teamId.value, id)
+        toast.success(t('account.modelConnections.removed'))
+      }),
     addHeld: (input: AccountConnectionInput) => act('add', () => addAccountConnection(teamId.value, input)),
     checkHeld: (id: string) =>
       act(`${id}:check`, async () => {

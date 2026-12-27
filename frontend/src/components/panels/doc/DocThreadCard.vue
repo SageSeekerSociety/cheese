@@ -17,6 +17,7 @@ import MarkdownView from '../../common/MarkdownView.vue'
 import UserAvatar from '../../common/UserAvatar.vue'
 import MentionMenu from '../../room/MentionMenu.vue'
 
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 
 const props = defineProps<{
@@ -61,9 +62,9 @@ const messages = computed(() => [props.thread.comment, ...props.thread.replies.m
 const hidden = computed(() =>
   expanded.value || props.thread.replies.length <= SHOWN ? 0 : props.thread.replies.length - (SHOWN - 1)
 )
-const shown = computed(() =>
-  hidden.value ? [messages.value[0], ...messages.value.slice(1 + hidden.value)] : messages.value
-)
+/** 按钮上那个数：按钮收起的途中还照原样写着，不先变成 0。 */
+const hiddenCount = ref(hidden.value)
+watch(hidden, (n) => n && (hiddenCount.value = n), { flush: 'sync' })
 const resolved = computed(() => props.thread.state === 'resolved')
 
 const names = computed(() => ({ mentionNames: props.mentionNames, topicTitles: {} }))
@@ -87,6 +88,8 @@ const TOOL_STEPS: Record<string, string> = {
   git: 'readingCode',
   cheese_project_search: 'searching',
   'cheese_memory.project': 'readingMemory',
+  'cheese_memory.list': 'readingMemory',
+  'cheese_memory.read': 'readingMemory',
   'cheese_library.read': 'readingAttachment',
 }
 
@@ -97,6 +100,10 @@ const step = computed(() => {
   const doing = a.tool ? TOOL_STEPS[a.tool] : undefined
   return t(doing ? `work.room.comments.${doing}` : 'work.room.docAgent.answering', { agent: props.agentName })
 })
+
+/** 这一行收起的途中还写着它最后在做的那件事。 */
+const lastStep = ref('')
+watch(step, (now) => now && (lastStep.value = now), { immediate: true, flush: 'sync' })
 
 // ---- 回复框：在看这张时才有，随字长高；回车发出去，Shift+回车换行 ----
 const text = ref(storageGet(props.draftKey) ?? '')
@@ -166,66 +173,78 @@ function onCard(e: MouseEvent) {
       {{ thread.comment.anchor_quote }}
     </button>
 
-    <div v-for="(message, i) in shown" :key="message.id" class="doc-thread-card__message">
-      <button v-if="hidden && i === 1" type="button" class="doc-thread-card__more" @click="expanded = true">
-        {{ t('work.room.comments.moreReplies', { n: hidden }) }}
-      </button>
-      <div class="doc-thread-card__row">
-        <CheeseAvatar
-          v-if="isAgentHandle(message.author ?? '')"
-          :size="22"
-          :name="nameOf(message.author ?? '')"
-          :handle="message.author"
-        />
-        <UserAvatar
-          v-else
-          :size="22"
-          :avatar="avatarOf?.(message.author ?? '') ?? ''"
-          :name="nameOf(message.author ?? '')"
-          :seed="message.author ?? ''"
-        />
-        <div class="doc-thread-card__body">
-          <div class="doc-thread-card__meta">
-            <span class="doc-thread-card__name">{{ nameOf(message.author ?? '') }}</span>
-            <span class="doc-thread-card__time">{{ relTime(message.created_at) }}</span>
+    <template v-for="(message, i) in messages" :key="message.id">
+      <FoldTransition v-if="i === 1" :open="hidden > 0">
+        <button type="button" class="doc-thread-card__more" @click="expanded = true">
+          {{ t('work.room.comments.moreReplies', { n: hiddenCount }) }}
+        </button>
+      </FoldTransition>
+      <FoldTransition :open="i === 0 || i > hidden">
+        <div class="doc-thread-card__message" :class="{ 'doc-thread-card__message--reply': i > 0 }">
+          <div class="doc-thread-card__row">
+            <CheeseAvatar
+              v-if="isAgentHandle(message.author ?? '')"
+              :size="22"
+              :name="nameOf(message.author ?? '')"
+              :handle="message.author"
+            />
+            <UserAvatar
+              v-else
+              :size="22"
+              :avatar="avatarOf?.(message.author ?? '') ?? ''"
+              :name="nameOf(message.author ?? '')"
+              :seed="message.author ?? ''"
+            />
+            <div class="doc-thread-card__body">
+              <div class="doc-thread-card__meta">
+                <span class="doc-thread-card__name">{{ nameOf(message.author ?? '') }}</span>
+                <span class="doc-thread-card__time">{{ relTime(message.created_at) }}</span>
+              </div>
+              <MarkdownView
+                v-if="isAgentHandle(message.author ?? '')"
+                class="doc-thread-card__text md-content"
+                dir="auto"
+                :source="message.content"
+                as="chat"
+                :names="names"
+              />
+              <!-- eslint-disable vue/no-v-html -- renderPlain writes the words as text nodes; only the chips are elements -->
+              <div
+                v-else
+                class="doc-thread-card__text doc-thread-card__text--plain"
+                dir="auto"
+                v-html="renderPlain(message.content, told(message), { focusable: false })"
+              />
+              <!-- eslint-enable vue/no-v-html -->
+            </div>
           </div>
-          <MarkdownView
-            v-if="isAgentHandle(message.author ?? '')"
-            class="doc-thread-card__text md-content"
-            dir="auto"
-            :source="message.content"
-            as="chat"
-            :names="names"
-          />
-          <!-- eslint-disable vue/no-v-html -- renderPlain writes the words as text nodes; only the chips are elements -->
-          <div
-            v-else
-            class="doc-thread-card__text doc-thread-card__text--plain"
-            dir="auto"
-            v-html="renderPlain(message.content, told(message), { focusable: false })"
-          />
-          <!-- eslint-enable vue/no-v-html -->
         </div>
+      </FoldTransition>
+    </template>
+
+    <FoldTransition :open="!!step">
+      <div class="doc-thread-card__row doc-thread-card__step" role="status">
+        <CheeseAvatar :size="22" :name="agentName" state="think" />
+        <span>{{ step ?? lastStep }}</span>
+        <button type="button" class="doc-thread-card__action pressable" @click="emit('stopAgent')">
+          {{ t('work.room.docAgent.stop') }}
+        </button>
       </div>
-    </div>
+    </FoldTransition>
 
-    <div v-if="step" class="doc-thread-card__row doc-thread-card__step" role="status">
-      <CheeseAvatar :size="22" :name="agentName" state="think" />
-      <span>{{ step }}</span>
-      <button type="button" class="doc-thread-card__action" @click="emit('stopAgent')">
-        {{ t('work.room.docAgent.stop') }}
-      </button>
-    </div>
+    <Transition name="m-fade">
+      <p v-if="error" class="doc-thread-card__error" role="alert">{{ error }}</p>
+    </Transition>
+    <FoldTransition :open="unknown">
+      <div class="doc-thread-card__unknown" role="status">
+        <span>{{ t('work.room.comments.unknown') }}</span>
+        <button type="button" class="doc-thread-card__action pressable" :disabled="busy" @click="emit('resend')">
+          {{ t('work.room.comments.resend') }}
+        </button>
+      </div>
+    </FoldTransition>
 
-    <p v-if="error" class="doc-thread-card__error" role="alert">{{ error }}</p>
-    <div v-if="unknown" class="doc-thread-card__unknown" role="status">
-      <span>{{ t('work.room.comments.unknown') }}</span>
-      <button type="button" class="doc-thread-card__action" :disabled="busy" @click="emit('resend')">
-        {{ t('work.room.comments.resend') }}
-      </button>
-    </div>
-
-    <template v-if="active && writable">
+    <FoldTransition :open="active && writable">
       <div v-if="!resolved" class="doc-thread-card__composer">
         <textarea
           ref="input"
@@ -252,7 +271,7 @@ function onCard(e: MouseEvent) {
       <div class="doc-thread-card__actions">
         <button
           type="button"
-          class="doc-thread-card__action"
+          class="doc-thread-card__action pressable"
           :disabled="busy || unknown"
           @click="resolved ? emit('reopen') : emit('resolve')"
         >
@@ -261,14 +280,14 @@ function onCard(e: MouseEvent) {
         <button
           v-if="!resolved"
           type="button"
-          class="doc-thread-card__action doc-thread-card__action--primary"
+          class="doc-thread-card__action doc-thread-card__action--primary pressable"
           :disabled="busy || unknown || !text.trim()"
           @click="send"
         >
           {{ t('work.room.comments.reply') }}
         </button>
       </div>
-    </template>
+    </FoldTransition>
   </article>
 </template>
 
@@ -324,7 +343,7 @@ function onCard(e: MouseEvent) {
 .doc-thread-card__quote:disabled {
   cursor: default;
 }
-.doc-thread-card__message + .doc-thread-card__message,
+.doc-thread-card__message--reply,
 .doc-thread-card__step {
   margin-top: 10px;
 }
@@ -365,7 +384,7 @@ function onCard(e: MouseEvent) {
   white-space: pre-wrap;
 }
 .doc-thread-card__more {
-  margin: 0 0 10px 30px;
+  margin: 10px 0 0 30px;
   padding: 0;
   border: 0;
   background: transparent;

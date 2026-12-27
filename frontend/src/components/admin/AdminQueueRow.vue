@@ -139,7 +139,7 @@ const updatedAt = computed(() => relTime(props.item.last_activity_at ?? props.it
     <span class="qrow__updated t-meta-read t-num" role="gridcell">{{ updatedAt }}</span>
 
     <span class="qrow__action" role="gridcell">
-      <button v-if="next" type="button" class="qrow__btn" @click="emit('advance')">{{ advanceLabel }}</button>
+      <button v-if="next" type="button" class="qrow__btn pressable" @click="emit('advance')">{{ advanceLabel }}</button>
     </span>
   </div>
 </template>
@@ -317,7 +317,6 @@ const updatedAt = computed(() => relTime(props.item.last_activity_at ?? props.it
   font-size: 13px;
   line-height: var(--lh-13);
   cursor: pointer;
-  transition: background-color 0.12s ease;
 }
 
 @media (hover: hover) and (pointer: fine) {

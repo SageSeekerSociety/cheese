@@ -36,7 +36,7 @@ from app.domain.agent.harness.pi import catalog
 from app.domain.agent.reads import Read
 from app.domain.agent.service import AgentMessage, AgentResult
 from app.domain.agent.session_host.contract import SessionRef, StartAbandoned
-from app.domain.memory.files import MemoryFileScope
+from app.domain.memory.files import Memory, MemoryFileScope, MemoryType
 from app.domain.memory.files_store import MemoryFileStore
 from app.domain.memory.writers import MemoryWriter
 from app.main import app
@@ -373,14 +373,17 @@ def test_the_team_memory_is_read_in_full(client, sessions):
 
     async def remember():
         async with client.test_factory() as db:
-            await MemoryFileStore(db).write(
+            await MemoryFileStore(db).create(
                 project_id=project,
                 scope=MemoryFileScope.team,
                 owner_handle=None,
-                path="deploy.md",
-                content="部署走 CI，周五不发版。",
-                updated_by="alice",
-                expected_version=None,
+                memory=Memory(
+                    name="deploy",
+                    type=MemoryType.project,
+                    description="发版的规矩",
+                    body="部署走 CI，周五不发版。",
+                ),
+                by="alice",
                 writer=MemoryWriter.panel,
             )
             await db.commit()
@@ -389,14 +392,12 @@ def test_the_team_memory_is_read_in_full(client, sessions):
     read: dict[str, str] = {}
 
     async def recall(credential, question):
-        response = await _tool(
-            credential, "cheese_memory.project", {"name": "deploy.md"}
-        )
+        response = await _tool(credential, "cheese_memory.project", {"name": "deploy"})
         assert response.status_code == 200, response.text
         read["text"] = next(
-            row["content"]
+            row["body"]
             for row in response.json()["data"]["data"]
-            if row["path"] == "deploy.md"
+            if row["name"] == "deploy"
         )
         return "记得。", None
 

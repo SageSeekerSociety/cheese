@@ -156,21 +156,19 @@ it('keeps the room header usable when the app changes between desktop and mobile
   }
 })
 
-it('desktop sidebar reaches 待办 from its 首页 row, with no separate 待办 row', async () => {
-  const app = await mountApp('/', 1280)
-  try {
-    expect(app.failures).toEqual([])
-    // 首页是侧栏头下面那一行（Navigation/SidebarFrameTop.vue），侧栏看不见时住在顶栏。
-    const side = app.container.querySelector('.page-sidebar') ?? app.container.querySelector('.app-system-bar')
-    expect(side).not.toBeNull()
-    // 首页那一行点开就是待办：桌面上到得了 /inbox，而且只有这一条路，不再多一行「待办」。
-    const toInbox = Array.from(side!.querySelectorAll('a[href="/inbox"]'))
-    expect(toInbox).toHaveLength(1)
-    expect(toInbox[0].getAttribute('aria-label')).toMatch(/^首页/)
-    const labels = Array.from(side!.querySelectorAll('a')).map((a) => a.textContent?.trim())
-    expect(labels).not.toContain('待办')
-  } finally {
-    app.dispose()
+it('desktop project pages reach 待办 in one click from the 首页 entry', async () => {
+  // 项目页侧栏头写的是这个项目：回首页靠侧栏头下面那一行「首页」，侧栏看不见时它住在顶栏。
+  // 这里的路由不带侧栏，所以是顶栏那一处。
+  for (const path of ['/projects/p1/topics/t1', '/projects/p1']) {
+    const app = await mountApp(path, 1280)
+    try {
+      expect(app.failures).toEqual([])
+      const toInbox = Array.from(app.container.querySelectorAll('a[href="/inbox"]'))
+      expect(toInbox, path).toHaveLength(1)
+      expect(toInbox[0].getAttribute('aria-label'), path).toMatch(/^首页/)
+    } finally {
+      app.dispose()
+    }
   }
 })
 

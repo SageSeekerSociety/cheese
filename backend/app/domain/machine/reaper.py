@@ -29,10 +29,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.errors import ValidationError
 from app.core.sentences import say
-from app.domain.agent_session.models import LEASE_DEVICE, LOST_KEY, AgentSession
+from app.domain.agent_session import attachment as attachments
+from app.domain.agent_session.models import AgentSession
+from app.domain.device.disconnect import disconnect_once_committed
 from app.domain.device.service import DeviceService
 from app.domain.device.supply import Supply
-from app.domain.machine import enrollment, host_refresh
+from app.domain.environment import services as environment_rows
+from app.domain.machine import enrollment, host_refresh, occupants
 from app.domain.machine.infra_records import keep_host_lost
 from app.domain.machine.microcloud import MicroCloudClient, MicroCloudError
 from app.domain.machine.models import (
@@ -193,12 +196,14 @@ def _as_ai_status(value: object) -> AiStatus:
 
 class _Hub(Protocol):
     """Typing-only stand-in for the device hub: the sweep asks it whether a
-    host's connector is up, the pool whether one is on its way back. Declared
+    host's connector is up, the pool whether one is on its way back, and a
+    host it forgets is hung up on. Declared
     rather than imported so this module stays below ``agent`` in the domain
     layering."""
 
     def is_online(self, device_id: str) -> bool: ...
     def reconnecting(self, device_id: str) -> bool: ...
+    async def disconnect_device(self, device_id: str) -> None: ...
 
 
 class PoolSweep:
@@ -592,7 +597,9 @@ class PoolSweep:
         ):
             return False
         working = await self._session.scalar(
-            select(AgentSession.id).where(LEASE_DEVICE == host.device_id).limit(1)
+            select(AgentSession.id)
+            .where(attachments.attached_on(host.device_id))
+            .limit(1)
         )
         return working is None
 
@@ -645,7 +652,7 @@ class PoolSweep:
             row.id: row
             for row in await self._session.scalars(
                 select(AgentSession)
-                .where(LEASE_DEVICE == device_id)
+                .where(attachments.attached_on(device_id))
                 .with_for_update()
                 .execution_options(populate_existing=True)
             )
@@ -677,7 +684,7 @@ class PoolSweep:
 
         Called holding the pool. Each session is placed again on its next tool
         call. One whose sandbox was there (``worked``, its locked session rows
-        by id) is told on that call that it is in a new sandbox (``LOST_KEY``),
+        by id) is told on that call that it is in a new sandbox (`Attachment.notice`),
         and its room hears that the sandbox was replaced and what was not
         pushed is gone. A room that was told a sandbox no session used yet is
         being prepared hears why it takes longer. The provider delete follows
@@ -692,12 +699,19 @@ class PoolSweep:
         lines = []
         lost = replaced = 0
         for home in await self._repo.homes_on(host.id):
-            row = (worked or {}).get(home.session_id)
-            if row is not None:
-                row.execution_request = {
-                    **(row.execution_request or {}),
-                    LOST_KEY: True,
-                }
+            rows = [
+                (worked or {})[session_id]
+                for session_id in await self._session.scalars(
+                    occupants.sessions_in(home.id)
+                )
+                if session_id in (worked or {})
+            ]
+            for row in rows:
+                await attachments.lose(self._session, row, host.device_id)
+            named = await occupants.environment_named(self._session, home.id)
+            if named is not None:
+                await environment_rows.release(self._session, named, host.device_id)
+            if rows:
                 lost += 1
                 lines.append((home.topic_id, await tell_lost(self._session, home)))
             elif home.waiting_since is not None:
@@ -873,6 +887,9 @@ class PoolSweep:
             - timedelta(seconds=settings.microcloud_reconcile_interval_s),
         )
         for host in hosts:
+            # The provider is asked with no transaction open: one host forgotten
+            # just before took its machine's `device` row with it (#5507).
+            await self._session.commit()
             try:
                 if host.status not in GONE:
                     await self.refresh(host)
@@ -911,6 +928,7 @@ class PoolSweep:
                 await self._devices.delete_platform_provisioned(
                     host.device_id, actor_user_id=device.owner_user_id
                 )
+                disconnect_once_committed(self._session, self._hub, host.device_id)
         if (
             host.failed_at is not None
             and datetime.now(UTC) - host.failed_at < PROVIDER_ERROR_WINDOW

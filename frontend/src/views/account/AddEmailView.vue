@@ -18,9 +18,7 @@
     <div v-else key="email">
       <AccountHeading :title="t('account.addEmail.title')" :lede="t('account.addEmail.lede')" />
 
-      <v-alert v-if="error" type="error" variant="tonal" density="comfortable" class="mb-6">
-        {{ error }}
-      </v-alert>
+      <FoldAlert :text="error" class="mb-6" />
 
       <v-form ref="formRef" @submit.prevent="submitEmail">
         <AccountField :label="t('account.field.email')" input-id="add-email">
@@ -67,6 +65,7 @@ import EmailCodeStep from './EmailCodeStep.vue'
 import AccountField from '@/components/account/AccountField.vue'
 import AccountHeading from '@/components/account/AccountHeading.vue'
 import BaseButton from '@/components/base/BaseButton.vue'
+import FoldAlert from '@/components/motion/FoldAlert.vue'
 import { t } from '@/i18n'
 
 defineProps<{

@@ -3,13 +3,18 @@ import type { MyDevice } from '@/types/devices'
 
 import { computed, ref, watch } from 'vue'
 
+import { pinLeaving } from '@/utils/motion'
+
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 import BaseLoadError from '@/components/base/BaseLoadError.vue'
 import AdaptiveDialog from '@/components/common/AdaptiveDialog.vue'
+import DeviceSandboxCallout from '@/components/DeviceSandboxCallout.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 import { relTime } from '@/lib/relTime'
 import { lastSeenOf } from '@/types/devices'
+import { sandboxOf } from '@/types/deviceSandbox'
 
 const props = defineProps<{
   devices: MyDevice[]
@@ -21,6 +26,8 @@ const props = defineProps<{
   reason: string | null
   forbidden: boolean
   busy: string | null
+  /** The machine being asked again whether it can give a session a sandbox. */
+  checking?: string | null
   desktop: boolean
   command: string
   windowsCommand?: string
@@ -29,10 +36,17 @@ const emit = defineEmits<{
   load: []
   rename: [device: MyDevice, name: string]
   'remove-machine': [device: MyDevice]
+  recheck: [device: MyDevice]
   connect: []
 }>()
 const error = defineModel<string | null>('error', { required: true })
 const adding = ref(false)
+
+/** 说过不能给会话沙箱的设备说的话；能给的、还没问过的都是 null，这一行什么也不加。 */
+function refusal(device: MyDevice) {
+  const sandbox = sandboxOf(device)
+  return sandbox && !sandbox.isolates ? sandbox : null
+}
 
 /** 离线的设备写上次在线的时间；在线的只说在线。 */
 function status(device: MyDevice): string {
@@ -80,22 +94,26 @@ watch(
       }}</BaseButton>
     </header>
     <v-alert v-if="error" type="error" closable @click:close="error = null">{{ error }}</v-alert>
-    <section v-if="adding && canManage" class="settings-card compute-add">
-      <p class="t-body">{{ t('teams.compute.enrollHint') }}</p>
-      <BaseButton v-if="desktop" kind="primary" class="compute-add__btn" @click="emit('connect')">{{
-        t('teams.compute.connectHere')
-      }}</BaseButton>
-      <p class="compute-add__note">{{ t('teams.compute.cliHint') }}</p>
-      <BaseButton kind="secondary" class="compute-add__btn" to="/download">{{
-        t('teams.compute.downloadDesktop')
-      }}</BaseButton>
-      <p class="compute-add__note">{{ t('account.devices.os.unix') }}</p>
-      <pre>{{ command }}</pre>
-      <template v-if="windowsCommand">
-        <p class="compute-add__note">{{ t('account.devices.os.windows') }}</p>
-        <pre>{{ windowsCommand }}</pre>
-      </template>
-    </section>
+    <FoldTransition :open="adding && canManage">
+      <div class="compute-fold">
+        <section class="settings-card compute-add">
+          <p class="t-body">{{ t('teams.compute.enrollHint') }}</p>
+          <BaseButton v-if="desktop" kind="primary" class="compute-add__btn" @click="emit('connect')">{{
+            t('teams.compute.connectHere')
+          }}</BaseButton>
+          <p class="compute-add__note">{{ t('teams.compute.cliHint') }}</p>
+          <BaseButton kind="secondary" class="compute-add__btn" to="/download">{{
+            t('teams.compute.downloadDesktop')
+          }}</BaseButton>
+          <p class="compute-add__note">{{ t('account.devices.os.unix') }}</p>
+          <pre>{{ command }}</pre>
+          <template v-if="windowsCommand">
+            <p class="compute-add__note">{{ t('account.devices.os.windows') }}</p>
+            <pre>{{ windowsCommand }}</pre>
+          </template>
+        </section>
+      </div>
+    </FoldTransition>
     <div v-if="loading" class="py-12 text-center"><v-progress-circular indeterminate /></div>
     <BaseLoadError
       v-else-if="loadFailed"
@@ -110,7 +128,7 @@ watch(
       icon="mdi-laptop-off"
       :title="t('teams.compute.selfHostedEmptyTitle')"
     />
-    <ul v-else class="settings-card compute-list">
+    <TransitionGroup v-else tag="ul" name="m-list" class="settings-card compute-list" @before-leave="pinLeaving">
       <li v-for="device in devices" :key="device.device_id" class="compute-row">
         <v-icon class="compute-row__icon" icon="mdi-laptop" size="20" aria-hidden="true" />
         <div class="compute-row__main">
@@ -118,6 +136,10 @@ watch(
           <div class="compute-row__status">
             <span class="compute-dot" :class="{ 'compute-dot--on': device.online }" aria-hidden="true" />
             <span :class="{ 'compute-row__online': device.online }">{{ status(device) }}</span>
+            <template v-if="refusal(device)">
+              <span aria-hidden="true">·</span>
+              <span class="compute-chip">{{ t('teams.compute.sandbox.unavailable') }}</span>
+            </template>
           </div>
         </div>
         <div v-if="canManage" class="compute-row__actions">
@@ -133,8 +155,15 @@ watch(
             >{{ t('teams.compute.remove') }}</BaseButton
           >
         </div>
+        <DeviceSandboxCallout
+          v-if="refusal(device)"
+          class="compute-row__sandbox"
+          :sandbox="refusal(device)!"
+          :checking="checking === device.device_id"
+          @recheck="emit('recheck', device)"
+        />
       </li>
-    </ul>
+    </TransitionGroup>
 
     <AdaptiveDialog
       :model-value="!!renaming"
@@ -197,8 +226,9 @@ watch(
 }
 
 .compute-row {
-  display: flex;
-  gap: 12px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: 12px;
   align-items: center;
   min-height: 64px;
   padding: 12px 16px 12px 24px;
@@ -230,6 +260,7 @@ watch(
 
 .compute-row__status {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   align-items: center;
   margin-top: 2px;
@@ -240,6 +271,19 @@ watch(
 
 .compute-row__online {
   color: var(--ok-ink);
+}
+
+.compute-chip {
+  padding: 0 6px;
+  font-weight: 500;
+  color: var(--warn-ink);
+  background: var(--warn-wash);
+  border-radius: var(--radius-sm);
+}
+
+.compute-row__sandbox {
+  grid-column: 2 / 4;
+  margin: 8px 8px 0 0;
 }
 
 .compute-dot {
@@ -269,8 +313,29 @@ watch(
     padding: 12px 8px 12px 16px;
   }
 
+  .compute-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
   .compute-row__icon {
     display: none;
   }
+
+  .compute-row__sandbox {
+    grid-column: 1 / -1;
+  }
+}
+
+/* 卡片之间的 20px 挪进展开的那一块里：留在外面的话，刚一点开整页先跳 20px 再长。 */
+.settings-page > :deep(.m-fold) {
+  margin-top: -20px;
+}
+
+.compute-fold {
+  padding-top: 20px;
+}
+
+.compute-list {
+  position: relative;
 }
 </style>

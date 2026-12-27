@@ -13,8 +13,8 @@ ENV KEEPALIVE_TIMEOUT=600
 # Resolve the pinned telemetry wrapper before request-time auth uses it, and
 # wrap DeepSeek's Messages transformation (`deepseek_thinking.py`) and the
 # router's outermost call (`provider_credit.py`) before the proxy serves a
-# request.
-ENV LITELLM_WORKER_STARTUP_HOOKS=litellm.llms:load_guardrail_translation_mappings,litellm.anthropic_beta_headers_manager:reload_beta_headers_config,litellm.integrations.otel.runtime:_otel_runtime,cheese_deepseek_thinking:install,cheese_provider_credit:install
+# request, and add the route rows' times for the backend (`route_rows.py`).
+ENV LITELLM_WORKER_STARTUP_HOOKS=litellm.llms:load_guardrail_translation_mappings,litellm.anthropic_beta_headers_manager:reload_beta_headers_config,litellm.integrations.otel.runtime:_otel_runtime,cheese_deepseek_thinking:install,cheese_provider_credit:install,cheese_route_rows:install
 
 COPY patch_stream_timing.py test_keepalive.py test_stream_timing.py test_provider_http_timing.py test_router_logging.py test_startup_registry.py test_startup_beta_headers.py test_startup_telemetry.py /opt/cheese-gateway/
 COPY provider_http_timing.py /app/.venv/lib/python3.13/site-packages/litellm/llms/custom_httpx/provider_http_timing.py
@@ -44,6 +44,8 @@ COPY spend_cap.py /app/.venv/lib/python3.13/site-packages/cheese_spend_cap.py
 COPY test_spend_cap.py /opt/cheese-gateway/
 COPY provider_credit.py /app/.venv/lib/python3.13/site-packages/cheese_provider_credit.py
 COPY test_provider_credit.py /opt/cheese-gateway/
+COPY route_rows.py /app/.venv/lib/python3.13/site-packages/cheese_route_rows.py
+COPY test_route_rows.py /opt/cheese-gateway/
 COPY qwen_asr.py /app/.venv/lib/python3.13/site-packages/cheese_qwen_asr.py
 COPY test_qwen_asr.py /opt/cheese-gateway/
 COPY web_search.py /app/.venv/lib/python3.13/site-packages/cheese_web_search.py
@@ -88,6 +90,7 @@ RUN /app/.venv/bin/python /opt/cheese-gateway/patch_stream_timing.py \
     && LITELLM_LOCAL_MODEL_COST_MAP=True LITELLM_LOCAL_ANTHROPIC_BETA_HEADERS=True /app/.venv/bin/python /opt/cheese-gateway/test_cache_ttl.py \
     && LITELLM_LOCAL_MODEL_COST_MAP=True LITELLM_LOCAL_ANTHROPIC_BETA_HEADERS=True /app/.venv/bin/python /opt/cheese-gateway/test_spend_cap.py \
     && LITELLM_LOCAL_MODEL_COST_MAP=True LITELLM_LOCAL_ANTHROPIC_BETA_HEADERS=True /app/.venv/bin/python /opt/cheese-gateway/test_provider_credit.py \
+    && LITELLM_LOCAL_MODEL_COST_MAP=True /app/.venv/bin/python /opt/cheese-gateway/test_route_rows.py \
     && LITELLM_LOCAL_MODEL_COST_MAP=True /app/.venv/bin/python /opt/cheese-gateway/test_qwen_asr.py \
     && LITELLM_LOCAL_MODEL_COST_MAP=True LITELLM_LOCAL_ANTHROPIC_BETA_HEADERS=True /app/.venv/bin/python /opt/cheese-gateway/test_web_search.py \
     && LITELLM_LOCAL_MODEL_COST_MAP=True /app/.venv/bin/python /opt/cheese-gateway/test_router_logging.py \

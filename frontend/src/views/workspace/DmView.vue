@@ -177,6 +177,7 @@ const room = useRoomLayout(usePagePanels, {
   onActivated: () => {},
   onClose: () => {},
   onKeep: () => {},
+  onSpawn: () => {},
 })
 
 // 这段私聊里的文件：清单、正在看的那一份、保存到资料库（私聊里的东西只有这里的人看得到，
@@ -288,12 +289,14 @@ function onTurnDone() {
         @open-resource="openResource"
       >
         <template #header-actions>
-          <PanelToggle :open="panelOpen" files @toggle="togglePanel" />
+          <PanelToggle :open="panelOpen" files :controls="room.panelControls.value" @toggle="togglePanel" />
         </template>
       </ChatPanel>
     </template>
     <template v-if="topic" #panel>
-      <p v-if="keepFailed" class="dm-keep-failed t-meta" role="alert">{{ keepFailed }}</p>
+      <Transition name="m-fade">
+        <p v-if="keepFailed" class="dm-keep-failed t-meta" role="alert">{{ keepFailed }}</p>
+      </Transition>
       <PrivateChatFiles
         :rows="files.rows.value"
         :names="fileNames"

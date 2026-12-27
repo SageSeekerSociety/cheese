@@ -23,17 +23,19 @@
 
   <div class="settings-card">
     <v-list v-if="classificationTopics.length > 0" class="settings-list" bg-color="transparent">
-      <v-list-item v-for="(topic, index) in classificationTopics" :key="index" :title="topic.name">
-        <template #append>
-          <BaseButton
-            kind="ghost"
-            icon="mdi-delete-outline"
-            size="sm"
-            :aria-label="t('spaces.detail.manageTopics.delete')"
-            @click="emit('delete', topic.id)"
-          />
-        </template>
-      </v-list-item>
+      <TransitionGroup name="m-list" @before-leave="pinLeaving">
+        <v-list-item v-for="topic in classificationTopics" :key="topic.id" :title="topic.name">
+          <template #append>
+            <BaseButton
+              kind="ghost"
+              icon="mdi-delete-outline"
+              size="sm"
+              :aria-label="t('spaces.detail.manageTopics.delete')"
+              @click="emit('delete', topic.id)"
+            />
+          </template>
+        </v-list-item>
+      </TransitionGroup>
     </v-list>
 
     <BaseEmptyState v-else size="inline" class="settings-empty" :title="t('spaces.detail.manageTopics.noTopics')" />
@@ -44,6 +46,8 @@
 import type { Topic } from '@/types'
 
 import { useI18n } from 'vue-i18n'
+
+import { pinLeaving } from '@/utils/motion'
 
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'

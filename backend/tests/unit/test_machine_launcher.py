@@ -43,6 +43,9 @@ def _machine(tmp_path):
             "CHEESE_PROJECT": "22222222-2222-2222-2222-222222222222",
             "CHEESE_TOKEN": "scoped-token",
             "CHEESE_TOKEN_EXPIRES": str(int(time.time()) + 3600),
+            # The Python its connector placed (`place.PLATFORM_PYTHON`), named
+            # here too: a test run inside a room calls this without fixtures.
+            "CHEESE_PYTHON": sys.executable,
         },
     )
 
@@ -106,7 +109,11 @@ def test_a_harness_that_is_only_a_command_still_gets_the_whole_platform(tmp_path
         assert (home / ".cheese" / name).is_file(), name
 
 
-def test_the_platform_cli_is_on_path_for_whatever_runs(tmp_path):
+def test_the_session_looks_nothing_up_in_the_rooms_home(tmp_path):
+    """The platform's CLIs are written into the room's `$HOME/.cheese`, which
+    the room's sandbox can write, and the session runs outside that sandbox as
+    the machine's owner: that directory is on no PATH it has. The room's
+    commands find the CLIs in the executor's release, inside the sandbox."""
     home, _work, env = _machine(tmp_path)
     seen = tmp_path / "which.out"
     result = _run(
@@ -114,16 +121,18 @@ def test_the_platform_cli_is_on_path_for_whatever_runs(tmp_path):
         env,
         prepare=_harness(
             tmp_path,
-            f'command -v cheese > "{seen}"\ncommand -v gh >> "{seen}"\n',
+            f'printf "%s\\n" "$PATH" > "{seen}"\n'
+            f'command -v cheese >> "{seen}" || echo none >> "{seen}"\n',
         ),
         command="$AGENT",
     )
 
     assert result.returncode == 0, result.stderr
-    assert seen.read_text().split() == [
-        str(home / ".cheese/cheese"),
-        str(home / ".cheese/gh"),
-    ]
+    path, found = seen.read_text().splitlines()
+    room = os.path.realpath(home / ".cheese")
+    assert room not in [os.path.realpath(entry) for entry in path.split(":") if entry]
+    assert os.path.realpath(found) != os.path.join(room, "cheese")
+    assert (home / ".cheese/cheese").is_file()
 
 
 def test_the_agents_exit_status_is_the_launchers(tmp_path):
@@ -167,13 +176,13 @@ def test_the_connectors_own_python_wins_over_the_systems(tmp_path):
     it first on PATH; the launcher's login shell then put /usr/bin back in
     front (macOS's path_helper). What the session runs is still the
     connector's."""
-    _home, _work, env = _machine(tmp_path)
+    home, _work, env = _machine(tmp_path)
     system = tmp_path / "system-bin"
     system.mkdir()
     (system / "python3").write_text("#!/bin/sh\nexit 1\n")
     (system / "python3").chmod(0o755)
-    runtime = tmp_path / "runtime-bin"
-    runtime.mkdir()
+    runtime = home / ".cheese/runtime/python/bin"
+    runtime.mkdir(parents=True)
     (runtime / "python3").symlink_to(shutil.which("python3"))
     env["PATH"] = f"{system}:{env['PATH']}"
     env["CHEESE_RUNTIME_PATH"] = str(runtime)
@@ -190,34 +199,56 @@ def test_the_connectors_own_python_wins_over_the_systems(tmp_path):
     assert seen.read_text().strip() == str(runtime / "python3")
 
 
-def test_each_hole_runs_where_the_platform_says_it_does(tmp_path):
+@pytest.mark.parametrize("machine_cli", [None, "inherited", "connector"])
+def test_each_hole_runs_where_the_platform_says_it_does(tmp_path, machine_cli):
     """The holes are a contract about ORDER — the one thing a harness cannot
-    arrange for itself."""
+    arrange for itself. ``machine_cli``: whether the machine has a `cheese` of
+    its own under `Developer's Tools/bin`, and in which list of directories:
+    the PATH the launch inherits, which it does not search, or one the
+    connector names (`CHEESE_RUNTIME_PATH`), which it does."""
     _home, work, env = _machine(tmp_path)
+    if machine_cli:
+        where = "runtime" if machine_cli == "connector" else "elsewhere"
+        own = tmp_path / "home/.cheese" / where / "Developer's Tools/bin/cheese"
+        own.parent.mkdir(parents=True)
+        own.write_text("#!/bin/sh\n")
+        own.chmod(0o755)
+        if machine_cli == "inherited":
+            env["PATH"] = f"{own.parent}:{env['PATH']}"
+        else:
+            env["CHEESE_RUNTIME_PATH"] = str(own.parent)
     order = tmp_path / "order"
     result = _run(
         tmp_path,
         env,
         # The session's home is exported by now, so a harness writes its files
         # under it without knowing where the machine put it.
-        configure=f'printf "configure:$HOME " >> "{order}"\n',
-        # The platform CLI is on PATH by now, so this hole can report itself.
-        credentials=f'printf "credentials:$(command -v cheese) " >> "{order}"\n',
+        configure=f'printf "configure:%s\\n" "$HOME" >> "{order}"\n',
+        # The platform CLI is on disk by now, but the room's directory it is in
+        # is on no PATH outside the sandbox: a `cheese` this hole finds is the
+        # machine's own, if it has one.
+        credentials='printf "credentials:%s\\n" "$(command -v cheese || echo none)"'
+        f' >> "{order}"\n',
         # And by `prepare` the cwd is the workdir the agent will run in.
-        prepare=f'printf "prepare:$(pwd) " >> "{order}"\n'
+        prepare=f'printf "prepare:%s\\n" "$(pwd)" >> "{order}"\n'
         + _harness(tmp_path, "true\n"),
         command="$AGENT",
     )
 
     assert result.returncode == 0, result.stderr
-    stages = order.read_text().split()
+    stages = order.read_text().splitlines()
     assert [stage.split(":")[0] for stage in stages] == [
         "configure",
         "credentials",
         "prepare",
     ]
     assert stages[0] == f"configure:{os.path.realpath(env['CHEESE_HOME'])}"
-    assert stages[1].endswith("/.cheese/cheese")
+    room_cli = os.path.join(os.path.realpath(env["CHEESE_HOME"]), ".cheese/cheese")
+    assert stages[1] != f"credentials:{room_cli}"
+    if machine_cli == "connector":
+        assert stages[1] == f"credentials:{own}"
+    else:
+        assert stages[1] == "credentials:none"
     assert stages[2] == f"prepare:{work.resolve()}"
 
 
@@ -436,7 +467,15 @@ def _agent_waiting_for(tmp_path, target, report, variable):
 def _machine_with_upstream(tmp_path):
     home, work, env = _machine(tmp_path)
     bin_dir, log = _fake_upstream(tmp_path)
-    env["PATH"] = f"{bin_dir}:{env['PATH']}"
+    # Named the way the connector names what it found elsewhere: a link under
+    # its own `runtime`, the one place the launch takes a named directory from.
+    named = home / ".cheese/runtime/upstream"
+    named.parent.mkdir(parents=True, exist_ok=True)
+    named.symlink_to(bin_dir)
+    # The launch's search path is its own, never the one it inherits: what
+    # stands in for the machine's programs is in a directory the connector
+    # names.
+    env["CHEESE_RUNTIME_PATH"] = str(named)
     env["CHEESE_API"] = "http://cheese.test/api"
     return home, env, log
 
@@ -467,6 +506,27 @@ def test_the_toolchain_belongs_to_the_machine_not_to_the_room(tmp_path):
     assert not (session / ".cheese" / "toolchain").exists()
 
 
+def test_the_toolchain_fetch_runs_from_where_no_room_can_write_it(tmp_path):
+    """The fetch runs as the machine's owner, in the background, after the
+    launch. It runs from the machine's toolchain directory, which every room's
+    sandbox sees read-only, and nothing of it is put in the room's
+    `$HOME/.cheese`, where the room could change it before it runs."""
+    home, env, _log = _machine_with_upstream(tmp_path)
+    session = home / "rooms" / "one"
+    session.mkdir(parents=True)
+    env = {**env, "CHEESE_HOME": str(session)}
+    chain = home / ".cheese" / "toolchain"
+    prepare = _agent_waiting_for(
+        tmp_path, chain / "bin" / "typst", tmp_path / "chain", "CHEESE_TOOLCHAIN"
+    )
+
+    result = _run(tmp_path, env, prepare=prepare, command='"$AGENT"')
+
+    assert result.returncode == 0, result.stderr
+    assert (chain / ".fetch").is_file()
+    assert not (session / ".cheese" / "cheese-toolchain").exists()
+
+
 def test_a_raw_artifact_is_placed_without_unpacking(tmp_path):
     """agent-browser ships a bare binary per platform, not an archive: the raw
     kind must land it in bin/ directly, where the unpack-and-find path would
@@ -487,29 +547,21 @@ def test_a_raw_artifact_is_placed_without_unpacking(tmp_path):
 
 def test_a_machine_without_node_gets_one_behind_its_own(tmp_path):
     """A project's local MCP servers start with `npx` or `uvx`. A machine with
-    neither gets ours; a member's computer that has its own node keeps using
-    it, because ours sits after the machine's PATH."""
+    neither gets ours; a node the machine keeps where the launch searches (a
+    directory the connector names, or the system's own) is used first, because
+    ours sits after them."""
     home, env, _log = _machine_with_upstream(tmp_path)
     chain = home / ".cheese" / "toolchain"
     node_bin = chain / "node" / machine_launcher.toolchain.NODE_VERSION / "bin"
-    own = tmp_path / "own-node"
-    own.mkdir()
+    own = home / ".cheese/runtime/own-node"
+    own.mkdir(parents=True)
     (own / "node").write_text("#!/bin/sh\necho own node\n")
     (own / "node").chmod(0o755)
-    # Whatever node this test runs beside is not the machine under test: the
-    # directories that hold one are replaced by links to everything else in them.
-    hidden = {"node", "npm", "npx", "uv", "uvx"}
-    shim = tmp_path / "shim"
-    shim.mkdir()
-    kept = []
-    for d in env["PATH"].split(":"):
-        if not any(os.path.exists(os.path.join(d, name)) for name in hidden):
-            kept.append(d)
-            continue
-        for entry in os.listdir(d) if os.path.isdir(d) else []:
-            if entry not in hidden and not (shim / entry).exists():
-                (shim / entry).symlink_to(os.path.join(d, entry))
-    env["PATH"] = ":".join([*kept, str(shim), str(own)])
+    env["CHEESE_RUNTIME_PATH"] = f"{own}:{env['CHEESE_RUNTIME_PATH']}"
+    # The system's directories the launch searches may hold an `npx` of their
+    # own (a CI runner's), which then comes before ours, as it should.
+    system = "/usr/local/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    npx = shutil.which("npx", path=system)
 
     report = tmp_path / "which"
     agent = tmp_path / "agent-node.sh"
@@ -518,13 +570,15 @@ def test_a_machine_without_node_gets_one_behind_its_own(tmp_path):
         "i=0\n"
         f'while [ $i -lt 150 ] && {{ [ ! -e "{node_bin / "npx"}" ] '
         f'|| [ ! -e "{chain / "bin" / "uvx"}" ]; }}; do i=$((i+1)); sleep 0.1; done\n'
-        f'{{ npx; uvx; node; }} > "{report}"\n'
+        f'{{ command -v npx; uvx; node; }} > "{report}"\n'
     )
     agent.chmod(0o755)
     result = _run(tmp_path, env, prepare=f'AGENT="{agent}"\n', command='"$AGENT"')
 
     assert result.returncode == 0, result.stderr
-    assert report.read_text().splitlines() == ["npx", "uvx", "own node"]
+    found_npx, uvx, node = report.read_text().splitlines()
+    assert found_npx == (npx or str(node_bin / "npx"))
+    assert (uvx, node) == ("uvx", "own node")
 
 
 def test_a_toolchain_that_cannot_be_fetched_never_fails_the_launch(tmp_path):

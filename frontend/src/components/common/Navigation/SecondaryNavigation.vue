@@ -20,8 +20,9 @@
       @pointerdown="startResize"
     />
     <!-- 桌面上侧栏头和侧栏底：项目切换器、搜索和「首页」那一行，头像 + 问芝士（appNav.ts）。
-         四处侧栏（项目、首页、空间、后台）都长这两段，左边那一列拿掉后它们住在这里。 -->
-    <template v-if="frame" #prepend><component :is="frame.top" /></template>
+         四处侧栏（项目、首页、空间、后台）都长这两段，左边那一列拿掉后它们住在这里；首页那一格
+         的侧栏不画「首页」那一行（`homeArea`）。 -->
+    <template v-if="frame" #prepend><component :is="frame.top" :home-area="homeArea" /></template>
     <slot></slot>
     <template v-if="frame" #append><component :is="frame.foot" /></template>
   </v-navigation-drawer>
@@ -53,6 +54,8 @@ interface Props {
   border?: string
   // 自定义类名
   customClass?: string
+  // 首页那一格的侧栏（HomeSidebarView）：侧栏头已经写着「首页」，不再画下面那一行「首页」
+  homeArea?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -74,7 +77,7 @@ const isDesktop = computed(() => mdAndUp.value && !props.forceMobile)
 const appNav = useAppNav()
 const frame = computed(() => (isDesktop.value && appNav ? appNav.frame : null))
 
-// 桌面窄档（960–1180）：这一栏是一只可收起的浮层，rail 顶上那颗开关管它。宽档里它
+// 桌面窄档（960–1180）：这一栏是一只可收起的浮层，顶栏最左那颗开关管它。宽档里它
 // 常驻，手机上是另一套（`isSecondaryDrawerOpen`）。
 const {
   compact: compactSidebar,
@@ -157,14 +160,14 @@ const drawerModel = computed({
   set: (value: boolean) => {
     if (permanent.value) return
     // 抽屉自己也会改这个 model —— 点遮罩、换路由，都从这儿走。这些是「这一次」的
-    // 收起，不是人的选择，所以不写进 localStorage：记住的只该是 rail 上那颗开关
+    // 收起，不是人的选择，所以不写进 localStorage：记住的只该是顶栏那颗开关
     // 按下的那一下（`toggle()` 才 persist）。
     if (isDesktop.value) setSidebarExpanded(value, false)
     else navigationStore.setSecondaryDrawerOpen(value)
   },
 })
 
-// 窄档里这一栏是一只可收起的浮层：它开着的时候，按 Esc 关掉它、焦点回到 rail 上打开
+// 窄档里这一栏是一只可收起的浮层：它开着的时候，按 Esc 关掉它、焦点回到打开它那颗开关
 // 它的那颗开关。Vuetify 的抽屉自己不管键盘，而「按 Esc 关掉浮层」这条对键盘和读屏
 // 用户是必须的（宽档常驻、手机上另一套，都不在这里处理）。
 //
@@ -228,7 +231,6 @@ watch(
 
 .page-sidebar--framed .v-navigation-drawer__content .sidebar-header {
   border-block-end: 0;
-  border-top-left-radius: 0;
 }
 </style>
 

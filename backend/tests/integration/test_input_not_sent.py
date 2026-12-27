@@ -10,7 +10,6 @@ to being retried. An error after the write began stays uncertain as before.
 import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import select
@@ -81,14 +80,14 @@ def test_an_input_never_sent_is_withdrawn_and_one_maybe_sent_is_kept(
         ref = SessionRef(uuid.uuid4(), uuid.uuid4(), "cheese-test", harness=CLAUDE_CODE)
         work = uuid.uuid4()
         runtime = Runtime(
-            SimpleNamespace(name="not-sent"), CLAUDE_CODE, Host(work, FAILURES[failure])
+            _platform_channel("not-sent"), CLAUDE_CODE, Host(work, FAILURES[failure])
         )
         seat = (ref.topic_id, ref.agent_handle)
         runtime.live[seat] = Live(
             ref, CoreRef(CLAUDE_CODE, "not-sent"), ref.agent_handle, "conversation"
         )
         runtime.work[seat] = work
-        runtime.report_to(room_reader(), unread=lambda _topic: None, memory=AsyncMock())
+        runtime.report_to(room_reader(), unread=lambda _topic: None)
         delivery_id, attempt = uuid.uuid4(), uuid.uuid4()
         async with factory() as session:
             session.add(
@@ -143,3 +142,13 @@ def test_an_input_never_sent_is_withdrawn_and_one_maybe_sent_is_kept(
             assert state == "sending"
 
     client.portal.call(run)
+
+
+def _platform_channel(name: str) -> SimpleNamespace:
+    """A channel whose sessions the platform runs, kept as every one is:
+    nothing they were started with is taken back."""
+
+    async def grant_holds(_session) -> bool:
+        return True
+
+    return SimpleNamespace(name=name, grant_holds=grant_holds)

@@ -19,14 +19,20 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domain.agent_session.attachment import environment_column, place
 from app.domain.agent_session.models import (
+    CONVERSATION_ON,
+    CONVERSATION_ON_SESSION_HOST,
+    ON_SESSION_HOST,
+    STARTED_CONVERSATION,
     AgentEnvironment,
     AgentRead,
     AgentSession,
+    AgentSessionMachine,
     SessionPlace,
-    place_of,
 )
 from app.domain.conversation.services import of_room, room_column
+from app.domain.environment.models import Environment
 from app.domain.topic.models import Topic
 
 
@@ -40,11 +46,11 @@ class PlacedRow:
     harness: str
     resume_token: str | None
     runtime_location: dict | None
-    work_lease: dict | None
+    environment: dict | None
 
     def place(self) -> SessionPlace | None:
         """The session's place, built by the same function the entity uses."""
-        return place_of(self.runtime_location, self.work_lease)
+        return place(self.runtime_location, self.environment)
 
 
 @dataclass(frozen=True)
@@ -205,6 +211,32 @@ class AgentSessionRepository:
             # the generation it was started under.
             .values(abandoned_at=None, generation=generation)
         )
+        # A conversation recorded on purpose — the started runner's own, or
+        # one copied into the room — is the room's from here: nothing is left
+        # behind to move away from, and only its runner speaks for it.
+        key = (
+            AgentSession.conversation_id == conversation_id,
+            AgentSession.agent_handle == agent_handle,
+            AgentSession.harness == harness,
+        )
+        found = (
+            await self._session.execute(
+                select(AgentSession.runtime_location, AgentSession.resume_token).where(
+                    *key
+                )
+            )
+        ).first()
+        if (
+            found is not None
+            and found.resume_token != resume_token
+            and found.runtime_location
+        ):
+            location = dict(found.runtime_location)
+            location.pop(CONVERSATION_ON, None)
+            location[STARTED_CONVERSATION] = resume_token
+            await self._session.execute(
+                update(AgentSession).where(*key).values(runtime_location=location)
+            )
         await self._upsert(
             conversation_id=conversation_id,
             agent_handle=agent_handle,
@@ -313,10 +345,9 @@ class AgentSessionRepository:
         conversation_id: uuid.UUID,
         agent_handle: str,
         harness: str,
-        work_lease: dict | None,
         runtime_location: dict,
     ) -> None:
-        """Record where this session rented hands and where its process runs.
+        """Record where this session's process runs.
 
         The same upsert as ``save`` and for the same reason: setup can reach
         here while a sweep is writing the resume token, and each write must
@@ -332,10 +363,44 @@ class AgentSessionRepository:
             agent_handle=agent_handle,
             harness=harness,
             values={
-                "work_lease": work_lease,
                 "runtime_location": runtime_location,
                 "placed_at": datetime.now(UTC),
             },
+        )
+
+    async def record_machine(
+        self, *, conversation_id: uuid.UUID, runtime_location: dict
+    ) -> None:
+        """Add the machine of this place to those the conversation's sessions
+        were placed on in its room's generation (``AgentSessionMachine``)."""
+        device_id = runtime_location.get("device_id")
+        resource_id = runtime_location.get("resource_id")
+        if not device_id or not resource_id:
+            return
+        await self._session.execute(
+            insert(AgentSessionMachine)
+            .values(
+                conversation_id=conversation_id,
+                resource_id=str(resource_id),
+                device_id=str(device_id),
+                placed_at=datetime.now(UTC),
+            )
+            .on_conflict_do_nothing()
+        )
+
+    async def machines_in_room(self, room_id: uuid.UUID, resource_id: str) -> list[str]:
+        """Every machine a session of this room or its tasks was placed on in
+        the room's generation ``resource_id``."""
+        return list(
+            await self._session.scalars(
+                select(AgentSessionMachine.device_id)
+                .where(
+                    of_room(AgentSessionMachine.conversation_id, room_id),
+                    AgentSessionMachine.resource_id == resource_id,
+                )
+                .distinct()
+                .order_by(AgentSessionMachine.device_id)
+            )
         )
 
     async def let_go(
@@ -535,23 +600,11 @@ class AgentSessionRepository:
         await self._session.refresh(row)
         return row
 
-    async def placed_in_conversation(
-        self, conversation_id: uuid.UUID
-    ) -> list[AgentSession]:
-        """Every session of this one conversation that is sitting on a machine,
-        newest first."""
-        result = await self._session.execute(
-            select(AgentSession)
-            .where(
-                AgentSession.conversation_id == conversation_id,
-                AgentSession.runtime_location.is_not(None),
-            )
-            .order_by(AgentSession.placed_at.desc(), AgentSession.id)
-        )
-        return list(result.scalars())
-
-    async def placed_in_room(self, room_id: uuid.UUID) -> list[AgentSession]:
-        """Every session in this room that is sitting on a machine, newest first.
+    async def placed_in_room(
+        self, room_id: uuid.UUID
+    ) -> list[tuple[AgentSession, dict | None]]:
+        """Every session in this room that is sitting on a machine, newest
+        first, with the environment it is attached to.
 
         A room has as many as it seats agents. Callers that hold nothing but a
         room id — the transcript upload, the cleanup inventory, the executor
@@ -561,14 +614,14 @@ class AgentSessionRepository:
         `placed_at`, which only taking a machine writes.
         """
         result = await self._session.execute(
-            select(AgentSession)
+            select(AgentSession, environment_column())
             .where(
                 of_room(AgentSession.conversation_id, room_id),
                 AgentSession.runtime_location.is_not(None),
             )
             .order_by(AgentSession.placed_at.desc(), AgentSession.id)
         )
-        return list(result.scalars())
+        return [(row, environment) for row, environment in result.all()]
 
     async def last_used_on(
         self, channel: str, machines: list[str]
@@ -631,7 +684,7 @@ class AgentSessionRepository:
                 AgentSession.harness,
                 AgentSession.resume_token,
                 AgentSession.runtime_location,
-                AgentSession.work_lease,
+                environment_column(),
                 Topic.project_id,
                 room,
             )
@@ -654,7 +707,7 @@ class AgentSessionRepository:
                     harness=row.harness,
                     resume_token=row.resume_token,
                     runtime_location=row.runtime_location,
-                    work_lease=row.work_lease,
+                    environment=row.environment,
                 ),
                 row.project_id,
                 row.room_id,
@@ -684,9 +737,46 @@ class AgentSessionRepository:
         )
         return bool(result.scalar())
 
-    async def forget_room(self, topic_id: uuid.UUID) -> None:
+    async def reopen_room(self, topic_id: uuid.UUID) -> None:
+        """The room was reopened in a new generation. Its sessions keep their
+        conversations, and where they ran stays recorded only as where those
+        conversations are: the next start carries each one into the new
+        generation's home (`agent.session_move`). Nothing of the old
+        generation is a place any more: its processes' state is dropped, so no
+        restart adopts them, and the environments its sessions held go."""
+        rows = await self._session.scalars(
+            select(AgentSession).where(
+                of_room(AgentSession.conversation_id, topic_id),
+                AgentSession.runtime_location.is_not(None),
+            )
+        )
+        for row in rows:
+            location = row.runtime_location or {}
+            runtime = {
+                key: value
+                for key, value in (location.get("runtime") or {}).items()
+                if key != "state"
+            }
+            row.runtime_location = {
+                "device_id": location["device_id"],
+                "resource_id": location["resource_id"],
+                "channel": location["channel"],
+                **({"runtime": runtime} if runtime else {}),
+                # Placed away from its conversation by a start that failed:
+                # the conversation is still where this names, not where it
+                # was placed. And whether it ran on the session host.
+                **{
+                    key: location[key]
+                    for key in (
+                        CONVERSATION_ON,
+                        CONVERSATION_ON_SESSION_HOST,
+                        ON_SESSION_HOST,
+                    )
+                    if location.get(key) is not None
+                },
+            }
         await self._session.execute(
-            delete(AgentSession).where(of_room(AgentSession.conversation_id, topic_id))
+            delete(Environment).where(of_room(Environment.topic_id, topic_id))
         )
 
 

@@ -10,6 +10,8 @@ import { t } from '@/i18n'
 defineProps<{
   /** 不在频道里的那几位，已经连成一串名字。 */
   names: string
+  /** 一共几位：问句里说「TA」还是「他们」。 */
+  count: number
   /** 私密频道：不在里面的人看不到这条消息。 */
   membersOnly: boolean
   /** 我能不能把他们加进来。 */
@@ -30,14 +32,23 @@ const emit = defineEmits<{
 <template>
   <div class="mention-outside" :class="{ 'mention-outside--docked': docked }" role="status">
     <div class="mention-outside__text t-body">
-      <span>{{
+      <!-- 能加人时问一句（按钮就是回答）；加不了时只陈述，再说为什么。 -->
+      <span v-if="mayAdd">{{
+        membersOnly && inDocument
+          ? t('work.room.mentionOutside.askPrivateDoc', { names }, count)
+          : membersOnly
+            ? t('work.room.mentionOutside.askPrivate', { names }, count)
+            : t('work.room.mentionOutside.askPublic', { names }, count)
+      }}</span>
+      <span v-else>{{
         membersOnly && inDocument
           ? t('work.room.mentionOutside.notInPrivateDoc', { names })
           : membersOnly
             ? t('work.room.mentionOutside.notInPrivate', { names })
             : t('work.room.mentionOutside.notInPublic', { names })
       }}</span>
-      <span v-if="!mayAdd" class="mention-outside__why">{{ t('work.room.roster.readOnly') }}</span>
+      <!-- may_add 由后端按频道的加人规则判（may_bring_in）：不是频道管理者，角色也不能拉人进频道。 -->
+      <span v-if="!mayAdd" class="mention-outside__why">{{ t('work.room.mentionOutside.noPermission') }}</span>
     </div>
     <div class="mention-outside__actions">
       <template v-if="mayAdd">

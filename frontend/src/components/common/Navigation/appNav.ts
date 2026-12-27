@@ -2,7 +2,7 @@
 //
 // 以前它是左边那一列 64px 的方块栏（LeftAppRail）：首页一格、一个项目一格、「＋」一格，
 // 底下问芝士和头像。2026-11-16 那一列拿掉了（蔡松洋定的方向一）：项目切换器住进侧栏头，
-// 写你在哪儿；首页是它下面的一行，带等你处理的总件数；问芝士和头像住进侧栏底。没有侧栏
+// 写你在哪儿；首页是它下面的一行，带等你处理的总件数（首页那一格的侧栏不画这一行）；问芝士和头像住进侧栏底。没有侧栏
 // 的页面、平板上侧栏收起时，首页、问芝士和头像临时回到顶栏。格子怎么来（顺序、件数、落点、快捷键）还是 destinations.ts 算，
 // 外壳算一次、在这里交出去，侧栏和顶栏只画。
 import type { Component, ComputedRef, InjectionKey } from 'vue'
@@ -24,8 +24,10 @@ export interface AppNav {
    *  让 SecondaryNavigation 自己 import：那两样要读账号和芝士面板，侧栏一 import 它们，
    *  每一处用侧栏的画面就不再能只靠 props 画出来（scene-ratchet）。 */
   frame: { top: Component; foot: Component }
-  /** 把侧栏收成一条（侧栏头上那颗按钮）。只有侧栏是布局区的一格时（宽档）才有。 */
+  /** 收起侧栏（侧栏头上那颗按钮）。只有侧栏是布局区的一格时（宽档）才有。 */
   foldSidebar: ComputedRef<(() => void) | null>
+  /** 展开收起的侧栏（页头最左那颗按钮）。只有宽档里侧栏收着时才有。 */
+  unfoldSidebar: ComputedRef<(() => void) | null>
 }
 
 const KEY: InjectionKey<AppNav> = Symbol('app-nav')

@@ -11,7 +11,7 @@
 // 原因，`done` 收尾。回答在服务端答到底，跟这条连接无关：连接断了就从断的地方接着读。
 import { computed, ref } from 'vue'
 
-import { type AgentChange, AgentChangesApi, type AssistantCall, request } from '@/api'
+import { type AgentChange, AgentChangesApi, ApiError, type AssistantCall, request } from '@/api'
 import { followEventStream, getEventStream, type OnEvent, postEventStream, StreamRefused } from '@/api/eventStream'
 import { t } from '@/i18n'
 import { isCreditRefusal } from '@/lib/creditUsage'
@@ -391,14 +391,16 @@ export function createAssistant(opts: AssistantOptions = {}) {
     currentEarlier.value = data.earlier === true
     notice.value = null
     // 打开时还在答（刷新了页面、换了一台设备）：接上，看它接着写。
-    const answering = data.answering
-    if (answering)
-      void follow(
-        id,
-        (onEvent) => getEventStream(`/assistant/conversations/${id}/answers/${answering}`, onEvent),
-        t('tasks.assistant.failed'),
-        answering
-      ).then((unheard) => askUnheard(unheard, t('tasks.assistant.failed')))
+    if (data.answering) followAnswer(id, data.answering)
+  }
+
+  function followAnswer(conversation: string, answering: string) {
+    void follow(
+      conversation,
+      (onEvent) => getEventStream(`/assistant/conversations/${conversation}/answers/${answering}`, onEvent),
+      t('tasks.assistant.failed'),
+      answering
+    ).then((unheard) => askUnheard(unheard, t('tasks.assistant.failed')))
   }
 
   /** 打开面板：接着最近的那个话题；一个都没有，就从第一句话开始一个新的。只读一次，
@@ -909,19 +911,23 @@ export function createAssistant(opts: AssistantOptions = {}) {
     proposals.value = mark(proposals.value)
     messages.value = messages.value.map((m) => (m.proposals ? { ...m, proposals: mark(m.proposals) } : m))
   }
-
-  /** 服务端说这几次写入现在撤销了哪几格：面板照着划掉或恢复。 */
-  function settleChanges(changed: AgentChange[]) {
-    const now = new Map(changed.map((c) => [c.id, c.undone]))
-    const strike = (list: AssistantEdit[]) =>
-      list.map((e) => (now.has(e.id) ? { ...e, undone: now.get(e.id) ?? [] } : e))
+  /** 服务端说这几次写入现在怎样（撤销了哪几格、卡上怎么说）：面板照着改，上面摆着的之前的话题里的卡也一样。 */
+  function settleChanges(said: AgentChange[]) {
+    const now = new Map(said.map((c) => [c.id, c]))
+    const settle = (e: AssistantEdit, c = now.get(e.id)) =>
+      c ? { ...e, undone: c.undone, changed: (c.changed ?? e.changed) as AssistantEdit['changed'] } : e
+    const strike = (es: AssistantEdit[]) => es.map((e) => settle(e))
+    const inAll = (ms: AssistantMessage[]) => ms.map((m) => (m.edits ? { ...m, edits: strike(m.edits) } : m))
     edits.value = strike(edits.value)
-    messages.value = messages.value.map((m) => (m.edits ? { ...m, edits: strike(m.edits) } : m))
+    messages.value = inAll(messages.value)
+    earlier.value = earlier.value.map((t) => ({ ...t, messages: inAll(t.messages) }))
   }
-
-  /** 撤销一次写入里的一格（芝士的字段名）：服务端写回这一轮之前的样子。 */
+  /** 撤销一次写入里的一格（芝士的字段名）：服务端写回这一轮之前的样子；撤销不了时照服务端说的改卡（记忆之后又被改过）。 */
   async function undo(changeId: number, part?: string) {
-    const done = await AgentChangesApi.undo(changeId, part)
+    const done = await AgentChangesApi.undo(changeId, part).catch((error: unknown) => {
+      settleChanges((error instanceof ApiError && (error.data as { changes?: AgentChange[] })?.changes) || [])
+      throw error
+    })
     settleChanges(done.changes)
     return done
   }
@@ -938,13 +944,7 @@ export function createAssistant(opts: AssistantOptions = {}) {
     const before = first === undefined ? [] : messages.value.filter((m) => typeof m.seq === 'number' && m.seq < first)
     messages.value = [...before, ...page]
     if (!before.length) currentEarlier.value = data.earlier === true
-    if (data.answering)
-      void follow(
-        conversation,
-        (onEvent) => getEventStream(`/assistant/conversations/${conversation}/answers/${data.answering}`, onEvent),
-        t('tasks.assistant.failed'),
-        data.answering
-      ).then((unheard) => askUnheard(unheard, t('tasks.assistant.failed')))
+    if (data.answering) followAnswer(conversation, data.answering)
   }
 
   /** 芝士正在答时，人又说了一句：存进对话，插进正在答的这一轮，芝士下一步之前读到。

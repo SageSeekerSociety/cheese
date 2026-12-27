@@ -40,13 +40,14 @@ from sqlalchemy import (
     Subquery,
     Uuid,
     column,
-    literal,
+    func,
     select,
     table,
     union_all,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domain.agent_session.attachment import attachment_columns
 from app.domain.agent_session.models import AgentSession
 from app.domain.device.models import DeviceRow, HostedDeviceRow, ModelCredentialHost
 from app.domain.device.sql_repository import SqlDeviceRepository
@@ -59,40 +60,62 @@ from app.domain.user.tokens import digest_token
 class DeviceIdentity:
     device_id: str
     name: str
-    credential_host: bool = False
 
 
 def token_holders(digest) -> Subquery:
-    """Who connects with the token whose digest is ``digest``: an enrolled
-    device, or a model-credential host, as rows of ``device_id``, ``name``
-    and ``credential_host``. A device is the answer before a host: ordered
-    by ``credential_host``, the first row is the holder. The one rule for
-    which machine a connector token is; the busiest poll there is reads it
-    joined to what runs there (`agent.device_sessions.running_for_token`)."""
-    return union_all(
+    """Who connects with the token whose digest is ``digest``, as one row of
+    ``device_id`` and ``name``: the connection record holding it
+    (`device.models.ModelCredentialHost`), every connector's one token. Its
+    id is the machine's: an enrolled machine's record has the device's id,
+    and is named after the device. The one rule for which machine a
+    connector token is; the busiest poll there is reads it joined to what
+    runs there (`agent.device_sessions.running_for_token`)."""
+    return (
         select(
-            DeviceRow.device_id.label("device_id"),
-            DeviceRow.name.label("name"),
-            literal(False).label("credential_host"),
-        ).where(DeviceRow.token_digest == digest),
-        select(ModelCredentialHost.id, ModelCredentialHost.name, literal(True)).where(
-            ModelCredentialHost.token_digest == digest
-        ),
-    ).subquery("holder")
+            ModelCredentialHost.id.label("device_id"),
+            func.coalesce(DeviceRow.name, ModelCredentialHost.name).label("name"),
+        )
+        .outerjoin(DeviceRow, DeviceRow.device_id == ModelCredentialHost.id)
+        .where(ModelCredentialHost.token_digest == digest)
+        .subquery("holder")
+    )
 
 
 async def device_for_token(session: AsyncSession, token: str) -> DeviceIdentity | None:
     if not token:
         return None
     holder = token_holders(digest_token(token))
-    row = (
-        await session.execute(
-            select(holder).order_by(holder.c.credential_host).limit(1)
-        )
-    ).one_or_none()
+    row = (await session.execute(select(holder))).one_or_none()
     if row is None:
         return None
-    return DeviceIdentity(row.device_id, row.name, row.credential_host)
+    return DeviceIdentity(row.device_id, row.name)
+
+
+async def enrolled(session: AsyncSession, device_id: str) -> bool:
+    """Whether the machine connecting as ``device_id`` is an execution machine
+    (a device with its connection record's id), not only a computer holding
+    subscription logins."""
+    return (
+        await session.scalar(
+            select(DeviceRow.device_id).where(DeviceRow.device_id == device_id)
+        )
+        is not None
+    )
+
+
+async def credential_revoked(session: AsyncSession, token: str) -> bool:
+    """Whether ``token`` is one the platform revoked on purpose: a credential
+    host's, once nothing used it (`device.credential_host`)."""
+    if not token:
+        return False
+    return (
+        await session.scalar(
+            select(ModelCredentialHost.id).where(
+                ModelCredentialHost.revoked_token_digest == digest_token(token)
+            )
+        )
+        is not None
+    )
 
 
 async def execution_device_authorized(
@@ -189,32 +212,6 @@ async def project_owner(session: AsyncSession, project_id: uuid.UUID) -> str | N
     )
 
 
-async def legacy_execution(session: AsyncSession, conversation_id: uuid.UUID):
-    """Only an un-upgraded lease can be addressed by a pre-session credential.
-
-    A new session becoming the sole row never grants an old room token access.
-    Keep this reader until all old screens have naturally reopened.
-    """
-    rows = (
-        await session.execute(
-            select(
-                AgentSession.id, AgentSession.runtime_location, AgentSession.work_lease
-            )
-            .where(AgentSession.conversation_id == conversation_id)
-            .with_for_update(read=True)
-        )
-    ).all()
-    legacy = [
-        row
-        for row in rows
-        if row.work_lease
-        and row.work_lease.get("kind") == "device"
-        and not row.work_lease.get("generation")
-        and not row.work_lease.get("session_id")
-    ]
-    return legacy[0] if len(legacy) == 1 else None
-
-
 async def session_execution(session: AsyncSession, session_id: uuid.UUID):
     """Read exactly the session named by the signed execution credential. The
     caller checks it is the credential's conversation's."""
@@ -222,8 +219,8 @@ async def session_execution(session: AsyncSession, session_id: uuid.UUID):
         await session.execute(
             select(
                 AgentSession.runtime_location,
-                AgentSession.work_lease,
                 AgentSession.conversation_id,
+                *attachment_columns(),
             )
             .where(AgentSession.id == session_id)
             # FOR SHARE, not FOR UPDATE: a lease change still waits for every

@@ -12,8 +12,11 @@ from app.domain.agent.harness.claude_code.remote_execution.runtime import Execut
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("failure", ["timeout", "offline", "starting"])
-async def test_unavailable_live_files_offer_committed_version(monkeypatch, failure):
-    from app.core.errors import GatewayUnavailableError
+async def test_a_machine_that_does_not_answer_is_said_as_one_not_responding(
+    monkeypatch, failure
+):
+    """The page tells a machine that did not answer from every other refusal by
+    its name, and offers to ask for the environment again."""
     from app.domain.agent.device_hub import DeviceNotReady, DeviceOffline
     from app.domain.repository import forge_files
 
@@ -32,17 +35,16 @@ async def test_unavailable_live_files_offer_committed_version(monkeypatch, failu
     )
     monkeypatch.setattr(files, "task", AsyncMock(return_value=task))
     monkeypatch.setattr(
-        forge_files.AgentSessionService,
+        forge_files.environment_rows,
         "working_copy",
         AsyncMock(return_value=({"kind": "device"}, False)),
     )
-    with pytest.raises(GatewayUnavailableError, match="重新读取.*已提交版本"):
+    with pytest.raises(forge_files.EnvironmentNotResponding, match="暂时无法响应"):
         await files.live("write", path="report.md", content="edit", version="old")
 
 
 @pytest.mark.anyio
 async def test_live_file_deadline_cancels_the_device_request(monkeypatch):
-    from app.core.errors import GatewayUnavailableError
     from app.domain.repository import forge_files
 
     task = SimpleNamespace(
@@ -66,12 +68,12 @@ async def test_live_file_deadline_cancels_the_device_request(monkeypatch):
     files = forge_files.ProjectFiles(session, uuid.uuid4(), task.id, executor=stalled)
     monkeypatch.setattr(files, "task", AsyncMock(return_value=task))
     monkeypatch.setattr(
-        forge_files.AgentSessionService,
+        forge_files.environment_rows,
         "working_copy",
         AsyncMock(return_value=({"kind": "device"}, False)),
     )
     monkeypatch.setattr(forge_files.asyncio, "timeout", fast_deadline)
-    with pytest.raises(GatewayUnavailableError):
+    with pytest.raises(forge_files.EnvironmentNotResponding):
         await files.live("tree")
     assert cancelled.is_set()
 
@@ -244,14 +246,69 @@ async def test_a_task_with_no_working_copy_yet_has_no_files_and_no_changes(
     files = forge_files.ProjectFiles(session, uuid.uuid4(), task.id, executor=call)
     monkeypatch.setattr(files, "task", AsyncMock(return_value=task))
     monkeypatch.setattr(
-        forge_files.AgentSessionService,
+        forge_files.environment_rows,
         "working_copy",
         AsyncMock(return_value=({"kind": "device"}, False)),
     )
     # Nothing pushed yet: the forge has no branch for it.
     monkeypatch.setattr(forge_files, "branch_head", AsyncMock(return_value=None))
 
-    assert await files.files("live") == ([], "live")
-    assert await files.diff("live") == ""
+    assert await files.files("live") == ([], "live", [])
+    # Nothing came off a machine: the (empty) changes are named as committed.
+    assert await files.diff("live") == ("", "committed")
     with pytest.raises(NotFoundError):
         await files.live("read", path="README.md")
+
+
+def test_a_person_creates_renames_and_deletes_files_and_folders(live, monkeypatch):
+    from app.domain.agent.harness.claude_code.remote_execution import runtime_context
+
+    monkeypatch.setattr(runtime_context, "keep_soon", lambda *args, **kwargs: None)
+    root, call = live
+
+    assert call("mkdir", path="notes")["path"] == "notes"
+    assert call("tree")["dirs"] == ["notes"]
+    created = call("create", path="notes/plan.md")
+    assert (root / "notes" / "plan.md").read_bytes() == b""
+    assert call("tree") == {
+        "files": [{"path": "notes/plan.md", "bytes": 0}],
+        "dirs": [],
+    }
+    saved = call(
+        "write", path="notes/plan.md", version=created["version"], content="v1"
+    )
+    assert saved["version"]
+
+    # Nothing is replaced: a name in use is refused, and the file keeps its text.
+    assert call("create", path="notes/plan.md") == {"error": "exists"}
+    (root / "README.md").write_text("readme")
+    assert call("move", path="notes/plan.md", to="README.md") == {"error": "exists"}
+    assert (root / "notes" / "plan.md").read_text() == "v1"
+
+    assert call("move", path="notes", to="docs")["path"] == "docs"
+    assert (root / "docs" / "plan.md").read_text() == "v1"
+    assert not (root / "notes").exists()
+
+    assert call("delete", path="docs")["path"] == "docs"
+    assert not (root / "docs").exists()
+    assert call("delete", path="docs") == {"error": "not_found", "missing": "file"}
+
+
+def test_arranging_cannot_reach_outside_the_copy(live, tmp_path):
+    root, call = live
+    (tmp_path / "outside.txt").write_text("keep")
+    (root / "link").symlink_to(tmp_path)
+
+    for operation, params in (
+        ("create", {"path": "../escape.txt"}),
+        ("mkdir", {"path": ".git/hooks2"}),
+        ("create", {"path": "link/escape.txt"}),
+        ("move", {"path": "link", "to": "../moved"}),
+    ):
+        with pytest.raises(ValueError):
+            call(operation, **params)
+    with pytest.raises(ValueError):
+        call("delete", path="link/outside.txt")
+    # Deleting the link removes the link, never what it points at.
+    call("delete", path="link")
+    assert (tmp_path / "outside.txt").read_text() == "keep"

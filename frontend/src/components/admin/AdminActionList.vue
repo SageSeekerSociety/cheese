@@ -66,29 +66,31 @@ const rest = computed(() => Math.max(0, props.rows.length - SHOWN))
          内边距的卡里，用整档的顶距会把这半张卡撑成一块空地。 -->
     <BaseEmptyState v-else-if="!rows.length" size="compact" :title="empty" />
 
-    <ol v-else class="aal__rows">
-      <li v-for="row in shown" :key="row.id" class="aal__row">
-        <NavLink v-if="row.to" :to="row.to" class="aal__link">
-          <span class="aal__bar" :class="`aal__bar--${row.tone ?? 'ink'}`" aria-hidden="true" />
-          <span class="aal__body">
-            <span class="aal__rowtitle t-body">{{ row.title }}</span>
-            <span v-if="row.subtitle" class="aal__sub t-meta-read">{{ row.subtitle }}</span>
-          </span>
-          <span v-if="row.statusLabel" class="aal__status t-dense">{{ row.statusLabel }}</span>
-          <span v-if="row.age" class="aal__age t-meta-read t-num">{{ row.age }}</span>
-        </NavLink>
-        <!-- 没有 `to` 的行：同一张面孔，静态的壳 —— 不装成一个能点的东西。 -->
-        <div v-else class="aal__link aal__link--static">
-          <span class="aal__bar" :class="`aal__bar--${row.tone ?? 'ink'}`" aria-hidden="true" />
-          <span class="aal__body">
-            <span class="aal__rowtitle t-body">{{ row.title }}</span>
-            <span v-if="row.subtitle" class="aal__sub t-meta-read">{{ row.subtitle }}</span>
-          </span>
-          <span v-if="row.statusLabel" class="aal__status t-dense">{{ row.statusLabel }}</span>
-          <span v-if="row.age" class="aal__age t-meta-read t-num">{{ row.age }}</span>
-        </div>
-      </li>
-    </ol>
+    <Transition v-else name="m-fade" appear>
+      <ol class="aal__rows">
+        <li v-for="row in shown" :key="row.id" class="aal__row">
+          <NavLink v-if="row.to" :to="row.to" class="aal__link">
+            <span class="aal__bar" :class="`aal__bar--${row.tone ?? 'ink'}`" aria-hidden="true" />
+            <span class="aal__body">
+              <span class="aal__rowtitle t-body">{{ row.title }}</span>
+              <span v-if="row.subtitle" class="aal__sub t-meta-read">{{ row.subtitle }}</span>
+            </span>
+            <span v-if="row.statusLabel" class="aal__status t-dense">{{ row.statusLabel }}</span>
+            <span v-if="row.age" class="aal__age t-meta-read t-num">{{ row.age }}</span>
+          </NavLink>
+          <!-- 没有 `to` 的行：同一张面孔，静态的壳 —— 不装成一个能点的东西。 -->
+          <div v-else class="aal__link aal__link--static">
+            <span class="aal__bar" :class="`aal__bar--${row.tone ?? 'ink'}`" aria-hidden="true" />
+            <span class="aal__body">
+              <span class="aal__rowtitle t-body">{{ row.title }}</span>
+              <span v-if="row.subtitle" class="aal__sub t-meta-read">{{ row.subtitle }}</span>
+            </span>
+            <span v-if="row.statusLabel" class="aal__status t-dense">{{ row.statusLabel }}</span>
+            <span v-if="row.age" class="aal__age t-meta-read t-num">{{ row.age }}</span>
+          </div>
+        </li>
+      </ol>
+    </Transition>
 
     <NavLink v-if="moreTo && (rows.length || rest)" :to="moreTo" class="aal__more t-meta-read">
       {{ t('feedback.dashboard.list.all', { n: rows.length }) }}

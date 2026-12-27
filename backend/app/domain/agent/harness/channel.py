@@ -109,6 +109,20 @@ class Channel:
     def available(self) -> bool:
         return True
 
+    async def record_started(
+        self,
+        session: SessionRef,
+        conversation: str,
+        *,
+        offered: str | None,
+        retired: str | None,
+    ) -> None:
+        """The session started where it was placed, on ``conversation``, having
+        been offered ``offered`` and told to retire ``retired``: what its
+        runner reports from now on is the room's. A channel that keeps no
+        place has nothing to record."""
+        del session, conversation, offered, retired
+
     async def precheck(self, session: SessionRef, *, needs_place: bool) -> object:
         """Cheap fail-fast checks that run BEFORE the token is minted — a turn
         that cannot run at all must never reach a machine. Raise

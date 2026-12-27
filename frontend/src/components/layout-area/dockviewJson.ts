@@ -5,7 +5,7 @@
  * conversion is tested without a browser and costs the main bundle nothing.
  */
 import type { GroupviewPanelState, SerializedDockview } from 'dockview-vue'
-import type { LayoutArrangement, LayoutCell, LayoutNode, SplitDirection } from './arrangement'
+import type { LayoutArrangement, LayoutCell, LayoutNode, LayoutSplit, SplitDirection } from './arrangement'
 
 import { isSplit } from './arrangement'
 
@@ -22,12 +22,69 @@ const flip = (orientation: Orientation): Orientation => (orientation === 'HORIZO
 /** How one cell is laid out beyond its weight. */
 export interface CellSizing {
   /**
-   * Its extent along its split, in px. It takes no share of the weights, and its
-   * neighbours absorb any change in the area's size (dockview's low priority).
+   * Its extent along its split, in px. It takes no share of the weights, and the cells
+   * sharing the split absorb any change in the area's size (`keepShares` in the adapter).
    */
   fixed?: number
   /** Laid out out of sight, with the size it will come back at. */
   hidden?: boolean
+}
+
+/** What a cell's panels say about their sizes, as `cellSizing` reads them. */
+export interface SizedPanel {
+  id: string
+  width?: unknown
+  height?: unknown
+  fitHeight?: boolean
+  hidden?: boolean
+}
+
+/**
+ * How a cell of these panels is laid out along its split: a width of its own in a row, a
+ * height of its own or its content's height in a column, and hidden when every panel in
+ * it is. `extentOf` gives the px a panel with a width or height of its own keeps now.
+ */
+export function cellSizing(
+  panels: readonly SizedPanel[],
+  along: SplitDirection,
+  extentOf: (id: string, axis: 'width' | 'height') => number,
+  fitHeights: Readonly<Record<string, number>>
+): CellSizing {
+  const out: CellSizing = {}
+  const wide = panels.find((panel) => panel.width)
+  if (along === 'row' && wide) out.fixed = extentOf(wide.id, 'width')
+  const tall = panels.find((panel) => panel.height)
+  if (along === 'column' && tall) out.fixed = extentOf(tall.id, 'height')
+  const fit = panels.find((panel) => panel.fitHeight)
+  if (along === 'column' && fit) out.fixed = fitHeights[fit.id] ?? 0
+  if (panels.length && panels.every((panel) => panel.hidden)) out.hidden = true
+  return out
+}
+
+/** Where a floating cell sits over the area, in px from the area's top left corner. */
+export interface FloatBox {
+  left: number
+  top: number
+  width: number
+  height: number
+}
+
+/** No floating window is made smaller than this, in px. */
+export const FLOAT_MIN = { width: 240, height: 120 }
+
+/**
+ * The box moved and shrunk into the area as it is now: wholly inside it, never smaller than
+ * `FLOAT_MIN` unless the area itself is.
+ */
+export function fitFloat(box: FloatBox, area: { width: number; height: number }): FloatBox {
+  const width = Math.round(Math.min(area.width, Math.max(FLOAT_MIN.width, box.width)))
+  const height = Math.round(Math.min(area.height, Math.max(FLOAT_MIN.height, box.height)))
+  return {
+    width,
+    height,
+    left: Math.round(Math.min(Math.max(0, box.left), area.width - width)),
+    top: Math.round(Math.min(Math.max(0, box.top), area.height - height)),
+  }
 }
 
 export interface DockviewLoad {
@@ -36,7 +93,8 @@ export interface DockviewLoad {
   expandedSizes: Map<string, number>
 }
 
-function weight(node: LayoutNode): number {
+/** A node's share of its split, as laid out: its size, or 1 when it has none. */
+export function weight(node: LayoutNode): number {
   return typeof node.size === 'number' && node.size > 0 ? node.size : 1
 }
 
@@ -45,13 +103,15 @@ function weight(node: LayoutNode): number {
  * becomes the dockview group id. A collapsed cell gets `STRIP_SIZE` and a fixed cell
  * its own size; the other open cells share the rest by weight, and the size a
  * collapsed cell had is returned for when it opens. A hidden cell takes no space now
- * and keeps the share it would have for when it is shown.
+ * and keeps the share it would have for when it is shown; so does a split whose every cell
+ * is hidden. A floating cell floats at the box `floatBox` gives it, fitted into the area.
  */
 export function toDockview(
   arrangement: LayoutArrangement & { root: LayoutNode },
   box: { width: number; height: number },
   panelState: (id: string) => GroupviewPanelState,
-  sizing: (cell: LayoutCell, along: SplitDirection) => CellSizing = () => ({})
+  sizing: (cell: LayoutCell, along: SplitDirection) => CellSizing = () => ({}),
+  floatBox: (cell: LayoutCell) => FloatBox = () => ({ left: 48, top: 48, width: 480, height: 320 })
 ): DockviewLoad {
   const panels: Record<string, GroupviewPanelState> = {}
   const expandedSizes = new Map<string, number>()
@@ -81,7 +141,7 @@ export function toDockview(
     size: number
   ): GridNode => {
     const along = directionOf(orientation)
-    const own = children.map((child) => (isSplit(child) ? {} : sizing(child, along)))
+    const own = children.map((child) => (isSplit(child) ? { hidden: allHidden(child) } : sizing(child, along)))
     const strip = (i: number) => {
       const child = children[i]
       return !isSplit(child) && child.collapsed === true
@@ -109,22 +169,36 @@ export function toDockview(
           fixed !== undefined
             ? fixed
             : Math.round((weight(child) / (own[i].hidden ? allWeights : shownWeights || 1)) * free)
-        return isSplit(child)
-          ? branch(child.children, flip(orientation), cross, extent, extent)
-          : leaf(child, extent, own[i])
+        if (!isSplit(child)) return leaf(child, extent, own[i])
+        const node = branch(child.children, flip(orientation), cross, extent, extent)
+        return own[i].hidden ? { ...node, visible: false } : node
       }),
     }
   }
+
+  /** Every cell under this split is hidden: dockview lays the split out of sight too. */
+  const allHidden = (split: LayoutSplit): boolean =>
+    split.children.every((child) =>
+      isSplit(child) ? allHidden(child) : sizing(child, split.direction).hidden === true
+    )
 
   const root = arrangement.root
   const orientation: Orientation = isSplit(root) ? orientationOf(root.direction) : 'HORIZONTAL'
   const length = orientation === 'HORIZONTAL' ? box.width : box.height
   const cross = orientation === 'HORIZONTAL' ? box.height : box.width
   const rootNode = branch(isSplit(root) ? root.children : [root], orientation, length, cross, cross)
+  const floatingGroups = (arrangement.floating ?? []).map((cell) => {
+    cell.panels.forEach((id) => (panels[id] = panelState(id)))
+    return {
+      data: { id: cell.id as string, views: cell.panels, activeView: cell.active ?? cell.panels[0] },
+      position: fitFloat(floatBox(cell), box),
+    }
+  })
   return {
     layout: {
       grid: { root: rootNode, width: box.width, height: box.height, orientation } as SerializedDockview['grid'],
       panels,
+      ...(floatingGroups.length ? { floatingGroups } : {}),
     },
     expandedSizes,
   }
@@ -182,6 +256,36 @@ export function fromDockview(
     root.type === 'branch'
       ? { direction: directionOf(orientation), children: children(root.data as GridNode[], orientation) }
       : visit(root, orientation)
-  if (isSplit(node) && node.children.length === 0) return { root: null }
-  return { root: node }
+  const floating = floatingCells(layout)
+  const grid = isSplit(node) && node.children.length === 0 ? null : node
+  return floating.length ? { root: grid, floating } : { root: grid }
+}
+
+type GroupData = { id: string; views: string[]; activeView?: string }
+
+/** dockview's floating windows as cells; a window holding a split of its own gives one cell per group. */
+function floatingCells(layout: SerializedDockview): LayoutCell[] {
+  const leaves = (node: GridNode): GroupData[] =>
+    node.type === 'branch' ? (node.data as GridNode[]).flatMap(leaves) : [node.data as GroupData]
+  return (layout.floatingGroups ?? [])
+    .flatMap((window) => (window.data ? [window.data as GroupData] : window.grid ? leaves(window.grid.root) : []))
+    .map((data) => ({
+      id: data.id,
+      panels: [...data.views],
+      ...(data.activeView ? { active: data.activeView } : {}),
+    }))
+}
+
+/** Where each floating window sits now, by the panels it holds. */
+export function floatBoxes(layout: SerializedDockview): { panels: string[]; box: FloatBox }[] {
+  return (layout.floatingGroups ?? []).map((window) => {
+    // dockview anchors a window to the nearer edges: one placed by its right or bottom edge
+    // is measured back from the area's size.
+    const { width, height } = window.position
+    const at = window.position as Partial<Record<'left' | 'right' | 'top' | 'bottom', number>>
+    const left = at.left ?? layout.grid.width - (at.right ?? 0) - width
+    const top = at.top ?? layout.grid.height - (at.bottom ?? 0) - height
+    const panels = floatingCells({ ...layout, floatingGroups: [window] }).flatMap((cell) => cell.panels)
+    return { panels, box: { left, top, width, height } }
+  })
 }

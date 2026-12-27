@@ -7,6 +7,8 @@
 // 名字也是从样式表里读出来的，不是写死的清单：产品新加一条 `--dur-xxx`，慢放自动
 // 带上它。读不到样式表时（测试环境、还没加载完）什么都不改，绝不猜一个默认值。
 
+import { tokenMs } from '@/utils/motion'
+
 export type MotionMode = 'normal' | 'slow' | 'off'
 
 /** 倍数。关掉不是删过渡——过渡还在，只是不花时间，终态和正常档一模一样。 */
@@ -73,8 +75,8 @@ function original(name: string): number | null {
   const known = originals.get(name)
   if (known !== undefined) return known
   if (typeof document === 'undefined') return null
-  const ms = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name))
-  if (!Number.isFinite(ms)) return null
+  const ms = tokenMs(name)
+  if (ms === null) return null
   originals.set(name, ms)
   return ms
 }

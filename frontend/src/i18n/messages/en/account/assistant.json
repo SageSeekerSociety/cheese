@@ -23,7 +23,7 @@
     "title": "Memory",
     "count": "{n}",
     "use": "Use memory",
-    "desc": "What Cheese noted about you in your panel conversations. Every new conversation uses it. Only your own Cheese uses it; it never appears in channels.",
+    "desc": "What Cheese noted about you in your panel conversations and routine runs. Every new conversation uses it. Now and then Cheese also reads what you said in the panel, takes new memories from it and merges duplicates. Only your own Cheese uses it; it never appears in channels.",
     "off": "Off: Cheese neither uses it nor adds to it. What it noted is kept.",
     "empty": "No memories",
     "description": "Description",
@@ -32,7 +32,13 @@
     "edit": "Edit",
     "clear": "Clear all",
     "clearTitle": "Clear all memories?",
-    "clearBody": "Cheese forgets these {n}. This cannot be undone."
+    "clearBody": "Cheese forgets these {n}. This cannot be undone.",
+    "tidies": {
+      "title": "Automatic tidying",
+      "summary": "{created} added, {updated} rewritten, {deleted} deleted",
+      "undo": "Undo this tidy",
+      "undone": "Undone"
+    }
   },
   "routines": {
     "title": "Routines",

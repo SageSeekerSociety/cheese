@@ -6,7 +6,7 @@
 多长、全文去哪读）——静默截断读起来就是「全文就这么长」。
 """
 
-from app.domain.memory.files_store import IndexSection, MemoryIndex
+from app.domain.memory.files_store import MemoryIndex
 from app.domain.prompts import build_session_opening, fit_doc_to_budget
 
 HINT = "用 `cheese_doc(action=get)` 读全文"
@@ -14,10 +14,7 @@ HINT = "用 `cheese_doc(action=get)` 读全文"
 
 def _index(*lines: str) -> MemoryIndex:
     """A turn's L1 index, built by hand — the prompt only ever sees this shape."""
-    return MemoryIndex(
-        sections=[IndexSection(label="项目", prefix="team", text="\n".join(lines))],
-        warnings=[],
-    )
+    return MemoryIndex(team="\n".join(lines), notes=[])
 
 
 def _fit(text: str, budget: int) -> str:
@@ -71,12 +68,11 @@ def test_the_topic_doc_note_names_the_full_read_command():
 def test_compressed_docs_leave_the_memory_block_untouched():
     prompt = build_session_opening(
         doc="## 临时\n" + "长" * 9000,
-        memory=_index("- [甲](a.md) — 记忆甲", "- [乙](b.md) — 记忆乙"),
+        memory=_index("- `a` (project) — 记忆甲", "- `b` (project) — 记忆乙"),
         overview_doc="## 临时\n" + "短" * 9000,
-        # 记忆那两段要有得看，得先说清这一轮跑的骨架会把文件对账回去
+        # 记忆那一段要有得看，得先说清这一轮跑的骨架拿得到记忆工具
         # （`keeps_memory`，见 `test_the_memory_section_follows_the_harness.py`）。
         keeps_memory=True,
     ).text
 
     assert "记忆甲" in prompt and "记忆乙" in prompt
-    assert "## 你的记忆（索引" in prompt

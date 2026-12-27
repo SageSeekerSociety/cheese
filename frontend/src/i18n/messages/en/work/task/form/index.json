@@ -1,0 +1,11 @@
+{
+  "label": "Layout",
+  "chat": "Conversation",
+  "editor": "Editor",
+  "left": "Left column",
+  "terminal": "Terminal",
+  "conversation": "Conversation",
+  "openInEditor": "Open in editor",
+  "blocks": "Beside the conversation",
+  "moreBlocks": "More"
+}

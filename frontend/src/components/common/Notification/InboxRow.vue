@@ -87,6 +87,7 @@ const emit = defineEmits<{
   height: 6px;
   margin-top: 7px;
   border-radius: var(--radius-pill);
+  transition: background-color var(--dur-base) var(--ease-standard);
 }
 
 .inbox-row--unread .inbox-row__dot {

@@ -3,7 +3,7 @@
  * 「芝士」设置页的渲染面：只吃 props、只发事件。取数与保存在同目录的 `Assistant.vue`。
  *
  * 五块，自上而下：需要确认（几类勾选，和自己添加的条目），无需确认（自己添加的条目），
- * 记忆（芝士记得的关于你的事：开关、逐条改和删、全部清除），
+ * 记忆（芝士记得的关于你的事：开关、逐条改和删、全部清除，最近的自动整理和整个撤销），
  * 自动化（芝士到时间或在某件事发生时自己做的事，一个列表：什么时候、做什么、现在怎样；
  * 只做一次的做完就不列了，记录留在对话里），
  * 最近的操作（做了的、请人确认过的，请人确认的写原因）。
@@ -11,7 +11,7 @@
 import type {
   AssistantActivityItem,
   AssistantMemory,
-  AssistantMemoryItem,
+  AssistantMemoryTidy,
   AssistantRoutine,
   AssistantRoutineForm,
   AssistantRules,
@@ -19,6 +19,11 @@ import type {
 
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+
+import { pinLeaving } from '@/utils/motion'
+
+import AssistantMemoryItems from './AssistantMemoryItems.vue'
+import AssistantMemoryTidies from './AssistantMemoryTidies.vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseLoadError from '@/components/base/BaseLoadError.vue'
@@ -30,6 +35,10 @@ import { relTime } from '@/lib/relTime'
 const props = defineProps<{
   rules: AssistantRules | null
   memory: AssistantMemory | null
+  /** 最近的自动整理，新的在前。 */
+  tidies: AssistantMemoryTidy[]
+  /** 上一次整个撤销没成的原因；成了是空串。 */
+  tidyError: string
   routines: AssistantRoutine[]
   recent: AssistantActivityItem[]
   loading: boolean
@@ -49,6 +58,7 @@ const emit = defineEmits<{
   memoryEdit: [name: string, description: string, text: string]
   memoryDelete: [name: string]
   memoryClear: []
+  tidyUndo: [id: string]
   openConversation: [id: string]
   /** 存下一条：`null` 是新建；回来的那句是失败原因，空串是成功。 */
   saveRoutine: [id: string | null, body: AssistantRoutineForm]
@@ -65,20 +75,7 @@ function add(list: 'ask' | 'allow') {
   drafts.value[list] = ''
 }
 
-/** 正在改的那条记忆，和改到一半的两格。 */
-const editing = ref<{ name: string; description: string; text: string } | null>(null)
 const clearing = ref(false)
-
-function edit(item: AssistantMemoryItem) {
-  editing.value = { name: item.name, description: item.description, text: item.text }
-}
-
-function saveEdit() {
-  const now = editing.value
-  if (!now || !now.description.trim() || !now.text.trim()) return
-  emit('memoryEdit', now.name, now.description.trim(), now.text.trim())
-  editing.value = null
-}
 
 function confirmClear() {
   emit('memoryClear')
@@ -362,57 +359,18 @@ function last(r: AssistantRoutine): string {
         <p class="settings-card__desc">
           {{ memory.enabled ? t('account.assistant.memory.desc') : t('account.assistant.memory.off') }}
         </p>
-        <p v-if="!memory.items.length" class="ast__none">{{ t('account.assistant.memory.empty') }}</p>
-        <ul v-else class="ast__recent">
-          <li v-for="item in memory.items" :key="item.name" class="ast__routine">
-            <form v-if="editing?.name === item.name" class="ast__memory-edit" @submit.prevent="saveEdit">
-              <input
-                :id="`ast-memory-${item.name}-description`"
-                v-model="editing.description"
-                class="ast__text"
-                maxlength="150"
-                autocomplete="off"
-                :aria-label="t('account.assistant.memory.description')"
-              />
-              <textarea
-                :id="`ast-memory-${item.name}-text`"
-                v-model="editing.text"
-                class="ast__text ast__textarea"
-                rows="3"
-                maxlength="1000"
-                autocomplete="off"
-                :aria-label="t('account.assistant.memory.text')"
-              />
-              <div class="ast__actions">
-                <BaseButton kind="ghost" size="sm" @click="editing = null">
-                  {{ t('account.assistant.routines.cancel') }}
-                </BaseButton>
-                <BaseButton
-                  kind="secondary"
-                  size="sm"
-                  type="submit"
-                  :disabled="saving || !editing.description.trim() || !editing.text.trim()"
-                >
-                  {{ t('account.assistant.memory.save') }}
-                </BaseButton>
-              </div>
-            </form>
-            <template v-else>
-              <div class="ast__body">
-                <p class="ast__summary">{{ item.description }}</p>
-                <p class="ast__reason ast__memory-text">{{ item.text }}</p>
-              </div>
-              <div class="ast__actions">
-                <BaseButton kind="ghost" size="sm" :disabled="saving" @click="edit(item)">
-                  {{ t('account.assistant.memory.edit') }}
-                </BaseButton>
-                <BaseButton kind="ghost" size="sm" :disabled="saving" @click="emit('memoryDelete', item.name)">
-                  {{ t('account.assistant.items.remove') }}
-                </BaseButton>
-              </div>
-            </template>
-          </li>
-        </ul>
+        <AssistantMemoryItems
+          :items="memory.items"
+          :saving="saving"
+          @edit="(name: string, d: string, text: string) => emit('memoryEdit', name, d, text)"
+          @delete="(name: string) => emit('memoryDelete', name)"
+        />
+        <AssistantMemoryTidies
+          :tidies="tidies"
+          :error="tidyError"
+          :saving="saving"
+          @undo="(id: string) => emit('tidyUndo', id)"
+        />
         <div v-if="memory.items.length" class="ast__memory-foot">
           <BaseButton kind="ghost" size="sm" :disabled="saving" @click="clearing = true">
             {{ t('account.assistant.memory.clear') }}
@@ -430,183 +388,187 @@ function last(r: AssistantRoutine): string {
         <p class="settings-card__desc">{{ t('account.assistant.routines.desc') }}</p>
 
         <!-- 那一张表：新建、修改共用。只有「目标」必填，其余留空由芝士补。 -->
-        <form v-if="form" class="ast__form" @submit.prevent="submitForm">
-          <label class="ast__field">
-            <span>{{ t('account.assistant.routines.form.title') }}</span>
-            <input v-model="draft.title" maxlength="120" autocomplete="off" />
-          </label>
-          <label class="ast__field">
-            <span>{{ t('account.assistant.routines.form.note') }} *</span>
-            <textarea v-model="draft.note" rows="3" maxlength="4000" autocomplete="off" />
-          </label>
-          <label class="ast__field">
-            <span>{{ t('account.assistant.routines.form.explain') }}</span>
-            <textarea v-model="draft.explain" rows="2" maxlength="4000" autocomplete="off" />
-          </label>
-          <div class="ast__switch" role="radiogroup" :aria-label="t('account.assistant.routines.form.whenLabel')">
-            <label>
-              <input type="radio" name="ast-when" :checked="draft.onTime" @change="pickTime" />
-              {{ t('account.assistant.routines.form.onTime') }}
-            </label>
-            <label>
-              <input type="radio" name="ast-when" :checked="!draft.onTime" @change="draft.onTime = false" />
-              {{ t('account.assistant.routines.form.onCondition') }}
-            </label>
-          </div>
-          <div v-if="draft.onTime" class="ast__row3">
+        <Transition name="m-reveal">
+          <form v-if="form" class="ast__form" @submit.prevent="submitForm">
             <label class="ast__field">
-              <span>{{ t('account.assistant.routines.form.freq') }}</span>
-              <select v-model="draft.freq">
-                <option value="hourly">{{ t('account.assistant.routines.form.hourly') }}</option>
-                <option value="daily">{{ t('account.assistant.routines.form.daily') }}</option>
-                <option value="weekly">{{ t('account.assistant.routines.form.weekly') }}</option>
-                <option value="monthly">{{ t('account.assistant.routines.form.monthly') }}</option>
-                <option value="once">{{ t('account.assistant.routines.form.once') }}</option>
-              </select>
+              <span>{{ t('account.assistant.routines.form.title') }}</span>
+              <input v-model="draft.title" maxlength="120" autocomplete="off" />
             </label>
-            <!-- 每种频率只问它自己那一刻：每时问第几分钟，每周问星期几，
-                 每月问几号，其余问几点。留空的一项由芝士补。 -->
-            <label v-if="draft.freq === 'hourly'" class="ast__field">
-              <span>{{ t('account.assistant.routines.form.minute') }}</span>
-              <input v-model.number="draft.minute" type="number" min="0" max="59" autocomplete="off" />
+            <label class="ast__field">
+              <span>{{ t('account.assistant.routines.form.note') }} *</span>
+              <textarea v-model="draft.note" rows="3" maxlength="4000" autocomplete="off" />
             </label>
-            <label v-else-if="draft.freq === 'monthly'" class="ast__field">
-              <span>{{ t('account.assistant.routines.form.day') }}</span>
-              <input v-model.number="draft.day" type="number" min="1" max="31" autocomplete="off" />
+            <label class="ast__field">
+              <span>{{ t('account.assistant.routines.form.explain') }}</span>
+              <textarea v-model="draft.explain" rows="2" maxlength="4000" autocomplete="off" />
             </label>
-            <label v-if="draft.freq !== 'hourly'" class="ast__field">
-              <span>{{ t('account.assistant.routines.form.time') }}</span>
+            <div class="ast__switch" role="radiogroup" :aria-label="t('account.assistant.routines.form.whenLabel')">
+              <label>
+                <input type="radio" name="ast-when" :checked="draft.onTime" @change="pickTime" />
+                {{ t('account.assistant.routines.form.onTime') }}
+              </label>
+              <label>
+                <input type="radio" name="ast-when" :checked="!draft.onTime" @change="draft.onTime = false" />
+                {{ t('account.assistant.routines.form.onCondition') }}
+              </label>
+            </div>
+            <div v-if="draft.onTime" class="ast__row3">
+              <label class="ast__field">
+                <span>{{ t('account.assistant.routines.form.freq') }}</span>
+                <select v-model="draft.freq">
+                  <option value="hourly">{{ t('account.assistant.routines.form.hourly') }}</option>
+                  <option value="daily">{{ t('account.assistant.routines.form.daily') }}</option>
+                  <option value="weekly">{{ t('account.assistant.routines.form.weekly') }}</option>
+                  <option value="monthly">{{ t('account.assistant.routines.form.monthly') }}</option>
+                  <option value="once">{{ t('account.assistant.routines.form.once') }}</option>
+                </select>
+              </label>
+              <!-- 每种频率只问它自己那一刻：每时问第几分钟，每周问星期几，
+                   每月问几号，其余问几点。留空的一项由芝士补。 -->
+              <label v-if="draft.freq === 'hourly'" class="ast__field">
+                <span>{{ t('account.assistant.routines.form.minute') }}</span>
+                <input v-model.number="draft.minute" type="number" min="0" max="59" autocomplete="off" />
+              </label>
+              <label v-else-if="draft.freq === 'monthly'" class="ast__field">
+                <span>{{ t('account.assistant.routines.form.day') }}</span>
+                <input v-model.number="draft.day" type="number" min="1" max="31" autocomplete="off" />
+              </label>
+              <label v-if="draft.freq !== 'hourly'" class="ast__field">
+                <span>{{ t('account.assistant.routines.form.time') }}</span>
+                <input
+                  v-model="draft.time"
+                  :type="draft.freq === 'once' ? 'datetime-local' : 'time'"
+                  autocomplete="off"
+                />
+              </label>
+            </div>
+            <div v-else class="ast__when-list">
+              <button
+                v-for="trigger in CONDITION_TRIGGERS"
+                :key="trigger"
+                type="button"
+                class="ast__when"
+                :class="{ 'ast__when--on': picked(trigger) }"
+                :aria-pressed="picked(trigger)"
+                @click="pickCondition(trigger)"
+              >
+                {{ t(`account.assistant.routines.form.when.${trigger}`) }}
+              </button>
+            </div>
+            <div v-if="draft.onTime && draft.freq === 'weekly'" class="ast__when-list">
+              <button
+                v-for="(day, i) in WEEKDAYS"
+                :key="day"
+                type="button"
+                class="ast__when"
+                :class="{ 'ast__when--on': draft.weekdays.includes(i) }"
+                :aria-pressed="draft.weekdays.includes(i)"
+                @click="toggleWeekday(i)"
+              >
+                {{ t(`routines.weekday.${day}`) }}
+              </button>
+            </div>
+            <!-- 「filed」「decided」等的是某个任务的审阅：填任务地址栏里的那个引用
+                 （如 ``ml-course/tasks/12``）；留空就是「我提的任务」。 -->
+            <label
+              v-if="!draft.onTime && (draft.condition === 'filed' || draft.condition === 'decided')"
+              class="ast__field"
+            >
+              <span>{{ t('account.assistant.routines.form.task') }}</span>
               <input
-                v-model="draft.time"
-                :type="draft.freq === 'once' ? 'datetime-local' : 'time'"
+                v-model="draft.task"
+                :placeholder="t('account.assistant.routines.form.taskPlaceholder')"
                 autocomplete="off"
               />
             </label>
-          </div>
-          <div v-else class="ast__when-list">
-            <button
-              v-for="trigger in CONDITION_TRIGGERS"
-              :key="trigger"
-              type="button"
-              class="ast__when"
-              :class="{ 'ast__when--on': picked(trigger) }"
-              :aria-pressed="picked(trigger)"
-              @click="pickCondition(trigger)"
-            >
-              {{ t(`account.assistant.routines.form.when.${trigger}`) }}
-            </button>
-          </div>
-          <div v-if="draft.onTime && draft.freq === 'weekly'" class="ast__when-list">
-            <button
-              v-for="(day, i) in WEEKDAYS"
-              :key="day"
-              type="button"
-              class="ast__when"
-              :class="{ 'ast__when--on': draft.weekdays.includes(i) }"
-              :aria-pressed="draft.weekdays.includes(i)"
-              @click="toggleWeekday(i)"
-            >
-              {{ t(`routines.weekday.${day}`) }}
-            </button>
-          </div>
-          <!-- 「filed」「decided」等的是某个任务的审阅：填任务地址栏里的那个引用
-               （如 ``ml-course/tasks/12``）；留空就是「我提的任务」。 -->
-          <label
-            v-if="!draft.onTime && (draft.condition === 'filed' || draft.condition === 'decided')"
-            class="ast__field"
-          >
-            <span>{{ t('account.assistant.routines.form.task') }}</span>
-            <input
-              v-model="draft.task"
-              :placeholder="t('account.assistant.routines.form.taskPlaceholder')"
-              autocomplete="off"
-            />
-          </label>
-          <label v-if="!draft.onTime" class="ast__check">
-            <input v-model="draft.once" type="checkbox" />
-            {{ t('account.assistant.routines.form.onceOnly') }}
-          </label>
-          <p class="ast__hint">{{ t('account.assistant.routines.form.blankHint') }}</p>
-          <p v-if="formError" role="alert" class="ast__reason c-danger">{{ formError }}</p>
-          <div class="ast__actions">
-            <BaseButton kind="ghost" size="sm" type="button" @click="form = null">
-              {{ t('account.assistant.routines.cancel') }}
-            </BaseButton>
-            <BaseButton kind="primary" size="sm" type="submit" :disabled="saving">
-              {{ t('account.assistant.routines.save') }}
-            </BaseButton>
-          </div>
-        </form>
-
-        <p v-if="!form && !listed.length" class="ast__none">{{ t('account.assistant.routines.empty') }}</p>
-        <ul v-else-if="!form" class="ast__recent">
-          <li v-for="r in listed" :key="r.id" class="ast__routine">
-            <div class="ast__body">
-              <p class="ast__summary ast__when">{{ r.when }}</p>
-              <p class="ast__note">{{ r.note || r.title }}</p>
-              <p class="ast__meta">
-                <span
-                  v-if="stateText(r)"
-                  :class="{ ast__paused: r.state === 'paused', ast__filling: r.state === 'filling' }"
-                  >{{ stateText(r) }}</span
-                >
-                <span v-if="last(r)">{{ last(r) }}</span>
-                <span v-if="r.weekCredits > 0" class="t-num">{{
-                  t('account.assistant.routines.cost', { n: fmtPoints(r.weekCredits, locale) })
-                }}</span>
-              </p>
-            </div>
+            <label v-if="!draft.onTime" class="ast__check">
+              <input v-model="draft.once" type="checkbox" />
+              {{ t('account.assistant.routines.form.onceOnly') }}
+            </label>
+            <p class="ast__hint">{{ t('account.assistant.routines.form.blankHint') }}</p>
+            <p v-if="formError" role="alert" class="ast__reason c-danger">{{ formError }}</p>
             <div class="ast__actions">
-              <BaseButton
-                v-if="(r.once ? r.conversationId : r.lastRun?.conversationId) ?? null"
-                kind="ghost"
-                size="sm"
-                @click="emit('openConversation', (r.once ? r.conversationId : r.lastRun?.conversationId) ?? '')"
-              >
-                {{ t('account.assistant.routines.view') }}
-              </BaseButton>
-              <BaseButton kind="ghost" size="sm" :disabled="saving" @click="openForm(r)">
-                {{ t('account.assistant.routines.edit') }}
-              </BaseButton>
-              <!-- 和频道那边同一个动作：现在就跑一次。补全中的先让它补上，
-                   所以不在那一档给这颗按钮。 -->
-              <BaseButton
-                v-if="r.state !== 'filling'"
-                kind="ghost"
-                size="sm"
-                :disabled="saving"
-                @click="emit('routine', r.id, 'run-now')"
-              >
-                {{ t('account.assistant.routines.runNow') }}
-              </BaseButton>
-              <!-- A rule that fires once is either waiting or done: nothing to
-                   pause. A filling one is stopped only by 芝士 giving up. -->
-              <BaseButton
-                v-if="r.state === 'paused' || (r.state === 'active' && !r.once)"
-                kind="ghost"
-                size="sm"
-                :disabled="saving"
-                @click="emit('routine', r.id, r.state === 'paused' ? 'resume' : 'pause')"
-              >
-                {{
-                  r.state === 'paused' ? t('account.assistant.routines.resume') : t('account.assistant.routines.pause')
-                }}
-              </BaseButton>
-              <BaseButton
-                v-if="r.once"
-                kind="ghost"
-                size="sm"
-                :disabled="saving"
-                @click="emit('routine', r.id, 'delete')"
-              >
+              <BaseButton kind="ghost" size="sm" type="button" @click="form = null">
                 {{ t('account.assistant.routines.cancel') }}
               </BaseButton>
-              <BaseButton v-else kind="ghost" size="sm" :disabled="saving" @click="deleting = r">
-                {{ t('account.assistant.routines.delete') }}
+              <BaseButton kind="primary" size="sm" type="submit" :disabled="saving">
+                {{ t('account.assistant.routines.save') }}
               </BaseButton>
             </div>
-          </li>
-        </ul>
+          </form>
+
+          <p v-else-if="!listed.length" class="ast__none">{{ t('account.assistant.routines.empty') }}</p>
+          <TransitionGroup v-else tag="ul" name="m-list" class="ast__recent" @before-leave="pinLeaving">
+            <li v-for="r in listed" :key="r.id" class="ast__routine">
+              <div class="ast__body">
+                <p class="ast__summary ast__when">{{ r.when }}</p>
+                <p class="ast__note">{{ r.note || r.title }}</p>
+                <p class="ast__meta">
+                  <span
+                    v-if="stateText(r)"
+                    :class="{ ast__paused: r.state === 'paused', ast__filling: r.state === 'filling' }"
+                    >{{ stateText(r) }}</span
+                  >
+                  <span v-if="last(r)">{{ last(r) }}</span>
+                  <span v-if="r.weekCredits > 0" class="t-num">{{
+                    t('account.assistant.routines.cost', { n: fmtPoints(r.weekCredits, locale) })
+                  }}</span>
+                </p>
+              </div>
+              <div class="ast__actions">
+                <BaseButton
+                  v-if="(r.once ? r.conversationId : r.lastRun?.conversationId) ?? null"
+                  kind="ghost"
+                  size="sm"
+                  @click="emit('openConversation', (r.once ? r.conversationId : r.lastRun?.conversationId) ?? '')"
+                >
+                  {{ t('account.assistant.routines.view') }}
+                </BaseButton>
+                <BaseButton kind="ghost" size="sm" :disabled="saving" @click="openForm(r)">
+                  {{ t('account.assistant.routines.edit') }}
+                </BaseButton>
+                <!-- 和频道那边同一个动作：现在就跑一次。补全中的先让它补上，
+                     所以不在那一档给这颗按钮。 -->
+                <BaseButton
+                  v-if="r.state !== 'filling'"
+                  kind="ghost"
+                  size="sm"
+                  :disabled="saving"
+                  @click="emit('routine', r.id, 'run-now')"
+                >
+                  {{ t('account.assistant.routines.runNow') }}
+                </BaseButton>
+                <!-- A rule that fires once is either waiting or done: nothing to
+                     pause. A filling one is stopped only by 芝士 giving up. -->
+                <BaseButton
+                  v-if="r.state === 'paused' || (r.state === 'active' && !r.once)"
+                  kind="ghost"
+                  size="sm"
+                  :disabled="saving"
+                  @click="emit('routine', r.id, r.state === 'paused' ? 'resume' : 'pause')"
+                >
+                  {{
+                    r.state === 'paused'
+                      ? t('account.assistant.routines.resume')
+                      : t('account.assistant.routines.pause')
+                  }}
+                </BaseButton>
+                <BaseButton
+                  v-if="r.once"
+                  kind="ghost"
+                  size="sm"
+                  :disabled="saving"
+                  @click="emit('routine', r.id, 'delete')"
+                >
+                  {{ t('account.assistant.routines.cancel') }}
+                </BaseButton>
+                <BaseButton v-else kind="ghost" size="sm" :disabled="saving" @click="deleting = r">
+                  {{ t('account.assistant.routines.delete') }}
+                </BaseButton>
+              </div>
+            </li>
+          </TransitionGroup>
+        </Transition>
       </section>
 
       <section class="settings-card">
@@ -815,22 +777,6 @@ function last(r: AssistantRoutine): string {
 
 .ast__memory-head .settings-card__title {
   margin-bottom: 0;
-}
-
-.ast__memory-text {
-  white-space: pre-line;
-  overflow-wrap: anywhere;
-}
-
-.ast__memory-edit {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.ast__textarea {
-  resize: vertical;
 }
 
 .ast__memory-foot {

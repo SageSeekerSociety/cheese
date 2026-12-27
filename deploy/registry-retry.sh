@@ -25,15 +25,13 @@
 # 40138894358, 2026-10-24, died on its single login attempt with `read:
 # connection reset by peer`), so deploy/ghcr-login.sh retries it here too, with
 # a budget of its own: it runs as a step before deploy-docker.sh. The pulls'
-# budget is shared by every pull of one deploy and sized against the
-# tighter of the two jobs that run deploy-docker.sh: prod's 30-minute limit
-# (deploy-prod.yml; dev's is 180). No prod release has run this version yet; on
-# dev it took 4-7.5 minutes in the 22 successful runs of 2026-10-24
-# (UTC, every pull included) after about a minute of earlier steps, and the one
-# prod release of its first version took 10 minutes, so 10 minutes of retrying
-# plus a last attempt still ends in the deploy's own error and its reclaim,
-# not in the runner killing the job. An image that does not exist at all is
-# not what this waits out: both workflows refuse a release
+# budget is shared by every pull of one deploy and sits inside the dev deploy
+# job's 180-minute limit (deploy-dev.yml): on dev a deploy took 4-7.5 minutes in
+# the 22 successful runs of 2026-10-24 (UTC, every pull included) after about a
+# minute of earlier steps, so 10 minutes of retrying plus a last attempt still
+# ends in the deploy's own error and its reclaim, not in the runner killing the
+# job. An image that does not exist at all is not what this waits out: the
+# deploy workflow refuses a release
 # whose image build did not succeed before this script runs
 # (deploy/check-auto-deploy.py), so the full budget is spent only on a manual
 # release of a commit that has no images, holding the box's runner 10 minutes.

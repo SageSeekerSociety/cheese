@@ -12,12 +12,16 @@
 import { computed, inject, nextTick, ref, watch } from 'vue'
 import { useIntersectionObserver } from '@vueuse/core'
 
+import { scrollBehavior } from '@/utils/motion'
+
 import { useSlidesPdf } from '@/composables/useSlidesPdf'
 
 import FileCardSheet from './fileCard/FileCardSheet.vue'
 import { useFileFacts } from './fileCard/useFileFacts'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import FoldChevron from '@/components/motion/FoldChevron.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 import { ATTACHMENT_SOURCE, NO_ATTACHMENT_SOURCE } from '@/lib/attachmentSource'
 import { FILE_FACTS_SOURCE, NO_FILE_FACTS } from '@/lib/fileFactsSource'
@@ -125,7 +129,7 @@ async function toggleExpand() {
   const width = Math.max(120, (card.value?.clientWidth ?? 420) - 26)
   await Promise.all(inline.value.map((host, i) => pdf.paint(i + 1, host, { width })))
   // 展开是为了读：页面画出来后把卡片顶端带进视野，不然对话贴着底部，读者看到的是第二页的末尾。
-  card.value?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  card.value?.scrollIntoView({ block: 'start', behavior: scrollBehavior() })
 }
 
 // ---- 表格 ----
@@ -212,21 +216,23 @@ const badgeHint = computed(() =>
       :aria-expanded="expanded"
       @click="toggleExpand"
     >
-      <v-icon size="14">{{ expanded ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
+      <FoldChevron :open="expanded" closed="down" :size="14" />
       {{ expanded ? t('work.room.fileCard.collapse') : t('work.room.fileCard.expand') }}
     </button>
 
-    <div v-if="expanded" class="fcard__inline" data-testid="file-card-inline">
-      <span
-        v-for="n in inlineCount"
-        :key="n"
-        :ref="(el) => (inline[n - 1] = el as HTMLElement)"
-        class="fcard__inline-page"
-      />
-      <button v-if="pdf.count.value > inlineCount" type="button" class="fcard__more" @click="emit('open')">
-        {{ t('work.room.fileCard.morePages', { n: pdf.count.value - inlineCount }) }}
-      </button>
-    </div>
+    <FoldTransition :open="expanded">
+      <div class="fcard__inline" data-testid="file-card-inline">
+        <span
+          v-for="n in inlineCount"
+          :key="n"
+          :ref="(el) => (inline[n - 1] = el as HTMLElement)"
+          class="fcard__inline-page"
+        />
+        <button v-if="pdf.count.value > inlineCount" type="button" class="fcard__more" @click="emit('open')">
+          {{ t('work.room.fileCard.morePages', { n: pdf.count.value - inlineCount }) }}
+        </button>
+      </div>
+    </FoldTransition>
 
     <div class="fcard__actions">
       <BaseButton kind="secondary" size="sm" prepend-icon="mdi-dock-right" @click="emit('open')">
@@ -364,6 +370,7 @@ const badgeHint = computed(() =>
   border-radius: var(--radius-sm);
   background: var(--fill);
   cursor: pointer;
+  transition: border-color var(--dur-quick) var(--ease-standard);
 }
 .fcard__slide:hover {
   border-color: var(--faint);
@@ -425,6 +432,7 @@ const badgeHint = computed(() =>
   background: none;
   border: 0;
   cursor: pointer;
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 .fcard__expand:hover {
   color: var(--ink);

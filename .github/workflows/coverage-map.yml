@@ -47,7 +47,6 @@ jobs:
     with:
       ref: ${{ needs.anchor.outputs.sha }}
       trace-coverage: true
-      coverage-job: false
 
   merge:
     needs: [anchor, trace]

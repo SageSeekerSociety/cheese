@@ -10,6 +10,7 @@ do neither, and with them the same exec still answers, only silently.
 """
 
 import asyncio
+import os
 import uuid
 from collections.abc import AsyncIterator
 
@@ -28,6 +29,9 @@ LINES = ["downloading", '{"executor_download": {"have": 1, "total": 2}}']
 #: as though it had: a backend that hears nothing until the command ends never
 #: hears it in time.
 HEARD_WITHIN_S = 2
+#: The code a refusal for a connector still updating carries between the
+#: platform's processes (`platform_failure_catalog`).
+CONNECTOR_UPDATING = "connector_updating"
 
 
 class _Machine:
@@ -266,3 +270,176 @@ async def test_a_streamed_exec_to_a_machine_that_is_not_there_is_offline() -> No
             timeout=5,
             on_stderr=lambda line: None,
         )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("streamed", [False, True], ids=["at-once", "streamed"])
+async def test_a_connector_still_updating_is_said_so_across_the_owner(
+    streamed: bool,
+) -> None:
+    """A connector that has not said it runs the platform's Python is still
+    updating. A backend asking it, through the owner, for an executor install
+    (which streams its progress) or anything else hears that, as the failure
+    the room is told about in its own language, not as a server error."""
+    from app.domain.agent import device_link
+    from app.domain.agent.device_hub import DeviceCallError
+    from app.domain.agent.platform_failures import classify_platform_failure
+
+    machine = _Machine()
+    await owner_hub.attach_device(machine.device_id, machine)
+    # What a connector from before the platform's Python says first: no
+    # `python` among what it can run.
+    await owner_hub.on_device_message(
+        machine.device_id, {"t": "hello", "v": 1, "executor": True}
+    )
+    try:
+        with pytest.raises(DeviceCallError) as refused:
+            await _backend().exec(
+                machine.device_id,
+                [device_link.PYTHON, "-"],
+                timeout=5,
+                **({"on_stderr": machine.hear} if streamed else {}),
+            )
+    finally:
+        await owner_hub.detach_device(machine.device_id, machine)
+
+    assert refused.value.failure_code == CONNECTOR_UPDATING
+    failure = classify_platform_failure(refused.value)
+    assert failure is not None and failure.code == CONNECTOR_UPDATING
+
+
+class _ConnectorBeforeThePlatformsPython(_Machine):
+    """A connector built before it knew the platform's Python: it looks the
+    name up as a program, which no machine has, and says so as it would."""
+
+    async def _answer(self, msg: dict) -> None:
+        await owner_hub.on_device_message(
+            self.device_id,
+            {
+                "t": "exec.result",
+                "id": msg["id"],
+                "stderr": f'exec: "{msg["command"][0]}": executable file not found'
+                " in $PATH",
+                "exit": -1,
+            },
+        )
+
+
+@pytest.mark.anyio
+async def test_an_owner_from_before_the_platforms_python_still_says_updating(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A routine release keeps the running connection owner, which forwards
+    the platform's Python to a connector that has not said it has one. That
+    connector cannot find such a program; the backend hears that as the
+    connector still updating, as it would from an owner that knew."""
+    from app.domain.agent import device_link
+    from app.domain.agent.device_hub import DeviceCallError
+
+    # An owner from before forwards it without asking the connector's `hello`.
+    monkeypatch.setattr(calls, "_runs_platform_python", lambda argv: False)
+    machine = _ConnectorBeforeThePlatformsPython()
+    await owner_hub.attach_device(machine.device_id, machine)
+    try:
+        with pytest.raises(DeviceCallError) as refused:
+            await _backend().exec(
+                machine.device_id, [device_link.PYTHON, "-"], timeout=5
+            )
+    finally:
+        await owner_hub.detach_device(machine.device_id, machine)
+
+    assert refused.value.failure_code == CONNECTOR_UPDATING
+
+
+class _ConnectorRunningShells(_Machine):
+    """A connector built before it placed a Python of the platform's, which
+    runs what it is sent in a shell of its own with no such Python named; or,
+    given ``why``, one of this release that could not place it and says why."""
+
+    def __init__(self, why: str | None = None) -> None:
+        super().__init__()
+        self.why = why
+
+    async def _answer(self, msg: dict) -> None:
+        import subprocess
+
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if key not in {"CHEESE_PYTHON", "CHEESE_NO_PYTHON"}
+        }
+        if self.why is not None:
+            env["CHEESE_NO_PYTHON"] = self.why
+        ran = await asyncio.to_thread(
+            subprocess.run, msg["command"], env=env, capture_output=True, text=True
+        )
+        await owner_hub.on_device_message(
+            self.device_id,
+            {
+                "t": "exec.result",
+                "id": msg["id"],
+                "stdout": ran.stdout,
+                "stderr": ran.stderr,
+                "exit": ran.returncode,
+            },
+        )
+
+
+@pytest.mark.anyio
+async def test_a_launch_sent_through_an_older_owner_says_updating_and_runs_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    """A shell command of the platform's names the Python it runs on first —
+    the launch's shipping, a room's environment status, a private session's
+    control. Through an owner from before it asked the connector's `hello`,
+    the connector's shell stops at that name; the backend hears that the
+    connector is still updating, and nothing after the name ran."""
+    from app.domain.agent.device_hub import DeviceCallError
+    from app.domain.agent.place import PLATFORM_PYTHON
+
+    monkeypatch.setattr(calls, "_runs_platform_python", lambda argv: False)
+    machine = _ConnectorRunningShells()
+    ran = tmp_path / "ran"
+    await owner_hub.attach_device(machine.device_id, machine)
+    try:
+        with pytest.raises(DeviceCallError) as refused:
+            await _backend().exec(
+                machine.device_id,
+                ["sh", "-c", f': {PLATFORM_PYTHON} && touch "{ran}"'],
+                timeout=5,
+            )
+    finally:
+        await owner_hub.detach_device(machine.device_id, machine)
+
+    assert refused.value.failure_code == CONNECTOR_UPDATING
+    assert not ran.exists()
+
+
+@pytest.mark.anyio
+async def test_a_connector_that_could_not_place_its_python_is_not_said_to_be_updating(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    """A connector of this release that could not place the platform's Python
+    has been updated already: a command of the platform's stops at the
+    Python's name there too and runs nothing after it, but what it says is why
+    the Python is missing, not that the connector is still updating, which
+    would have its owner wait for an update that already happened."""
+    from app.domain.agent.place import PLATFORM_PYTHON
+
+    monkeypatch.setattr(calls, "_runs_platform_python", lambda argv: False)
+    why = "the connector could not place its Python here (the download failed)"
+    machine = _ConnectorRunningShells(why=why)
+    ran = tmp_path / "ran"
+    await owner_hub.attach_device(machine.device_id, machine)
+    try:
+        result = await _backend().exec(
+            machine.device_id,
+            ["sh", "-c", f': {PLATFORM_PYTHON} && touch "{ran}"'],
+            timeout=5,
+        )
+    finally:
+        await owner_hub.detach_device(machine.device_id, machine)
+
+    assert result["exit"] != 0
+    assert why in result["stderr"]
+    assert not ran.exists()

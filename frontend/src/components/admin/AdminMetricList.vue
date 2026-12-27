@@ -46,17 +46,19 @@ const shown = (value: string) => (value.trim() === '' ? '—' : value)
       <span v-for="n in 3" :key="n" class="amlist__bone" />
     </div>
 
-    <dl v-else class="amlist__rows">
-      <div
-        v-for="row in rows"
-        :key="row.label"
-        class="amlist__row"
-        :class="{ 'amlist__row--on': row.label === emphasis }"
-      >
-        <dt class="amlist__label">{{ row.label }}</dt>
-        <dd class="amlist__value t-num">{{ shown(row.value) }}</dd>
-      </div>
-    </dl>
+    <Transition v-else name="m-fade" appear>
+      <dl class="amlist__rows">
+        <div
+          v-for="row in rows"
+          :key="row.label"
+          class="amlist__row"
+          :class="{ 'amlist__row--on': row.label === emphasis }"
+        >
+          <dt class="amlist__label">{{ row.label }}</dt>
+          <dd class="amlist__value t-num">{{ shown(row.value) }}</dd>
+        </div>
+      </dl>
+    </Transition>
   </section>
 </template>
 

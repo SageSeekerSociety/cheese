@@ -22,10 +22,15 @@
  * `lg` 44px（门口页面的单个大按钮、手机上整行宽的提交）。
  * 纯图标按钮传 `icon`，必须同时给 `aria-label`（或 `title`），否则读屏只念「按钮」。
  *
- * 其余属性（`to`、`href`、`type`、`loading`、`disabled`、`block`、
- * `prepend-icon`、`append-icon`、事件）原样透传给 `<v-btn>`。
+ * 图标换了（`icon`、`prepend-icon` 的值变了）会自己叠换过去（`SwapIcon`）。要放别的东西
+ * 用 `prepend` / `append` 插槽，比如折叠箭头 `<FoldChevron>`。
+ *
+ * 其余属性（`to`、`href`、`type`、`loading`、`disabled`、`block`、`append-icon`、事件）
+ * 原样透传给 `<v-btn>`。
  */
 import { computed, useAttrs } from 'vue'
+
+import SwapIcon from '@/components/motion/SwapIcon.vue'
 
 export type ButtonKind = 'primary' | 'secondary' | 'ghost' | 'danger'
 export type ButtonSize = 'sm' | 'md' | 'lg'
@@ -36,10 +41,12 @@ const props = withDefaults(
     size?: ButtonSize
     /** 纯图标按钮：mdi 图标名。给了它就不渲染默认插槽里的文字。 */
     icon?: string
+    /** 文字前面的图标。 */
+    prependIcon?: string
     /** 只对 `danger` 有效：实心红，确认弹窗里那一颗。 */
     solid?: boolean
   }>(),
-  { kind: 'ghost', size: 'md', icon: undefined, solid: false }
+  { kind: 'ghost', size: 'md', icon: undefined, prependIcon: undefined, solid: false }
 )
 
 defineOptions({ inheritAttrs: false })
@@ -78,12 +85,16 @@ if (import.meta.env.DEV && props.icon && !attrs['aria-label'] && !attrs.title) {
     :variant="look.variant"
     :color="look.color"
     :size="vSize"
-    :icon="icon"
+    :icon="icon ? true : undefined"
     class="base-btn"
     :class="[`base-btn--${kind}`, `base-btn--${size}`, { 'base-btn--icon': icon }]"
   >
-    <!-- 纯图标时不能给默认插槽：v-btn 一见到默认插槽就不画 icon 了。 -->
-    <template v-if="!icon" #default><slot /></template>
+    <template v-if="$slots.prepend || prependIcon" #prepend>
+      <slot name="prepend"><SwapIcon v-if="prependIcon" :icon="prependIcon" /></slot>
+    </template>
+    <SwapIcon v-if="icon" :icon="icon" />
+    <slot v-else />
+    <template v-if="$slots.append" #append><slot name="append" /></template>
   </v-btn>
 </template>
 

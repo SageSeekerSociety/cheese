@@ -21,6 +21,8 @@ import { useI18n } from 'vue-i18n'
 
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
+import FoldChevron from '@/components/motion/FoldChevron.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 
 const props = defineProps<{
   /** 现在勾着的编号。顺序照旧，新勾的接在后面 —— 勾一下不该把已有的顺序洗一遍。 */
@@ -138,44 +140,46 @@ function toggle(id: number, on: boolean) {
           {{ t('spaces.teaching.fields.materialsNone') }}
         </span>
         <span class="material-picker__caret">
-          <v-icon :icon="open ? 'mdi-chevron-up' : 'mdi-chevron-down'" size="18" />
+          <FoldChevron :open="open" closed="down" :size="18" />
         </span>
       </div>
 
-      <div v-if="open" class="material-picker__menu">
-        <div class="material-picker__subhead">{{ t('spaces.teaching.fields.materialsLibrary') }}</div>
-        <BaseEmptyState
-          v-if="selectable.length === 0"
-          size="inline"
-          class="material-picker__empty"
-          data-testid="teaching-materials-empty"
-          :title="t('spaces.teaching.fields.materialsEmpty')"
-        />
-        <div v-else class="material-picker__list" data-testid="teaching-materials">
-          <v-checkbox
-            v-for="item in selectable"
-            :key="item.id"
-            :model-value="modelValue.includes(item.id)"
-            :label="item.name"
-            density="compact"
-            hide-details
-            @update:model-value="(on: unknown) => toggle(item.id, on === true)"
+      <FoldTransition :open="open">
+        <div class="material-picker__menu">
+          <div class="material-picker__subhead">{{ t('spaces.teaching.fields.materialsLibrary') }}</div>
+          <BaseEmptyState
+            v-if="selectable.length === 0"
+            size="inline"
+            class="material-picker__empty"
+            data-testid="teaching-materials-empty"
+            :title="t('spaces.teaching.fields.materialsEmpty')"
           />
-        </div>
+          <div v-else class="material-picker__list" data-testid="teaching-materials">
+            <v-checkbox
+              v-for="item in selectable"
+              :key="item.id"
+              :model-value="modelValue.includes(item.id)"
+              :label="item.name"
+              density="compact"
+              hide-details
+              @update:model-value="(on: unknown) => toggle(item.id, on === true)"
+            />
+          </div>
 
-        <template v-if="libraryTo">
-          <v-divider class="material-picker__sep" />
-          <BaseButton
-            kind="ghost"
-            size="sm"
-            class="material-picker__upload"
-            data-testid="teaching-materials-upload"
-            :to="libraryTo"
-          >
-            {{ t('spaces.teaching.fields.materialsUpload') }}
-          </BaseButton>
-        </template>
-      </div>
+          <template v-if="libraryTo">
+            <v-divider class="material-picker__sep" />
+            <BaseButton
+              kind="ghost"
+              size="sm"
+              class="material-picker__upload"
+              data-testid="teaching-materials-upload"
+              :to="libraryTo"
+            >
+              {{ t('spaces.teaching.fields.materialsUpload') }}
+            </BaseButton>
+          </template>
+        </div></FoldTransition
+      >
 
       <div v-if="dangling.length > 0" class="material-picker__dangling" data-testid="teaching-materials-dangling">
         <p class="material-picker__hint">

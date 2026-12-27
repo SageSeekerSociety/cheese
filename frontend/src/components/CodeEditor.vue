@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type * as Monaco from 'monaco-editor'
+import type { LanguageLink } from '../lib/lsp/link'
 
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
@@ -134,12 +135,25 @@ const props = withDefaults(
     readonly?: boolean
     /** 一枚带行号的 chip 指着的那几行：滚到中间并选中，选区的底色就是标记。 */
     lines?: { start: number; end: number } | null
+    /**
+     * The files are a task's checkout, reachable by its language servers: each file is a model
+     * of its own, and a language with a server gets its diagnostics, completion, hover and go to.
+     * Without one the editor holds one model and swaps its text from file to file.
+     */
+    language?: LanguageLink | null
+    /**
+     * Files of the checkout (`language`) this editor keeps while it shows another — a cell's
+     * tabs: going back to one finds its undo history and where it was scrolled as it left them.
+     */
+    keep?: readonly string[]
   }>(),
-  { filename: '', readonly: false, lines: null }
+  { filename: '', readonly: false, lines: null, language: null, keep: () => [] }
 )
 const emit = defineEmits<{
   (e: 'update:modelValue', v: string): void
   (e: 'save'): void
+  /** ⌘/Ctrl-P inside the editor: find a file by name (the browser's print dialog is not wanted). */
+  (e: 'quick-open'): void
 }>()
 
 const host = ref<HTMLElement | null>(null)
@@ -165,6 +179,9 @@ function langFor(name: string): string {
     h: 'c',
     cpp: 'cpp',
     cc: 'cpp',
+    cxx: 'cpp',
+    hpp: 'cpp',
+    hh: 'cpp',
     html: 'html',
     htm: 'html',
     vue: 'html',
@@ -186,17 +203,94 @@ function langFor(name: string): string {
   return map[ext] ?? 'plaintext'
 }
 
+// ---- files of a task's checkout (`language`): one model per file, shared with the other editors
+// showing it, and kept on the task's language servers (`lib/lsp/monaco`, loaded with Monaco).
+// An editor keeps the way it mounted: a link given or taken away later only changes which
+// task's models a linked editor shows.
+let lsp: typeof import('../lib/lsp/monaco') | null = null
+let linked: Monaco.editor.ITextModel | null = null
+/** The file `linked` is. */
+let linkedPath: string | null = null
+/** Models of the files in `keep` this editor showed and still holds, by path. */
+const kept = new Map<string, Monaco.editor.ITextModel>()
+/** Where each kept file was scrolled, its cursor and folds, by path. */
+const views = new Map<string, Monaco.editor.ICodeEditorViewState>()
+/** For each kept file, the text it was last given from outside (`modelValue`), by path. */
+const given = new Map<string, string>()
+let stopOpener: (() => void) | null = null
+
+/** Shows the file's own model in the editor, keeping or letting go of the one it showed before. */
+function showLinkedModel() {
+  const link = props.language
+  if (!editor || !monaco || !lsp || !link) return
+  const previous = linked
+  const previousPath = linkedPath
+  const switching = previousPath !== null && previousPath !== props.filename
+  if (switching && previous) {
+    const view = editor.saveViewState()
+    if (view && props.keep.includes(previousPath)) views.set(previousPath, view)
+  }
+  let held = kept.get(props.filename) ?? null
+  kept.delete(props.filename)
+  // Kept for another task's checkout (the cell moved to another task): not this file.
+  if (held && held.uri.authority !== lsp.modelUri(monaco, link.scope, props.filename).authority) {
+    lsp.closeDocument(held)
+    held = null
+  }
+  const model = held ?? lsp.openDocument(monaco, link, props.filename, langFor(props.filename), props.modelValue)
+  linked = model
+  linkedPath = props.filename
+  applying = true
+  // A kept model holds what the person typed since: it is rewritten only when the text
+  // given from outside is not the one it was given before (the file changed elsewhere).
+  // Rewriting it drops its undo history and where it was scrolled.
+  const stale = held ? given.get(props.filename) !== props.modelValue : model.getValue() !== props.modelValue
+  if (stale && model.getValue() !== props.modelValue) model.setValue(props.modelValue)
+  given.set(props.filename, props.modelValue)
+  if (editor.getModel() !== model) editor.setModel(model)
+  applying = false
+  const view = switching ? views.get(props.filename) : undefined
+  if (view) editor.restoreViewState(view)
+  if (previous) {
+    if (switching && previous !== model && props.keep.includes(previousPath)) kept.set(previousPath, previous)
+    else lsp.closeDocument(previous)
+  }
+  stopOpener?.()
+  stopOpener = lsp.openerFor(monaco, editor, link)
+}
+
+// A file leaves `keep` (its tab closed): its model and view are let go.
+watch(
+  () => props.keep,
+  (keep) => {
+    for (const [path, model] of [...kept]) {
+      if (keep.includes(path)) continue
+      kept.delete(path)
+      lsp?.closeDocument(model)
+    }
+    for (const path of [...views.keys()]) if (!keep.includes(path)) views.delete(path)
+    for (const path of [...given.keys()]) if (!keep.includes(path) && path !== linkedPath) given.delete(path)
+  }
+)
+
 onMounted(async () => {
-  const monaco = await loadMonaco()
+  const [monaco, lspModule] = await Promise.all([
+    loadMonaco(),
+    props.language ? import('../lib/lsp/monaco') : Promise.resolve(null),
+  ])
+  lsp = lspModule
   // Gone while Monaco was on its way (the reader switched file or tab).
   if (unmounted || !host.value) return
   defineCheesexTheme(monaco, isDark.value) // resolve from live CSS vars now that the DOM/styles exist
+  const linkedFiles = !!(lsp && props.language)
   editor = monaco.editor.create(host.value, {
-    value: props.modelValue,
-    language: langFor(props.filename),
+    ...(linkedFiles ? { model: null } : { value: props.modelValue, language: langFor(props.filename) }),
     theme: THEME_NAME,
     readOnly: props.readonly,
     automaticLayout: true, // follow the drawer's resize
+    // Hovers and the completion list are laid out against the window, not the editor's box:
+    // the editor sits in a narrow panel that clips whatever is wider than it.
+    fixedOverflowWidgets: true,
     minimap: { enabled: false }, // too cramped for a side drawer
     fontSize: 12.5,
     fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
@@ -217,6 +311,8 @@ onMounted(async () => {
   })
   // ⌘/Ctrl-S saves without the browser's save dialog.
   editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => emit('save'))
+  editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyP, () => emit('quick-open'))
+  if (linkedFiles) showLinkedModel()
   showLines()
 })
 
@@ -238,11 +334,18 @@ watch(isDark, (dark) => {
   monaco.editor.setTheme(THEME_NAME)
 })
 
-// Switching file → swap content + language, keeping one editor instance.
+// Switching file → swap content + language, keeping one editor instance; with a language link,
+// the file's own model instead.
 watch(
-  () => props.filename,
-  () => {
+  () => [props.filename, props.language] as const,
+  ([filename, link], [prevFilename]) => {
     if (!editor || !monaco) return
+    if (linked) {
+      if (link) showLinkedModel()
+      showLines()
+      return
+    }
+    if (filename === prevFilename) return
     applying = true
     editor.setValue(props.modelValue)
     const model = editor.getModel()
@@ -260,6 +363,10 @@ watch(
 watch(
   () => props.modelValue,
   (v) => {
+    // The text of another file, arriving a moment before its name: that file's own model
+    // takes it (`showLinkedModel`), not the one still on screen.
+    if (linked && props.filename !== linkedPath) return
+    if (linkedPath !== null) given.set(linkedPath, v)
     if (editor && v !== editor.getValue()) {
       applying = true
       editor.setValue(v)
@@ -269,7 +376,11 @@ watch(
 )
 onBeforeUnmount(() => {
   unmounted = true
+  stopOpener?.()
   editor?.dispose()
+  if (linked) lsp?.closeDocument(linked)
+  for (const model of kept.values()) lsp?.closeDocument(model)
+  kept.clear()
 })
 </script>
 

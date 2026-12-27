@@ -10,6 +10,10 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } fro
 
 import DocComments from './DocComments.vue'
 
+import RollingNumber from '@/components/motion/RollingNumber.vue'
+import SlidingMark from '@/components/motion/SlidingMark.vue'
+import SwapIcon from '@/components/motion/SwapIcon.vue'
+import { slideFrom } from '@/components/motion/tokenAnimation'
 import { t } from '@/i18n'
 import { storageGet, storageSet } from '@/lib/browserStorage'
 import { vRovingTabs } from '@/lib/rovingTabs'
@@ -134,9 +138,13 @@ async function locate(id: string) {
   if (thread) filter.value = thread.state
   if (await showComments(true)) commentsRef.value?.locate(id)
 }
-function switchSurface() {
+// 停靠和浮着是同一块东西的两个位置：换过去时从原来那里滑到新的那里。
+async function switchSurface() {
   finishResize(false)
+  const from = aside.value?.getBoundingClientRect()
   floating.value = !floating.value
+  await nextTick()
+  slideFrom(aside.value, from)
 }
 function onEscape(e: KeyboardEvent) {
   if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return
@@ -290,6 +298,7 @@ defineExpose({ open, locate, toggle, close, opened, busy })
             role="tablist"
             :aria-label="t('work.room.comments.filter')"
           >
+            <SlidingMark kind="pill" class="doc-comment-panel__mark" />
             <button
               v-for="kind in ['open', 'resolved'] as const"
               :key="kind"
@@ -301,14 +310,14 @@ defineExpose({ open, locate, toggle, close, opened, busy })
               @click="filter = kind"
             >
               {{ t(`work.room.comments.${kind}`) }}
-              <span class="doc-comment-panel__count">{{ counts[kind] }}</span>
+              <RollingNumber class="doc-comment-panel__count" :value="counts[kind]" />
             </button>
           </div>
           <div class="doc-comment-panel__window-actions">
             <button
               v-if="writable"
               type="button"
-              class="doc-comment-panel__close"
+              class="doc-comment-panel__close pressable pressable--icon"
               :aria-label="t('work.room.comments.write')"
               :title="t('work.room.comments.write')"
               @click="writeOnDocument"
@@ -318,16 +327,16 @@ defineExpose({ open, locate, toggle, close, opened, busy })
             <button
               v-if="canDock"
               type="button"
-              class="doc-comment-panel__close"
+              class="doc-comment-panel__close pressable pressable--icon"
               :aria-label="t(docked ? 'work.room.docTools.float' : 'work.room.docTools.dock')"
               :title="t(docked ? 'work.room.docTools.float' : 'work.room.docTools.dock')"
               @click="switchSurface"
             >
-              <v-icon size="18">{{ docked ? 'mdi-dock-window' : 'mdi-dock-right' }}</v-icon>
+              <SwapIcon size="18" :icon="docked ? 'mdi-dock-window' : 'mdi-dock-right'" />
             </button>
             <button
               type="button"
-              class="doc-comment-panel__close"
+              class="doc-comment-panel__close pressable pressable--icon"
               :disabled="busy"
               :aria-label="t('work.room.docTools.backToDocument')"
               :title="busy ? t('work.room.comments.waitForSend') : t('work.room.docTools.backToDocument')"
@@ -404,21 +413,28 @@ defineExpose({ open, locate, toggle, close, opened, busy })
   box-shadow: var(--shadow-2);
 }
 /* 评论栏出现、收起：侧栏的那一档时长（设计系统 §9.3），从它所在的那一边来、回那一边去；
-   收起快一档。停靠时正文的宽度一下就让出来，栏本身淡进来。 */
+   收起快一档。停靠时正文的宽度一下就让出来，栏本身淡进来；收起时先脱出排版，正文在同一刻
+   拿回宽度，栏在它上面退场。 */
 .doc-comment-panel-enter-active {
   transition:
     opacity var(--dur-slow) var(--ease-out),
     transform var(--dur-slow) var(--ease-out);
 }
 .doc-comment-panel-leave-active {
+  pointer-events: none;
   transition:
-    opacity var(--dur-base) var(--ease-in),
-    transform var(--dur-base) var(--ease-in);
+    opacity var(--dur-quick) var(--ease-in),
+    transform var(--dur-quick) var(--ease-in);
 }
 .doc-comment-panel-enter-from,
 .doc-comment-panel-leave-to {
   opacity: 0;
   transform: translateX(16px);
+}
+.doc-comment-panel:not(.doc-comment-panel--drawer).doc-comment-panel-leave-active {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: var(--z-panel-2);
 }
 .doc-comment-panel--compact.doc-comment-panel-enter-from,
 .doc-comment-panel--compact.doc-comment-panel-leave-to {
@@ -492,10 +508,15 @@ defineExpose({ open, locate, toggle, close, opened, busy })
   outline-offset: -2px;
 }
 .doc-comment-panel__tabs {
+  position: relative;
   display: flex;
   gap: 2px;
 }
+.doc-comment-panel__mark {
+  background: var(--fill);
+}
 .doc-comment-panel__tab {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -509,13 +530,14 @@ defineExpose({ open, locate, toggle, close, opened, busy })
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: background var(--dur-quick) var(--ease-standard);
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    color var(--dur-quick) var(--ease-standard);
 }
-.doc-comment-panel__tab:hover {
+.doc-comment-panel__tab:not([aria-selected='true']):hover {
   background: var(--fill);
 }
 .doc-comment-panel__tab[aria-selected='true'] {
-  background: var(--fill);
   color: var(--ink);
   font-weight: 600;
 }

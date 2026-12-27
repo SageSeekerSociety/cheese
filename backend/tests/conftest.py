@@ -202,6 +202,8 @@ settings.closed_task_stop_interval_s = 0
 settings.platform_model_roles_refresh_interval_s = 0
 # Would ask a gateway for its caps behind the test; the tests about it call it.
 settings.model_spend_cap_alert_interval_s = 0
+# Would read the gateway's route rows behind the test; the tests about it call it.
+settings.gateway_route_audit_interval_s = 0
 # Request limits stay on, set far above anything a test does. Their rate state
 # lives in Redis, which no test resets, and across a suite the same handles
 # ("alice") and the same test client address are reused far faster than any
@@ -367,12 +369,6 @@ class ScriptedSession(Runner):
         )
         self.written: list[dict] = []
 
-    def memory_root(self) -> Path:
-        """This seat's own memory tree, beside its state: a real runner is
-        told its seat's directory by its launch (`runner.memory_root`), and
-        the seats here share one process and its environment."""
-        return self.state.parent / "memory"
-
     async def _write(self, message: dict) -> None:
         self.written.append(message)
         if message.get("type") == "control_request":
@@ -505,6 +501,10 @@ class StubChannel(SeatChannel):
         self.last_resume_session_id: str | None = None
         self.last_retired_session_id: str | None = None
         self.last_prompt: str | None = None
+        #: The machine holds none of the conversations it is asked to resume:
+        #: a session started here starts a new one, as a runner whose
+        #: transcript stayed on another computer does.
+        self.holds_no_conversations = False
         self.reply = "Hello world"
         self._alive = True
         # Fired the moment the transport actually writes, so a test can assert
@@ -558,7 +558,8 @@ class StubChannel(SeatChannel):
                 self.root / str(session.conversation_id) / agent / "runner",
                 self,
                 session.conversation_id,
-                launch.resume_session_id or self.new_session_id,
+                (not self.holds_no_conversations and launch.resume_session_id)
+                or self.new_session_id,
                 agent,
             )
             # Named by the launch that started it, as the screen names a real
@@ -665,7 +666,7 @@ class StubChannel(SeatChannel):
                     session,
                     self.device,
                     state,
-                    # Where it was placed: its room's machine, which a 支线's
+                    # Where it was placed: its room's machine, which a 讨论串's
                     # session shares (`SeatChannel.prepare_session`).
                     str(session.topic_id),
                     runner.actor,
@@ -1157,6 +1158,15 @@ def _session_tmp_per_test(monkeypatch, tmp_path_factory) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _platform_python(monkeypatch) -> None:
+    """A machine a test launches on, or runs a platform program on, is one its
+    connector prepared: it names the Python the platform's programs run on
+    (`place.PLATFORM_PYTHON`), here the one running the tests. A test of a
+    machine without one removes it."""
+    monkeypatch.setenv("CHEESE_PYTHON", sys.executable)
+
+
+@pytest.fixture(autouse=True)
 def _channels_per_test() -> None:
     """``wait_work_idle`` asks every stub channel still alive whether a session
     of its has something unlanded. A channel an earlier test built lives on
@@ -1309,7 +1319,7 @@ def stub_project_forge(monkeypatch, tmp_path):
     """
     from app.domain.project import forge
     from app.domain.project import starter as starter_code
-    from app.domain.repository import forge_files
+    from app.domain.repository import forge_files, kept_work
     from app.domain.review import forge_clients
     from tests.support import git_store
 
@@ -1401,6 +1411,29 @@ def stub_project_forge(monkeypatch, tmp_path):
         if route.startswith("/git/commits/") and route.endswith(".diff"):
             revision = route.removeprefix("/git/commits/").removesuffix(".diff")
             return git_store.git(repo, "show", "--format=", revision)
+        if route.startswith("/git/commits/"):
+            # As Forgejo: one commit by sha or full ref name; 404 (None) when
+            # it names none.
+            found = git_store.run(
+                [
+                    "git",
+                    "show",
+                    "-s",
+                    "--format=%H%n%P%n%cI",
+                    route.removeprefix("/git/commits/") + "^{commit}",
+                ],
+                repo,
+                20,
+                None,
+            )
+            if found.returncode != 0:
+                return None
+            sha, parents, date = found.stdout.splitlines()[:3]
+            return {
+                "sha": sha,
+                "parents": [{"sha": parent} for parent in parents.split()],
+                "commit": {"committer": {"date": date}},
+            }
 
         def commits(revision, *, limit=50, only=None):
             # As GitHub: `path` keeps the commits that changed that file.
@@ -1544,6 +1577,8 @@ def stub_project_forge(monkeypatch, tmp_path):
     monkeypatch.setattr(forge_files, "branch_head", branch_head)
     monkeypatch.setattr(forge_files, "repository_data", repository_data)
     monkeypatch.setattr(forge, "repository_data", repository_data)
+    monkeypatch.setattr(kept_work, "repository_data", repository_data)
+    monkeypatch.setattr(kept_work, "branch_head", branch_head)
     monkeypatch.setattr(forge_clients, "compare_status", compare_status)
 
 

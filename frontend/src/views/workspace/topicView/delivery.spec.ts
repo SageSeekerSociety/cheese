@@ -1,5 +1,7 @@
-// 交付到了、等的是我：右栏停在「概览」时直接打开它那一格；在别的页签时加进那一排、不选中、
-// 带一个点；右栏收着、或者等的不是我时什么都不做。右栏里换页签时，交付和支线回到频道的地址。
+// 交付到了、等的是我：右栏停在「概览」时直接打开它那一格；带页签的右栏在别的页签时加进那一排、
+// 不选中、带一个点；右栏收着、或者等的不是我时什么都不做。右栏里换页签时，交付和讨论串回到频道的
+// 地址。频道页一块一块的那一种没有那一排：打开另一件任务换掉这一件；换到文件、例行事务那几块时
+// 地址不离开打开着的任务和讨论串。
 import type { RoomTask } from '@/cx_types'
 import type { TopicPlace } from './shared'
 
@@ -12,7 +14,9 @@ function row(id: string, reviewer: string, status = 'pending'): RoomTask {
   return { id, card: { id: `c-${id}`, status, reviewer } } as unknown as RoomTask
 }
 
-function setup(over: { place?: TopicPlace; open?: boolean; active?: string; rows?: RoomTask[] } = {}) {
+function setup(
+  over: { place?: TopicPlace; open?: boolean; active?: string; rows?: RoomTask[]; blocks?: boolean } = {}
+) {
   const place = ref<TopicPlace>(over.place ?? { projectId: 'p1', topicId: 'c1' })
   const opened: string[] = []
   const tabs: string[] = []
@@ -30,6 +34,7 @@ function setup(over: { place?: TopicPlace; open?: boolean; active?: string; rows
     setTab: (key) => tabs.push(key),
     toChannelTab: (key) => channelTabs.push(key),
     refreshDelivery: (id) => refreshed.push(id),
+    blocks: () => over.blocks ?? false,
   })
   return { place, delivery, opened, tabs, channelTabs, refreshed }
 }
@@ -104,7 +109,7 @@ describe('右栏里换页签', () => {
     expect(tabs).toEqual([])
   })
 
-  it('在支线里点「支线」：留在这条支线上', () => {
+  it('在讨论串里点「讨论串」：留在这条讨论串上', () => {
     const { delivery, channelTabs, tabs } = setup({ place: { projectId: 'p1', topicId: 'c1', threadId: 'th1' } })
     expect(delivery.shownTab.value).toBe('threads')
     delivery.select('threads')
@@ -138,5 +143,48 @@ describe('几件任务同时开着', () => {
     expect(opened).toEqual(['k1'])
     delivery.close('k1')
     expect(delivery.tabs.value.map((tab) => tab.taskId)).toEqual(['k2'])
+  })
+})
+
+describe('频道页一块一块的那一种', () => {
+  it('打开另一件任务换掉这一件，不在看不见的地方留着', async () => {
+    const { place, delivery } = setup({ blocks: true, place: { projectId: 'p1', topicId: 'c1', reviewTaskId: 'k1' } })
+    place.value = { projectId: 'p1', topicId: 'c1', reviewTaskId: 'k2' }
+    await Promise.resolve()
+    expect(delivery.tabs.value.map((tab) => tab.taskId)).toEqual(['k2'])
+    expect(delivery.shownTab.value).toBe('delivery:k2')
+  })
+
+  it('交付到了而右栏在别的地方：不添一格看不见的', async () => {
+    const { delivery, opened } = setup({ blocks: true, active: 'files' })
+    await delivery.arrived('k1')
+    expect(opened).toEqual([])
+    expect(delivery.tabs.value).toEqual([])
+  })
+
+  it('交付到了而右栏停在「概览」：照样直接打开它', async () => {
+    const { delivery, opened } = setup({ blocks: true })
+    await delivery.arrived('k1')
+    expect(opened).toEqual(['k1'])
+  })
+
+  it('在任务或讨论串的地址上打开文件那一块：地址不离开它们，任务和讨论串照样开着', () => {
+    const onTask = setup({ blocks: true, place: { projectId: 'p1', topicId: 'c1', reviewTaskId: 'k1' } })
+    onTask.delivery.select('files')
+    expect(onTask.channelTabs).toEqual([])
+    expect(onTask.tabs).toEqual(['files'])
+    const onThread = setup({ blocks: true, place: { projectId: 'p1', topicId: 'c1', threadId: 'h1' } })
+    onThread.delivery.select('routines')
+    expect(onThread.channelTabs).toEqual([])
+    expect(onThread.tabs).toEqual(['routines'])
+  })
+
+  it('在任务的地址上点「讨论串」：任务让开，回到频道的地址，开着讨论串', () => {
+    const { delivery, channelTabs } = setup({
+      blocks: true,
+      place: { projectId: 'p1', topicId: 'c1', reviewTaskId: 'k1' },
+    })
+    delivery.select('threads')
+    expect(channelTabs).toEqual(['threads'])
   })
 })

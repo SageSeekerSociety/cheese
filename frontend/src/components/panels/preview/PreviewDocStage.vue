@@ -49,6 +49,7 @@ import PreviewVersionStrip from './PreviewVersionStrip.vue'
 import RevisionList from './RevisionList.vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 import { readerText, SLIDE_SUFFIXES } from '@/lib/fileKind'
 import { usePreviewNarrow } from '@/lib/previewNarrow'
@@ -568,12 +569,13 @@ defineExpose({ snapshot, clearMark })
         </BaseButton>
       </template>
     </div>
-    <RoomFileHistory
-      v-if="showHistory && topicId && previewFile"
-      :file-history="props.fileHistory"
-      :project-id="props.projectId"
-      @mention-click="emit('mention-click', $event)"
-    />
+    <FoldTransition :open="!!(showHistory && topicId && previewFile)">
+      <RoomFileHistory
+        :file-history="props.fileHistory"
+        :project-id="props.projectId"
+        @mention-click="emit('mention-click', $event)"
+      />
+    </FoldTransition>
     <PreviewVersionStrip
       v-if="version && versions"
       :hint="versions.hint.value"
@@ -592,20 +594,22 @@ defineExpose({ snapshot, clearMark })
       @next="goChange(changeIndex + 1)"
     />
 
-    <v-alert v-if="stage.stage === 'shown' && stage.stale" type="warning" density="compact" class="mx-3 mb-2">
-      {{ t('work.room.preview.staleDoc', { error: docError }) }}
-    </v-alert>
-    <!-- 按了「编辑」，但这一份开不了协同（太大、二进制、部署没接）：说一句为什么，
+    <Transition name="m-reveal">
+      <v-alert v-if="stage.stage === 'shown' && stage.stale" type="warning" density="compact" class="mx-3 mb-2">
+        {{ t('work.room.preview.staleDoc', { error: docError }) }}
+      </v-alert>
+      <!-- 按了「编辑」，但这一份开不了协同（太大、二进制、部署没接）：说一句为什么，
          别让那一下看着像什么都没发生。只在这一份还停在阅读视图时摆。 -->
-    <v-alert
-      v-else-if="liveEdit?.refused.value && !liveEdit.editingPath.value"
-      type="warning"
-      density="compact"
-      class="mx-3 mb-2"
-      data-testid="live-refused"
-    >
-      {{ liveEdit.refused.value }}
-    </v-alert>
+      <v-alert
+        v-else-if="liveEdit?.refused.value && !liveEdit.editingPath.value"
+        type="warning"
+        density="compact"
+        class="mx-3 mb-2"
+        data-testid="live-refused"
+      >
+        {{ liveEdit.refused.value }}
+      </v-alert>
+    </Transition>
 
     <PreviewVersionDiff
       v-if="textCompare"

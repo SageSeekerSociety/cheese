@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.write_access import ROUTE_DECIDES
 from app.core import credentials
+from app.core.config import settings
 from app.core.db import get_db
 from app.core.errors import (
     AuthenticationRequiredError,
@@ -18,14 +19,16 @@ from app.core.errors import (
     ForbiddenError,
     GatewayTimeoutError,
     NotFoundError,
+    QuotaExceededError,
 )
+from app.core.request_limits import within_rate
 from app.core.sandbox_auth import (
     held_by_a_machine,
     personal_execution_claims,
     scoped_token_claims,
 )
 from app.core.sentences import say
-from app.domain.agent import dispatch_log, execution
+from app.domain.agent import dispatch_log, execution, private_chat
 from app.domain.agent.device_hub import (
     DeviceCallError,
     DeviceNotReady,
@@ -33,6 +36,7 @@ from app.domain.agent.device_hub import (
     DeviceUnreachable,
 )
 from app.domain.agent.task_checkout import checkout_steps
+from app.domain.agent_session.attachment import attachment
 from app.domain.device import owner_reads
 from app.domain.machine import owner_reads as machine_owner_reads
 from app.domain.machine import session_work
@@ -102,10 +106,125 @@ def _checkpoints(method: str, params: dict) -> bool:
     return method == "control" and params.get("subtype") == "checkpoint"
 
 
+#: The calls that may start a command on the machine: a tool call, a project
+#: server's, and the session's own commands, checkpoints and hooks (``control``).
+_STARTS_WORK = frozenset({"invoke", "mcp", "control"})
+
+
+def _with_caller(method: str, params: dict, caller: dict | None) -> dict:
+    """``params`` as the machine is sent them: a call that may start work
+    names whose it is (``caller``), as the credential it came with says. Set
+    here, over whatever the request said, so the name a command runs under is
+    always the one this route verified."""
+    if method not in _STARTS_WORK:
+        return params
+    named = {key: value for key, value in params.items() if key != "caller"}
+    return named if caller is None else {**named, "caller": caller}
+
+
 class ExecutionRequest(BaseModel):
     method: str
     params: dict = {}
     timeout: float = Field(default=660, gt=0, le=660)
+
+
+#: What a session may ask of its private chat's scratch through the platform:
+#: what a session asks of its executor. Never ``configure_private``, which
+#: sets the container's environment and is the platform's to send
+#: (`private.ensure`).
+_SCRATCH_METHODS = frozenset(
+    {"ping", "context", "context_fs", "invoke", "mcp", "control"}
+)
+
+
+async def _in_scratch(
+    *,
+    topic_id: uuid.UUID,
+    session_id: uuid.UUID,
+    token: str,
+    claims: dict,
+    room,
+    owned,
+    payload: ExecutionRequest,
+    db: AsyncSession,
+) -> dict:
+    """One call of a member's own Claude Code, on its computer, to its private
+    chat's scratch: the container on the platform's session host
+    (`private_chat.relay_targets`), run there with `docker exec`. Reached by
+    the same route as a session's machine (`execute`), once the credential
+    has been checked: a session that holds no machine and whose scratch is
+    relayed executes there.
+
+    Which container is read from where the session runs
+    (``runtime_location["scratch"]``), which the platform wrote when it
+    placed the session; nothing in the call names one. A session calls at
+    most ``private_relay_rate_per_s`` a second, with
+    ``private_relay_rate_burst`` on top: each call is a process on the
+    session host every other session shares.
+
+    A container that is not there — taken to make room for another of its
+    person's chats (`private.make_room`), or gone with its host's restart —
+    is started again, empty, and the call made in it: the scratch is
+    disposable and always the session's to have."""
+    seat = claims.get("a")
+    location = owned.runtime_location or {}
+    scratch = location.get("scratch") or {}
+    resource = str(room.resource_id or room.id)
+    # The session is still placed where this scratch was made for it: the same
+    # generation of a room that is not archived, on the computer the scratch is
+    # relayed to. A credential outlives all three (it is the launch's), and a
+    # call after any of them would start a container nobody releases.
+    if (
+        room.archived
+        or not scratch.get("relayed_to")
+        or scratch.get("topic") != resource
+        or location.get("resource_id") != resource
+        or location.get("session_id") != str(session_id)
+        or location.get("device_id") != scratch["relayed_to"]
+        or claims.get("r") != resource
+    ):
+        # i18n-exempt: read by the executor client on a member's computer, never shown in a room
+        raise ConflictError("Execution generation is no longer current")
+    if payload.method not in _SCRATCH_METHODS:
+        # i18n-exempt: read by the executor client on a member's computer, never shown in a room
+        raise ForbiddenError("This executor operation is not available to the session")
+    await db.commit()
+    if not await within_rate(
+        f"private-relay:{session_id}",
+        settings.private_relay_rate_per_s,
+        settings.private_relay_rate_burst,
+    ):
+        raise QuotaExceededError()
+    deadline = time.monotonic() + payload.timeout
+    trace_id = "execution-" + uuid.uuid4().hex
+    try:
+        return await private_chat.relay(
+            scratch,
+            payload.method,
+            payload.params,
+            timeout=payload.timeout,
+            trace_id=trace_id,
+        )
+    except DeviceCallError as error:
+        if not private_chat.scratch_gone(error):
+            raise
+    await private_chat.ensure_relay(
+        scratch,
+        {
+            "CHEESE_API": scratch["api"],
+            "CHEESE_TOKEN": token,
+            "CHEESE_PROJECT": str(room.project_id),
+            "CHEESE_TOPIC": str(topic_id),
+            **({"CHEESE_AUTHOR": seat} if seat else {}),
+        },
+    )
+    return await private_chat.relay(
+        scratch,
+        payload.method,
+        payload.params,
+        timeout=max(0.001, deadline - time.monotonic()),
+        trace_id=trace_id + "-again",
+    )
 
 
 @router.post(
@@ -148,6 +267,7 @@ async def execute(
         if await owner_reads.personal_owner(db, topic_id) != claims["u"]:
             raise NotFoundError.for_resource("conversation", str(topic_id))
         room_id, place_resource, project_id = topic_id, topic_id, None
+        room = None
     else:
         # `topic_id` is the conversation the credential works — a room or a
         # task; the machine, roster and dispatch log are its room's.
@@ -169,12 +289,18 @@ async def execute(
         if seat and not await owner_reads.topic_member(db, room_id, seat):
             raise ForbiddenError(say("topicMemberOnly"))
         place_resource, project_id = room.resource_id or room.id, room.project_id
-    lease_generation = None
+    # A credential that names a conversation and no session acts for nobody
+    # in it: nothing says which session's work it may touch, so it is
+    # refused as one whose session is gone.
+    owned = session_id = lease_generation = None
     if "session" in claims:
         try:
             session_id = uuid.UUID(claims["session"])
-            lease_generation = uuid.UUID(claims["lease"])
-        except (KeyError, TypeError, ValueError):
+            # A session that holds no machine (a private chat's) was given a
+            # credential with no lease: it is answered by its scratch below,
+            # and refused as naming no execution session anywhere else.
+            lease_generation = uuid.UUID(claims["lease"]) if "lease" in claims else None
+        except (TypeError, ValueError):
             raise AuthenticationRequiredError(
                 "An execution session is required"
             ) from None
@@ -182,24 +308,51 @@ async def execute(
         # A credential reaches only a session of its own conversation.
         if owned is not None and owned.conversation_id != topic_id:
             raise ForbiddenError("This credential works another conversation")
-    else:
-        owned = await owner_reads.legacy_execution(db, topic_id)
-        session_id = owned.id if owned is not None else None
-    lease = owned.work_lease if owned is not None else None
+    held = attachment(owned) if owned is not None else None
+    lease = held.environment if held is not None else None
     if (
+        room is not None
+        and owned is not None
+        and session_id is not None
+        and not lease
+        and ((owned.runtime_location or {}).get("scratch") or {}).get("relayed_to")
+    ):
+        # A member's own Claude Code in a private chat holds no machine: it
+        # executes in its chat's scratch on the session host.
+        return await _in_scratch(
+            topic_id=topic_id,
+            session_id=session_id,
+            token=token,
+            claims=claims,
+            room=room,
+            owned=owned,
+            payload=payload,
+            db=db,
+        )
+    if session_id is not None and lease_generation is None:
+        # i18n-exempt: read by the executor client, never shown in a room
+        raise AuthenticationRequiredError("An execution session is required")
+    # Its sandbox was destroyed or parked since: the environment is still
+    # this session's, and nothing on it answers.
+    released = held is not None and held.released
+    current = not (
         owned is None
         or not lease
         or lease.get("kind") != "device"
-        or lease.get("status", "ready") != "ready"
-        or (
-            lease_generation is not None
-            and lease.get("generation") != str(lease_generation)
-        )
+        or (lease.get("status", "ready") != "ready" and not released)
+        or lease_generation is None
+        or lease.get("generation") != str(lease_generation)
         or not owned.runtime_location
         or owned.runtime_location.get("resource_id") != str(resource_id)
         or claims.get("r") != str(resource_id)
         or place_resource != resource_id
-    ):
+    )
+    if current and released and _checkpoints(payload.method, payload.params):
+        # The turn ended after its sandbox went while idle: there is nothing on
+        # a machine to push, and what it held was pushed by the checkpoint of
+        # the turn that last used it, or kept.
+        return {}
+    if owned is None or lease is None or not current or released:
         raise ConflictError("Execution generation is no longer current")
     if payload.method not in {
         "ping",
@@ -241,6 +394,18 @@ async def execute(
     ):
         raise ForbiddenError("This credential only reads the machine's files")
     target = lease
+    # Who the call is from: the session attached to the machine (its
+    # attachment), the conversation it works and the seat it acts under. A
+    # credential no session holds names nobody: the call is the machine's own.
+    caller = (
+        {
+            "attachment": str(session_id),
+            "conversation": str(topic_id),
+            **({"author": claims["a"]} if claims.get("a") else {}),
+        }
+        if session_id is not None
+        else None
+    )
     if _checkpoints(payload.method, payload.params) and (
         await machine_owner_reads.sandbox_destroyed(
             db, target["device_id"], target.get("resource_id")
@@ -318,7 +483,7 @@ async def execute(
         answer = await execution.call(
             target,
             payload.method,
-            payload.params,
+            _with_caller(payload.method, payload.params, caller),
             trace_id=trace_id,
             timeout=max(0.001, deadline - time.monotonic()),
         )

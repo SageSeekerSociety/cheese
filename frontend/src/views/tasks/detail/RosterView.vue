@@ -14,8 +14,9 @@
           :aria-selected="filter === f.key"
           @click="filter = f.key"
         >
-          {{ f.label }}<span class="t-num">{{ f.count }}</span>
+          {{ f.label }}<RollingNumber :value="f.count" class="t-num" />
         </button>
+        <SlidingMark kind="pill" class="rs__mark" />
       </div>
       <label class="rs__search">
         <v-icon size="16">mdi-magnify</v-icon>
@@ -99,9 +100,13 @@
               />
               <span class="rs__name">{{ row.name }}</span>
               <small v-if="row.teamSize" class="rs__small">{{ t('tasks.roster.teamSize', { n: row.teamSize }) }}</small>
-              <v-icon v-if="row.hasDetails" size="14" class="rs__chev">
-                {{ expanded === row.id ? 'mdi-chevron-up' : 'mdi-chevron-down' }}
-              </v-icon>
+              <FoldChevron
+                v-if="row.hasDetails"
+                :open="expanded === row.id"
+                closed="down"
+                :size="14"
+                class="rs__chev"
+              />
             </button>
           </td>
           <td class="rs__meta t-num">{{ day(row.claimedAt) }}</td>
@@ -171,48 +176,42 @@
             </div>
           </td>
         </tr>
-        <tr v-if="expanded === row.id" class="rs__detail">
-          <td :colspan="cols.length">
-            <dl>
-              <div v-if="row.m.realNameInfo?.realName">
-                <dt>{{ t('tasks.roster.detail.realName') }}</dt>
-                <dd>{{ realNameLine(row.m.realNameInfo) }}</dd>
-              </div>
-              <div v-if="row.m.teamMembers?.length">
-                <dt>{{ t('tasks.roster.detail.teamMembers') }}</dt>
-                <dd>
-                  <span v-for="(member, i) in row.m.teamMembers" :key="i" class="rs__member">
-                    {{
-                      member.isLeader
-                        ? t('tasks.roster.detail.leader', { name: memberName(member) })
-                        : memberName(member)
-                    }}
-                  </span>
-                </dd>
-              </div>
-              <div v-if="row.m.phone">
-                <dt>{{ t('tasks.roster.detail.phone') }}</dt>
-                <dd>{{ row.m.phone }}</dd>
-              </div>
-              <div v-if="row.m.email">
-                <dt>{{ t('tasks.roster.detail.email') }}</dt>
-                <dd>{{ row.m.email }}</dd>
-              </div>
-              <div v-if="row.m.applyReason">
-                <dt>{{ t('tasks.roster.detail.applyReason') }}</dt>
-                <dd>{{ row.m.applyReason }}</dd>
-              </div>
-              <div v-if="row.m.personalAdvantage">
-                <dt>
+        <FoldRow :open="expanded === row.id" :colspan="cols.length" class="rs__detail">
+          <dl>
+            <div v-if="row.m.realNameInfo?.realName">
+              <dt>{{ t('tasks.roster.detail.realName') }}</dt>
+              <dd>{{ realNameLine(row.m.realNameInfo) }}</dd>
+            </div>
+            <div v-if="row.m.teamMembers?.length">
+              <dt>{{ t('tasks.roster.detail.teamMembers') }}</dt>
+              <dd>
+                <span v-for="(member, i) in row.m.teamMembers" :key="i" class="rs__member">
                   {{
-                    row.teamSize ? t('tasks.roster.detail.teamAdvantage') : t('tasks.roster.detail.personalAdvantage')
+                    member.isLeader ? t('tasks.roster.detail.leader', { name: memberName(member) }) : memberName(member)
                   }}
-                </dt>
-                <dd>{{ row.m.personalAdvantage }}</dd>
-              </div>
-            </dl>
-          </td>
-        </tr>
+                </span>
+              </dd>
+            </div>
+            <div v-if="row.m.phone">
+              <dt>{{ t('tasks.roster.detail.phone') }}</dt>
+              <dd>{{ row.m.phone }}</dd>
+            </div>
+            <div v-if="row.m.email">
+              <dt>{{ t('tasks.roster.detail.email') }}</dt>
+              <dd>{{ row.m.email }}</dd>
+            </div>
+            <div v-if="row.m.applyReason">
+              <dt>{{ t('tasks.roster.detail.applyReason') }}</dt>
+              <dd>{{ row.m.applyReason }}</dd>
+            </div>
+            <div v-if="row.m.personalAdvantage">
+              <dt>
+                {{ row.teamSize ? t('tasks.roster.detail.teamAdvantage') : t('tasks.roster.detail.personalAdvantage') }}
+              </dt>
+              <dd>{{ row.m.personalAdvantage }}</dd>
+            </div>
+          </dl>
+        </FoldRow>
       </template>
     </BaseTable>
     <!-- 「额度用量」这几个字第一次出现在这里（评分要点那一页才有它的定义），所以表下
@@ -220,6 +219,27 @@
     <p v-if="!loading && !denied && !failed && visible.length" class="rs__note rs__usage-note">
       {{ t('tasks.roster.usageNote') }}
     </p>
+    <!-- 挂了测试点的题：改了测试点以后，把每人最新那一版按现在这一版再评一次。 -->
+    <div v-if="hasTests && !loading && !denied && !failed && rows.length" class="rs__rejudge">
+      <BaseButton
+        kind="secondary"
+        size="sm"
+        prepend-icon="mdi-refresh"
+        :loading="rejudging"
+        data-testid="roster-rejudge"
+        @click="rejudgeOpen = true"
+        >{{ t('tasks.judge.rejudge.button') }}</BaseButton
+      >
+    </div>
+    <ConfirmDialog
+      v-model="rejudgeOpen"
+      :title="t('tasks.judge.rejudge.title')"
+      :confirm-label="t('tasks.judge.rejudge.confirm')"
+      :loading="rejudging"
+      @confirm="confirmRejudge"
+    >
+      {{ t('tasks.judge.rejudge.body') }}
+    </ConfirmDialog>
 
     <AdaptiveDialog
       v-model="deadlineOpen"
@@ -289,10 +309,15 @@ import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 import BaseLoadError from '@/components/base/BaseLoadError.vue'
 import BaseTable from '@/components/base/BaseTable.vue'
 import BaseTableTh from '@/components/base/BaseTableTh.vue'
+import ConfirmDialog from '@/components/base/ConfirmDialog.vue'
 import { compareBy } from '@/components/base/tableSort'
 import AdaptiveDialog from '@/components/common/AdaptiveDialog.vue'
 import AdaptiveMenu from '@/components/common/AdaptiveMenu.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
+import FoldChevron from '@/components/motion/FoldChevron.vue'
+import FoldRow from '@/components/motion/FoldRow.vue'
+import RollingNumber from '@/components/motion/RollingNumber.vue'
+import SlidingMark from '@/components/motion/SlidingMark.vue'
 import { memberName as rosterName } from '@/lib/agentNames'
 import { calendarDaysAgo, clockTime, dayTimeText } from '@/lib/dateText'
 import { vRovingTabs } from '@/lib/rovingTabs'
@@ -360,6 +385,8 @@ const props = defineProps<{
   failureReason: string | null
   /** 正在批准的那一行。 */
   busyId: number | null
+  /** 正在排「重新评测全部最新提交」。 */
+  rejudging?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -368,7 +395,15 @@ const emit = defineEmits<{
   deadline: [id: number, at: number]
   review: [who: { id: number; name: string }]
   retry: []
+  rejudge: []
 }>()
+
+const rejudgeOpen = ref(false)
+/** 确认了就往上报、关掉确认框；排的时候表下那颗按钮转圈。 */
+function confirmRejudge() {
+  emit('rejudge')
+  rejudgeOpen.value = false
+}
 
 const { t } = useI18n()
 const rowMenu = useRowMenu<number>()
@@ -601,6 +636,7 @@ function saveDeadline() {
 }
 
 .rs__seg {
+  position: relative;
   display: inline-flex;
   flex-wrap: wrap;
   padding: 2px;
@@ -609,6 +645,8 @@ function saveDeadline() {
 }
 
 .rs__seg-item {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   gap: 6px;
   align-items: center;
@@ -616,16 +654,19 @@ function saveDeadline() {
   border-radius: var(--radius-sm);
   color: var(--muted);
   font-size: 13px;
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 
-.rs__seg-item span {
+.rs__seg-item > .t-num {
   color: var(--faint);
   font-size: 12px;
 }
 
-.rs__seg-item--on {
-  background: var(--surface);
+.rs__mark {
   box-shadow: 0 0 0 1px var(--line);
+}
+
+.rs__seg-item--on {
   color: var(--ink);
   font-weight: 600;
 }
@@ -766,7 +807,7 @@ function saveDeadline() {
   justify-content: flex-end;
 }
 
-.rs__grid .rs__detail td {
+.rs__detail {
   padding: 4px 8px 12px 38px;
   background: var(--fill);
   white-space: normal;
@@ -813,5 +854,10 @@ function saveDeadline() {
 .rs__dialog-lead {
   margin: 0 0 12px;
   color: var(--text);
+}
+.rs__rejudge {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
 }
 </style>

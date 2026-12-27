@@ -27,17 +27,20 @@ import { useRowMenu } from '@/composables/useRowMenu'
 import CreateSpaceDialog from './CreateSpaceDialog.vue'
 
 import AdaptiveMenu from '@/components/common/AdaptiveMenu.vue'
+import CountText from '@/components/common/CountText.vue'
 import ProjectAvatar from '@/components/common/ProjectAvatar.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
+import FoldChevron from '@/components/motion/FoldChevron.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 import { storageGetStrings, storageSetJson } from '@/lib/browserStorage'
 import { spaceEntryRoute } from '@/lib/spaceEntry'
-import { countLabel } from '@/lib/topicTree'
 import DisbandTeamDialog from '@/views/teams/DisbandTeamDialog.vue'
 import TransferTeamDialog from '@/views/teams/TransferTeamDialog.vue'
 
 const props = defineProps<{
-  /** 手机上「待办」是底栏的一格，这里就不再列一次。 */
+  /** 手机上「待办」是底栏的一格，这里就不再列一次。桌面上这一行是去 /inbox 的常驻路
+   *  （首页这一格的侧栏头下面不画「首页」那一行）。 */
   inbox?: boolean
   /** 我所在的团队（含自己名下那一个）。 */
   teams: Team[]
@@ -223,7 +226,7 @@ const transferModel = computed({
       :title="t('navigation.inbox')"
     >
       <template v-if="awaiting" #append>
-        <span class="side-nav__count">{{ awaiting > 99 ? '99+' : awaiting }}</span>
+        <span class="side-nav__count"><CountText :value="awaiting" /></span>
       </template>
     </v-list-item>
 
@@ -234,7 +237,7 @@ const transferModel = computed({
           <button
             v-if="newProjectLabel"
             type="button"
-            class="home-nav__subhead-add"
+            class="home-nav__subhead-add pressable pressable--icon"
             :title="newProjectLabel"
             :aria-label="newProjectLabel"
             @click="emit('createProject')"
@@ -266,7 +269,7 @@ const transferModel = computed({
           project.name
         }}</v-list-item-title>
         <template v-if="project.awaiting" #append>
-          <span class="side-nav__count" aria-hidden="true">{{ countLabel(project.awaiting) }}</span>
+          <span class="side-nav__count" aria-hidden="true"><CountText :value="project.awaiting" /></span>
         </template>
       </v-list-item>
       <v-list-item
@@ -292,9 +295,7 @@ const transferModel = computed({
           @contextmenu="teamActions(team).length && rowMenu.open(team.id, $event)"
         >
           <template #prepend>
-            <v-icon size="16" class="home-nav__caret">{{
-              isOpen(team) ? 'mdi-chevron-down' : 'mdi-chevron-right'
-            }}</v-icon>
+            <FoldChevron :open="isOpen(team)" class="home-nav__caret" />
             <!-- 团队头像走 UserAvatar：挑过就画那张，没挑过 / 取不到就画彩色首字母，失败
                  记忆也归它一处管。形状照 GitHub——本人那一行是圆的（person），团队是圆角
                  方块（org），由 UserAvatar 的 kind 决定，这里不再自己写 border-radius。
@@ -332,7 +333,7 @@ const transferModel = computed({
             </AdaptiveMenu>
           </template>
         </v-list-item>
-        <template v-if="isOpen(team)">
+        <FoldTransition :open="isOpen(team)">
           <v-list-item
             v-for="page in TEAM_PAGES"
             :key="page.name"
@@ -342,7 +343,7 @@ const transferModel = computed({
             :to="{ name: page.name, params: { handle: team.handle } }"
             :title="t(page.label)"
           />
-        </template>
+        </FoldTransition>
       </template>
     </template>
     <v-list-item
@@ -455,6 +456,11 @@ const transferModel = computed({
   flex: none;
 }
 
+/* 展开的那几行包在折叠里，最后一行的 4px 不再和下一个小标题的 8px 合并：这里减掉。 */
+.home-nav :deep(.m-fold + .v-list-subheader) {
+  margin-top: 4px;
+}
+
 .home-nav__projects-head :deep(.v-list-subheader__text) {
   flex: 1;
 }
@@ -479,7 +485,9 @@ const transferModel = computed({
   background: none;
   border: 0;
   border-radius: var(--radius-sm);
-  transition: background-color var(--dur-quick) var(--ease-standard);
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    transform var(--dur-quick) var(--ease-out);
 }
 
 .home-nav__subhead-add:hover {

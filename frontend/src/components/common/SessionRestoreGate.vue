@@ -19,7 +19,7 @@ defineEmits<{ retry: []; continue: [] }>()
 </script>
 
 <template>
-  <Transition name="restore-gate">
+  <Transition name="m-fade">
     <div v-if="visible" class="restore-gate" role="status" aria-live="polite">
       <div class="restore-gate__card">
         <v-icon size="28" color="primary">mdi-wifi-alert</v-icon>
@@ -80,13 +80,5 @@ defineEmits<{ retry: []; continue: [] }>()
   gap: 8px;
   align-items: center;
   margin-top: 4px;
-}
-.restore-gate-enter-active,
-.restore-gate-leave-active {
-  transition: opacity var(--dur-base) var(--ease-standard);
-}
-.restore-gate-enter-from,
-.restore-gate-leave-to {
-  opacity: 0;
 }
 </style>

@@ -6,18 +6,22 @@
  */
 import type { LayoutPanelSignal } from './types'
 
+import RollingNumber from '@/components/motion/RollingNumber.vue'
+
 defineProps<{ signal?: LayoutPanelSignal }>()
 </script>
 
 <template>
-  <span v-if="signal?.kind === 'pulse'" class="layout-signal layout-signal--pulse" />
-  <span v-else-if="signal?.kind === 'dot'" class="layout-signal layout-signal--dot" />
-  <span
-    v-else-if="signal?.kind === 'count' && signal.count"
-    class="layout-signal__count"
-    :class="{ 'layout-signal__count--new': signal.fresh }"
-    >{{ signal.count }}</span
-  >
+  <Transition name="m-fade" mode="out-in">
+    <span v-if="signal?.kind === 'pulse'" class="layout-signal layout-signal--pulse" />
+    <span v-else-if="signal?.kind === 'dot'" class="layout-signal layout-signal--dot" />
+    <span
+      v-else-if="signal?.kind === 'count' && signal.count"
+      class="layout-signal__count"
+      :class="{ 'layout-signal__count--new': signal.fresh }"
+      ><RollingNumber :value="signal.count"
+    /></span>
+  </Transition>
 </template>
 
 <style scoped>

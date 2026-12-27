@@ -36,12 +36,10 @@ watch(
 </script>
 
 <template>
-  <!-- Closing reuses VDialog's own Esc and click-outside; no extra button. The named transition
-       gives the 0.3s panel motion (Vuetify's default is just over 0.2s). -->
+  <!-- Closing reuses VDialog's own Esc and click-outside; no extra button. -->
   <v-dialog
     :model-value="props.modelValue"
     :max-width="DIALOG_WIDTH.md"
-    transition="sheet-fade"
     aria-labelledby="ssheet-title"
     @update:model-value="emit('update:modelValue', $event)"
   >
@@ -155,22 +153,5 @@ watch(
   line-height: var(--lh-12);
   color: var(--muted);
   white-space: nowrap;
-}
-</style>
-
-<!-- Deliberately unscoped: the dialog content is rendered by VOverlay through a teleport and never
-     carries this component's scope id. The `sheet-fade` class is used only here. -->
-<style>
-.sheet-fade-enter-active,
-.sheet-fade-leave-active {
-  transition:
-    opacity 0.3s ease,
-    transform 0.3s ease;
-}
-
-.sheet-fade-enter-from,
-.sheet-fade-leave-to {
-  opacity: 0;
-  transform: translateY(8px);
 }
 </style>

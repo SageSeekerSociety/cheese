@@ -211,10 +211,19 @@ const SETTING_VALUES: Record<string, string> = {
 /** 改的是这个人自己的设置（通知设置、频道提醒）或芝士对他的记忆，不是题目草稿。 */
 const isSetting = (edit: AssistantEdit) => edit.kind === 'settings' || edit.kind === 'notify' || edit.kind === 'memory'
 
-/** 芝士记下、改写或忘掉的一条记忆：左边写做了哪一种，右边是它的描述，总能撤销。 */
+/** 芝士记下、改写或忘掉的一条记忆：左边写做了哪一种（撤销了就写已撤销），右边是它的描述。
+ *  记忆全部清除之后，卡上不再有它的描述，也不能撤销。这条记忆之后又被改过（别的回答、整理、
+ *  设置页）也不能撤销：撤销会盖掉后来的修改，卡上说一句为什么。 */
 function memoryView(edit: AssistantEdit): PanelChange {
-  const change = (edit.changed.memory ?? {}) as { label?: string; before?: unknown; after?: unknown }
+  const change = (edit.changed.memory ?? {}) as {
+    label?: string
+    before?: unknown
+    after?: unknown
+    cleared?: boolean
+    moved?: boolean
+  }
   const done = change.after == null ? 'forgotten' : change.before == null ? 'saved' : 'changed'
+  const undone = edit.undone.includes('memory')
   return {
     id: edit.id,
     draft: -edit.id,
@@ -225,13 +234,14 @@ function memoryView(edit: AssistantEdit): PanelChange {
       {
         change: edit.id,
         key: 'memory',
-        label: t(`tasks.assistant.changes.memory.${done}`),
-        value: change.label ?? '',
-        undone: edit.undone.includes('memory'),
+        label: t(`tasks.assistant.changes.memory.${undone ? 'undone' : done}`),
+        value: change.cleared ? t('tasks.assistant.changes.memory.cleared') : change.label ?? '',
+        undone,
       },
     ],
     notes: [],
-    canUndo: edit.undoable,
+    canUndo: edit.undoable && !change.cleared && !change.moved,
+    ...(change.moved && !change.cleared && !undone ? { noUndo: t('tasks.assistant.changes.memory.moved') } : {}),
   }
 }
 

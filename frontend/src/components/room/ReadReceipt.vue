@@ -106,6 +106,7 @@ const columns = computed(() => [
 .rc__pie {
   fill: none;
   stroke: var(--muted);
+  transition: stroke-dasharray var(--dur-base) var(--ease-out);
 }
 .rc__full {
   fill: var(--ok);

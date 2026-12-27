@@ -11,6 +11,7 @@ import type { TaskRelated, TaskSource } from '@/types/taskOrigin'
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import RollingNumber from '@/components/motion/RollingNumber.vue'
 import TodoChecklist from '@/components/panels/TodoChecklist.vue'
 import TaskOutputs from '@/components/task/TaskOutputs.vue'
 import TaskRelatedList from '@/components/task/TaskRelatedList.vue'
@@ -173,7 +174,7 @@ defineExpose({
         <section v-if="checklist.length" class="task-overview__checklist" data-testid="task-checklist">
           <div class="task-overview__checklist-head t-meta">
             <span>{{ t('work.task.checklist', { name: agentName }) }}</span>
-            <span class="task-overview__tally">{{ done }}/{{ checklist.length }}</span>
+            <span class="task-overview__tally"><RollingNumber :value="done" />/{{ checklist.length }}</span>
           </div>
           <TodoChecklist :items="checklist" />
         </section>

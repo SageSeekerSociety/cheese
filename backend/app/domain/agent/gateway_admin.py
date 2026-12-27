@@ -16,6 +16,7 @@ turn 不能因为网关抽风就失败,所以那里把错误吃掉了。管理�
 
 import logging
 from collections.abc import Mapping
+from datetime import datetime
 
 import httpx
 
@@ -82,6 +83,7 @@ from app.domain.agent.gateway_admin_types import (
     AdminModel,
     AdminSource,  # noqa: F401
     ModelUsage,
+    RouteRow,
     UsageWindow,
     catalogue_info,  # noqa: F401
 )
@@ -216,6 +218,35 @@ class GatewayAdmin:
             if isinstance(name, str) and name:
                 groups.setdefault(name, []).append(row)
         return [_admin_model(name, group) for name, group in groups.items()]
+
+    async def route_rows(self) -> list[RouteRow]:
+        """Every database route row with when it was created and last changed.
+
+        The gateway reads them for the backend (``deploy/gateway/route_rows.py``):
+        ``/model/info`` leaves the times out. A row whose fields do not parse is
+        an answer the gateway did not give, so it raises like a missing list.
+        """
+        response = await self._request("GET", "/cheese/route-rows")
+        payload = await self._json(response)
+        rows = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(rows, list):
+            raise GatewayRefused(
+                say("gatewayMissingList", path="/cheese/route-rows", field="data")
+            )
+        try:
+            return [
+                RouteRow(
+                    model_id=str(row["model_id"]),
+                    model_name=str(row["model_name"]),
+                    created_at=datetime.fromisoformat(row["created_at"]),
+                    updated_at=datetime.fromisoformat(row["updated_at"]),
+                )
+                for row in rows
+            ]
+        except (KeyError, TypeError, ValueError) as exc:
+            raise GatewayRefused(
+                say("gatewayMissingList", path="/cheese/route-rows", field="data")
+            ) from exc
 
     async def keys(self) -> list[AdminKey]:
         """全部虚拟 key,分页取完。项目额度这一列就落在这里的 ``max_budget`` 上。"""

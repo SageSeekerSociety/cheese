@@ -39,7 +39,7 @@ const url = computed(() => (props.link ? `${window.location.origin}/team-invites
 </script>
 
 <template>
-  <section class="settings-card">
+  <section id="team-join" class="settings-card">
     <h2 class="settings-card__title join__title">{{ t('teams.settings.joinTitle') }}</h2>
     <p v-if="error" role="alert" class="t-body c-danger join__error">{{ error }}</p>
 

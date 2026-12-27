@@ -29,6 +29,9 @@ export function useZoomPan(
   /** 一倍下这张图（没转的那个元素）摆多大。字节到之前是 0。 */
   const fitted = ref({ w: 0, h: 0 })
   const moving = ref(false)
+  /** 滚轮正在滚：和手指按着一样要 1:1 跟手，停下来才算完。 */
+  const wheeling = ref(false)
+  let wheelEnd = 0
 
   /** 此刻按着的每一根手指/鼠标。一根是拖，两根是捏。 */
   const pointers = new Map<number, { x: number; y: number }>()
@@ -106,6 +109,9 @@ export function useZoomPan(
 
   function onWheel(event: WheelEvent) {
     event.preventDefault()
+    wheeling.value = true
+    window.clearTimeout(wheelEnd)
+    wheelEnd = window.setTimeout(() => (wheeling.value = false), 120)
     const middle = centre()
     zoomTo(scale.value * Math.exp(-event.deltaY * 0.0015), event.clientX - middle.x, event.clientY - middle.y)
   }
@@ -188,6 +194,8 @@ export function useZoomPan(
     offset,
     fitted,
     moving,
+    wheeling,
+    centre,
     fit,
     reset,
     step,

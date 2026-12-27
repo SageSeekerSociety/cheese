@@ -22,7 +22,7 @@ import { DEMO_FENCES, renderDemo, demoText, replaceFences, countFences, register
 import { homePage } from './src/home.mjs'
 import { BASE, SITE, PLATFORM } from './src/where.mjs'
 import { selectSuites } from './src/ci-scope.mjs'
-import { fitIndex, limitBreach, indexTextOf } from './src/memory-limits.mjs'
+import { renderIndex, breach } from './src/memory-limits.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const REPO = path.resolve(HERE, '../..')
@@ -461,25 +461,27 @@ function checkCi(pathSets) {
 }
 checkCi(CI_SAMPLES)
 
-// The memory limits, straight out of `backend/app/domain/memory/files.py`.
+// The memory limits, straight out of `backend/app/domain/memory/` (`files.py`
+// for the numbers and `breach`, `index.py` for the injection budget).
 const memory = gen('memory_limits.py')
 registerSource('memory-limits', {
   origin: 'backend/app/domain/memory/files.py',
   constants: memory.constants,
-  linePrefix: memory.linePrefix,
+  lineOverhead: memory.lineOverhead,
+  scope: memory.scope,
 })
 {
-  const limits = { ...memory.constants, linePrefix: memory.linePrefix }
+  const limits = { ...memory.constants, lineOverhead: memory.lineOverhead, scope: memory.scope }
   for (const c of memory.indexCases) {
-    const mine = fitIndex(limits, indexTextOf(limits, c.lines, c.lineBytes))
-    for (const key of ['keptLines', 'keptBytes', 'truncated', 'oldLines', 'oldBytes']) {
-      if (mine[key] !== c[key]) fail(`Memory limits: an index of ${c.lines} lines × ${c.lineBytes} bytes — the page says ${key}=${mine[key]}, fit_index() says ${c[key]} (src/memory-limits.mjs)`)
+    const mine = renderIndex(limits, c.rows, c.lineBytes)
+    for (const key of ['keptLines', 'keptBytes', 'truncated']) {
+      if (mine[key] !== c[key]) fail(`Memory limits: ${c.rows} memories × ${c.lineBytes}-byte index lines — the page says ${key}=${mine[key]}, render_index() says ${c[key]} (src/memory-limits.mjs)`)
     }
   }
-  const say = (what, mine, real) => { if (!!mine !== real) fail(`Memory limits: ${what} — the page says ${mine ? 'refused' : 'accepted'}, limit_breach() says ${real ? 'refused' : 'accepted'} (src/memory-limits.mjs)`) }
-  const indexName = memory.constants.INDEX_NAME || 'MEMORY.md'
-  for (const c of memory.lineCases) say(`an index line of ${c.chars} characters, ${c.alreadyInIndex ? 'already in the index' : 'new'},`, limitBreach(limits, { name: indexName, newLineChars: c.chars, alreadyInIndex: c.alreadyInIndex }), c.rejected)
-  for (const c of memory.bodyCases) say(`a body of ${c.chars} characters,`, limitBreach(limits, { name: 'a-thing.md', bodyChars: c.chars, indexName }), c.rejected)
+  for (const c of memory.entryCases) {
+    const mine = breach(limits, { name: c.name, description: c.description, body: c.body, talk: c.talk, isNew: c.new })
+    if (!!mine !== c.refused) fail(`Memory limits: a ${c.new ? 'new' : 'changed'} ${c.talk ? 'communication ' : ''}memory with a ${c.name}-character name, ${c.description}-character description and ${c.body}-character body — the page says ${mine ? 'refused' : 'accepted'}, breach() says ${c.refused ? 'refused' : 'accepted'} (src/memory-limits.mjs)`)
+  }
 }
 
 // The 原理分解 figures' constants, grepped out of the code that enforces them by

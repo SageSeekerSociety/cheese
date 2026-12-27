@@ -18,7 +18,7 @@ test.describe("Login", () => {
 
     await expect(page.getByText("登录成功")).toBeVisible();
     await page
-      .getByTestId("sidebar-home")
+      .getByTestId("sidebar-frame-top")
       .waitFor();
     const accessToken = await page.evaluate(() =>
       localStorage.getItem("accessToken"),
@@ -136,7 +136,7 @@ test.describe("English login", () => {
     // what the account keeps from now on.
     await expect(page.getByText("Signed in", { exact: true })).toBeVisible();
     await page
-      .getByTestId("sidebar-home")
+      .getByTestId("sidebar-frame-top")
       .waitFor();
     const accessToken = await page.evaluate(() =>
       localStorage.getItem("accessToken"),

@@ -2,9 +2,10 @@
 // 新手引导：一个项目都没有、也没走过引导的人登录后落在这里（router/home.ts
 // `landingForMember`），帮助菜单「新手引导」带 `?again=1` 再走一遍。
 //
-// 画面在 WelcomeView.vue。这一页接住它交出来的回答：建项目
-// （`POST /users/me/onboarding`），附上文件、把第一句请求写进「综合」的输入框，然后
-// 进「综合」，新手引导的浮窗接着带（composables/useProjectTour.ts）。
+// 画面在 WelcomeView.vue。这一页接住它交出来的回答（`POST /users/me/onboarding`）：
+// 人成为「新手题」空间的成员，然后进那个空间自己挑一道题；在题目页领了，项目建好、
+// 「综合」的输入框里写好第一句，新手引导的浮窗接着带（composables/useProjectTour.ts）。
+// 跳过引导的人进一个以名字命名的项目，空间照样在侧栏里。
 import type { WelcomeFinish } from './WelcomeView.vue'
 
 import { ref } from 'vue'
@@ -12,10 +13,10 @@ import { useRouter } from 'vue-router'
 
 import WelcomeView from './WelcomeView.vue'
 
-import { finishOnboarding, uploadAttachment } from '@/api'
+import { finishOnboarding } from '@/api'
+import { changesSpaces } from '@/api/spacesChanged'
 import { t } from '@/i18n'
 import { storageSetJson } from '@/lib/browserStorage'
-import { saveComposerDraft } from '@/lib/composerDrafts'
 import { refreshProjects } from '@/query/projects'
 import AccountService from '@/services/account'
 
@@ -25,26 +26,24 @@ const me = AccountService.user
 const busy = ref(false)
 const failure = ref('')
 
-async function finish({ answers, skipAll, draft, files }: WelcomeFinish) {
+async function finish({ answers, skipAll }: WelcomeFinish) {
   busy.value = true
   failure.value = ''
   try {
-    const done = await finishOnboarding(answers)
+    const done = await changesSpaces(finishOnboarding(answers))
     rememberOnAccount(answers, skipAll)
-    const room = done.root_topic_id
-    if (room) {
-      const atts = []
-      for (const file of files) atts.push(await uploadAttachment(room, file))
-      // 第一句点名建好的项目里实际的默认队友：直接回车只发给成员，没被点名的队友不会接。
-      const said = draft ? `@${done.teammate} ${draft}` : ''
-      if (said || atts.length) saveComposerDraft(room, { draft: said, reply: null, atts })
+    if (done.project_id) {
+      // 跳过了引导：进那个以名字命名的项目。
+      await refreshProjects()
+      await router.replace(
+        done.root_topic_id
+          ? { name: 'workspace-topic', params: { projectId: done.project_id, topicId: done.root_topic_id } }
+          : { name: 'workspace-project', params: { projectId: done.project_id } }
+      )
+    } else {
+      // 去新手题空间自己挑一道：在题目页领了，项目才建出来。
+      await router.replace({ name: 'SpacesDetail', params: { spaceId: String(done.space_id) } })
     }
-    await refreshProjects()
-    await router.replace(
-      room
-        ? { name: 'workspace-topic', params: { projectId: done.project_id, topicId: room } }
-        : { name: 'workspace-project', params: { projectId: done.project_id } }
-    )
   } catch (e) {
     failure.value = t('welcome.failed', { reason: e instanceof Error ? e.message : String(e) })
   } finally {

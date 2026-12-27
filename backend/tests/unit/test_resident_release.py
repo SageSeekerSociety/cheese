@@ -442,6 +442,42 @@ def test_one_seats_busy_transcript_does_not_delay_an_idle_seats_release(tmp_path
     assert not (busy_seat / "remote-execution/client.py").exists()
 
 
+def test_a_seat_mid_turn_in_its_own_transcripts_is_not_released_under(tmp_path):
+    """Each seat keeps its transcripts in its own config directory
+    (`device_launch`). A seat whose session is mid-turn there keeps the
+    helpers its tool calls are running in, as when they were the room's."""
+    sources = {
+        "client.py": "released",
+        "proxy.js": "__EXECUTION_CONFIG__",
+        "cheese.py": CHEESE,
+    }
+    seats = {}
+    for name, last in (
+        ("idle", {"type": "assistant", "message": {"stop_reason": "end_turn"}}),
+        ("busy", {"type": "user", "message": {"content": "work"}}),
+    ):
+        seat = tmp_path / ".cheese/seats" / name
+        directory = seat / "remote-session"
+        directory.mkdir(parents=True)
+        (directory / "execution.json").write_text("{}")
+        (directory / "settings.json").write_text("{}")
+        (seat / "remote-execution").mkdir()
+        (seat / "remote-execution/client.py").write_text("previous")
+        transcript = seat / ".claude/projects/work" / f"{name}.jsonl"
+        transcript.parent.mkdir(parents=True)
+        transcript.write_text(
+            json.dumps({"type": "user", "message": {"content": "go"}})
+            + "\n"
+            + json.dumps(last)
+            + "\n"
+        )
+        seats[name] = seat
+
+    assert release.stage(str(tmp_path), sources, str(seats["busy"]), "busy")["busy"]
+    assert (seats["busy"] / "remote-execution/client.py").read_text() == "previous"
+    assert release.stage(str(tmp_path), sources, str(seats["idle"]), "idle")["changed"]
+
+
 class _Runner:
     """A hub whose `call_executor` answers the way the screen's runner does.
 

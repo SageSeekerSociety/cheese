@@ -18,6 +18,7 @@ import SiteTurnHead from './SiteTurnHead.vue'
 
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 import BaseLoadError from '@/components/base/BaseLoadError.vue'
+import SlidingMark from '@/components/motion/SlidingMark.vue'
 import { t } from '@/i18n'
 
 const props = withDefaults(
@@ -170,6 +171,7 @@ async function switchView(mode: 'overview' | 'raw') {
       >
         <template #actions>
           <div class="site-view" role="group" :aria-label="t('work.room.site.view')">
+            <SlidingMark kind="pill" class="site-view__mark" />
             <button type="button" :aria-pressed="viewMode === 'overview'" @click="switchView('overview')">
               {{ t('work.room.site.overview') }}
             </button>
@@ -203,34 +205,36 @@ async function switchView(mode: 'overview' | 'raw') {
       <div v-if="transcript.length === 0" :id="logId" :role="agents.length > 1 ? 'tabpanel' : undefined">
         <BaseEmptyState :title="t('work.room.site.empty')" />
       </div>
-      <div v-else :id="logId" class="site-log pa-3" :role="agents.length > 1 ? 'tabpanel' : undefined">
-        <div v-if="hasOlder" class="site-older">
-          {{ loadingOlder ? t('work.room.site.loadingOlder') : t('work.room.site.older') }}
+      <Transition v-else name="m-fade" appear>
+        <div :id="logId" class="site-log pa-3" :role="agents.length > 1 ? 'tabpanel' : undefined">
+          <div v-if="hasOlder" class="site-older">
+            {{ loadingOlder ? t('work.room.site.loadingOlder') : t('work.room.site.older') }}
+          </div>
+          <section
+            v-for="turn in turns"
+            :key="turn.key"
+            class="turn"
+            :data-turn-id="turn.key"
+            :class="{ 'turn--loose': turn.loose }"
+          >
+            <SiteTurnHead
+              v-if="!turn.loose"
+              :turn="turn"
+              :who="turnWho(turn.entries)"
+              :live="working && turn.key in (runningTurns ?? {})"
+              :starts-at-ms="turnStarts[turn.key]"
+            />
+            <SiteRecordTree
+              :nodes="recordTree(viewMode === 'raw' ? turn.entries : overviewRecords(turn.entries))"
+              :raw="viewMode === 'raw'"
+              :load-image="loadImage"
+              :member-names="memberNames"
+              :arrived="arrived"
+              @settle="arrived.delete($event)"
+            />
+          </section>
         </div>
-        <section
-          v-for="turn in turns"
-          :key="turn.key"
-          class="turn"
-          :data-turn-id="turn.key"
-          :class="{ 'turn--loose': turn.loose }"
-        >
-          <SiteTurnHead
-            v-if="!turn.loose"
-            :turn="turn"
-            :who="turnWho(turn.entries)"
-            :live="working && turn.key in (runningTurns ?? {})"
-            :starts-at-ms="turnStarts[turn.key]"
-          />
-          <SiteRecordTree
-            :nodes="recordTree(viewMode === 'raw' ? turn.entries : overviewRecords(turn.entries))"
-            :raw="viewMode === 'raw'"
-            :load-image="loadImage"
-            :member-names="memberNames"
-            :arrived="arrived"
-            @settle="arrived.delete($event)"
-          />
-        </section>
-      </div>
+      </Transition>
     </template>
   </div>
 </template>
@@ -258,19 +262,24 @@ async function switchView(mode: 'overview' | 'raw') {
   border-bottom: 0;
 }
 .site-view {
+  position: relative;
   display: flex;
   gap: 2px;
 }
+.site-view__mark {
+  background: var(--fill);
+}
 .site-view button {
+  position: relative;
   min-height: 28px;
   padding: 2px 8px;
   border-radius: var(--radius-sm);
   color: var(--muted);
   font-size: 13px;
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 .site-view button[aria-pressed='true'] {
   color: var(--ink);
-  background: var(--fill);
 }
 .site-view button:focus-visible {
   outline: 2px solid var(--focus-ring);

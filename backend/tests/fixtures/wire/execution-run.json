@@ -1,0 +1,38 @@
+{
+  "type": "execution.run",
+  "origin": "server",
+  "why": "The backend runs one program on a machine and reads back everything it prints, uncapped, as the execution.data frames an execution.call is answered with: an own-seat private chat's command reaches its scratch container on the session host through `docker exec` this way, and the one-shot exec's 1 MiB cap would clip a large file read.",
+  "frame": {
+    "t": "execution.run",
+    "id": "execution-5d1e8c0b7a4f4e2c9b3a1d2e3f405162",
+    "command": [
+      "docker",
+      "exec",
+      "-i",
+      "cheese-private-3c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f",
+      "python3",
+      "/opt/cheese/runtime.py",
+      "request",
+      "--state",
+      "/work/.runtime"
+    ],
+    "stdin": "{\"method\": \"invoke\", \"params\": {\"id\": \"7b2e4c90-1f3a-4d5b-8c6e-9a0b1c2d3e4f\", \"tool\": \"Read\", \"args\": {\"file_path\": \"/work/notes.md\"}}}",
+    "timeout": 660
+  },
+  "meaning": {
+    "call_id": "execution-5d1e8c0b7a4f4e2c9b3a1d2e3f405162",
+    "command": [
+      "docker",
+      "exec",
+      "-i",
+      "cheese-private-3c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f",
+      "python3",
+      "/opt/cheese/runtime.py",
+      "request",
+      "--state",
+      "/work/.runtime"
+    ],
+    "input": "{\"method\": \"invoke\", \"params\": {\"id\": \"7b2e4c90-1f3a-4d5b-8c6e-9a0b1c2d3e4f\", \"tool\": \"Read\", \"args\": {\"file_path\": \"/work/notes.md\"}}}",
+    "timeout_seconds": 660
+  }
+}

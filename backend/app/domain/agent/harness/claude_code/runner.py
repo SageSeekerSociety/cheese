@@ -41,9 +41,9 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
-import tempfile
 import time
 import traceback
 import uuid
@@ -51,7 +51,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from app.domain.agent.harness import CLAUDE_CODE
-from app.domain.agent.harness.claude_code import compaction, stuck
+from app.domain.agent.harness.claude_code import compaction, grant, restore, stuck
 from app.domain.agent.harness.claude_code.journal import Journal
 from app.domain.agent.harness.claude_code.processes import (
     end,
@@ -63,23 +63,7 @@ from app.domain.agent.harness.driven import lifecycle, runner
 if sys.platform == "win32":
     # Shipped at the archive's root (`driven/bundle.py`).
     import portable
-from app.domain.memory.files import (
-    INDEX_NAME,
-    PRIVATE_PREFIX,
-    TEAM_PREFIX,
-    MemoryFileError,
-    check_scoped_path,
-    conflict_path,
-    private_owner,
-    rejected_path,
-)
-from app.domain.memory.tree import (
-    BULK_DELETE_MIN,
-    BULK_DELETE_RATIO,
-    sync_tree,
-    withdrawn_prefixes,
-)
-from app.domain.session_record.privacy import hidden_input
+from app.domain.session_record.privacy import NO_OWNER, hidden_input
 
 # One stdout line can carry a whole tool result (Claude Code caps those at about
 # 30,000 characters) or an image the session was handed. A line over the limit
@@ -102,6 +86,20 @@ COMMAND_TIMEOUT_S = 120.0
 # How long a new turn waits to see the project's context as it is now before it
 # starts on what the session already has.
 CATCH_UP_TIMEOUT_S = 30.0
+# How long a session started holding its machine whole waits to hear it still
+# does before a turn starts (`grant`): well inside the 30 s the build waits for
+# its turn hook's answer before it blocks the turn itself.
+GRANT_WAIT_S = 5.0
+# How long a session started holding its machine whole waits for the build to
+# take its turn hook before it ends the session (`grant.Gate.register`): the
+# waits a launch itself allows before the build reads its input, a platform
+# endpoint waited out while a deploy recreates it
+# (`executor_transport.CONNECT_RETRY_WINDOW_S`, 180 s) and the build's servers
+# coming up (`mcp_gateway.STARTUP_S`, 300 s), end to end. It is inside
+# the 660 s the platform waits for a send (`device_hub.call_executor`), so a
+# build that lives on without answering has its input reported never read
+# before the platform gives up on the send.
+HOOK_WAIT_S = 480.0
 TAIL_POLL_S = 0.5
 # How long the runner keeps what it recorded, and how often it looks.
 RETENTION_S = 7 * 24 * 3600
@@ -130,6 +128,15 @@ LAUNCH = "CHEESE_RUNNER_LAUNCH"
 #: The conversation the platform no longer continues (`SessionStart.retired`):
 #: a start does not take it up, not even from this runner's own record.
 RETIRED_ENV = "CHEESE_RETIRED_SESSION"
+#: The conversation it resumes, as the platform rebuilt it from its record
+#: (`restore`): where to fetch it, and its sha256 and size.
+RESTORE_URL_ENV = "CHEESE_RESTORE_URL"
+RESTORE_SHA256_ENV = "CHEESE_RESTORE_SHA256"
+RESTORE_SIZE_ENV = "CHEESE_RESTORE_SIZE"
+#: What the journal keeps of the restore a start laid down, by its sha256:
+#: a start handed the same one again (its screen started anew from the same
+#: launch) does not lay it over what the conversation said since.
+RESTORED = "restored"
 #: The launch whose agent process has not had its ending reported yet: set when
 #: a process starts, cleared once its ``exited`` is in the outbox. Still set
 #: when a runner starts, it names a process that died with its runner.
@@ -150,6 +157,30 @@ RECORDS_TAKEN = "records_taken"
 # `executor_transport.SESSION_SOCKET`, which reads it: that file ships to the
 # session host on its own and cannot import this one.
 SESSION_SOCKET = "CHEESE_SESSION_SOCKET"
+#: The launch script's marks of its own steps, ``"<epoch seconds> <phase>;"``
+#: each, this launch's only (`machine_launcher`'s ``cheese_launch_phase``).
+LAUNCH_MARKS = "CHEESE_LAUNCH_MARKS"
+#: Where the executor client's bootstrap appends its marks, one
+#: ``"<epoch seconds> <phase>"`` per line. The same name as
+#: `remote_execution.client.LAUNCH_MARKS_FILE`, which ships on its own.
+LAUNCH_MARKS_FILE = "CHEESE_LAUNCH_MARKS_FILE"
+#: What a phase may be called: a mark is a name and a time, never a path or text.
+_PHASE = re.compile(r"[a-z0-9_]{1,40}")
+
+
+def launch_marks(lines: list[str]) -> list[tuple[float, str]]:
+    """The ``(epoch seconds, phase)`` marks in ``lines``; anything else is
+    skipped. Bash writes its clock with the locale's decimal separator."""
+    marks = []
+    for line in lines:
+        at, _, phase = line.strip().partition(" ")
+        if not _PHASE.fullmatch(phase):
+            continue
+        try:
+            marks.append((float(at.replace(",", ".")), phase))
+        except ValueError:
+            continue
+    return marks
 
 
 def ended(launch: str) -> str:
@@ -201,9 +232,14 @@ def sessions_on(config_dir: Path, agent_handle: str | None) -> list[int]:
             ):
                 found.append(int(entry.name))
         return found
+    # By path, as the session's shell is: the runner runs as the machine's owner
+    # outside the room's sandbox, and runs nothing it finds by name.
     try:
         listing = subprocess.run(
-            ["ps", "-axo", "pid=,comm="], capture_output=True, text=True, timeout=10
+            ["/bin/ps", "-axo", "pid=,comm="],
+            capture_output=True,
+            text=True,
+            timeout=10,
         ).stdout
     except (OSError, subprocess.TimeoutExpired):
         return found
@@ -213,7 +249,7 @@ def sessions_on(config_dir: Path, agent_handle: str | None) -> list[int]:
             continue
         try:
             detail = subprocess.run(
-                ["ps", "eww", "-p", pid, "-o", "command="],
+                ["/bin/ps", "eww", "-p", pid, "-o", "command="],
                 capture_output=True,
                 text=True,
                 timeout=10,
@@ -251,6 +287,471 @@ def end_left_agent(state: Path) -> None:
         # The pid names a later process now; only what the agent left counts.
         pids = [p for p in pids if p != pid]
     portable.terminate(pids)
+
+
+#: Beside the seats in a room's seats directory, what only the runner writes:
+#: which agent took up which of the room's conversations (`_claim`), and which
+#: agents each seat was launched for (`_record_agent`). No session's sandbox
+#: can write there: the room's sees an empty read-only directory in its place
+#: (`confinement`), and a seat's sees its own seat alone (`namespace._keep_only`).
+#: Neither is a seat's name, which is hex (`place.seat_name`).
+CLAIMS_DIR = ".claimed"
+#: Beside a claim, that the conversation was taken up whole (`_from_room`):
+#: what the room's directory holds of it is not looked at again. The room's
+#: sandbox can write there, and nothing it writes later reaches a seat. No
+#: session id has a dot in it (`_SESSION_NAME`).
+TAKEN = ".taken"
+AGENTS_DIR = ".agents"
+#: A copy of `place.SEATS_DIR`: this module travels in the runner archive.
+SEATS_DIR = "seats"
+#: The agent a session is launched for, by its instance id
+#: (`gateway_usage._model_kwargs`): one agent under every seat it has had.
+AGENT_ENV = "CHEESE_AGENT_INSTANCE"
+#: The journal's record of the agent its runner last started for: the
+#: conversation the journal names is that agent's (`Runner.start`).
+JOURNAL_AGENT = "agent"
+_SESSION_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+# Windows has no links an account makes without being granted it, and no flag.
+_NO_FOLLOW = getattr(os, "O_NOFOLLOW", 0)
+
+# A file of a conversation being written aside before it is renamed into place
+# (`_staged`): none of the conversation's until then.
+_STAGED = re.compile(r"\..+\.[0-9]+\.incoming")
+
+
+def agent_id(value: str | None) -> str | None:
+    """The agent instance id ``value`` names (`AGENT_ENV`), or None."""
+    try:
+        return str(uuid.UUID(value)) if value else None
+    except ValueError:
+        return None
+
+
+def adopt_room_transcripts(
+    config_dir: Path,
+    room: str | None,
+    session_ids: list[str | None],
+    agent: str | None = None,
+) -> None:
+    """Bring these conversations into this seat's own transcripts, before
+    anything asks whether they are there: from the room's directory, and from
+    another seat of the same agent.
+
+    A seat keeps its own transcripts (`device_launch`), and its session sees
+    nothing of the room's directory (`client._seat_only`), where the seats'
+    transcripts were all kept before. Only the conversations this seat goes on
+    with are taken from there, each by one agent: it is claimed for that agent
+    before anything of it is taken (`_claim`), so another agent offered the
+    same one leaves it, under another seat or under this one, and a take that
+    stopped is finished at the agent's next start.
+
+    ``agent`` is the agent this seat is launched for (`AGENT_ENV`), recorded
+    for the seat. An agent that comes to a seat of its own after acting under
+    the room's seat (`queries._seat_of`) goes on with the conversation it had
+    there, and one that comes back to a seat goes on with what it said since
+    under another (`_from_own_seat`). A seat recorded for another agent, or
+    for none, gives nothing.
+
+    Only what the seat lacks is brought in (`_take`), and nothing is followed
+    through a link, at any level, on either side."""
+    projects = config_dir / "projects"
+    seat, seats = config_dir.parent.name, config_dir.parent.parent
+    # A config directory that is no seat's (`device_launch` puts every one at
+    # `<home>/.cheese/seats/<seat>/.claude`) has nowhere a claim is safe.
+    if seats.name != SEATS_DIR or not projects.is_dir():
+        return
+    if not _plain_below(projects, seats):
+        return
+    wanted = [
+        session_id
+        for session_id in dict.fromkeys(filter(None, session_ids))
+        if _SESSION_NAME.fullmatch(session_id)
+    ]
+    agent = agent_id(agent)
+    if agent is not None:
+        _record_agent(seats, seat, agent)
+    for session_id in wanted:
+        _drop_staged(projects, session_id)
+    if room and Path(room).is_dir():
+        _from_room(Path(room), projects, seats, seat, agent, wanted)
+    if agent is not None:
+        for session_id in wanted:
+            _from_own_seat(seats, seat, agent, session_id, projects)
+
+
+def _from_room(
+    room_dir: Path,
+    projects: Path,
+    seats: Path,
+    seat: str,
+    agent: str | None,
+    wanted: list[str],
+) -> None:
+    if room_dir.resolve() == projects.resolve():
+        # A seat still linked to the room's directory (`device_launch`).
+        return
+    # From the room's home down (`<home>/.claude/projects`).
+    if not _plain_below(room_dir, room_dir.parent.parent):
+        return
+    for session_id in wanted:
+        pieces = _pieces(room_dir, session_id)
+        if not pieces or not _claim(seats, session_id, seat, agent):
+            continue
+        taken = seats / CLAIMS_DIR / f"{session_id}{TAKEN}"
+        if os.path.lexists(taken):
+            continue
+        # Its transcript last: until it is there, the seat does not have the
+        # conversation (`transcript`), and the next start takes it up again.
+        for piece in sorted(pieces, key=lambda piece: not piece.is_dir()):
+            _take(piece, room_dir, projects, seats)
+        with contextlib.suppress(FileExistsError):
+            os.close(
+                os.open(taken, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NO_FOLLOW, 0o600)
+            )
+
+
+def _from_own_seat(
+    seats: Path, seat: str, agent: str, session_id: str, projects: Path
+) -> None:
+    """Bring this seat the conversation as another seat recorded for this
+    agent holds it, when that one holds it further on: everything this seat
+    holds of it and more, because the agent went on with it there. Of
+    several, the one that holds the most.
+
+    The conversation comes whole or this seat's transcript stays as it was:
+    its subagents and saved results come first, each file written aside and
+    renamed into place, and its transcript last, so a copy that stopped is
+    taken again at the next start, which still finds the other seat's further
+    on. Two seats that went separate ways, each holding what the other lacks,
+    leave this seat's as it is: nothing it holds is replaced by what lacks it."""
+    own = _conversation(projects, session_id)
+    further: tuple[int, Path, set] | None = None
+    for other in sorted(seats.iterdir()):
+        if other.name == seat or not _serves(seats, other.name, agent):
+            continue
+        source = other / ".claude/projects"
+        if not _plain_below(source, seats) or not source.is_dir():
+            continue
+        if not any(
+            _plain_below(piece, source)
+            for piece in source.glob(f"*/{session_id}.jsonl")
+        ):
+            continue
+        held = _conversation(source, session_id)
+        if held > own and (further is None or len(held) > further[0]):
+            further = (len(held), source, held)
+    if further is None:
+        return
+    _, source, held = further
+    pieces = _pieces(source, session_id)
+    for piece in (piece for piece in pieces if piece.is_dir()):
+        for file in sorted(piece.rglob("*")):
+            if _STAGED.fullmatch(file.name) or not (
+                _plain_below(file, source) and file.is_file()
+            ):
+                continue
+            relative = file.relative_to(piece.parent).as_posix()
+            kept = [
+                path
+                for path in projects.glob(f"*/{relative}")
+                if _plain_below(path, projects) and path.is_file()
+            ]
+            if any(_holds(path, file) for path in kept):
+                continue
+            _install(
+                file,
+                kept[0] if kept else projects / piece.parent.name / relative,
+                projects,
+            )
+    lines = {line for where, line in held if where == ""}
+    if lines <= {line for where, line in own if where == ""}:
+        return
+    mains = [piece for piece in pieces if not piece.is_dir()]
+    arriving = {projects / piece.parent.name / piece.name for piece in mains}
+    # A piece of this seat's transcript somewhere the copy does not go, every
+    # line of it in the copy, would be joined in again at the launch
+    # (`release.carry_conversation`).
+    for path in projects.glob(f"*/{session_id}.jsonl"):
+        if (
+            path not in arriving
+            and _plain_below(path, projects)
+            and path.is_file()
+            and set(_lines(path)) <= lines
+        ):
+            path.unlink()
+    for piece in mains:
+        _install(piece, projects / piece.parent.name / piece.name, projects)
+
+
+def _conversation(root: Path, session_id: str) -> set[tuple[str, bytes]]:
+    """What ``root`` holds of the conversation, to compare two seats' by:
+    each line of its transcript, in all its pieces, under ``""``; each line
+    of a subagent's transcript, and the digest of each other file beside it,
+    under its path in the conversation's directory. A file still being
+    written aside (`_staged`) is not yet any of it."""
+    held: set[tuple[str, bytes]] = set()
+    for piece in _pieces(root, session_id):
+        if not piece.is_dir():
+            held.update(("", line) for line in _lines(piece))
+            continue
+        for file in piece.rglob("*"):
+            if _STAGED.fullmatch(file.name) or not (
+                _plain_below(file, root) and file.is_file()
+            ):
+                continue
+            where = file.relative_to(piece).as_posix()
+            if file.suffix == ".jsonl":
+                held.update((where, line) for line in _lines(file))
+            else:
+                held.add((where, hashlib.sha256(file.read_bytes()).digest()))
+    return held
+
+
+def _install(source: Path, destination: Path, root: Path) -> None:
+    """``source``'s bytes at ``destination``, whole: written beside it and
+    renamed over it, into a directory reached from ``root`` through no
+    link."""
+    if not _make(destination.parent, root):
+        return
+    staged = _staged(destination)
+    shutil.copy2(source, staged, follow_symlinks=False)
+    os.replace(staged, destination)
+
+
+def _staged(destination: Path) -> Path:
+    """Where ``destination`` is written aside before it is renamed into place."""
+    return destination.with_name(f".{destination.name}.{os.getpid()}.incoming")
+
+
+def _drop_staged(projects: Path, session_id: str) -> None:
+    """Remove what a start that stopped left written aside of this seat's
+    conversation (`_staged`): the rename that would have put it in place
+    never came, and the take or copy it belonged to is made again from the
+    start. Only this seat's runner writes in its directory, one start at a
+    time."""
+    for path in (
+        *projects.glob(f"*/.{session_id}.jsonl.*.incoming"),
+        *projects.glob(f"*/{session_id}/**/.*.incoming"),
+    ):
+        if (
+            _STAGED.fullmatch(path.name)
+            and _plain_below(path, projects)
+            and path.is_file()
+        ):
+            path.unlink()
+
+
+def _pieces(root: Path, session_id: str) -> list[Path]:
+    """A conversation's pieces under ``root``, each below the directory its cwd
+    named: its transcripts, and the directories of its subagents and saved
+    results."""
+    return [
+        *(
+            piece
+            for piece in root.glob(f"*/{session_id}.jsonl")
+            if _plain_below(piece, root) and piece.is_file()
+        ),
+        *(
+            piece
+            for piece in root.glob(f"*/{session_id}")
+            if _plain_below(piece, root) and piece.is_dir()
+        ),
+    ]
+
+
+# The reparse tag of a Windows directory junction (IO_REPARSE_TAG_MOUNT_POINT),
+# which `stat` names only on Windows.
+JUNCTION_REPARSE_TAG = 0xA0000003
+
+
+def _is_link(path: Path) -> bool:
+    """Whether ``path`` is a symbolic link or a Windows directory junction,
+    which Python reports apart from links: the launch that shared the room's
+    transcripts made a junction on Windows (`device_launch`). Read from the
+    reparse tag, as `Path.is_junction` does from 3.12 on: the connector's
+    Python may be 3.11."""
+    try:
+        status = os.lstat(path)
+    except OSError:
+        return False
+    return (
+        stat.S_ISLNK(status.st_mode)
+        or getattr(status, "st_reparse_tag", 0) == JUNCTION_REPARSE_TAG
+    )
+
+
+def _plain_below(path: Path, root: Path) -> bool:
+    """Whether ``path`` is ``root`` or below it with no link at any level from
+    ``root`` down, ``root`` included: a link anywhere on the way would put a
+    file somewhere other than where its path says."""
+    try:
+        relative = path.relative_to(root)
+    except ValueError:
+        return False
+    if ".." in relative.parts:
+        return False
+    current = root
+    for part in ("", *relative.parts):
+        current = current / part if part else current
+        if _is_link(current):
+            return False
+    return True
+
+
+def _claim(seats: Path, session_id: str, seat: str, agent: str | None) -> bool:
+    """Claim the room's conversation for ``agent`` under ``seat``; whether
+    this seat may take it up for this agent. The claim names the agent: a
+    seat is the room's agent's whichever agent that is (`queries._seat_of`),
+    so another agent's start under the same seat takes nothing of it, and the
+    same agent's under any of its seats does. Without an agent, only the seat
+    that claimed it so does. The claim is made whole or not at all (a hard
+    link of a file already written), one already made stands, and it is read
+    and written through no link."""
+    claims = seats / CLAIMS_DIR
+    if not _make(claims, seats):
+        return False
+    claim = claims / session_id
+    if not os.path.lexists(claim):
+        written = claims / f".{session_id}.{os.getpid()}"
+        written.unlink(missing_ok=True)
+        descriptor = os.open(
+            written, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NO_FOLLOW, 0o600
+        )
+        with os.fdopen(descriptor, "w") as out:
+            out.write(f"{seat}\n{agent or ''}")
+        try:
+            os.link(written, claim)
+        except FileExistsError:
+            pass
+        finally:
+            written.unlink(missing_ok=True)
+    holder = _read_plain(claim, seats)
+    if holder is None:
+        return False
+    held_seat, _, held_agent = holder.partition("\n")
+    if agent is not None:
+        return held_agent == agent
+    return not held_agent and held_seat == seat
+
+
+def _read_plain(path: Path, root: Path) -> str | None:
+    if not _plain_below(path, root):
+        return None
+    try:
+        descriptor = os.open(path, os.O_RDONLY | _NO_FOLLOW)
+    except OSError:
+        return None
+    with os.fdopen(descriptor) as stream:
+        return stream.read()
+
+
+def _record_agent(seats: Path, seat: str, agent: str) -> None:
+    """Record that ``seat`` was launched for ``agent``. A seat keeps every
+    agent it was launched for: the room's seat answers for the room's agent,
+    which can change."""
+    record = seats / AGENTS_DIR / seat / agent
+    if not _make(record.parent, seats):
+        return
+    with contextlib.suppress(FileExistsError):
+        os.close(
+            os.open(record, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NO_FOLLOW, 0o600)
+        )
+
+
+def _serves(seats: Path, seat: str, agent: str) -> bool:
+    """Whether ``seat`` was launched for ``agent`` (`_record_agent`)."""
+    if not seat or seat.startswith(".") or Path(seat).name != seat:
+        return False
+    record = seats / AGENTS_DIR / seat / agent
+    return _plain_below(record, seats) and record.is_file()
+
+
+def _make(directory: Path, root: Path) -> bool:
+    """Make ``directory`` below ``root``; whether it is there through no
+    link."""
+    if not _plain_below(directory, root):
+        return False
+    directory.mkdir(parents=True, exist_ok=True)
+    return _plain_below(directory, root) and directory.is_dir()
+
+
+def _take(piece: Path, source: Path, projects: Path, seats: Path) -> None:
+    """Bring what this seat lacks of one piece of a room's conversation into
+    the seat's ``projects``, beside the directory its cwd named, as a copy;
+    the room's directory keeps every file it had.
+
+    Kept for a rollback: the release before seats kept their own transcripts
+    archives a room's transcripts from the room's directory alone when it
+    removes the room's home (`resource_cleanup.retain_transcripts` there), and
+    a file moved out of it would go unarchived with the home. It protects the
+    conversations people had in rooms before seats kept their own, should the
+    platform go back to that release. It costs the disk of a second copy of
+    each conversation a seat takes up, kept in the room's directory, which the
+    room's sandbox hides as it hides the seats (`confinement.ROOM_TRANSCRIPTS`);
+    what a seat's session writes since is in the seat's copy alone, and nothing
+    written to the room's after the take reaches the seat (`TAKEN`). It goes
+    once every release a deployment can still go back to archives the seats'
+    own transcripts: the release after that removes from each room's
+    directory the conversations a seat has taken up, and moves rather than
+    copies.
+
+    A transcript's lines the seat holds in any of its directories are left
+    out — the launch gathers a conversation into the directory its cwd names
+    now (`release.carry_conversation`) — and the rest is a piece of its own,
+    kept where it was in the order the launch joins pieces by. A piece the
+    seat holds wholly is left. A directory of subagents and saved results is
+    taken file by file: a file the seat has is never replaced, a later version
+    of it being the seat's, and only the files it lacks come in. Where
+    anything would go is checked before anything is compared."""
+    into = projects / piece.parent.name
+    if not _plain_below(into, seats):
+        return
+    if piece.is_dir():
+        for file in sorted(piece.rglob("*")):
+            if _plain_below(file, source) and file.is_file():
+                relative = file.relative_to(piece.parent)
+                if any(
+                    _plain_below(kept, seats) and kept.is_file()
+                    for kept in projects.glob(f"*/{relative.as_posix()}")
+                ):
+                    continue
+                destination = into / relative
+                if not os.path.lexists(destination):
+                    _install(file, destination, seats)
+        return
+    lines = _lines(piece)
+    held = set()
+    for kept in projects.glob(f"*/{piece.name}"):
+        if _plain_below(kept, seats) and kept.is_file():
+            held.update(_lines(kept))
+    missing = [line for line in lines if line not in held]
+    if not missing:
+        return
+    destination = into / piece.name
+    if os.path.lexists(destination):
+        destination = into.with_name(f"{into.name}-room") / piece.name
+    if os.path.lexists(destination) or not _make(destination.parent, seats):
+        return
+    if len(missing) == len(lines):
+        _install(piece, destination, seats)
+        return
+    staged = _staged(destination)
+    staged.write_bytes(b"".join(line + b"\n" for line in missing))
+    written = piece.stat()
+    os.utime(staged, ns=(written.st_atime_ns, written.st_mtime_ns))
+    os.replace(staged, destination)
+
+
+def _holds(kept: Path, file: Path) -> bool:
+    """Whether ``kept`` holds everything ``file`` does: every line of a
+    transcript, the same bytes of anything else."""
+    if file.suffix == ".jsonl":
+        return set(_lines(file)) <= set(_lines(kept))
+    return kept.read_bytes() == file.read_bytes()
+
+
+def _lines(path: Path) -> list[bytes]:
+    return [line for line in path.read_bytes().splitlines() if line.strip()]
 
 
 def transcript(config_dir: Path, session_id: str) -> Path | None:
@@ -306,278 +807,62 @@ def transcript_chunk(config_dir: Path, session_id: str, offset: int, size: int) 
     }
 
 
-#: 上一次对账写下去的那一版（路径 → 指纹），**和那棵树放在同一个目录里**。
-#:
-#: 它是三方合并的中间那一方：没有它，「两边都动了」就没有第三个答案可以问。它跟
-#: 着树走，因为「上次铺下去的是什么」只有和「铺下去的那些文件」在一起才是真的。
-#: 放在别处（journal 里）出过一次真的会丢记忆的事：会话的家被重建（`resource_cleanup`
-#: 会把它整个删掉），树没了而那张表活了下来，于是每一条平台上的记忆都看起来像是
-#: 会话刚刚删掉的，一次对账就把 team 和发言人的 private 整棵删光——删除没有历史
-#: 可以恢复。放在这里，家一没这张表跟着没，下一次对账就是一次全新的铺。
-MEMORY_BASELINE = ".baseline.json"
-
-#: 索引的底稿（路径 → 上一次对账后那一份索引的正文），和基线放在一起、同生同死。
-#: 基线只有指纹，而索引两边都动过时要按行合并（`tree.merge_lines`），合并要的是
-#: 上次那一版的正文。只存索引：别的记忆两边都动过时是平台赢，用不着底稿。
-MEMORY_BASES = ".bases.json"
+#: 平台的记忆工具（`sandbox/cheese` 的 `cheese_memory`）。会话里它的名字带 MCP
+#: 前缀（`mcp__native__cheese_memory`），认的是去掉前缀之后的那个。
+MEMORY_TOOL = "cheese_memory"
+_MCP_PREFIX = re.compile(r"^mcp__[a-z0-9_]+__")
+#: 参数 JSON 顶层的一个 ``"scope": "…"``：前面是 ``{`` 或 ``,``，所以不是某个字符串
+#: 值里的字（字符串里的引号都转义过）。
+_SCOPE_ARGUMENT = re.compile(r'[{,]\s*"scope"\s*:\s*"((?:[^"\\]|\\.)*)"')
 
 
-#: The tools a session reaches its memory files with: the file tools the
-#: executor's client hands back to this host for a memory path
-#: (`remote_execution/client.NATIVE_TOOLS`, which runs on the other machine
-#: and is not importable here).
-FILE_TOOLS = frozenset({"Read", "Edit", "Write", "NotebookEdit"})
-_PATH_ARGUMENT = re.compile(r'"(?:file_path|notebook_path)"\s*:\s*"((?:[^"\\]|\\.)*)"')
+def is_memory_tool(tool: str) -> bool:
+    """``tool`` 是不是平台的记忆工具，带不带 MCP 前缀都认。"""
+    return _MCP_PREFIX.sub("", tool) == MEMORY_TOOL
 
 
 def live_arguments(tool: str, written: str) -> str:
     """What the room is shown of a tool call's arguments, ``written`` so far.
 
-    The room watches a call being written before any record of it exists, so
-    the call is judged here the way its record will be (`files.private_owner`):
-    one on somebody's private memory shows `privacy.hidden_input` in place of
-    its arguments, to everyone, since the frame goes to the whole room. A file
-    tool shows nothing until its path is written out: the rest of its
-    arguments may come first, and are that person's if the path is."""
-    found = _PATH_ARGUMENT.search(written)
-    if found is None:
-        return "" if tool in FILE_TOOLS else written
-    try:
-        path = json.loads(f'"{found.group(1)}"')
-    except ValueError:
-        return ""
-    owner = private_owner(path)
-    if owner is None:
+    The room watches a call being written before any record of it exists, and
+    the frame goes to the whole room. A call to the memory tool shows its
+    arguments only once they say, explicitly and only, ``"scope": "team"``:
+    until then — and for a private scope, a missing one, or anything this
+    cannot read — it shows `privacy.hidden_input` in their place, since the
+    rest of its arguments may come first and are then one person's. Every
+    other tool shows what is written."""
+    if not is_memory_tool(tool):
         return written
-    return json.dumps(hidden_input(owner), ensure_ascii=False)
+    scopes = _SCOPE_ARGUMENT.findall(written)
+    if scopes and all(scope == "team" for scope in scopes):
+        return written
+    return json.dumps(hidden_input(NO_OWNER, tool=MEMORY_TOOL), ensure_ascii=False)
 
 
-def memory_root() -> Path:
-    """这个座位的会话那棵记忆树的根：座位自己的目录里，执行配置旁边
-    （`CHEESE_EXECUTION_CONFIG`，启动脚本按座位导出），`remote_execution/client`
-    的 `prepare` 也从同一个文件算出 `central_memory`，agent 写 `~/.cheese/memory/`
-    落到的就是这里。
-
-    不放在房间的家里：一间房的几个座位共用那个家，而两个座位可以同时在替两个人
-    干活，一棵共用的树上就会同时躺着两个人的 private，各自的会话都读得到对方的。
-    一个座位的树上只有它这一轮点了名的那几位的 private，换了答复的人，上一轮的
-    那几棵交回平台（`tree.withdrawn_prefixes`）。
-    """
-    config = os.environ.get("CHEESE_EXECUTION_CONFIG") or ""
-    if not config:
-        raise RuntimeError("The session has no seat directory to keep memory in")
-    return Path(config).parent / "memory"
+def memory_owner(arguments: dict) -> str | None:
+    """Whose a finished memory-tool call is: ``None`` when its arguments say
+    ``"scope": "team"``; otherwise the ``owner`` they name, and `NO_OWNER`
+    when they name none. No reader is `NO_OWNER`, so a private call whose
+    owner this side cannot know is read by nobody in its place: the platform
+    settles that owner, and nothing here can see what it settled."""
+    if arguments.get("scope") == "team":
+        return None
+    owner = arguments.get("owner")
+    return owner if isinstance(owner, str) and owner else NO_OWNER
 
 
-def memory_scopes(params: dict) -> dict[str, dict[str, str]]:
-    """请求里的那一份树，逐条验过再收下。
-
-    这是信任边界：请求说的路径会被拿去当文件路径写，所以「写哪儿」由这里说了
-    算，不由请求说了算。作用域前缀、文件名、正文各有各的规矩，一条不合就整次拒
-    掉——半个树铺下去比一次都没铺更糟，agent 会照着半个树做事。
-    """
-    scopes = params.get("scopes")
-    if not isinstance(scopes, dict):
-        raise ValueError("Memory sync needs a scopes object")
-    out: dict[str, dict[str, str]] = {}
-    for prefix, files in scopes.items():
-        if not isinstance(prefix, str) or not isinstance(files, dict):
-            raise ValueError("Memory scopes are prefix → files")
-        for name, content in files.items():
-            if not isinstance(name, str) or not isinstance(content, str):
-                raise ValueError("A memory file is a name and its text")
-            check_scoped_path(f"{prefix}/{name}")
-        out[prefix] = files
-    return out
-
-
-def memory_policy(
-    params: dict, scopes: dict[str, dict[str, str]]
-) -> tuple[frozenset[str], dict[str, str]]:
-    """请求里的收件规矩：哪几棵是多人地方铺下的那一份（``views``，只能是这一次
-    点了名的 private），和项目里的人（``people``，handle → 名字）。比这一版旧的
-    平台不发这两样，那就是什么都不限（平台那一侧照样会拦，`memory.session`）。"""
-    views = frozenset(
-        prefix
-        for prefix in params.get("views") or ()
-        if isinstance(prefix, str)
-        and prefix in scopes
-        and prefix.startswith(f"{PRIVATE_PREFIX}/")
-    )
-    given = params.get("people")
-    people = (
-        {
-            handle: name
-            for handle, name in given.items()
-            if isinstance(handle, str) and isinstance(name, str)
-        }
-        if isinstance(given, dict)
-        else {}
-    )
-    return views, people
-
-
-#: 记忆树根上平台自己的文件：对账的三张表。
-_ROOT_FILES = frozenset({".baseline.json", ".bases.json", ".laid.json"})
-
-
-def _sidecar(name: str) -> bool:
-    """平台在作用域目录里留下的旁路副本（`files.rejected_path` / `conflict_path`）。"""
-    return name.endswith((".rejected.md", ".conflict.md"))
-
-
-def _remove(target: Path) -> None:
-    if target.is_dir() and not target.is_symlink():
-        shutil.rmtree(target, ignore_errors=True)
-    else:
-        with contextlib.suppress(OSError):
-            target.unlink(missing_ok=True)
-
-
-# i18n-exempt: runner bundle: execution machine, stdlib only, no catalog
-_OUTSIDE_SCOPES = (
-    "记忆只收 team/ 和 private/<handle>/ 下的 .md，根目录和别的目录里写的不保存"
-)
-# i18n-exempt: runner bundle: execution machine, stdlib only, no catalog
-_NOT_LAID = (
-    "这一轮没有铺下这个人的 private 目录：只有这一轮答复的成员的目录收写入，"
-    "写在别人目录里的不保存"
-)
-
-
-def stray_memory(root: Path, managed: set[str]) -> dict[str, str]:
-    """树上平台不会收的东西（路径 → 原因），说完就从树上拿走。
-
-    对账只读受管作用域里名字合格的 `.md`（`read_memory`），别的写入以前悄悄留在
-    磁盘上或被删掉，写它的 agent 以为写成了。这里把它们一一说出来，回答里带回去
-    （``dropped``），平台下一轮告诉它（`platform_notices.memory_dropped_notice`）；
-    说过一次就拿走，不然每一次对账都再说一遍。只说路径和原因，不带正文。
-    """
-    found: dict[str, str] = {}
-    try:
-        top = sorted(root.iterdir())
-    except OSError:
-        return found
-    for entry in top:
-        if entry.name in _ROOT_FILES:
-            continue
-        if entry.name == TEAM_PREFIX and entry.is_dir() and TEAM_PREFIX in managed:
-            found.update(_strays_in(entry, TEAM_PREFIX))
-            continue
-        if entry.name == PRIVATE_PREFIX and entry.is_dir() and not entry.is_symlink():
-            for owner in sorted(entry.iterdir()):
-                prefix = f"{PRIVATE_PREFIX}/{owner.name}"
-                if prefix in managed and owner.is_dir() and not owner.is_symlink():
-                    found.update(_strays_in(owner, prefix))
-                    continue
-                why = _NOT_LAID if owner.is_dir() else _OUTSIDE_SCOPES
-                for path in _files_under(owner, prefix) or [prefix]:
-                    found[path] = why
-                _remove(owner)
-            continue
-        if entry.name == TEAM_PREFIX or entry.name == PRIVATE_PREFIX:
-            found[entry.name] = _OUTSIDE_SCOPES
-        else:
-            for path in _files_under(entry, entry.name) or [entry.name]:
-                found[path] = _OUTSIDE_SCOPES
-        _remove(entry)
-    return found
-
-
-def _files_under(entry: Path, path: str) -> list[str]:
-    if not entry.is_dir() or entry.is_symlink():
-        return [path] if entry.exists() or entry.is_symlink() else []
-    out: list[str] = []
-    with contextlib.suppress(OSError):
-        for child in sorted(entry.iterdir()):
-            out += _files_under(child, f"{path}/{child.name}")
-    return out
-
-
-def _strays_in(directory: Path, prefix: str) -> dict[str, str]:
-    """一个受管作用域目录里，名字不合格或不是一层文件的那几样。"""
-    found: dict[str, str] = {}
-    with contextlib.suppress(OSError):
-        for entry in sorted(directory.iterdir()):
-            path = f"{prefix}/{entry.name}"
-            if entry.is_file() and not entry.is_symlink():
-                if _sidecar(entry.name):
-                    continue
-                try:
-                    check_scoped_path(path)
-                    continue
-                except MemoryFileError as exc:
-                    found[path] = str(exc)
-            else:
-                for inner in _files_under(entry, path) or [path]:
-                    # i18n-exempt: runner bundle: execution machine, stdlib only, no catalog
-                    found[inner] = f"一条记忆就一个文件，不放在子目录里：{path!r}"
-            _remove(entry)
-    return found
-
-
-def _recall_baseline(root: Path, name: str = MEMORY_BASELINE) -> dict[str, str]:
-    """上一次对账留下的那张表（就在记忆树根上）：指纹表（`MEMORY_BASELINE`），
-    或者索引底稿（`MEMORY_BASES`）。
-
-    读不出来当没写过——一次对账从头铺一遍，比拿着一张读不懂的表去判「谁改过」安
-    全。读不到也正是「这棵树是新的」：家被重建过，于是每一条都按平台的版本铺。底
-    稿读不到，索引这一次就照普通文件对账（平台赢）。
-    """
-    try:
-        baseline = json.loads((root / name).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(baseline, dict):
-        return {}
-    return {
-        str(path): str(value)
-        for path, value in baseline.items()
-        if isinstance(path, str) and isinstance(value, str)
-    }
-
-
-#: 这个座位上一次铺下的 private 作用域（前缀 → ""），和基线放在一起。基线只记得
-#: 有文件的那几棵：铺下一棵空的、会话在里面写了第一条，下一轮换了人，只看基线
-#: 就认不出它要交回去。
-MEMORY_LAID = ".laid.json"
-#: 交接区里一份交接的名字：交出的时刻（纳秒，排序用）加一个随机串。
-_HANDOFF_TOKEN = re.compile(r"[0-9]{20}-[0-9a-f]{32}")
-
-
-def _handoff_root(root: Path) -> Path:
-    """交出去、平台还没回收到的那几棵（`Runner._hand_over`）：在记忆树旁边，不
-    在树里，所以 agent 的文件工具够不着它。"""
-    return root.parent / "memory-handoff"
-
-
-def _remove_tree(root: Path, prefix: str) -> None:
-    """从树上拿走一整个 private 作用域，旁路文件一起。"""
-    owner = prefix.split("/", 1)[1] if "/" in prefix else ""
-    if prefix.startswith(f"{PRIVATE_PREFIX}/") and owner not in ("", ".", ".."):
-        if "/" not in owner:
-            shutil.rmtree(root / prefix, ignore_errors=True)
-
-
-def _write_memory(root: Path, path: str, content: str) -> None:
-    """原子写入：先写同目录的临时文件，再改名。
-
-    claude 和这个 runner 是并发的，它可能正在读这个文件；读到一个写了一半的记忆
-    比读到一个旧版本糟得多——旧版本至少是一条真写过的记忆。
-    """
-    target = root / path
-    target.parent.mkdir(parents=True, exist_ok=True)
-    handle = tempfile.NamedTemporaryFile(
-        "w", encoding="utf-8", dir=target.parent, delete=False
-    )
-    try:
-        with handle:
-            handle.write(content)
-        os.replace(handle.name, target)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(handle.name)
-        raise
+def remove_memory_tree(execution: str | None) -> None:
+    """Remove what an earlier runner laid down of the project's memory beside
+    this seat's execution configuration: the tree the session's file tools
+    once read memory from (``memory/``) and what it handed back to the
+    platform (``memory-handoff/``). Memory is read and written through the
+    memory tool, and that tree may still hold an earlier turn's private
+    notes, some of them another person's."""
+    if not execution:
+        return
+    seat = Path(execution).parent
+    for name in ("memory", "memory-handoff"):
+        shutil.rmtree(seat / name, ignore_errors=True)
 
 
 def file_entry(entry: dict) -> dict | None:
@@ -672,11 +957,27 @@ class Runner(runner.Runner[Journal]):
         *,
         idle_exit_s: float = runner.IDLE_EXIT_S,
         launch: str = "",
+        marks: str = "",
     ):
         super().__init__(state, Journal, "records.sqlite", idle_exit_s=idle_exit_s)
         # Names this process in what it reports of its own ending; a runner
         # started by hand has none from the platform, and still needs one.
         self.launch = launch or uuid.uuid4().hex
+        # How this launch came up, for the platform's log only
+        # (``launch_timing``): the launch script's marks (``LAUNCH_MARKS``),
+        # this runner's own, and the bootstrap's in ``marks_file``. Told with
+        # the greeting's ping, and once more in the first read after Claude
+        # Code said it is ready (``read``).
+        self.timeline = launch_marks(marks.split(";"))
+        self.timeline.append((time.time(), "runner_up"))
+        self.marks_file = state / "launch.marks"
+        self.greeted = False
+        self.launch_told = False
+        #: Whether this launch went on with a conversation (``resume``) or
+        #: began one (``fresh``), told beside ``launch_timing``: only a fresh
+        #: one could have been served by a spare Claude Code started ahead of
+        #: it, which only this runner can tell (``start``).
+        self.launch_start: str | None = None
         self.write_lock = asyncio.Lock()
         self.controls: dict[str, asyncio.Future] = {}
         self.commands: dict[str, asyncio.Future] = {}
@@ -711,6 +1012,7 @@ class Runner(runner.Runner[Journal]):
         # and the turn it asked in has not ended yet: `/compact` is written
         # when it has.
         self.compact_when_idle = False
+        self.grant = grant.Gate(self, {}, wait_s=GRANT_WAIT_S, hook_s=HOOK_WAIT_S)
         # What the build said of the work under way that its ``result`` does
         # not: the API's refusal, and the account's rate-limit window.
         self.api_error = ""
@@ -723,8 +1025,8 @@ class Runner(runner.Runner[Journal]):
         # What each tool call in flight was, by its id, for the records that
         # bring its result back (``_stamp_calls``).
         self.calls: dict[str, dict] = {}
-        # The calls on someone's private memory file still waiting for their
-        # result: call id → owner (``_private_calls``).
+        # The memory-tool calls on someone's private memory still waiting for
+        # their result: call id → owner (``_private_calls``).
         self.private_calls: dict[str, str] = {}
         # The input blocks only one person may read (a member's
         # `communication` notes, `PrivateText`): the block's text, by its
@@ -734,17 +1036,15 @@ class Runner(runner.Runner[Journal]):
         self.private_texts: dict[str, str] = json.loads(
             self.journal.recall(PRIVATE_TEXTS) or "{}"
         )
-        # Since the platform last reconciled this tree (`sync_memory`): whether
-        # the session worked, and whose private index it read. The platform
-        # counts the turns that worked for someone without reading theirs.
-        self.worked_since_sync = False
-        self.indexes_read: set[str] = set()
         # Tool calls made on the main thread; an agent started by one of them
         # reports on stdout, any other only in its own file.
         self.main_calls: set[str] = set()
         self.tailing: dict[str, str] = {}
         self.session_id: str | None = None
         self.config_dir: Path | None = None
+        # Why the conversation the platform rebuilt was not laid down, when
+        # it was not: the start began a new one instead (``start``).
+        self.restore_failed: str | None = None
         # Where the session's execution target is, when it runs against an
         # executor: the context `_catch_up` synchronizes before a turn.
         self.execution: str | None = None
@@ -796,21 +1096,52 @@ class Runner(runner.Runner[Journal]):
         resume: str | None,
         agent_handle: str | None,
         retired: str | None = None,
+        restored: restore.Restore | None = None,
     ) -> str:
         """Start Claude Code on ``resume``, else on the conversation this
         runner last ran, else on a new one. ``retired``: a conversation the
-        platform no longer continues, never taken up again from here."""
+        platform no longer continues. Naming one says the platform has no
+        conversation for this seat to go on with, so the start takes up none
+        of this runner's own either: the one it last ran here may be an older
+        conversation the platform gave up on before, as when a session comes
+        back to a computer it left.
+
+        ``restored``: ``resume`` as the platform rebuilt it from its record,
+        laid down first in place of whatever this computer held of it
+        (`restore`). One that cannot be laid down starts a new conversation
+        instead, and the ping says so (``restore_failed``)."""
         self.claim()
         self.config_dir = Path(env["CLAUDE_CONFIG_DIR"])
         self.execution = env.get("CHEESE_EXECUTION_CONFIG")
+        remove_memory_tree(self.execution)
+        self.grant = grant.Gate(self, env, wait_s=GRANT_WAIT_S, hook_s=HOOK_WAIT_S)
         if sys.platform == "win32":
             end_left_agent(self.state)
         else:
             end(sessions_on(self.config_dir, agent_handle))
         self._report_left_exit()
+        if restored is not None and resume:
+            failure = self._lay_down(restored, resume)
+            if failure is not None:
+                self.restore_failed = failure
+                # Neither this computer's copy of it nor this runner's own
+                # last conversation is the platform's: a new one.
+                retired = resume
         saved = self.journal.recall("session_id")
-        if saved and saved == retired:
+        agent = agent_id(env.get(AGENT_ENV))
+        # The conversation this runner last ran is the agent's it ran for. One
+        # seat answers for whichever agent is the room's (`queries._seat_of`),
+        # so another agent started here begins its own; a journal that names
+        # no agent was written before it did, and is no agent's for certain.
+        # A start that names a retired conversation takes up none of its own.
+        if saved and (retired or (self.journal.recall(JOURNAL_AGENT) or None) != agent):
             saved = None
+        adopt_room_transcripts(
+            self.config_dir,
+            env.get("CHEESE_ROOM_TRANSCRIPTS"),
+            [resume, saved],
+            agent,
+        )
         failed = self.journal.recall("resume_failed")
         resumed = next(
             (
@@ -829,13 +1160,21 @@ class Runner(runner.Runner[Journal]):
             # names a transcript this build cannot continue, and the next start
             # begins afresh instead of dying on it again (`close`).
             self.journal.remember("resuming", resumed)
+            self.launch_start = "resume"
         else:
             fresh = (
                 saved if saved and transcript(self.config_dir, saved) is None else None
             )
             self.session_id = fresh or str(uuid.uuid4())
             flag = f"--session-id {self.session_id}"
+            # Also when the platform offered a conversation this machine holds
+            # no transcript of: that start is fresh whatever was asked for.
+            self.launch_start = "fresh"
         self.journal.remember("session_id", self.session_id)
+        self.journal.remember(JOURNAL_AGENT, agent or "")
+        # What the platform offered it to go on with: a start offered the same
+        # again has nothing new to try (`ClaudeCodeDriver._offered_another`).
+        self.journal.remember("offered", resume or "")
         self.journal.remember(
             "owner",
             json.dumps({"harness": CLAUDE_CODE, "agent_handle": agent_handle}),
@@ -850,14 +1189,26 @@ class Runner(runner.Runner[Journal]):
         # reports it for it (`_report_left_exit`).
         self.journal.remember(LIVE_LAUNCH, self.launch)
         self.journal.remember(LIVE_EPOCH, str(self.outbox.epoch or ""))
+        # The bootstrap's marks of this start only (``launch_timing``).
+        with contextlib.suppress(OSError):
+            self.marks_file.write_text("")
+        self._mark("session_spawned")
         self.process = await asyncio.create_subprocess_exec(
             # CreateProcess looks in System32 before PATH; Git Bash's sh is on PATH.
-            shutil.which("sh") or "sh" if sys.platform == "win32" else "sh",
+            # Elsewhere by path: the runner runs as the machine's owner outside
+            # the room's sandbox, and runs nothing it finds by name.
+            shutil.which("sh") or "sh" if sys.platform == "win32" else "/bin/sh",
             "-c",
             f"exec {command} {flag}",
             # The session's own helpers reach this runner here, to change the
             # session while it runs (`executor_transport.register_project_hooks`).
-            env=self.agent_env({**env, SESSION_SOCKET: runner.socket_path(self.state)}),
+            env=self.agent_env(
+                {
+                    **env,
+                    SESSION_SOCKET: runner.socket_path(self.state),
+                    LAUNCH_MARKS_FILE: str(self.marks_file),
+                }
+            ),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=self.errors,
@@ -873,8 +1224,50 @@ class Runner(runner.Runner[Journal]):
             runner.watched(self._tail()),
             runner.watched(self._expire()),
         ]
+        # Once its output is read: the build's answer comes there.
+        self.grant.register()
         await self.listen(LINE_LIMIT)
+        self._mark("runner_listening")
         return self.session_id
+
+    def _lay_down(self, restored: restore.Restore, resume: str) -> str | None:
+        """Lay the platform's rebuild of conversation ``resume`` down; why
+        not, when it was not."""
+        assert self.config_dir is not None
+        if self.journal.recall(RESTORED) == f"{resume}:{restored.sha256}":
+            return None
+        try:
+            restore.lay_down(
+                restored,
+                config=self.config_dir,
+                session_id=resume,
+                cwd=os.getcwd(),
+                state=self.state,
+            )
+        except Exception as exc:  # any failure is the same new conversation
+            return f"{type(exc).__name__}: {exc}"[:LAST_WORDS]
+        self.journal.remember(RESTORED, f"{resume}:{restored.sha256}")
+        # Laid down anew: whatever an earlier start here could not resume is
+        # not this transcript.
+        self.journal.remember("resume_failed", "")
+        return None
+
+    def _mark(self, phase: str) -> None:
+        self.timeline.append((time.time(), phase))
+
+    def launch_timing(self) -> dict[str, float]:
+        """How this launch came up: each phase's milliseconds since the
+        earliest mark (the launch script's ``started``, where there is one),
+        in the order they happened. Only names and numbers, for the
+        platform's log; a phase nobody marked is absent."""
+        marks = list(self.timeline)
+        with contextlib.suppress(OSError, UnicodeDecodeError):
+            marks += launch_marks(self.marks_file.read_text().splitlines())
+        if not marks:
+            return {}
+        marks.sort()
+        origin = marks[0][0]
+        return {phase: round((at - origin) * 1000, 1) for at, phase in marks}
 
     def agent_env(self, env: dict[str, str]) -> dict[str, str]:
         """The build asks a model that ends its turn with no visible text to
@@ -1182,6 +1575,8 @@ class Runner(runner.Runner[Journal]):
                 continue
             if not isinstance(record, dict):
                 continue
+            if not self.ran:
+                self._mark("claude_first_record")
             self.ran = True
             self._note_frame(record)
             kind = record.get("type")
@@ -1192,9 +1587,13 @@ class Runner(runner.Runner[Journal]):
                     future.set_result(response)
                 continue
             if kind == "control_request":
-                # Nothing asks the driver anything under its flags: permissions
-                # are bypassed and the question tool is not offered. A request
-                # left unanswered would hold the work for ever, so it is refused.
+                if self.grant.answer(record):
+                    # Whether the turn it starts may run (`grant`).
+                    continue
+                # Nothing else asks the driver anything under its flags:
+                # permissions are bypassed and the question tool is not
+                # offered. A request left unanswered would hold the work for
+                # ever, so it is refused.
                 await self._write(
                     {
                         "type": "control_response",
@@ -1339,33 +1738,29 @@ class Runner(runner.Runner[Journal]):
         return ran if isinstance(ran, int) and not isinstance(ran, bool) else None
 
     def _private_calls(self, message: dict) -> dict[str, str]:
-        """The calls in this record on one person's private memory file, and
-        the results in it that answer such a call: call id → owner, stamped
-        on the record as ``cheese.private``.
+        """The memory-tool calls in this record that are not on the team's
+        memory, and the results in it that answer such a call: call id →
+        owner (`memory_owner`), stamped on the record as ``cheese.private``.
 
-        The result says nothing of the file it came from, so the call is what
-        names the owner, and the result is matched to it here, where both
-        pass in order: a page read later can hold either one without the
-        other. Who may read what is stamped is `session_record.privacy`'s."""
+        The result says nothing of whose memory it came from, so the call is
+        what names the owner, and the result is matched to it here, where
+        both pass in order: a page read later can hold either one without the
+        other. A refused or failed call is stamped like any other: its
+        arguments are that person's all the same. Who may read what is
+        stamped is `session_record.privacy`'s."""
         content = (message.get("message") or {}).get("content")
         marked: dict[str, str] = {}
         for block in content if isinstance(content, list) else []:
             if not isinstance(block, dict):
                 continue
             if block.get("type") == "tool_use":
+                if not is_memory_tool(str(block.get("name") or "")):
+                    continue
                 given = block.get("input")
-                arguments = given if isinstance(given, dict) else {}
-                owner = private_owner(
-                    arguments.get("file_path") or arguments.get("notebook_path")
-                )
+                owner = memory_owner(given if isinstance(given, dict) else {})
                 if owner is not None:
                     self.private_calls[str(block.get("id"))] = owner
                     marked[str(block.get("id"))] = owner
-                    path = arguments.get("file_path") or ""
-                    if block.get("name") == "Read" and str(path).endswith(
-                        f"/{INDEX_NAME}"
-                    ):
-                        self.indexes_read.add(owner)
             elif block.get("type") == "tool_result":
                 call = str(block.get("tool_use_id"))
                 if (owner := self.private_calls.pop(call, None)) is not None:
@@ -1436,6 +1831,8 @@ class Runner(runner.Runner[Journal]):
         if main:
             compaction.note(self, record)
         if kind == "system" and record.get("subtype") == "init":
+            if not self.proven:
+                self._mark("claude_init")
             self.proven = True
             self.ready = {
                 key: record.get(key)
@@ -1610,8 +2007,6 @@ class Runner(runner.Runner[Journal]):
         """The session starts working, on the input that woke it (None: no
         input of ours)."""
         how, work = sent or ("", None)
-        if how != "internal":
-            self.worked_since_sync = True
         if how == "send":
             self.working, self.work, self.unsolicited = True, work, False
         elif how == "internal":
@@ -1754,232 +2149,6 @@ class Runner(runner.Runner[Journal]):
                             from_file=True,
                         )
                 self.journal.remember(key, str(offset + len(complete)))
-
-    # --- memory: the tree the agent and the platform both write --------------
-
-    def read_memory(self, managed: set[str]) -> tuple[dict[str, str], set[str]]:
-        """受管作用域里现在有哪些文件、正文各是什么，和被写空了的那几条。
-
-        一条记忆（索引以外）被写成空内容就是删掉了它：agent 手里能碰到这棵树的
-        只有 Read / Write / Edit，shell 在另一台机器上，`rm` 碰不到这里。所以空
-        的那一条不算「在」，对账把它当成会话删了（照样过批量删除那道闸）。索引
-        写空是另一回事：那是一份空索引，照常收。
-
-        只读一层、只收 `.md`、名字还得过 `check_scoped_path`：这棵树的形状是定死
-        的（一个作用域一层，一条记忆一个文件），子目录里冒出来的东西、随手写下的
-        临时文件都不是这条规矩的一部分，给它们一个身份等于替 agent 认了一条它没
-        写过的记忆。
-        """
-        root = self.memory_root()
-        found: dict[str, str] = {}
-        emptied: set[str] = set()
-        for prefix in sorted(managed):
-            try:
-                entries = sorted((root / prefix).iterdir())
-            except OSError:
-                continue
-            for entry in entries:
-                path = f"{prefix}/{entry.name}"
-                try:
-                    check_scoped_path(path)
-                    if not entry.is_file():
-                        continue
-                    content = entry.read_text(encoding="utf-8")
-                except (OSError, ValueError, UnicodeDecodeError):
-                    continue
-                if not content.strip() and entry.name != INDEX_NAME:
-                    emptied.add(path)
-                else:
-                    found[path] = content
-        return found, emptied
-
-    def memory_root(self) -> Path:
-        """This seat's memory tree: where its launch says (`memory_root`)."""
-        return memory_root()
-
-    def sync_memory(self, params: dict) -> dict:
-        """对一次账：平台这一份铺下来，会话改过的带回去。
-
-        一条记忆的两种改法都在这里收口：平台写的（别的会话、界面、dream）由
-        `scopes` 进来，会话写的由磁盘进来，谁赢看 `tree.sync_tree` 那一条规矩。
-
-        基线从**记忆树自己的根**上读、也写回那里（`MEMORY_BASELINE`）：它和这棵树
-        同生同死，所以「树没了」不会被读成「会话删光了这棵树」。
-
-        这个座位上一次铺下、这一次没点名的 private（`MEMORY_LAID` 记着铺过哪几
-        棵，空的也算；`tree.withdrawn_prefixes`）不在这里合：整棵连同它那一段基线
-        和旁路文件挪进交接区（`_hand_over`），从树上拿走——这棵树这一轮是别人的。
-        交接区不在树里，agent 的文件工具够不着（`remote_execution/client.own_memory`）。
-        每一次的回答都带着交接区里还在的那几份（``withdrawn``），直到平台把它合进
-        数据库、提交、回一句收到（``acked``，`acknowledge`）才删：回答丢了，下一
-        次照样交，那个人写下的东西不会只活在一个丢掉的回答里。
-
-        没铺过、也没点名的 private 目录（会话替别人干活时写进了这个人的目录）既
-        不交也不留：它不是谁的记忆，交回去就是替别人往他的 private 里写了东西。
-        它和树上别的平台不收的写入一起，在回答里说出来（``dropped``，`stray_memory`）。
-        """
-        if "scopes" not in params:
-            return self.acknowledge(params)
-        scopes = memory_scopes(params)
-        root = self.memory_root()
-        baseline = _recall_baseline(root)
-        bases = _recall_baseline(root, MEMORY_BASES)
-        laid = set(_recall_baseline(root, MEMORY_LAID))
-        withdrawn = withdrawn_prefixes(scopes, baseline) | (laid - set(scopes))
-        disk, emptied = self.read_memory(set(scopes) | withdrawn)
-        for prefix in sorted(withdrawn):
-            self._hand_over(root, prefix, disk, baseline, bases)
-        stray = stray_memory(root, set(scopes))
-        views, people = memory_policy(params, scopes)
-        outcome = sync_tree(
-            scopes=scopes,
-            disk=disk,
-            baseline=baseline,
-            bases=bases,
-            views=views,
-            people=people,
-        )
-        if outcome.held:
-            # 拦下来的是「这一次没照做」：平台上一条都没少，会话里那几个文件下一轮
-            # 会被重新铺回去。说出来，因为下一次对账看到的还是同一棵树——同一条会
-            # 再响一次，而那正是「这件事一直没过去」。这个进程里没有 logger（它是
-            # 会话机上那个只有标准库的归档），说进 stderr 就是 runner.log。
-            print(
-                f"{ended(self.launch)}: memory sync held {len(outcome.held)} "
-                f"deletions (over {BULK_DELETE_MIN} and above "
-                f"{BULK_DELETE_RATIO:.0%} of their scope): " + ", ".join(outcome.held),
-                file=sys.stderr,
-                flush=True,
-            )
-        # 没收的那几版先留到旁边：新建的那一条马上会被下面的清理删掉。
-        for path in outcome.rejected:
-            # 被拒的是一次删除（多人地方里已有的记录只读）时没有正文可留。
-            if path in disk:
-                _write_memory(root, rejected_path(path), disk[path])
-        for path, content in outcome.files.items():
-            _write_memory(root, path, content)
-        # 两方都没有、只有 baseline 里还有的那一条（平台删了，会话也没写回去），
-        # 到这里才从磁盘上消失：先算完再删，删的不是「还没看过的东西」。
-        # 写空了的那一条也在这里清掉，下一轮的树里就没有一个空壳；批量删除被拦下
-        # 时它在 `outcome.files` 里，上面已经把平台那一版写回去了。交回去的那几
-        # 棵已经整棵挪走了。
-        for path in set(disk) | set(baseline) | emptied:
-            if path in outcome.files:
-                continue
-            with contextlib.suppress(OSError):
-                (root / path).unlink(missing_ok=True)
-        self._keep_refused(root, outcome.refused)
-        _write_memory(root, MEMORY_BASES, json.dumps(outcome.bases))
-        _write_memory(root, MEMORY_BASELINE, json.dumps(outcome.baseline))
-        _write_memory(
-            root,
-            MEMORY_LAID,
-            json.dumps({prefix: "" for prefix in scopes if prefix != "team"}),
-        )
-        # `held` 跟着回去：会话这一侧的兜底挡下的那些删除，平台那一侧看不见
-        # （`files` 里它们已经被放回去了）。整理那一轮要知道这件事——「这次删得
-        # 太多」是它必须说出来的一句话，而不是只在会话机的 stderr 里响一次。
-        return {
-            "files": outcome.files,
-            "refused": outcome.refused,
-            "rejected": outcome.rejected,
-            "dropped": stray,
-            "unindexed": list(outcome.unindexed),
-            "held": list(outcome.held),
-            "withdrawn": self._handed(root),
-            "worked": self._worked(),
-            "indexes_read": self._indexes_read(),
-        }
-
-    def _worked(self) -> bool:
-        """Whether the session worked since the platform last asked; asking
-        starts the count again. A runner built without a session has none."""
-        worked = getattr(self, "worked_since_sync", False)
-        self.worked_since_sync = False
-        return worked
-
-    def _indexes_read(self) -> list[str]:
-        """Whose private index the session Read since the platform last asked."""
-        read = sorted(getattr(self, "indexes_read", set()))
-        self.indexes_read = set()
-        return read
-
-    def _hand_over(
-        self,
-        root: Path,
-        prefix: str,
-        disk: dict[str, str],
-        baseline: dict[str, str],
-        bases: dict[str, str],
-    ) -> None:
-        """把 ``prefix`` 那一棵整棵挪进交接区：先写下一份完整的交接（原子写），
-        再从树上删。中间断了，树还在、交接也在，下一次再交一遍；平台按同一条三
-        方规矩合，同样的东西合两次结果一样。"""
-        within = f"{prefix}/"
-        sidecars: dict[str, str] = {}
-        with contextlib.suppress(OSError):
-            for entry in sorted((root / prefix).iterdir()):
-                path = f"{prefix}/{entry.name}"
-                if path in disk or not entry.is_file():
-                    continue
-                with contextlib.suppress(OSError, UnicodeDecodeError):
-                    sidecars[entry.name] = entry.read_text(encoding="utf-8")
-        handover = {
-            "prefix": prefix,
-            "files": {
-                path[len(within) :]: content
-                for path, content in disk.items()
-                if path.startswith(within)
-            },
-            "baseline": {p: m for p, m in baseline.items() if p.startswith(within)},
-            "bases": {p: t for p, t in bases.items() if p.startswith(within)},
-            "sidecars": sidecars,
-        }
-        token = f"{time.time_ns():020d}-{uuid.uuid4().hex}"
-        _write_memory(_handoff_root(root), f"{token}.json", json.dumps(handover))
-        _remove_tree(root, prefix)
-
-    @staticmethod
-    def _handed(root: Path) -> dict[str, dict]:
-        """交接区里平台还没回过收到的那几份，按交出的先后。"""
-        handed: dict[str, dict] = {}
-        with contextlib.suppress(OSError):
-            for entry in sorted(_handoff_root(root).glob("*.json")):
-                with contextlib.suppress(OSError, ValueError):
-                    handed[entry.stem] = json.loads(entry.read_text(encoding="utf-8"))
-        return handed
-
-    def acknowledge(self, params: dict) -> dict:
-        """平台已经把这几份交接合进数据库、提交了（``acked``）：删掉它们，并答
-        上这一次确认已经不在交接区里的那几份（``dropped``）。平台只凭这一句删
-        它那边的记录：没有这一句，就不知道这一侧还会不会再交回来。"""
-        handoff = _handoff_root(self.memory_root())
-        dropped = []
-        for token in params.get("acked") or []:
-            if isinstance(token, str) and _HANDOFF_TOKEN.fullmatch(token):
-                (handoff / f"{token}.json").unlink(missing_ok=True)
-                dropped.append(token)
-        return {"dropped": dropped}
-
-    @staticmethod
-    def _keep_refused(root: Path, refused: dict[str, str]) -> None:
-        """被平台盖回去的那几版，就地留一份旁路文件（`<名字>.conflict.md`）。
-
-        房间里那句话只说得出「有改动被盖回来了」，而那句话要落到 agent 手里它才能
-        重读再写——它读到的是什么，取决于它还能不能看到自己刚写的那一版。留在同一
-        个目录里，它下一步就是 Read 那个文件。删除（`REMOVED`，空串）不留：没有正
-        文可以留，那句通知自己说了「你那一版是删掉它，没有副本」。
-
-        这一类文件**不是记忆**：名字不是 kebab-case，所以 `read_memory` 不收它、
-        回写时也带不回数据库；索引里当然也不会有它——索引是 agent 写的，平台只
-        认 `.md` 里那些合法名字。
-        """
-        for path, content in refused.items():
-            if not content:
-                continue
-            # 名字取自 `files.conflict_path`：`memory_conflict_notice` 叫
-            # agent 去读的那份副本，就是这里落下的这一份。
-            _write_memory(root, conflict_path(path), content)
 
     async def _expire(self) -> None:
         while True:
@@ -2146,14 +2315,29 @@ class Runner(runner.Runner[Journal]):
 
         async def submit() -> dict:
             said, private_said = text, private
+            # What this side of taking the input cost, for the platform's log
+            # (`room_send_timing`): only names and numbers.
+            timing: dict = {}
             if not steering and not self.working:
-                await self._catch_up()
-                if await compaction.when_cold(self, compact_if_cold):
+                began = time.monotonic()
+                changed = await self._catch_up()
+                caught_up = time.monotonic()
+                timing["catch_up_ms"] = round((caught_up - began) * 1000, 1)
+                if changed is not None:
+                    timing["catch_up_changed"] = changed
+                compacted = await compaction.when_cold(self, compact_if_cold)
+                timing["cold_ms"] = round((time.monotonic() - caught_up) * 1000, 1)
+                timing["compacted"] = compacted
+                if compacted:
                     said = compact_if_cold["text"]  # type: ignore[index]
                     told = compact_if_cold.get("private")  # type: ignore[union-attr]
                     private_said = told or private
+            # Asked right before the write, after all that preparing: a
+            # compaction can take half an hour, and the machine can be taken
+            # from the session meanwhile (`grant`).
+            await self.grant.before(identifier, work_id)
             await self._put(identifier, work_id, said, images or [], how, private_said)
-            return {"input_id": identifier}
+            return {"input_id": identifier, **({"timing": timing} if timing else {})}
 
         return await self.accept(
             identifier,
@@ -2168,7 +2352,7 @@ class Runner(runner.Runner[Journal]):
             owes_reply=owes_reply,
         )
 
-    async def _catch_up(self) -> None:
+    async def _catch_up(self) -> bool | None:
         """A new turn starts on the project's skills as they are on the machine.
 
         Plain Claude Code watches its skill directories and picks up a skill
@@ -2180,9 +2364,11 @@ class Runner(runner.Runner[Journal]):
         here and not through the session's own context service: that one
         listens inside the session's namespace, whose `/tmp` is its own. A
         failure costs the turn nothing: it starts on what the session has.
+        Whether anything changed, for the platform's log; None when there was
+        nothing to synchronize or it failed.
         """
         if not self.execution:
-            return
+            return None
         try:
             helper = json.loads(Path(self.execution).read_text())["helper"]
             process = await asyncio.create_subprocess_exec(
@@ -2203,16 +2389,21 @@ class Runner(runner.Runner[Journal]):
                 raise
             if process.returncode:
                 raise RuntimeError(err.decode(errors="replace")[-600:])
-            if json.loads(out or b"{}").get("changed"):
+            changed = bool(json.loads(out or b"{}").get("changed"))
+            if changed:
                 await self.command("/reload-skills")
+            return changed
         except Exception as error:  # the turn goes on regardless
             print(
                 f"project context not synchronized before the turn: {error!r}",
                 file=sys.stderr,
                 flush=True,
             )
+            return None
 
-    async def control(self, request: dict, timeout: float = CONTROL_TIMEOUT_S) -> dict:
+    async def control(
+        self, request: dict, timeout: float | None = CONTROL_TIMEOUT_S
+    ) -> dict:
         identifier = f"cheese-{uuid.uuid4().hex}"
         future = asyncio.get_running_loop().create_future()
         self.controls[identifier] = future
@@ -2234,6 +2425,7 @@ class Runner(runner.Runner[Journal]):
         future = asyncio.get_running_loop().create_future()
         self.commands[identifier] = future
         try:
+            await self.grant.before(None, None)
             await self._put(identifier, None, text, [], "internal")
             record = await asyncio.wait_for(future, timeout)
         finally:
@@ -2279,12 +2471,13 @@ class Runner(runner.Runner[Journal]):
             # after it can still tell whether this runner is at work, drain it
             # before replacing it, and know how the work it drained ended and
             # what it read.
-            return {
+            status = {
                 "pid": os.getpid(),
                 "lifecycle": lifecycle.PROTOCOL,
                 "launch": self.launch,
                 "worker_epoch": self.outbox.epoch,
                 "session_id": self.session_id,
+                "offered": self.journal.recall("offered") or None,
                 "working": self.working,
                 "work_id": self.work if self.working else None,
                 "endings": list(self.endings),
@@ -2293,6 +2486,20 @@ class Runner(runner.Runner[Journal]):
                 "starting": self.starting(),
                 "capabilities": list(self.capabilities),
             }
+            if self.restore_failed is not None:
+                status["restore_failed"] = self.restore_failed
+            if not self.greeted:
+                # Until the answer that greets this runner (`_greet` takes the
+                # first that is alive and no longer starting): how the launch
+                # came up so far, for the platform's log. Not a field anything
+                # decides by; an older runner has none.
+                if status["alive"] and not status["starting"]:
+                    self.greeted = True
+                    self._mark("greeted")
+                if timing := self.launch_timing():
+                    status["launch_timing"] = timing
+                    status["launch_start"] = self.launch_start
+            return status
         if method == "apply_hooks":
             # The session's own helper (`executor_transport.register_project_
             # hooks`), not the platform: it holds no registration.
@@ -2370,10 +2577,6 @@ class Runner(runner.Runner[Journal]):
             return await self.command(params["text"])
         if method == "compact":
             return self.request_compact()
-        if method == "memory":
-            # 不是 accept 那种一次性输入：对账是幂等的（同样的三方合出同样的结
-            # 果），重来一次不会多出一条记忆，所以不需要按 id 去重。
-            return self.sync_memory(params)
         raise ValueError(f"Unknown Claude Code session operation: {method}")
 
     async def read(self, params: dict) -> dict:
@@ -2394,10 +2597,20 @@ class Runner(runner.Runner[Journal]):
             after = int(after)
             self.journal.remember(RECORDS_TAKEN, str(after))
         news = await self.news_for(after, params)
-        return {
+        answer = {
             "worker_epoch": self.outbox.epoch,
             "events": self.outbox.pending(),
             "records": self.records(after),
             "state": self.standing(),
             **news,
         }
+        if self.proven and not self.launch_told:
+            # Once, in the first answer after Claude Code said it is ready: the
+            # launch as a whole, which the greeting came too early to see.
+            self.launch_told = True
+            answer["launch_timing"] = self.launch_timing()
+            answer["launch_start"] = self.launch_start
+            # Which start of the runner this was: the greeting's ping and the
+            # turn that started it name it too, so the three lines join.
+            answer["launch"] = self.launch
+        return answer

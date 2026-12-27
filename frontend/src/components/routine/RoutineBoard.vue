@@ -8,6 +8,8 @@ import type { Routine, RoutineRun } from '@/lib/routine'
 
 import { ref } from 'vue'
 
+import { pinLeaving } from '@/utils/motion'
+
 import RoutineRow from './RoutineRow.vue'
 
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
@@ -89,7 +91,7 @@ function confirmDelete() {
     </div>
 
     <template v-else>
-      <ul v-if="routines.length" class="routine-list">
+      <TransitionGroup v-if="routines.length" tag="ul" name="m-list" class="routine-list" @before-leave="pinLeaving">
         <RoutineRow
           v-for="r in routines"
           :key="r.id"
@@ -108,7 +110,7 @@ function confirmDelete() {
           @open-file="(path) => emit('open-file', path)"
           @delete="confirming = r"
         />
-      </ul>
+      </TransitionGroup>
 
       <BaseEmptyState v-if="!routines.length && !error" :title="t('routines.empty')" :desc="t('routines.emptyHint')" />
     </template>
@@ -131,6 +133,7 @@ function confirmDelete() {
 /* 整串是一张卡片，行与行之间一条线（由 RoutineRow 画）：三条规则不该像三张各说各话的
    小卡 —— 它们是同一件事的三条。 */
 .routine-list {
+  position: relative;
   list-style: none;
   padding: 0;
   margin: 0;

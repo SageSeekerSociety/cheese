@@ -610,211 +610,217 @@ defineExpose({ handleEscape, handlePick: pick.fromFrame })
       @refresh="emit('refresh')"
     />
 
-    <v-alert v-if="fullscreenError" type="warning" density="compact">{{ fullscreenError }}</v-alert>
-    <v-alert v-if="autoReloaded" type="info" density="compact">{{ t('work.room.preview.autoReloaded') }}</v-alert>
+    <Transition name="m-fade">
+      <v-alert v-if="fullscreenError" type="warning" density="compact">{{ fullscreenError }}</v-alert>
+    </Transition>
+    <Transition name="m-fade">
+      <v-alert v-if="autoReloaded" type="info" density="compact">{{ t('work.room.preview.autoReloaded') }}</v-alert>
+    </Transition>
 
-    <div v-if="loading && !frames?.length" class="d-flex justify-center py-8">
-      <v-progress-circular indeterminate color="primary" size="28" />
-    </div>
-    <PreviewFrameStage
-      v-else-if="browsing"
-      :topic-id="topicId"
-      :path="path"
-      :frame-name="frameName"
-      :frames="frames"
-      :displayed-frame="displayedFrame"
-      :navigation="navigation"
-      :navigation-error="navigationError"
-      :preview-file="previewFile"
-      :preview-mime="previewMime"
-      :preview-url="previewUrl"
-      :preview-app-note="previewAppNote"
-      :preview-tunnel-up="previewTunnelUp"
-      :preview-app-up="previewAppUp"
-      :app-snapshot="appSnapshot"
-      :snapshot-too-large="snapshotTooLarge"
-      :wake-steps="wakeSteps"
-      :wake-error="wakeError"
-      :preview-error="previewError"
-      :preview-read-error="previewReadError"
-      :pick-target="pick.target.value"
-      :pick-on="pick.on.value"
-      :agent-name="agentName"
-      :versions="props.versions"
-      :show-history="showHistory"
-      :file-history="fileHistory"
-      :project-id="projectId"
-      @toggle-history="emit('toggle-history')"
-      @mention-click="emit('mention-click', $event)"
-      @refresh="emit('refresh')"
-      @frame-load="(id: number, event: Event) => emit('frame-load', id, event)"
-      @frame-error="(id: number, event: Event) => emit('frame-error', id, event)"
-      @toggle-pick="pick.toggle"
-      @pick-region="pick.fromRegion"
-      @download="emit('download')"
-      @history="emit('history', $event)"
-      @navigate="emit('navigate', $event)"
-      @wake="emit('wake')"
-      @annotate-errors="openPageErrors"
-    />
-    <!-- 断网和「平台读不到」是两件事：能做的事不一样（先连上网 / 再去问平台），而且断网
+    <Transition name="m-reveal">
+      <div v-if="loading && !frames?.length" class="d-flex justify-center py-8">
+        <v-progress-circular indeterminate color="primary" size="28" />
+      </div>
+      <PreviewFrameStage
+        v-else-if="browsing"
+        :topic-id="topicId"
+        :path="path"
+        :frame-name="frameName"
+        :frames="frames"
+        :displayed-frame="displayedFrame"
+        :navigation="navigation"
+        :navigation-error="navigationError"
+        :preview-file="previewFile"
+        :preview-mime="previewMime"
+        :preview-url="previewUrl"
+        :preview-app-note="previewAppNote"
+        :preview-tunnel-up="previewTunnelUp"
+        :preview-app-up="previewAppUp"
+        :app-snapshot="appSnapshot"
+        :snapshot-too-large="snapshotTooLarge"
+        :wake-steps="wakeSteps"
+        :wake-error="wakeError"
+        :preview-error="previewError"
+        :preview-read-error="previewReadError"
+        :pick-target="pick.target.value"
+        :pick-on="pick.on.value"
+        :agent-name="agentName"
+        :versions="props.versions"
+        :show-history="showHistory"
+        :file-history="fileHistory"
+        :project-id="projectId"
+        @toggle-history="emit('toggle-history')"
+        @mention-click="emit('mention-click', $event)"
+        @refresh="emit('refresh')"
+        @frame-load="(id: number, event: Event) => emit('frame-load', id, event)"
+        @frame-error="(id: number, event: Event) => emit('frame-error', id, event)"
+        @toggle-pick="pick.toggle"
+        @pick-region="pick.fromRegion"
+        @download="emit('download')"
+        @history="emit('history', $event)"
+        @navigate="emit('navigate', $event)"
+        @wake="emit('wake')"
+        @annotate-errors="openPageErrors"
+      />
+      <!-- 断网和「平台读不到」是两件事：能做的事不一样（先连上网 / 再去问平台），而且断网
          这一条会自己恢复、不该催人按重试。原来两条共用「预览加载失败」加一句 fetch 错误，
          读者看不出是自己没网。链上那一段说的也是同一件事（`lib/previewChain` 的 offline）。 -->
-    <div v-else-if="previewError || navigationError" role="alert" class="text-center text-medium-emphasis py-8">
-      <v-icon size="32" class="mb-2" :class="online ? 'text-error' : 'text-warning'">{{
-        online ? 'mdi-alert-circle-outline' : 'mdi-wifi-off'
-      }}</v-icon>
-      <div>{{ online ? t('work.room.preview.loadFailed') : t('work.room.preview.offlineTitle') }}</div>
-      <div class="text-caption mt-1">
-        {{ online ? previewError || navigationError : t('work.room.preview.offlineBody') }}
+      <div v-else-if="previewError || navigationError" role="alert" class="text-center text-medium-emphasis py-8">
+        <v-icon size="32" class="mb-2" :class="online ? 'text-error' : 'text-warning'">{{
+          online ? 'mdi-alert-circle-outline' : 'mdi-wifi-off'
+        }}</v-icon>
+        <div>{{ online ? t('work.room.preview.loadFailed') : t('work.room.preview.offlineTitle') }}</div>
+        <div class="text-caption mt-1">
+          {{ online ? previewError || navigationError : t('work.room.preview.offlineBody') }}
+        </div>
+        <div v-if="online && previewAppNote && !previewUrl" class="text-caption mt-1">
+          {{
+            t(previewTunnelUp ? 'tasks.preview.appUnavailable' : 'tasks.preview.connectionUnavailable', {
+              agent: agentName,
+            })
+          }}
+        </div>
+        <BaseButton v-if="online" kind="secondary" size="sm" @click="emit('refresh')">{{
+          t('work.room.preview.retryTarget')
+        }}</BaseButton>
       </div>
-      <div v-if="online && previewAppNote && !previewUrl" class="text-caption mt-1">
-        {{
-          t(previewTunnelUp ? 'tasks.preview.appUnavailable' : 'tasks.preview.connectionUnavailable', {
-            agent: agentName,
-          })
-        }}
+      <div v-else-if="previewReadError" class="text-center text-medium-emphasis py-8">
+        <v-icon size="32" class="text-warning mb-2">mdi-file-alert-outline</v-icon>
+        <div>{{ t('work.room.preview.readFailed') }}</div>
+        <div v-if="path" class="text-caption mt-1">
+          {{ t('work.room.preview.pathError', { path, error: previewReadError }) }}
+        </div>
+        <div v-else class="text-caption mt-1">
+          {{
+            previewNamedPath
+              ? t('work.room.preview.pathError', { path: previewNamedPath, error: previewReadError })
+              : previewReadError
+          }}
+        </div>
       </div>
-      <BaseButton v-if="online" kind="secondary" size="sm" @click="emit('refresh')">{{
-        t('work.room.preview.retryTarget')
-      }}</BaseButton>
-    </div>
-    <div v-else-if="previewReadError" class="text-center text-medium-emphasis py-8">
-      <v-icon size="32" class="text-warning mb-2">mdi-file-alert-outline</v-icon>
-      <div>{{ t('work.room.preview.readFailed') }}</div>
-      <div v-if="path" class="text-caption mt-1">
-        {{ t('work.room.preview.pathError', { path, error: previewReadError }) }}
-      </div>
-      <div v-else class="text-caption mt-1">
-        {{
-          previewNamedPath
-            ? t('work.room.preview.pathError', { path: previewNamedPath, error: previewReadError })
-            : previewReadError
-        }}
-      </div>
-    </div>
-    <div v-else-if="previewNamed && previewAppNote" class="text-center text-medium-emphasis py-8">
-      <!-- Two states, and they are not interchangeable: the machine is not
+      <div v-else-if="previewNamed && previewAppNote" class="text-center text-medium-emphasis py-8">
+        <!-- Two states, and they are not interchangeable: the machine is not
            carrying a preview out at all, or it is and the app behind it is
            gone. Collapsing them told people to summon 芝士 again for a tunnel
            that no summon brings back. -->
-      <v-icon size="32" class="text-disabled mb-2">mdi-lan-disconnect</v-icon>
-      <div>{{ t('tasks.preview.unavailable') }}</div>
-      <div v-if="previewTunnelUp" class="text-caption mt-1">
-        {{ t('tasks.preview.appUnavailable', { agent: agentName }) }}
+        <v-icon size="32" class="text-disabled mb-2">mdi-lan-disconnect</v-icon>
+        <div>{{ t('tasks.preview.unavailable') }}</div>
+        <div v-if="previewTunnelUp" class="text-caption mt-1">
+          {{ t('tasks.preview.appUnavailable', { agent: agentName }) }}
+        </div>
+        <div v-else class="text-caption mt-1">
+          {{ t('tasks.preview.connectionUnavailable', { agent: agentName }) }}
+        </div>
       </div>
-      <div v-else class="text-caption mt-1">
-        {{ t('tasks.preview.connectionUnavailable', { agent: agentName }) }}
-      </div>
-    </div>
-    <PreviewDocStage
-      v-else-if="documentType && previewFile"
-      ref="docStage"
-      :topic-id="topicId"
-      :project-id="projectId"
-      :document-type="documentType"
-      :document-name="documentName"
-      :document-suffix="documentSuffix"
-      :preview-file="previewFile"
-      :can-page="canPage"
-      :doc-page="docPage"
-      :doc-page-html="docPageHtml"
-      :doc-bytes="docBytes"
-      :doc-loading="docLoading"
-      :doc-error="docError"
-      :doc-renderer-missing="docRendererMissing"
-      :slide-context="slideContext"
-      :slide-notes="slideNotes"
-      :revs="revs"
-      :file-history="fileHistory"
-      :versions="props.versions"
-      :show-history="showHistory"
-      :anchors="threadAnchors"
-      :page-anchors="pageAnchors"
-      :sheet-anchors="sheetAnchors"
-      :pins="pendingPins"
-      :sheet-pins="pendingSheetPins"
-      :live-edit="props.liveEdit"
-      :active-anchor="focusedThread"
-      :named-tab="!!path"
-      @anchor="openAnchor"
-      @close-live-edit="props.liveEdit?.end()"
-      @open-editor="emit('open-editor', $event)"
-      @toggle-history="emit('toggle-history')"
-      @toggle-doc-page="emit('toggle-doc-page')"
-      @narrow="emit('doc-narrow', $event)"
-      @download="emit('download')"
-      @mention-click="emit('mention-click', $event)"
-      @quote="onQuote"
-      @page-context="onPageContext"
-      @cell="onCell"
-      @sheet-range="onSheetRange"
-      @markdown-quote="onMarkdownQuote"
-      @code-lines="onCodeLines"
-      @pin="pageLocator.onPin"
-      @dropped="clearLocator"
-    />
-    <!-- The shown blob and region share the same original-byte snapshot. -->
-    <PreviewImageStage
-      v-else-if="path && previewFile && isImageArtifact"
-      :document-name="documentName"
-      :document-suffix="documentSuffix"
-      :active="active"
-      :preview-full="previewFull"
-      :image-region="imageRegion"
-      :doc-error="docError"
-      :annotate-error="annotateError"
-      :marks="imageAnchors"
-      :active-mark="focusedThread"
-      :path="path"
-      :topic-id="topicId"
-      :project-id="projectId"
-      :versions="props.versions"
-      :show-history="showHistory"
-      :file-history="fileHistory"
-      @toggle-history="emit('toggle-history')"
-      @mention-click="emit('mention-click', $event)"
-      @retry="emit('refresh')"
-      @download="emit('download')"
-      @region="onImageRegion"
-      @annotate="onAnnotate"
-      @mark="openAnchor"
-    />
-    <div v-else-if="previewFile && isVideoArtifact" class="panel-preview__video">
-      <AttachmentVideo
-        variant="panel"
-        can-locate
+      <PreviewDocStage
+        v-else-if="documentType && previewFile"
+        ref="docStage"
         :topic-id="topicId"
-        :path="previewFile.path"
-        @locate="onVideoLocate"
+        :project-id="projectId"
+        :document-type="documentType"
+        :document-name="documentName"
+        :document-suffix="documentSuffix"
+        :preview-file="previewFile"
+        :can-page="canPage"
+        :doc-page="docPage"
+        :doc-page-html="docPageHtml"
+        :doc-bytes="docBytes"
+        :doc-loading="docLoading"
+        :doc-error="docError"
+        :doc-renderer-missing="docRendererMissing"
+        :slide-context="slideContext"
+        :slide-notes="slideNotes"
+        :revs="revs"
+        :file-history="fileHistory"
+        :versions="props.versions"
+        :show-history="showHistory"
+        :anchors="threadAnchors"
+        :page-anchors="pageAnchors"
+        :sheet-anchors="sheetAnchors"
+        :pins="pendingPins"
+        :sheet-pins="pendingSheetPins"
+        :live-edit="props.liveEdit"
+        :active-anchor="focusedThread"
+        :named-tab="!!path"
+        @anchor="openAnchor"
+        @close-live-edit="props.liveEdit?.end()"
+        @open-editor="emit('open-editor', $event)"
+        @toggle-history="emit('toggle-history')"
+        @toggle-doc-page="emit('toggle-doc-page')"
+        @narrow="emit('doc-narrow', $event)"
         @download="emit('download')"
+        @mention-click="emit('mention-click', $event)"
+        @quote="onQuote"
+        @page-context="onPageContext"
+        @cell="onCell"
+        @sheet-range="onSheetRange"
+        @markdown-quote="onMarkdownQuote"
+        @code-lines="onCodeLines"
+        @pin="pageLocator.onPin"
+        @dropped="clearLocator"
       />
-    </div>
-    <!-- 认不出类型、但读得出文字的那些：`head` 有就摆出来（超上限的大文件这一支
+      <!-- The shown blob and region share the same original-byte snapshot. -->
+      <PreviewImageStage
+        v-else-if="path && previewFile && isImageArtifact"
+        :document-name="documentName"
+        :document-suffix="documentSuffix"
+        :active="active"
+        :preview-full="previewFull"
+        :image-region="imageRegion"
+        :doc-error="docError"
+        :annotate-error="annotateError"
+        :marks="imageAnchors"
+        :active-mark="focusedThread"
+        :path="path"
+        :topic-id="topicId"
+        :project-id="projectId"
+        :versions="props.versions"
+        :show-history="showHistory"
+        :file-history="fileHistory"
+        @toggle-history="emit('toggle-history')"
+        @mention-click="emit('mention-click', $event)"
+        @retry="emit('refresh')"
+        @download="emit('download')"
+        @region="onImageRegion"
+        @annotate="onAnnotate"
+        @mark="openAnchor"
+      />
+      <div v-else-if="previewFile && isVideoArtifact" class="panel-preview__video">
+        <AttachmentVideo
+          variant="panel"
+          can-locate
+          :topic-id="topicId"
+          :path="previewFile.path"
+          @locate="onVideoLocate"
+          @download="emit('download')"
+        />
+      </div>
+      <!-- 认不出类型、但读得出文字的那些：`head` 有就摆出来（超上限的大文件这一支
          也有，见 `textfile.text_payload`）。认得出类型的那几档在前面就接走了。 -->
-    <pre
-      v-else-if="previewFile && readerText(previewFile)"
-      class="preview-plain"
-      :class="{ 'preview-plain--cut': previewFile.too_large }"
-      >{{ readerText(previewFile) }}</pre
-    >
-    <div v-else-if="previewFile && previewFile.content === null" class="text-center text-medium-emphasis py-8">
-      <v-icon size="32" class="text-warning mb-2">mdi-file-alert-outline</v-icon>
-      <div>{{ t('work.room.preview.notText') }}</div>
-      <div class="text-caption mt-1">{{ t('work.room.preview.notTextDetail', { path: previewFile.path }) }}</div>
-      <!-- 指定了文件的那一格也走这条路：内容域按路径服务房间里的任意一份，所以那
-           一句话在这一格同样成立——它带着文件自己的地址过去。 -->
-      <BaseButton
-        kind="secondary"
-        size="sm"
-        class="mt-3"
-        prepend-icon="mdi-open-in-new"
-        @click="openPreviewInNewTab(topicId, displayedFrame, previewFile.path)"
+      <pre
+        v-else-if="previewFile && readerText(previewFile)"
+        class="preview-plain"
+        :class="{ 'preview-plain--cut': previewFile.too_large }"
+        >{{ readerText(previewFile) }}</pre
       >
-        {{ t('work.room.preview.openInNewWindow') }}
-      </BaseButton>
-    </div>
-    <BaseEmptyState v-else icon="mdi-eye-off-outline" :title="t('work.room.preview.empty')" />
+      <div v-else-if="previewFile && previewFile.content === null" class="text-center text-medium-emphasis py-8">
+        <v-icon size="32" class="text-warning mb-2">mdi-file-alert-outline</v-icon>
+        <div>{{ t('work.room.preview.notText') }}</div>
+        <div class="text-caption mt-1">{{ t('work.room.preview.notTextDetail', { path: previewFile.path }) }}</div>
+        <!-- 指定了文件的那一格也走这条路：内容域按路径服务房间里的任意一份，所以那
+           一句话在这一格同样成立——它带着文件自己的地址过去。 -->
+        <BaseButton
+          kind="secondary"
+          size="sm"
+          class="mt-3"
+          prepend-icon="mdi-open-in-new"
+          @click="openPreviewInNewTab(topicId, displayedFrame, previewFile.path)"
+        >
+          {{ t('work.room.preview.openInNewWindow') }}
+        </BaseButton>
+      </div>
+      <BaseEmptyState v-else icon="mdi-eye-off-outline" :title="t('work.room.preview.empty')" />
+    </Transition>
 
     <!-- 这一份文件上的评论：开着的时候盖在右边，不挤预览的画面。图上圈着一块、标注条开着时
          先收起来：矮的面板里它正落在标注条上，会盖住「取消」。 -->
@@ -829,26 +835,28 @@ defineExpose({ handleEscape, handlePick: pick.fromFrame })
     >
       {{ t('work.room.comments.title') }}
     </BaseButton>
-    <PreviewComments
-      v-if="showComments && commentTarget"
-      class="panel-preview__comments"
-      :topic-id="commentTarget.topicId"
-      :path="commentTarget.path"
-      :version="commentTarget.version"
-      :author="props.comments?.author ?? ''"
-      :thread-state="props.comments!.threads.state"
-      :thread-actions="props.comments!.threads.actions"
-      :pick="commentPick"
-      :focus-id="focusedThread"
-      :writable="commentsWritable"
-      :post="postFileComment"
-      :name-of="commentNameOf"
-      :avatar-of="commentAvatarOf"
-      :agent-name="agentName"
-      @clear-pick="clearLocator"
-      @close="props.comments?.toggle()"
-      @update:open-id="focusedThread = $event"
-    />
+    <Transition name="m-fade">
+      <PreviewComments
+        v-if="showComments && commentTarget"
+        class="panel-preview__comments"
+        :topic-id="commentTarget.topicId"
+        :path="commentTarget.path"
+        :version="commentTarget.version"
+        :author="props.comments?.author ?? ''"
+        :thread-state="props.comments!.threads.state"
+        :thread-actions="props.comments!.threads.actions"
+        :pick="commentPick"
+        :focus-id="focusedThread"
+        :writable="commentsWritable"
+        :post="postFileComment"
+        :name-of="commentNameOf"
+        :avatar-of="commentAvatarOf"
+        :agent-name="agentName"
+        @clear-pick="clearLocator"
+        @close="props.comments?.toggle()"
+        @update:open-id="focusedThread = $event"
+      />
+    </Transition>
 
     <PreviewLocator
       v-model:note="locatorNote"

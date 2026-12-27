@@ -3,7 +3,7 @@
 The rules, as a person would state them:
 
 - When a version is handed in for review, the conversation the task came
-  from (the channel's main line, or the 支线 it came from) records it, with
+  from (the channel's main line, or the 讨论串 it came from) records it, with
   the card it filed and which version. The record never says how the review
   stands; it records that the version went in.
 - When a version is returned, the same conversation records who returned it.
@@ -227,6 +227,20 @@ def test_a_card_waiting_for_review_names_its_reviewers_wherever_it_is_listed(
     for card in _card_on_rows(client, room, task_id, "alice"):
         assert card["status"] == "pending"
         assert sorted((card["reviewer"] or "").split("、")) == ["bob", "carol"]
+
+    # Both reviewers can act, not just the first name used for the status line.
+    for viewer in ("alice", "bob", "carol"):
+        headers = session_auth_headers(viewer)
+        page = client.get(f"/topics/{task_id}/task", headers=headers).json()["data"]
+        listed = client.get(f"/topics/{room}/tasks", headers=headers).json()["data"][
+            "data"
+        ]
+        rail = client.get(f"/topics/{room}", headers=headers).json()["data"][
+            "my_tasks"
+        ]["shown"]
+        for row in [page, *[r for r in [*listed, *rail] if r["id"] == str(task_id)]]:
+            assert row["presentation"]["phrase"] == "awaiting_review"
+            assert row["needs_my_action"] is (viewer in ("bob", "carol"))
 
 
 def _accepted_last_step(client, app_world) -> tuple[str, uuid.UUID]:

@@ -4,6 +4,7 @@
 // 这一页点 × 是这一问不带它：名字划掉，× 换成 +，点了带回来；换一页自己带回来。
 import type { ChatAttachment } from '@/cx_types'
 
+import SwapIcon from '@/components/motion/SwapIcon.vue'
 import ComposerChip from '@/components/room/ComposerChip.vue'
 import ComposerChipRow from '@/components/room/ComposerChipRow.vue'
 import { t } from '@/i18n'
@@ -41,9 +42,7 @@ const emit = defineEmits<{
         @remove="emit('togglePage')"
         @restore="emit('togglePage')"
       >
-        <template #face
-          ><v-icon size="13">{{ pageOff ? 'mdi-eye-off-outline' : 'mdi-eye-outline' }}</v-icon></template
-        >
+        <template #face><SwapIcon :icon="pageOff ? 'mdi-eye-off-outline' : 'mdi-eye-outline'" :size="13" /></template>
       </ComposerChip>
       <ComposerChip
         v-if="selection"

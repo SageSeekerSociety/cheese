@@ -1,5 +1,8 @@
 import type { AnalyticsApproveType, Page, Space, SpaceAnnouncement, SpaceTeaching, TaskSubmission } from '@/types'
 
+/** 今天学情分析的实时状态（与「我的学习洞察」同一份，见 `./spaces`）。 */
+export type LearningRealtime = import('./spaces').LearningRealtime
+
 export type SpaceApplication = {
   /** `create`：新建空间待审；`open`：已有空间申请设为开放空间。 */
   kind: 'create' | 'open'
@@ -411,6 +414,22 @@ export type LearningClassOverview = {
   weakPoints: number
   tasks: LearningClassTaskCompletion[]
   focus: LearningClassFocusPoint[]
+  /** 整体学情：够人数才报的每个知识点，按当前判断数人。 */
+  mastery?: LearningClassMastery | null
+  /** 今天实时读取到哪了；板没开时是 null。 */
+  realtime?: LearningRealtime | null
+}
+
+/** 整体掌握程度：一个人一个知识点算一次（标了「不准」的不算）。 */
+export type LearningClassMastery = {
+  members: number
+  /** 够 {minPeople} 人、能报数的知识点个数；`points` 是清单总数。 */
+  reported: number
+  points: number
+  levels: { mastered: number; shaky: number; weak: number }
+  /** 全部判断的条数；`peopleJudged` 是被判过的不同人数。 */
+  judged: number
+  peopleJudged: number
 }
 
 export type LearningClassQuadrant = 'both' | 'hard' | 'focus' | 'normal'
@@ -457,7 +476,6 @@ export type LearningClassPointDetail = {
   tasks: string[]
   mastery: { mastered: number; shaky: number; weak: number; untouched: number } | null
   misconceptions: LearningClassMisconception[]
-  hiddenMisconceptions: number
   advice: { text: string; generatedAt: number | null } | null
   /** 做过巩固题的人里几人升了档（第 4 步）；不足 3 人为空。 */
   practice?: { practiced: number; improved: number } | null
@@ -529,6 +547,10 @@ export type LearningClassTaskDifficulty = {
   avgHours: number | null
   stuckRate: number | null
   answerSeekers: number | null
+  /** 挂着测试点的题：每人每阶段最新那一版提交的测试平均通过率（0–1）与读得出分的份数；
+   *  没有测试点、或不足 3 份时为 null。 */
+  testPassRate?: number | null
+  testJudged?: number | null
 }
 
 export type LearningClassTasks = { enabled: boolean; minPeople: number; tasks: LearningClassTaskDifficulty[] }

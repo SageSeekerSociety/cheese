@@ -1,11 +1,13 @@
 package link
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -133,6 +135,9 @@ func TestConnectorWritesTheAnswerFramesInTheFixtures(t *testing.T) {
 				built = ExecutionResult(id, failure)
 			case "heartbeat":
 				built = Heartbeat()
+			case "hello":
+				noPython, _ := f.Meaning["no_python"].(string)
+				built = Hello(f.Meaning["build"].(string), f.Meaning["target"].(string), noPython)
 			case "exec.output":
 				built = ExecOutput(f.Meaning["exec_id"].(string), f.Meaning["line"].(string))
 			case "machine.open":
@@ -147,6 +152,14 @@ func TestConnectorWritesTheAnswerFramesInTheFixtures(t *testing.T) {
 					failure = errors.New(reason)
 				}
 				built = MachineClose(f.Meaning["stream_id"].(string), failure)
+			case "stream.data":
+				built = StreamData(f.Meaning["stream_id"].(string), []byte(f.Meaning["payload"].(string)))
+			case "stream.close":
+				var failure error
+				if reason := f.Meaning["error"].(string); reason != "" {
+					failure = errors.New(reason)
+				}
+				built = StreamClose(f.Meaning["stream_id"].(string), failure)
 			default:
 				t.Fatalf("no builder for %s", f.Type)
 			}
@@ -168,6 +181,38 @@ func TestACleanResultCarriesNoErrorKey(t *testing.T) {
 	}
 	if _, present := out["error"]; present {
 		t.Errorf("clean result carries an error key: %s", data)
+	}
+}
+
+// The frames the server writes on a stream it opens, read the way host.go
+// and stream.go read them.
+func TestTheServersStreamFramesAreReadAsItMeantThem(t *testing.T) {
+	for _, f := range loadFixtures(t) {
+		if f.Origin != "server" || !strings.HasPrefix(f.Type, "stream.") {
+			continue
+		}
+		t.Run(f.name, func(t *testing.T) {
+			var m Msg
+			decodeFrame(t, f.Frame, &m)
+			if m.ID != f.Meaning["stream_id"].(string) {
+				t.Errorf("id: got %q", m.ID)
+			}
+			if want, ok := f.Meaning["state"].(string); ok && m.Path != want {
+				t.Errorf("path: got %q, want %q", m.Path, want)
+			}
+			if want, ok := f.Meaning["header"].(string); ok && m.Header != want {
+				t.Errorf("header: got %q, want %q", m.Header, want)
+			}
+			if want, ok := f.Meaning["bytes"].(float64); ok && m.Bytes != int64(want) {
+				t.Errorf("bytes: got %d, want %v", m.Bytes, want)
+			}
+			if want, ok := f.Meaning["payload"].(string); ok {
+				got, err := base64.StdEncoding.DecodeString(m.Data)
+				if err != nil || string(got) != want {
+					t.Errorf("payload: got %q (%v), want %q", got, err, want)
+				}
+			}
+		})
 	}
 }
 
@@ -209,4 +254,37 @@ func only(t *testing.T, frameType string) fixture {
 		t.Fatalf("%s: %d fixtures, want exactly one", frameType, len(found))
 	}
 	return found[0]
+}
+
+// The program the backend asks for, read the way host.go reads it: the
+// program by name, what goes to its standard input, and how long it may take.
+func TestExecutionRunIsReadAsOneProgramAndItsInput(t *testing.T) {
+	f := only(t, "execution.run")
+	var m Msg
+	decodeFrame(t, f.Frame, &m)
+	if want := f.Meaning["call_id"].(string); m.ID != want {
+		t.Errorf("id: got %q, want %q", m.ID, want)
+	}
+	var command []string
+	for _, word := range f.Meaning["command"].([]any) {
+		command = append(command, word.(string))
+	}
+	if !reflect.DeepEqual(m.Command, command) {
+		t.Errorf("command: got %v, want %v", m.Command, command)
+	}
+	if want := f.Meaning["input"].(string); m.Stdin != want {
+		t.Errorf("stdin: got %q, want %q", m.Stdin, want)
+	}
+	if want := int(f.Meaning["timeout_seconds"].(float64)); m.Timeout != want {
+		t.Errorf("timeout: got %d, want %d", m.Timeout, want)
+	}
+}
+
+// The server sends an execution.run only to a connector whose hello says it
+// answers one (backend `device_hub.calls.run`): the hello this connector
+// writes says so.
+func TestHelloSaysItRunsPrograms(t *testing.T) {
+	if !Hello("b", "linux-amd64", "").Runs {
+		t.Fatal("hello does not say the connector answers execution.run")
+	}
 }

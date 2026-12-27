@@ -259,7 +259,7 @@ def _event_said(trigger: str, spec: dict) -> str:
     if trigger == "mention":
         who = "、".join(spec.get("fromNames") or []) or "有人"
         where = f"在「{spec['placeName']}」" if spec.get("placeName") else ""
-        return f"{who}{where} @ 你或回复你的支线时"
+        return f"{who}{where} @ 你或回复你的讨论串时"
     if trigger == "review":
         return "有审阅待你处理时"
     if trigger == "due":
@@ -479,7 +479,7 @@ async def run_now(session: AsyncSession, routine: AssistantRoutine) -> bool:
             user_id=routine.user_id,
             routine_id=routine.id,
             occurrence=f"fill:{routine.id}:{routine.updated_at.isoformat()}",
-            detail="这条例行事务有几项空着，等你补上：" + "、".join(missing(routine)),
+            detail="这条例行事务有几项未填，待你补充：" + "、".join(missing(routine)),
         )
     return await _run(
         session,
@@ -785,7 +785,7 @@ async def _fill(session: AsyncSession, now: datetime) -> int:
             user_id=routine.user_id,
             routine_id=routine.id,
             occurrence=f"fill:{routine.id}:{routine.updated_at.isoformat()}",
-            detail="这条例行事务有几项空着，等你补上：" + "、".join(missing(routine)),
+            detail="这条例行事务有几项未填，待你补充：" + "、".join(missing(routine)),
         ):
             fired += 1
     return fired

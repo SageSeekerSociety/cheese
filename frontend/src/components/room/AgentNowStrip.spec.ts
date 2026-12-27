@@ -69,4 +69,70 @@ describe('AI now: the strip at the top of a channel', () => {
     expect(container.querySelector('.mdi-alert-circle')).not.toBeNull()
     expect(container.textContent).toContain('retrying automatically')
   })
+
+  it('a teammate stopped on an expired login: a red row with the reason and a sign-in button', async () => {
+    const failure = {
+      id: 'f-1',
+      handle: 'fir',
+      name: 'Fir',
+      code: 'login_expired',
+      since: new Date(NOW_S * 1000 - 40 * 60_000).toISOString(),
+    }
+    const { container, emitted } = render(AgentNowStrip, { props: { lines: [], failures: [failure] } })
+    const row = container.querySelector('.agent-now__row--failed') as HTMLElement
+    expect(row.getAttribute('data-code')).toBe('login_expired')
+    expect(row.textContent).toContain('Fir')
+    expect(row.textContent).toContain('Login expired')
+    expect(row.getAttribute('title')).toContain('expired login')
+    const button = container.querySelector('[data-testid="agent-now-relogin"]') as HTMLButtonElement
+    button.click()
+    expect(emitted().relogin).toEqual([['fir']])
+  })
+
+  it('a model error is red too, but offers no sign-in button', () => {
+    const failure = {
+      id: 'f-1',
+      handle: 'fir',
+      name: 'Fir',
+      code: 'model_error',
+      since: new Date(NOW_S * 1000 - 600_000).toISOString(),
+    }
+    const { container } = render(AgentNowStrip, { props: { lines: [], failures: [failure] } })
+    expect(container.querySelector('.agent-now__row--failed')).not.toBeNull()
+    expect(container.querySelector('.mdi-alert-circle')).not.toBeNull()
+    expect(container.querySelector('[data-testid="agent-now-relogin"]')).toBeNull()
+  })
+
+  it('every failure row ends in a close button that hands back that one failure', () => {
+    const failures = [
+      {
+        id: 'f-1',
+        handle: 'fir',
+        name: 'Fir',
+        code: 'model_error',
+        since: new Date(NOW_S * 1000 - 600_000).toISOString(),
+      },
+      {
+        id: 'f-2',
+        handle: 'oak',
+        name: 'Oak',
+        code: 'login_expired',
+        since: new Date(NOW_S * 1000 - 60_000).toISOString(),
+      },
+    ]
+    const { container, emitted } = render(AgentNowStrip, { props: { lines: [], failures } })
+    const buttons = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="agent-now-dismiss"]'))
+    expect(buttons).toHaveLength(2)
+    expect(buttons[0].getAttribute('aria-label')).toBe('Dismiss this one')
+    // 关闭按钮是行里最后一个：在「重新登录」之后。
+    expect(buttons[1].parentElement?.lastElementChild).toBe(buttons[1])
+    buttons[1].click()
+    expect(emitted().dismiss).toEqual([['f-2']])
+    expect(emitted().relogin).toBeUndefined()
+  })
+
+  it('working rows have no close button', () => {
+    const { container } = render(AgentNowStrip, { props: { lines: [line({})] } })
+    expect(container.querySelector('[data-testid="agent-now-dismiss"]')).toBeNull()
+  })
 })

@@ -1,7 +1,7 @@
 """「数据 › 学情分析」：老师看全班整体（§ learning analysis, step 3）。
 
 七个页签各一个方法 —— 总览、重难点、高频问题、高频词、题目难度、提问行为、趋势 ——
-外加知识点详情、匿名对话摘录与导出报告要的那份整体数据。读的全是每晚分析写下的行
+外加知识点详情、匿名对话摘录与导出报告要的那份整体数据。读的全是学情分析写下的行
 （``learning_insight_analysis`` / ``learning_class_analysis``），这里不调模型。
 
 三条规则在这一层成立，一条都不交给界面：
@@ -9,9 +9,12 @@
 - **只有整体**：没有一个方法收「看谁」，返回值里没有成员 id、handle 或名字。要引用原
   话的地方（例句、摘录）只标本空间固定代号（``learning_privacy.member_code``），原话
   先遮掉姓名、学号、手机号、邮箱（``learning_privacy.Masker``）。
-- **不足 3 人，不分析**：任何一组 —— 一个知识点、一簇问题、一种误解、一道题、一个
-  词、一个时段 —— 不到 ``MIN_PEOPLE`` 个不同的人，就只报 ``analysed: false``，人数、
-  内容一概不给。
+- **不足 3 人，不分析**：任何一组 —— 一个知识点、一簇问题、一道题、一个词、一个时段
+  —— 不到 ``MIN_PEOPLE`` 个不同的人，就只报 ``analysed: false``，人数、内容一概不给。
+  **常见误解不按这条**：一种误解列不列，只看有没有人归到它，按人数降序列出（见
+  ``point_detail``）。误解的话是模型归纳的通用说法、提示里不让写人名；摘录取自被归到
+  它的那些人，只标本空间代号（不可逆、不落映射），所以一两个人的误解不指向谁。承载它
+  的知识点本身仍要够 ``MIN_PEOPLE`` 人，详情页才出得来。
 - **只统计开了学情分析的板**：没开的板每个方法都答 ``enabled: false`` 与空内容。
 
 「查看原文」的入口照旧只给读得了那个项目的人（``may_read_project``，导师）：摘录里的
@@ -50,6 +53,7 @@ from app.domain.space.learning_insight_analysis import LOCAL_ZONE
 from app.domain.space.learning_insight_repositories import LearningConversationReads
 from app.domain.space.learning_practice_service import SpaceLearningPracticeService
 from app.domain.space.learning_privacy import Masker, masker_for, member_code
+from app.domain.space.learning_realtime_state import state as realtime_state
 from app.domain.space.learning_service import _excerpt
 from app.domain.space.models import SpaceKnowledgePoint
 from app.domain.space.repositories import SpaceKnowledgePointRepository
@@ -83,6 +87,40 @@ TREND_WEEKS = 8
 
 def _ms(moment: datetime | None) -> int | None:
     return int(moment.timestamp() * 1000) if moment is not None else None
+
+
+def _mastery(board: _Board) -> dict:
+    """Whole-class mastery over the points the class is big enough to report.
+
+    Counts people once per point at their current level (a disputed judgment is
+    not a count: it is what the model said and the member said is wrong). A
+    person with no judgment on a point is 「未涉及」 there.
+    """
+    levels = {"mastered": 0, "shaky": 0, "weak": 0}
+    points_reported = 0
+    people: set[int] = set()
+    by_point: dict[int, list[JudgmentRow]] = {}
+    for row in board.judgments:
+        by_point.setdefault(row.point_id, []).append(row)
+    for point in board.points:
+        counts = board.counts.get(point.id)
+        if counts is None or len(counts.involved) < MIN_PEOPLE:
+            continue
+        points_reported += 1
+        for row in by_point.get(point.id, ()):
+            if row.disputed or row.level not in levels:
+                continue
+            levels[row.level] += 1
+            people.add(row.user_id)
+    total = sum(levels.values())
+    return {
+        "members": len(board.members),
+        "reported": points_reported,
+        "points": len(board.points),
+        "levels": levels,
+        "judged": total,
+        "peopleJudged": len(people),
+    }
 
 
 def _enabled(space) -> bool:
@@ -223,6 +261,8 @@ class SpaceLearningClassService:
                 "weakPoints": 0,
                 "tasks": [],
                 "focus": [],
+                "mastery": None,
+                "realtime": None,
             }
         board = await self._board(space.id)
         members = len(board.members)
@@ -271,6 +311,10 @@ class SpaceLearningClassService:
         return {
             "enabled": True,
             "minPeople": MIN_PEOPLE,
+            # 整体学情（这一页最上面那一句「学生学得怎么样」）：每个知识点按当前判断
+            # 数人，只在够 MIN_PEOPLE 人的点上算 —— 与下面每个知识点、每一组同一条界。
+            # 不够人的点不进分母：说「看过几个点」时说的是能报数的那些点。
+            "mastery": _mastery(board),
             "updatedAt": _ms(max(updated)) if updated else None,
             "members": members,
             "completion": {
@@ -282,6 +326,10 @@ class SpaceLearningClassService:
                 space.id, since=_since_enabled(space, now - timedelta(days=7))
             ),
             "weakPoints": sum(1 for r in rows if r["quadrant"] == "both"),
+            # 今天实时读取到哪了：还在读，还是到上限了、等明早。
+            "realtime": await realtime_state(
+                self._session, space_id=space.id, space=space
+            ),
             "tasks": task_rows,
             "focus": [
                 {
@@ -322,7 +370,6 @@ class SpaceLearningClassService:
             "tasks": [],
             "mastery": None,
             "misconceptions": [],
-            "hiddenMisconceptions": 0,
             "advice": None,
             "practice": None,
             "lastPush": None,
@@ -354,16 +401,17 @@ class SpaceLearningClassService:
         judged = {row.user_id for row in on_point}
         labels = await self._reads.misconception_labels(space.id)
         masker = await self._masker(space.id)
+        # 常见误解不设人数下限：有人归到它就列，按人数降序（同为一种误解的人越多越
+        # 靠前）。label 是模型归纳的通用说法、提示里不让写人名，摘录也只标不可逆的
+        # 代号，所以一两个人的误解不指向谁 —— 这条与上面那条「不足 3 人不分析」不同，
+        # 那条守的是能反推出「是谁」的组，误解不在此列。
         shown = sorted(
             (
                 (mid, people)
                 for mid, people in counts.misconceptions.items()
-                if len(people) >= MIN_PEOPLE and mid in labels
+                if mid in labels
             ),
             key=lambda item: (-len(item[1]), item[0]),
-        )
-        hidden = sum(
-            1 for people in counts.misconceptions.values() if len(people) < MIN_PEOPLE
         )
         evidence_of: dict[int, list[tuple[int, uuid.UUID]]] = {}
         for row in on_point:
@@ -425,7 +473,6 @@ class SpaceLearningClassService:
                 "untouched": max(len(board.members - judged), 0),
             },
             "misconceptions": misconceptions,
-            "hiddenMisconceptions": hidden,
             "advice": (
                 {
                     "text": masker.mask(advice.advice),
@@ -546,7 +593,9 @@ class SpaceLearningClassService:
         cluster_id: int | None,
         misconception_id: int | None,
     ) -> tuple[list[tuple[int, uuid.UUID]] | None, str]:
-        """(成员, 消息) 至多三对、三个不同的人；这一组不足 3 人时为 None。"""
+        """(成员, 消息) 至多三对、三个不同的人。簇不足 3 人时为 None（那一组不做
+        分析）；误解永不回 None —— 它不设人数下限，一个人归到它也算，没有可摘的话就
+        是一张空表，弹窗写「没有可摘录的对话」。"""
         if cluster_id is not None:
             stats = await self._reads.cluster_stats(
                 space_id,
@@ -579,9 +628,9 @@ class SpaceLearningClassService:
             and row.level in STUCK_LEVELS
         ]
         label = labels[misconception_id][1]
-        if len({row.user_id for row in rows}) < MIN_PEOPLE:
-            return None, label
         rows.sort(key=lambda row: row.created_at, reverse=True)
+        # 误解不设人数下限，所以这里永不回 None：一个人归到它、又没有可摘的话时，
+        # 回的是一张空表（列表照列，「看匿名对话」点进去写「没有可摘录的对话」）。
         return (
             _distinct_people(
                 (row.user_id, row.evidence[0]) for row in rows if row.evidence
@@ -732,7 +781,9 @@ class SpaceLearningClassService:
     # --- 题目难度 -----------------------------------------------------------
 
     async def tasks(self, space) -> dict:
-        """每道题：完成率、平均对话轮数、平均用时、卡住率、代写迹象人数。"""
+        """每道题：完成率、平均对话轮数、平均用时、卡住率、代写迹象人数，挂着测试点的题
+        再加测试平均通过率（``testPassRate``：每人每阶段最新那一版提交最近一次读得出分的
+        评测，``passed/total`` 的全班平均；不足 ``MIN_PEOPLE`` 份时不给）。"""
         empty = {"enabled": _enabled(space), "minPeople": MIN_PEOPLE, "tasks": []}
         if not _enabled(space):
             return empty
@@ -742,6 +793,7 @@ class SpaceLearningClassService:
         cursors = await self._reads.cursors_by_task(space.id)
         task_points = await self._reads.task_points(space.id)
         shares = await self._reads.answer_share_by_person(space.id)
+        test_rates = await self._reads.test_pass_rates([tid for tid, _ in tasks])
         stuck_on: dict[int, set[int]] = {}
         for row in board.judgments:
             if row.level in STUCK_LEVELS and not row.disputed:
@@ -770,9 +822,12 @@ class SpaceLearningClassService:
                         "avgHours": None,
                         "stuckRate": None,
                         "answerSeekers": None,
+                        "testPassRate": None,
+                        "testJudged": None,
                     }
                 )
                 continue
+            test_rate, test_judged = test_rates.get(task_id, (None, 0))
             pids = task_points.get(task_id, set())
             stuck = {
                 uid for pid in pids for uid in stuck_on.get(pid, set()) if uid in people
@@ -804,6 +859,9 @@ class SpaceLearningClassService:
                         else None
                     ),
                     "answerSeekers": seekers.get(task_id, 0),
+                    # 不足 3 份不给：和别的几列一样，一组人太少就不分析。
+                    "testPassRate": (test_rate if test_judged >= MIN_PEOPLE else None),
+                    "testJudged": test_judged or None,
                 }
             )
         return {**empty, "tasks": rows}
@@ -881,7 +939,7 @@ class SpaceLearningClassService:
     # --- 趋势 ---------------------------------------------------------------
 
     async def trend(self, space) -> dict:
-        """各知识点每周卡住几人（每晚写的按周快照），最近几周。"""
+        """各知识点每周卡住几人（学情分析写的按周快照），最近几周。"""
         empty = {
             "enabled": _enabled(space),
             "minPeople": MIN_PEOPLE,

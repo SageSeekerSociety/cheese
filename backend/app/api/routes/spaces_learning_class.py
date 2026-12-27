@@ -77,6 +77,37 @@ class FocusPointOut(BaseModel):
     involved: int
 
 
+class ClassMasteryLevelsOut(BaseModel):
+    model_config = _C
+
+    mastered: int
+    shaky: int
+    weak: int
+
+
+class ClassMasteryOut(BaseModel):
+    """整体学情：够人数才报的每个知识点，按当前判断数人（一个人一个点算一次）。"""
+
+    model_config = _C
+
+    members: int
+    reported: int
+    points: int
+    levels: ClassMasteryLevelsOut
+    judged: int
+    people_judged: int = Field(alias="peopleJudged")
+
+
+class RealtimeStateOut(BaseModel):
+    """今天学情分析的实时读取到哪了（与「我的学习洞察」同一份）。"""
+
+    model_config = _C
+
+    state: Literal["live", "capped"]
+    calls_today: int = Field(alias="callsToday")
+    daily_calls: int = Field(alias="dailyCalls")
+
+
 class LearningClassOverviewOut(BaseModel):
     """总览。``enabled`` 为假时这块板没开学情分析，其余为空。"""
 
@@ -90,6 +121,8 @@ class LearningClassOverviewOut(BaseModel):
     weak_points: int = Field(alias="weakPoints")
     tasks: list[TaskCompletionOut]
     focus: list[FocusPointOut]
+    mastery: ClassMasteryOut | None = None
+    realtime: RealtimeStateOut | None = None
 
 
 class ClassPointOut(BaseModel):
@@ -178,7 +211,6 @@ class LearningClassPointDetailOut(BaseModel):
     tasks: list[str]
     mastery: MasteryOut | None
     misconceptions: list[MisconceptionOut]
-    hidden_misconceptions: int = Field(alias="hiddenMisconceptions")
     advice: AdviceOut | None
     practice: PracticeOutcomeOut | None
     last_push: LastPushOut | None = Field(alias="lastPush")
@@ -275,6 +307,10 @@ class TaskDifficultyOut(BaseModel):
     avg_hours: float | None = Field(alias="avgHours")
     stuck_rate: float | None = Field(alias="stuckRate")
     answer_seekers: int | None = Field(alias="answerSeekers")
+    #: 挂着测试点的题：每人每阶段最新那一版提交的测试平均通过率（0–1），和读得出分的
+    #: 份数；没有测试点、或不足 3 份时为 null。
+    test_pass_rate: float | None = Field(default=None, alias="testPassRate")
+    test_judged: int | None = Field(default=None, alias="testJudged")
 
 
 class LearningClassTasksOut(BaseModel):

@@ -2,8 +2,10 @@ import type { Ref } from 'vue'
 
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
+import { animateHeight } from '../components/motion/tokenAnimation'
 import { foldHeight, overflowsFold } from '../lib/chatFold'
 import { cancelMeasure, observeSize, queueMeasure } from '../lib/foldMeasure'
+import { scrollBehavior } from '../utils/motion'
 
 // 一段很长的正文收成一段阅读高度，底下给一颗「展开 / 收起」。要不要收，看渲染后的
 // 高度（lib/chatFold），不看字数：代码块、表格、图片的高度都不是字数能推出来的。
@@ -89,15 +91,49 @@ export function useMessageFold(
   function toggle() {
     const row = (el.value?.closest('.im-row') as HTMLElement | null) ?? el.value
     const scroller = scrollParent(el.value)
+    // 动到一半又点了一下：从此刻的高度接着走。
+    const fromHeight = el.value?.offsetHeight ?? 0
+    stopGrowing()
     const beforeTop = row?.getBoundingClientRect().top ?? 0
     const pinned = scroller ? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80 : false
     expanded.value = !expanded.value
     void nextTick(() => {
       requestAnimationFrame(() => {
         if (row && scroller && !pinned) scroller.scrollTop += row.getBoundingClientRect().top - beforeTop
-        if (expanded.value) toggleEl?.value?.scrollIntoView?.({ block: 'nearest' })
+        if (expanded.value && !growing) showToggle('auto')
       })
+      grow(fromHeight, scroller)
     })
+  }
+
+  function showToggle(behavior: ScrollBehavior) {
+    toggleEl?.value?.scrollIntoView?.({ block: 'nearest', behavior })
+  }
+
+  // 高度从点下去那一刻的值走到新的值，下面的消息跟着让位（设计系统 §9.2）。收着的高度是量
+  // 出来的像素，CSS 没有两头可插值，所以用脚本演。
+  let growing: Animation | null = null
+  let releaseAnchor: (() => void) | null = null
+
+  function stopGrowing() {
+    growing?.cancel()
+    growing = null
+    releaseAnchor?.()
+    releaseAnchor = null
+  }
+
+  function grow(from: number, scroller: HTMLElement | null) {
+    growing = animateHeight(el.value, from)
+    if (!growing) return
+    // 这一段里不让浏览器做滚动锚定：它会认下面某一条为锚，每帧往回挪，看着是上面在跑。
+    if (scroller) {
+      scroller.style.overflowAnchor = 'none'
+      releaseAnchor = () => (scroller.style.overflowAnchor = '')
+    }
+    growing.onfinish = () => {
+      stopGrowing()
+      if (expanded.value) showToggle(scrollBehavior())
+    }
   }
 
   onMounted(() => {
@@ -110,6 +146,7 @@ export function useMessageFold(
   onBeforeUnmount(() => {
     unobserveFold?.()
     cancelMeasure(owner)
+    stopGrowing()
   })
 
   return { foldable, expanded, clamped, foldPx, toggle }

@@ -4,6 +4,7 @@
 // `@/cx_types` 把它们原样转出去，所以对外一个名字都没变。只认 props、不连网络层
 // 的那半张设备画面照旧从 `MyDevice` 取类型 —— 这台设备的样子本来就写在手写的接口
 // 契约里，搬过来之后 `@/types/devices` 和 `@/cx_types` 上的名字还是同一份。
+import type { DeviceSandbox } from './deviceSandbox'
 import type { DeviceScreen } from './deviceSessions'
 
 // A compute machine (算力节点) the signed-in human enrolled. A device is pure compute
@@ -15,6 +16,8 @@ export interface MyDevice {
   online: boolean
   team_id: number
   screens: DeviceScreen[]
+  /** Whether it can give a session a sandbox; only for those who manage it, and null until it has answered. */
+  sandbox?: DeviceSandbox | null
 }
 
 // A team the signed-in user belongs to (GET /teams/my-teams) — trimmed to what

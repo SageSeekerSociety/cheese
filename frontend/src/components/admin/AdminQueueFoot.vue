@@ -39,10 +39,10 @@ const { t } = useI18n()
     <span class="qfoot__spacer" />
     <span class="qfoot__count t-num">{{ t('feedback.queue.foot.rows', { n: rows }) }}</span>
     <span v-if="!hasNext" class="qfoot__end">· {{ t('feedback.queue.foot.end') }}</span>
-    <button v-if="hasPrev" type="button" class="qfoot__pager" @click="emit('prev')">
+    <button v-if="hasPrev" type="button" class="qfoot__pager pressable" @click="emit('prev')">
       {{ t('feedback.queue.pager.prev') }}
     </button>
-    <button v-if="hasNext" type="button" class="qfoot__pager" @click="emit('next')">
+    <button v-if="hasNext" type="button" class="qfoot__pager pressable" @click="emit('next')">
       {{ t('feedback.queue.pager.next') }}
     </button>
   </div>
@@ -86,7 +86,6 @@ const { t } = useI18n()
   line-height: var(--lh-12);
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 0.12s ease;
 }
 
 .qfoot__pager:hover {

@@ -116,7 +116,6 @@ class Room:
         self.runtime.report_to(
             room_reader(events=consume, reports=report),
             unread=oldest_unread,
-            memory=AsyncMock(),
         )
 
     def facts(self, kind) -> list:

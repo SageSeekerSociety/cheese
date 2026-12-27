@@ -29,8 +29,8 @@ const ariaSort = computed(() => {
       <v-icon
         size="14"
         class="btth__arrow"
-        :class="{ 'btth__arrow--on': active }"
-        :icon="active && sort.dir.value === 'desc' ? 'mdi-arrow-down' : 'mdi-arrow-up'"
+        :class="{ 'btth__arrow--on': active, 'btth__arrow--desc': active && sort.dir.value === 'desc' }"
+        icon="mdi-arrow-up"
         aria-hidden="true"
       />
     </button>
@@ -70,7 +70,13 @@ th.btth.btth--end {
 .btth__arrow {
   color: var(--faint);
   opacity: 0;
-  transition: opacity var(--dur-quick) var(--ease-standard);
+  transition:
+    opacity var(--dur-quick) var(--ease-standard),
+    transform var(--dur-base) var(--ease-out);
+}
+
+.btth__arrow--desc {
+  transform: rotate(180deg);
 }
 
 .btth__sort:hover .btth__arrow,

@@ -133,7 +133,7 @@ const shown = computed(() =>
   color: var(--text);
   text-decoration: none;
   border-bottom: 1px solid var(--line);
-  transition: background-color 0.12s ease;
+  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 
 .anl__row:last-child {

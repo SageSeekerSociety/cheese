@@ -169,48 +169,52 @@ function historyLine(entry: CreditAudit): string {
 
         <template v-else-if="team">
           <div class="actp__plan">
-            <v-select
-              autocomplete="off"
-              :model-value="team.plan.key"
-              :items="planOptions"
-              item-title="title"
-              item-value="value"
-              variant="outlined"
-              density="comfortable"
-              :label="t('credits.panel.plan')"
-              :loading="planSaving"
-              :disabled="planSaving"
-              hide-details
-              @update:model-value="emit('change-plan', $event)"
-            />
-            <AdminFlash
-              v-if="planError"
-              tone="error"
-              :text="planError"
-              :dismiss-aria="t('credits.panel.close')"
-              @dismiss="emit('dismiss-plan-error')"
-            />
-            <!-- Remounted when a save starts and ends, so after a refused save it
-                 reads the server's answer again, not the click it was given. -->
-            <v-switch
-              :key="String(overseasSaving)"
-              :model-value="team.overseas_approved"
-              :label="t('credits.panel.overseas')"
-              :disabled="overseasSaving"
-              :loading="overseasSaving ? 'primary' : false"
-              color="primary"
-              density="compact"
-              inset
-              hide-details
-              @update:model-value="emit('set-overseas', !!$event)"
-            />
-            <AdminFlash
-              v-if="overseasError"
-              tone="error"
-              :text="overseasError"
-              :dismiss-aria="t('credits.panel.close')"
-              @dismiss="emit('dismiss-overseas-error')"
-            />
+            <div class="actp__control">
+              <v-select
+                autocomplete="off"
+                :model-value="team.plan.key"
+                :items="planOptions"
+                item-title="title"
+                item-value="value"
+                variant="outlined"
+                density="comfortable"
+                :label="t('credits.panel.plan')"
+                :loading="planSaving"
+                :disabled="planSaving"
+                hide-details
+                @update:model-value="emit('change-plan', $event)"
+              />
+              <AdminFlash
+                class="mt-2"
+                tone="error"
+                :text="planError"
+                :dismiss-aria="t('credits.panel.close')"
+                @dismiss="emit('dismiss-plan-error')"
+              />
+            </div>
+            <div class="actp__control">
+              <!-- Remounted when a save starts and ends, so after a refused save it
+                   reads the server's answer again, not the click it was given. -->
+              <v-switch
+                :key="String(overseasSaving)"
+                :model-value="team.overseas_approved"
+                :label="t('credits.panel.overseas')"
+                :disabled="overseasSaving"
+                :loading="overseasSaving ? 'primary' : false"
+                color="primary"
+                density="compact"
+                inset
+                hide-details
+                @update:model-value="emit('set-overseas', !!$event)"
+              />
+              <AdminFlash
+                class="mt-2"
+                tone="error"
+                :text="overseasError"
+                :dismiss-aria="t('credits.panel.close')"
+                @dismiss="emit('dismiss-overseas-error')"
+              />
+            </div>
           </div>
 
           <section class="actp__section">
@@ -238,19 +242,21 @@ function historyLine(entry: CreditAudit): string {
             <p v-if="historyError" class="actp__error t-body" role="alert">
               {{ t('credits.panel.historyFailed') }}
             </p>
-            <ul v-else-if="history && history.length" class="actp__log">
-              <li v-for="(entry, i) in history" :key="`${entry.created_at}-${i}`" class="actp__logitem">
-                <span class="actp__logwhat t-body">{{ historyLine(entry) }}</span>
-                <span class="t-meta-read actp__logmeta" :data-user-content="entry.actor_name || undefined">
-                  {{
-                    t('credits.panel.by', {
-                      name: entry.actor_name || entry.actor_handle,
-                      time: fmtDateTime(entry.created_at, locale),
-                    })
-                  }}
-                </span>
-              </li>
-            </ul>
+            <Transition v-else-if="history && history.length" name="m-fade" appear>
+              <ul class="actp__log">
+                <li v-for="(entry, i) in history" :key="`${entry.created_at}-${i}`" class="actp__logitem">
+                  <span class="actp__logwhat t-body">{{ historyLine(entry) }}</span>
+                  <span class="t-meta-read actp__logmeta" :data-user-content="entry.actor_name || undefined">
+                    {{
+                      t('credits.panel.by', {
+                        name: entry.actor_name || entry.actor_handle,
+                        time: fmtDateTime(entry.created_at, locale),
+                      })
+                    }}
+                  </span>
+                </li>
+              </ul>
+            </Transition>
             <p v-else-if="history" class="actp__none t-meta-read">{{ t('credits.panel.emptyHistory') }}</p>
           </section>
         </template>
@@ -316,6 +322,11 @@ function historyLine(entry: CreditAudit): string {
   flex-direction: column;
   gap: 8px;
   padding-top: 8px;
+}
+
+/* 控件和它自己那条失败提示是一格：提示收着的时候不占这一列的间距。 */
+.actp__control {
+  min-width: 0;
 }
 
 .actp__section {

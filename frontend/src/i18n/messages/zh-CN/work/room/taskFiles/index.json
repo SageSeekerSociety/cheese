@@ -1,0 +1,17 @@
+{
+  "changed": "已修改",
+  "closeTab": "关闭 {name}",
+  "collapseAll": "全部收起",
+  "deleteTitle": "删除 {name}？",
+  "find": "按名称找文件",
+  "findTitle": "按名称找文件（Ctrl+P）",
+  "name": "名称",
+  "newFile": "新建文件",
+  "newFolder": "新建文件夹",
+  "noOpenFile": "暂无打开的文件",
+  "openBeside": "在旁边打开",
+  "openFiles": "打开的文件",
+  "treeWidth": "文件树宽度",
+  "switchFile": "换一份文件",
+  "up": "上一级"
+}

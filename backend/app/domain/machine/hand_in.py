@@ -11,7 +11,7 @@ The working copy lives in the task's sandbox, so the commit is made there,
 through its executor (`execution.call`), with the platform's own command and
 plain git — a sandbox installed before this change runs it as well. A sandbox
 that is gone takes nothing with it that a commit could be made from: what it
-had not committed was kept on the forge (`repository.kept_work`) and comes back
+had not committed was kept off it (`repository.kept_work`) and comes back
 in the next sandbox, so that is what the person is told. Commits already on
 the branch need no sandbox and are handed in as they are.
 
@@ -34,6 +34,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import release_read_session
+from app.core.device_failures import DeviceCallError, DeviceOffline
 from app.core.errors import (
     ConflictError,
     GatewayUnavailableError,
@@ -44,7 +45,7 @@ from app.core.errors import (
 from app.core.sentences import exception_text, say
 from app.domain.agent import execution
 from app.domain.agent.announce import announce
-from app.domain.agent_session.services import AgentSessionService
+from app.domain.environment import services as environment_rows
 from app.domain.machine.preview_wake import is_frozen
 from app.domain.notice_meta import (
     EVENT_CARD_REDESCRIBED,
@@ -96,13 +97,13 @@ def _checkout(task_id: uuid.UUID) -> str:
 
 
 async def _sandbox(db: AsyncSession, task: Task) -> tuple[dict, bool] | None:
-    """The lease of the sandbox holding the task's working copy, and whether
-    that sandbox is gone; None while no sandbox has held it."""
+    """The environment holding the task's working copy, and whether its
+    sandbox is gone; None while none has held it."""
     room = await db.get(Topic, task.room_id)
     if room is None:
         return None
-    return await AgentSessionService(db).working_copy(
-        task.id, str(room.resource_id or room.id)
+    return await environment_rows.working_copy(
+        db, task.id, str(room.resource_id or room.id)
     )
 
 
@@ -142,8 +143,8 @@ async def uncommitted(
     An awake sandbox is asked about the files it tracks (a person's save
     changes one; files a teammate left untracked are not a reason to stop an
     adoption). One that is frozen is not thawed for this, and one that is
-    gone cannot be asked: what the platform kept of it answers (`has_kept`),
-    which is only ever on the platform's own forge. Neither answering is no."""
+    gone cannot be asked: what the platform kept of it answers (`has_kept`).
+    Neither answering is no."""
     if not task.branch_name:
         return False
     found = await _sandbox(session, task)
@@ -188,8 +189,8 @@ async def standing(db: AsyncSession, task: Task) -> Standing:
     Commits are read from the forge: the branch's head against the latest
     version's. Uncommitted files are `uncommitted`'s answer: an awake sandbox
     says; otherwise the kept snapshot, which follows a person's save by about
-    ten seconds and is kept only on the platform's own forge. A version whose
-    head is not known yet (filed a moment ago) counts as holding the branch."""
+    ten seconds. A version whose head is not known yet (filed a moment ago)
+    counts as holding the branch."""
     latest = (await AcceptService(db).latest_by_task([task.id])).get(task.id)
     waiting = latest is not None and latest.status in WAITING
     if task.status != TaskStatus.open or not task.branch_name:
@@ -297,6 +298,11 @@ async def _commit_on_sandbox(
             commit_command(task.id, author=author, message=message),
             seconds=HAND_IN_S,
         )
+    except (DeviceCallError, DeviceOffline, TimeoutError) as exc:
+        # The machine's own words name its sockets and paths: they go to the
+        # log, and the person is told what they can act on.
+        logger.warning("hand-in of task %s on its sandbox failed: %s", task.id, exc)
+        raise GatewayUnavailableError(say("handInMachineNotResponding")) from exc
     except Exception as exc:
         raise GatewayUnavailableError(
             say("handInFailed", error=exception_text(exc) or type(exc).__name__)
@@ -545,7 +551,7 @@ async def live_diff(
     """What handing in now would put in the project: the task's working copy
     against its base, uncommitted files included (the committed branch when
     no sandbox holds it)."""
-    return await ProjectFiles(
+    diff, _ = await ProjectFiles(
         db,
         task.project_id,
         task.id,
@@ -553,6 +559,7 @@ async def live_diff(
         executor=executor,
         wake=wake,
     ).diff("live")
+    return diff
 
 
 async def recent_subjects(db: AsyncSession, project_id: uuid.UUID) -> list[str]:

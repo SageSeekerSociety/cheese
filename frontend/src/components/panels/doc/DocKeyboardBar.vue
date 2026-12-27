@@ -50,13 +50,16 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <div
-      v-if="focused"
-      class="doc-keyboard-bar"
-      :style="{ bottom: `${bottom}px`, '--doc-keyboard-bar-bottom': `${bottom}px` }"
-    >
-      <slot />
-    </div>
+    <!-- Only in: on the way out the keyboard is already carrying it off the screen. -->
+    <Transition name="m-reveal">
+      <div
+        v-if="focused"
+        class="doc-keyboard-bar"
+        :style="{ bottom: `${bottom}px`, '--doc-keyboard-bar-bottom': `${bottom}px` }"
+      >
+        <slot />
+      </div>
+    </Transition>
   </Teleport>
 </template>
 
