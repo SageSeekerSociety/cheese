@@ -69,7 +69,7 @@ const zoomModes = computed(() =>
     >
       <button
         type="button"
-        class="dt-btn"
+        class="dt-btn pressable"
         :aria-label="t('design.zoomOut')"
         :disabled="scale <= 0.1"
         @click="emit('zoom', 1 / 1.25)"
@@ -89,7 +89,7 @@ const zoomModes = computed(() =>
       </select>
       <button
         type="button"
-        class="dt-btn"
+        class="dt-btn pressable"
         :aria-label="t('design.zoomIn')"
         :disabled="scale >= 3"
         @click="emit('zoom', 1.25)"
@@ -100,7 +100,7 @@ const zoomModes = computed(() =>
       <span class="dt-sep" />
       <button
         type="button"
-        class="dt-btn dt-btn--text"
+        class="dt-btn dt-btn--text pressable"
         :aria-label="narrow ? t('design.rotate') : undefined"
         :title="t('design.rotateHint')"
         @click="emit('rotate')"
@@ -109,7 +109,7 @@ const zoomModes = computed(() =>
       </button>
       <button
         type="button"
-        class="dt-btn dt-btn--text"
+        class="dt-btn dt-btn--text pressable"
         :aria-label="narrow ? t('design.flip') : undefined"
         :class="{ 'is-on': adjust.flip }"
         :aria-pressed="adjust.flip"
@@ -120,7 +120,7 @@ const zoomModes = computed(() =>
       </button>
       <button
         type="button"
-        class="dt-btn dt-btn--text"
+        class="dt-btn dt-btn--text pressable"
         :aria-label="narrow ? t('design.crop') : undefined"
         :class="{ 'is-on': cropping }"
         :aria-pressed="cropping"
@@ -131,7 +131,7 @@ const zoomModes = computed(() =>
       </button>
       <button
         type="button"
-        class="dt-btn dt-btn--text"
+        class="dt-btn dt-btn--text pressable"
         :aria-label="narrow ? t('design.toneLabel') : undefined"
         :class="{ 'is-on': toneLit }"
         :aria-expanded="toneOpen"
@@ -142,7 +142,7 @@ const zoomModes = computed(() =>
       </button>
       <button
         type="button"
-        class="dt-btn dt-btn--text"
+        class="dt-btn dt-btn--text pressable"
         :aria-label="narrow ? t('design.restore') : undefined"
         :disabled="!edited"
         :title="t('design.restoreHint')"

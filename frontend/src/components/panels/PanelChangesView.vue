@@ -270,19 +270,21 @@ const fileRows = computed(() =>
     <div v-else class="file-tool">
       <!-- 现场工作区没在读取预算里答上来：差异和文件已经退到已提交版本。这不是
            错误，不拿它顶掉整格——把现在看的是什么说清楚，再留一条回现场的出路。 -->
-      <div v-if="props.liveFallback && props.liveFallback !== 'none'" class="live-fallback">
-        <v-icon size="15" class="me-1">mdi-clock-alert-outline</v-icon>
-        <span class="live-fallback__text">
-          {{
-            props.liveFallback === 'committed'
-              ? t('work.room.changes.liveTimeoutCommitted')
-              : t('work.room.changes.liveTimeoutUnavailable')
-          }}
-        </span>
-        <BaseButton kind="ghost" size="sm" @click="emit('retry-live')">{{
-          t('work.room.changes.retryLive')
-        }}</BaseButton>
-      </div>
+      <Transition name="m-fade">
+        <div v-if="props.liveFallback && props.liveFallback !== 'none'" class="live-fallback">
+          <v-icon size="15" class="me-1">mdi-clock-alert-outline</v-icon>
+          <span class="live-fallback__text">
+            {{
+              props.liveFallback === 'committed'
+                ? t('work.room.changes.liveTimeoutCommitted')
+                : t('work.room.changes.liveTimeoutUnavailable')
+            }}
+          </span>
+          <BaseButton kind="ghost" size="sm" @click="emit('retry-live')">{{
+            t('work.room.changes.retryLive')
+          }}</BaseButton>
+        </div>
+      </Transition>
       <div class="file-body">
         <ChangesFileTree
           v-if="treeShown"

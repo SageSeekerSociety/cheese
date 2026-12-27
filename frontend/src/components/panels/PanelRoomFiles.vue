@@ -6,6 +6,8 @@
 // 它在不在资料库里。点一份在面板里打开。数据和动作都从外面来（`RoomFilesPanelHost.vue`）。
 import type { ConversationFile } from '@/composables/useConversationFiles'
 
+import { pinLeaving } from '@/utils/motion'
+
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 import BaseLoadError from '@/components/base/BaseLoadError.vue'
@@ -49,40 +51,51 @@ function who(row: ConversationFile): string {
   <section class="room-files-panel" :aria-label="t('work.room.tabs.files')">
     <BaseLoadError v-if="error" :error="error" @retry="emit('retry')" />
     <template v-else>
-      <ul v-if="rows.length" class="room-files-panel__rows">
-        <li v-for="row in rows" :key="`${row.kind}:${row.id}`" class="room-files-panel__row">
-          <button
-            type="button"
-            class="room-files-panel__open"
-            :title="row.folder ? `${row.folder}/${row.name}` : row.name"
-            @click="emit('open', row)"
-          >
-            <v-icon :icon="icon(row)" size="20" class="room-files-panel__icon" />
-            <span class="room-files-panel__id">
-              <span class="room-files-panel__name t-body">{{ row.name }}</span>
-              <span class="room-files-panel__meta t-meta c-muted">
-                <span v-if="row.folder" class="room-files-panel__folder">{{ row.folder }}</span>
-                <span>{{ who(row) }}</span>
-                <span>{{ relTime(row.added_at) }}</span>
+      <Transition name="m-fade" mode="out-in">
+        <TransitionGroup
+          v-if="rows.length"
+          tag="ul"
+          role="list"
+          name="m-list"
+          class="room-files-panel__rows"
+          @before-leave="pinLeaving"
+        >
+          <li v-for="row in rows" :key="`${row.kind}:${row.id}`" class="room-files-panel__row">
+            <button
+              type="button"
+              class="room-files-panel__open"
+              :title="row.folder ? `${row.folder}/${row.name}` : row.name"
+              @click="emit('open', row)"
+            >
+              <v-icon :icon="icon(row)" size="20" class="room-files-panel__icon" />
+              <span class="room-files-panel__id">
+                <span class="room-files-panel__name t-body">{{ row.name }}</span>
+                <span class="room-files-panel__meta t-meta c-muted">
+                  <span v-if="row.folder" class="room-files-panel__folder">{{ row.folder }}</span>
+                  <span>{{ who(row) }}</span>
+                  <span>{{ relTime(row.added_at) }}</span>
+                </span>
               </span>
-            </span>
-          </button>
-          <span v-if="row.in_library" class="room-files-panel__kept t-meta c-muted">
-            <v-icon icon="mdi-check" size="16" />
-            {{ t('work.room.files.inLibrary') }}
-          </span>
-          <BaseButton v-else size="sm" :loading="keeping.has(`${row.kind}:${row.id}`)" @click="emit('keep', row)">
-            {{ t('work.room.files.keep') }}
-          </BaseButton>
-        </li>
-      </ul>
-      <BaseEmptyState
-        v-else-if="!loading"
-        size="inline"
-        align="center"
-        class="room-files-panel__empty"
-        :title="t('work.room.files.empty')"
-      />
+            </button>
+            <Transition name="m-swap" mode="out-in">
+              <span v-if="row.in_library" class="room-files-panel__kept t-meta c-muted">
+                <v-icon icon="mdi-check" size="16" />
+                {{ t('work.room.files.inLibrary') }}
+              </span>
+              <BaseButton v-else size="sm" :loading="keeping.has(`${row.kind}:${row.id}`)" @click="emit('keep', row)">
+                {{ t('work.room.files.keep') }}
+              </BaseButton>
+            </Transition>
+          </li>
+        </TransitionGroup>
+        <BaseEmptyState
+          v-else-if="!loading"
+          size="inline"
+          align="center"
+          class="room-files-panel__empty"
+          :title="t('work.room.files.empty')"
+        />
+      </Transition>
       <p v-if="truncated" class="t-meta c-muted room-files-panel__truncated">
         {{ t('files.room.truncated', { n: rows.length }) }}
       </p>
@@ -101,6 +114,7 @@ function who(row: ConversationFile): string {
 }
 
 .room-files-panel__rows {
+  position: relative;
   display: flex;
   flex-direction: column;
   padding: 0;
@@ -130,6 +144,7 @@ function who(row: ConversationFile): string {
   background: none;
   border: 0;
   border-radius: var(--radius-md);
+  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 
 .room-files-panel__open:hover {

@@ -7,6 +7,7 @@
 import { nextTick, ref, watch } from 'vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 
 const props = defineProps<{
@@ -32,7 +33,8 @@ watch(
   async (open) => {
     if (!open) return
     await nextTick()
-    input.value?.focus()
+    // 正在展开，别让浏览器为了露出它去滚折叠的那一层。
+    input.value?.focus({ preventScroll: true })
     input.value?.select()
   }
 )
@@ -53,9 +55,9 @@ function onKeydown(e: KeyboardEvent) {
 </script>
 
 <template>
-  <Transition name="doc-menu">
+  <FoldTransition :open="open">
     <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- Enter and Escape bubble here from the search field and the bar's buttons -->
-    <div v-if="open" class="doc-find" role="search" :aria-label="t('work.room.doc.find')" @keydown="onKeydown">
+    <div class="doc-find" role="search" :aria-label="t('work.room.doc.find')" @keydown="onKeydown">
       <v-icon size="18" class="doc-find__icon">mdi-magnify</v-icon>
       <input
         ref="input"
@@ -99,7 +101,7 @@ function onKeydown(e: KeyboardEvent) {
         @click="emit('close')"
       />
     </div>
-  </Transition>
+  </FoldTransition>
 </template>
 
 <style scoped>
@@ -107,12 +109,11 @@ function onKeydown(e: KeyboardEvent) {
    之上的一条，不与它们抢位置；不压住顶栏，也不改正文的宽度。 */
 .doc-find {
   display: flex;
-  flex: 0 0 auto;
-  align-self: flex-end;
   align-items: center;
   gap: 4px;
+  width: fit-content;
   max-width: min(420px, calc(100% - 24px));
-  margin: 8px 12px 0;
+  margin: 8px 12px 0 auto;
   padding: 3px 6px 3px 10px;
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);

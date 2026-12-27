@@ -137,6 +137,7 @@ onBeforeUnmount(() => props.target.editor.off('update', docChanged))
   background: var(--surface);
   color: var(--ink);
   box-shadow: var(--shadow-2);
+  transform-origin: top left;
   font-size: 13px;
 }
 button {
@@ -147,6 +148,7 @@ button {
   color: inherit;
   cursor: pointer;
   padding: 4px 8px;
+  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 button:hover {
   background: var(--fill);

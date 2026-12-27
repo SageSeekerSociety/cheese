@@ -14,6 +14,8 @@ import AdaptiveMenu from '../common/AdaptiveMenu.vue'
 import FileKindMark from '../common/FileKindMark.vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import FoldChevron from '@/components/motion/FoldChevron.vue'
+import SwapIcon from '@/components/motion/SwapIcon.vue'
 import { t } from '@/i18n'
 
 const props = withDefaults(
@@ -177,12 +179,12 @@ const hasMenu = (row: TaskFileRow) => props.editable || (!!props.canSplit && row
           @contextmenu.prevent="showMenu(row, $event)"
         >
           <template v-if="row.type === 'dir'">
-            <v-icon size="14" class="tree-row__chevron">
-              {{ props.open.has(row.path) ? 'mdi-chevron-down' : 'mdi-chevron-right' }}
-            </v-icon>
-            <v-icon size="16" class="tree-row__folder">
-              {{ props.open.has(row.path) ? 'mdi-folder-open-outline' : 'mdi-folder-outline' }}
-            </v-icon>
+            <FoldChevron size="14" :open="props.open.has(row.path)" class="tree-row__chevron" />
+            <SwapIcon
+              size="16"
+              :icon="props.open.has(row.path) ? 'mdi-folder-open-outline' : 'mdi-folder-outline'"
+              class="tree-row__folder"
+            />
           </template>
           <FileKindMark v-else :name="row.name" />
           <span class="tree-row__name">{{ row.name }}</span>

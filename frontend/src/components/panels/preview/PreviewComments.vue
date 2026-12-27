@@ -10,9 +10,13 @@ import type { QuotedContext } from '../../../lib/quotedContext'
 
 import { computed, nextTick, ref, watch } from 'vue'
 
+import { pinLeaving } from '@/utils/motion'
+
 import DocThreadCard from '../doc/DocThreadCard.vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
+import RollingNumber from '@/components/motion/RollingNumber.vue'
 import { t } from '@/i18n'
 import { storageGet, storageRemove, storageSet } from '@/lib/browserStorage'
 
@@ -69,6 +73,14 @@ watch(
 // 反过来也要说一声：读者在栏里点了别的卡、或把这张收起来，正文上那颗标记得跟着换。
 // 不回声的话，栏里看的是第 2 条、正文还亮着第 1 条。
 watch(openId, (id) => emit('update:openId', id))
+
+/** 指着的那段原文：取消之后框收起的途中还写着它。 */
+const quote = ref('')
+watch(
+  () => props.pick?.quote,
+  (now) => now && (quote.value = now),
+  { immediate: true, flush: 'sync' }
+)
 
 const text = ref('')
 /** 发不出去的那句话：写在这儿，别让读者点了「评论」却什么都没有发生。 */
@@ -166,12 +178,12 @@ defineExpose({ focus: () => input.value?.focus() })
   <aside class="file-comments" :aria-label="t('work.room.comments.title')">
     <div class="file-comments__head">
       <span class="file-comments__title">{{ t('work.room.comments.title') }}</span>
-      <span class="t-meta">{{ threads.length }}</span>
+      <RollingNumber class="t-meta" :value="threads.length" />
       <!-- 这一栏是浮层，盖住右边：开它的那颗按钮就在它底下，关不掉。
            所以关闭入口得长在栏自己身上，和文档那一栏同一个位置（右上角）。 -->
       <button
         type="button"
-        class="file-comments__close"
+        class="file-comments__close pressable pressable--icon"
         :aria-label="t('work.room.comments.close')"
         :title="t('work.room.comments.close')"
         @click="emit('close')"
@@ -181,17 +193,19 @@ defineExpose({ focus: () => input.value?.focus() })
     </div>
 
     <div v-if="writable" class="file-comments__draft">
-      <div v-if="pick?.quote" class="file-comments__quote">
-        <span>{{ pick.quote }}</span>
-        <button
-          type="button"
-          class="file-comments__clear"
-          :title="t('work.room.preview.cancel')"
-          @click="emit('clear-pick')"
-        >
-          ×
-        </button>
-      </div>
+      <FoldTransition :open="!!pick?.quote">
+        <div class="file-comments__quote">
+          <span>{{ quote }}</span>
+          <button
+            type="button"
+            class="file-comments__clear"
+            :title="t('work.room.preview.cancel')"
+            @click="emit('clear-pick')"
+          >
+            ×
+          </button>
+        </div>
+      </FoldTransition>
       <textarea
         ref="input"
         v-model="text"
@@ -212,8 +226,8 @@ defineExpose({ focus: () => input.value?.focus() })
       </div>
     </div>
 
-    <div class="file-comments__list">
-      <p v-if="!threads.length" class="file-comments__empty">{{ t('work.room.comments.emptyOpen') }}</p>
+    <TransitionGroup tag="div" name="m-list" class="file-comments__list" @before-leave="pinLeaving">
+      <p v-if="!threads.length" key="empty" class="file-comments__empty">{{ t('work.room.comments.emptyOpen') }}</p>
       <DocThreadCard
         v-for="thread in threads"
         :key="thread.comment.id"
@@ -239,7 +253,7 @@ defineExpose({ focus: () => input.value?.focus() })
         @resend="resend(thread.comment.id)"
         @stop-agent="stopAgent(thread.comment.id)"
       />
-    </div>
+    </TransitionGroup>
   </aside>
 </template>
 
@@ -269,6 +283,9 @@ defineExpose({ focus: () => input.value?.focus() })
   margin-left: auto;
   border-radius: var(--radius-sm);
   color: var(--muted);
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    transform var(--dur-quick) var(--ease-out);
 }
 .file-comments__close:hover {
   background: var(--fill);
@@ -284,6 +301,13 @@ defineExpose({ focus: () => input.value?.focus() })
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+.file-comments__draft > :deep(.m-fold) {
+  /* 收着时连同和输入框之间的那道缝一起没有。 */
+  margin-bottom: -6px;
+}
+.file-comments__draft > :deep(.m-fold > .m-fold__inner > div) {
+  padding-bottom: 6px;
 }
 .file-comments__quote {
   display: flex;
@@ -320,6 +344,7 @@ defineExpose({ focus: () => input.value?.focus() })
   justify-content: flex-end;
 }
 .file-comments__list {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
