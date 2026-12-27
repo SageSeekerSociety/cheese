@@ -12,6 +12,7 @@ import type { TaskState } from '@/lib/taskState'
 
 import { ref, watch } from 'vue'
 
+import SwapIcon from '@/components/motion/SwapIcon.vue'
 import { firstSight } from '@/lib/taskState'
 
 const props = withDefaults(
@@ -55,7 +56,7 @@ watch(
     data-testid="task-state"
   >
     <span class="task-state__mark">
-      <v-icon class="task-state__icon" :size="size" aria-hidden="true">{{ state.icon }}</v-icon>
+      <SwapIcon class="task-state__icon" :icon="state.icon" :size="size" aria-hidden="true" />
       <!-- 在跑但那一句话很久没变：图标不转、右上角一个橙点（`lib/taskState.ts` 的 STALE_AFTER_MS）。 -->
       <span v-if="state.stale" class="task-state__stale" data-testid="task-state-stale" />
     </span>
@@ -93,6 +94,7 @@ watch(
 .task-state__icon {
   flex: none;
   color: var(--faint);
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 .task-state__label {
   min-width: 0;

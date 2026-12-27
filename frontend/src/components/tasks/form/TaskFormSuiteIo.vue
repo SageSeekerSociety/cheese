@@ -15,6 +15,7 @@ import { useI18n } from 'vue-i18n'
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseField from '@/components/base/BaseField.vue'
 import SegmentedControl from '@/components/common/SegmentedControl.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { casesFromZip, MAX_CASES } from '@/lib/testCaseZip'
 import { TASK_TEST_COMPARES } from '@/types'
 
@@ -62,7 +63,12 @@ function addCase() {
   open.value = new Set([...open.value, cases.length])
 }
 
+/** 删过几个：用例按序号排，删一个后面的都往前挪。换一把 key，挪过来的那一个直接按它自己开没开
+    画，不把别人的内容收起来演一遍。 */
+const removed = ref(0)
+
 function removeCase(index: number) {
+  removed.value += 1
   set({ cases: props.suite.cases.filter((_, i) => i !== index) })
   open.value = new Set([...open.value].filter((i) => i !== index).map((i) => (i > index ? i - 1 : i)))
 }
@@ -269,46 +275,50 @@ async function onZip(event: Event) {
             @click="removeCase(index)"
           />
         </div>
-        <div v-if="open.has(index)" class="tfsi__io">
-          <BaseField :label="t('tasks.judge.form.input')">
-            <v-textarea
-              autocomplete="off"
-              :model-value="entry.input ?? ''"
-              rows="3"
-              auto-grow
-              variant="outlined"
-              density="compact"
-              hide-details
-              class="tfsi__mono"
-              :data-testid="`task-form-tests-input-${index}`"
-              @update:model-value="setCase(index, { input: String($event ?? '') })"
-            />
-          </BaseField>
-          <BaseField :label="t('tasks.judge.form.expected')">
-            <v-textarea
-              autocomplete="off"
-              :model-value="entry.expected ?? ''"
-              rows="3"
-              auto-grow
-              variant="outlined"
-              density="compact"
-              hide-details
-              class="tfsi__mono"
-              :data-testid="`task-form-tests-expected-${index}`"
-              @update:model-value="setCase(index, { expected: String($event ?? '') })"
-            />
-          </BaseField>
-        </div>
+        <FoldTransition :key="removed" :open="open.has(index)">
+          <div class="tfsi__io">
+            <BaseField :label="t('tasks.judge.form.input')">
+              <v-textarea
+                autocomplete="off"
+                :model-value="entry.input ?? ''"
+                rows="3"
+                auto-grow
+                variant="outlined"
+                density="compact"
+                hide-details
+                class="tfsi__mono"
+                :data-testid="`task-form-tests-input-${index}`"
+                @update:model-value="setCase(index, { input: String($event ?? '') })"
+              />
+            </BaseField>
+            <BaseField :label="t('tasks.judge.form.expected')">
+              <v-textarea
+                autocomplete="off"
+                :model-value="entry.expected ?? ''"
+                rows="3"
+                auto-grow
+                variant="outlined"
+                density="compact"
+                hide-details
+                class="tfsi__mono"
+                :data-testid="`task-form-tests-expected-${index}`"
+                @update:model-value="setCase(index, { expected: String($event ?? '') })"
+              />
+            </BaseField>
+          </div>
+        </FoldTransition>
       </div>
-      <p
-        v-if="importNote"
-        class="tfsi__note"
-        :class="{ 'tfsi__note--bad': !importNote.ok }"
-        :role="importNote.ok ? 'status' : 'alert'"
-        data-testid="task-form-tests-import-note"
-      >
-        {{ importNote.text }}
-      </p>
+      <Transition name="m-fade">
+        <p
+          v-if="importNote"
+          class="tfsi__note"
+          :class="{ 'tfsi__note--bad': !importNote.ok }"
+          :role="importNote.ok ? 'status' : 'alert'"
+          data-testid="task-form-tests-import-note"
+        >
+          {{ importNote.text }}
+        </p>
+      </Transition>
       <div class="tfsi__foot">
         <BaseButton
           kind="secondary"
@@ -375,12 +385,6 @@ async function onZip(event: Event) {
   gap: 8px;
 }
 
-.tfsi__case {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
 .tfsi__case-row {
   display: grid;
   grid-template-columns: 32px minmax(0, 1fr) auto 72px 56px 32px;
@@ -397,7 +401,7 @@ async function onZip(event: Event) {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
-  padding-left: 40px;
+  padding: 8px 0 0 40px;
 }
 
 .tfsi__mono :deep(input),

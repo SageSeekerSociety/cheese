@@ -441,7 +441,7 @@ defineExpose({
     <!-- The prose column (styles and all) lives in DocProse.vue: the editor
          instance is built here, that half only mounts it. -->
     <DocProse :editor="editor" :loading="loading" :key-focus="keyFocus" :placeholder="placeholder" />
-    <Transition name="doc-menu">
+    <Transition name="m-pop">
       <DocLinkCallout v-if="linkTarget" :target="linkTarget" @close="linkTarget = null" />
     </Transition>
     <MentionMenu

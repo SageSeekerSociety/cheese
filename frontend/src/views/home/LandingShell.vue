@@ -109,7 +109,7 @@ onBeforeUnmount(() => {
         <button
           ref="menuToggle"
           type="button"
-          class="site-menu-toggle"
+          class="site-menu-toggle pressable pressable--icon"
           :aria-expanded="menuOpen"
           aria-controls="site-menu"
           @click="toggleMenu"

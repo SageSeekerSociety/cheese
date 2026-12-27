@@ -19,6 +19,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 import { calendarDaysAgo, clockTime, dayTimeText } from '../../lib/dateText'
 import { relTime } from '../../lib/relTime'
+import SwapIcon from '../motion/SwapIcon.vue'
 
 import { t } from '@/i18n'
 
@@ -113,31 +114,46 @@ const when = computed(() => {
         class="checklist__item"
         :class="[`is-${item.status}`, { 'is-live': live && item.status === 'in_progress' }]"
       >
-        <svg
-          v-if="live && item.status === 'in_progress'"
-          class="checklist__mark checklist__spark"
-          viewBox="-8 -8 16 16"
-          width="14"
-          height="14"
-          aria-hidden="true"
-        >
-          <g class="checklist__spark-turn">
-            <g class="checklist__spark-bloom">
-              <line v-for="deg in RAYS" :key="deg" x1="0" y1="-2.2" x2="0" y2="-6.6" :transform="`rotate(${deg})`" />
-            </g>
-          </g>
-        </svg>
-        <button
-          v-else-if="editable"
-          type="button"
-          class="checklist__mark checklist__toggle"
-          :aria-label="t('work.room.checklist.advance', { step: item.subject, status: t(STATUS_LABEL[item.status]) })"
-          :title="t(STATUS_LABEL[item.status])"
-          @click="advance(item)"
-        >
-          <v-icon size="14">{{ MARK[item.status] }}</v-icon>
-        </button>
-        <v-icon v-else class="checklist__mark" size="14">{{ MARK[item.status] }}</v-icon>
+        <!-- One cell for the mark: a step starting, finishing or being ticked cross-fades in place. -->
+        <span class="checklist__mark">
+          <Transition name="m-fade">
+            <svg
+              v-if="live && item.status === 'in_progress'"
+              class="checklist__spark"
+              viewBox="-8 -8 16 16"
+              width="14"
+              height="14"
+              aria-hidden="true"
+            >
+              <g class="checklist__spark-turn">
+                <g class="checklist__spark-bloom">
+                  <line
+                    v-for="deg in RAYS"
+                    :key="deg"
+                    x1="0"
+                    y1="-2.2"
+                    x2="0"
+                    y2="-6.6"
+                    :transform="`rotate(${deg})`"
+                  />
+                </g>
+              </g>
+            </svg>
+            <button
+              v-else-if="editable"
+              type="button"
+              class="checklist__toggle pressable pressable--icon"
+              :aria-label="
+                t('work.room.checklist.advance', { step: item.subject, status: t(STATUS_LABEL[item.status]) })
+              "
+              :title="t(STATUS_LABEL[item.status])"
+              @click="advance(item)"
+            >
+              <SwapIcon :icon="MARK[item.status]" :size="14" />
+            </button>
+            <SwapIcon v-else :icon="MARK[item.status]" :size="14" />
+          </Transition>
+        </span>
         <span class="checklist__subject">{{ item.subject }}</span>
       </li>
     </ul>
@@ -171,9 +187,14 @@ const when = computed(() => {
 /* 图标盒子没有文字基线：整行顶对齐，再把图标压到第一行文字的中线上
    ((22px − 14px) / 2 = 4px)。 */
 .checklist__mark {
+  display: grid;
   flex: none;
   margin-top: 4px;
   color: var(--faint);
+  transition: color var(--dur-base) var(--ease-standard);
+}
+.checklist__mark > * {
+  grid-area: 1 / 1;
 }
 /* 正在做的那一步：记号和字都加深，字加粗。不上琥珀——它是进度，不是要人去按的东西。 */
 .checklist__item.is-in_progress {
@@ -191,13 +212,16 @@ const when = computed(() => {
   justify-content: center;
   width: 18px;
   height: 18px;
-  margin: 2px -2px 0;
+  margin: -2px;
   padding: 0;
+  color: inherit;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   cursor: pointer;
-  transition: background-color var(--dur-quick) var(--ease-standard);
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    transform var(--dur-quick) var(--ease-out);
 }
 .checklist__toggle:hover {
   background: var(--fill);
@@ -234,41 +258,40 @@ const when = computed(() => {
     transform: scale(1);
   }
 }
+/* 那道光是盖在字上的一条底色，走过去时字亮一下：只动 transform，不每帧重画这一行字。 */
 .checklist__item.is-live .checklist__subject {
-  background:
-    linear-gradient(
-        100deg,
-        transparent 0%,
-        transparent 40%,
-        color-mix(in srgb, var(--surface) 70%, transparent) 50%,
-        transparent 60%,
-        transparent 100%
-      )
-      0 0 / 250% 100% no-repeat,
-    linear-gradient(var(--ink), var(--ink));
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  -webkit-text-fill-color: transparent;
+  position: relative;
+  overflow: hidden;
+}
+.checklist__item.is-live .checklist__subject::after {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 50%;
+  pointer-events: none;
+  content: '';
+  background: linear-gradient(
+    100deg,
+    transparent 20%,
+    color-mix(in srgb, var(--surface) 70%, transparent) 50%,
+    transparent 80%
+  );
   animation: checklist-shimmer 2s linear infinite;
 }
 @keyframes checklist-shimmer {
   from {
-    background-position:
-      150% 0,
-      0 0;
+    transform: translateX(-100%);
   }
   to {
-    background-position:
-      -50% 0,
-      0 0;
+    transform: translateX(200%);
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .checklist__spark-turn,
-  .checklist__spark-bloom,
-  .checklist__item.is-live .checklist__subject {
+  .checklist__spark-bloom {
     animation: none;
+  }
+  .checklist__item.is-live .checklist__subject::after {
+    content: none;
   }
 }
 /* 做完的淡下去，不划线：一整列划掉的字比淡下去的字更难扫。 */

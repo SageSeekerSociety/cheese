@@ -13,9 +13,10 @@
 //   - 旧版（灰底）：「正在看第 N 版，不是当前版」，可以拿它和当前版比，或回到当前版。
 import type { VersionCompare } from '@/composables/panelPreview/versions'
 
-import { computed } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 
 const props = defineProps<{
@@ -40,22 +41,31 @@ const emit = defineEmits<{
   next: []
 }>()
 
+const open = computed(() => props.oldSeq != null || !!props.compare || !!props.hint)
+/** 画出来的那一份：收起的途中 props 已经空了，这一条还照最后的样子收完。 */
+const view = shallowRef({ ...props })
+watch(
+  () => ({ ...props }),
+  (now) => open.value && (view.value = now),
+  { flush: 'sync' }
+)
+
 const mode = computed(() => {
-  if (props.oldSeq != null) return 'old'
-  if (props.compare) return 'compare'
-  if (props.hint) return 'hint'
+  if (view.value.oldSeq != null) return 'old'
+  if (view.value.compare) return 'compare'
+  if (view.value.hint) return 'hint'
   return null
 })
 
 /** 对比里一共几处可以跳（表格的改动画在格子上，不跳）。 */
 const total = computed(() => {
-  const changes = props.compare?.changes
+  const changes = view.value.compare?.changes
   return changes?.kind === 'text' ? changes.count : 0
 })
 
 /** 对比态那一句状态：在比、比不了、比出来没区别，或者表格里新加 / 删掉了哪些表。 */
 const compareNote = computed(() => {
-  const compare = props.compare
+  const compare = view.value.compare
   if (!compare) return ''
   if (compare.loading) return t('work.room.versions.comparing')
   if (compare.error) return t('work.room.versions.compareFailedWith', { error: compare.error })
@@ -79,78 +89,87 @@ const compareNote = computed(() => {
 })
 
 const legend = computed(() =>
-  props.compare?.changes?.kind === 'sheet'
+  view.value.compare?.changes?.kind === 'sheet'
     ? t('work.room.versions.compareLegendCells')
     : t('work.room.versions.compareLegend')
 )
 </script>
 
 <template>
-  <div v-if="mode === 'old'" class="vs vs--old" data-testid="version-strip" data-mode="old">
-    <v-icon size="16" class="vs__icon">mdi-history</v-icon>
-    <span class="vs__text">{{ t('work.room.versions.oldBar', { seq: oldSeq }) }}</span>
-    <span v-if="oldError" class="vs__note">{{ oldError }}</span>
-    <button v-if="canCompare" type="button" class="vs__link" @click="emit('compare-current')">
-      {{ t('work.room.versions.compareWithCurrent') }}
-    </button>
-    <button type="button" class="vs__link" data-testid="version-back" @click="emit('back')">
-      {{ t('work.room.versions.backToCurrent') }}
-    </button>
-  </div>
+  <FoldTransition :open="open">
+    <div v-if="mode === 'old'" class="vs vs--old" data-testid="version-strip" data-mode="old">
+      <v-icon size="16" class="vs__icon">mdi-history</v-icon>
+      <span class="vs__text">{{ t('work.room.versions.oldBar', { seq: view.oldSeq }) }}</span>
+      <span v-if="view.oldError" class="vs__note">{{ view.oldError }}</span>
+      <button v-if="view.canCompare" type="button" class="vs__link" @click="emit('compare-current')">
+        {{ t('work.room.versions.compareWithCurrent') }}
+      </button>
+      <button type="button" class="vs__link" data-testid="version-back" @click="emit('back')">
+        {{ t('work.room.versions.backToCurrent') }}
+      </button>
+    </div>
 
-  <div v-else-if="mode === 'compare' && compare" class="vs vs--cmp" data-testid="version-strip" data-mode="compare">
-    <v-icon size="16" class="vs__icon">mdi-compare-horizontal</v-icon>
-    <span class="vs__text">
-      {{ t('work.room.versions.compareBar', { base: compare.base, target: compare.target }) }}
-      <template v-if="!compact && !compareNote">· {{ legend }}</template>
-    </span>
-    <span v-if="compareNote" class="vs__note">{{ compareNote }}</span>
-    <button type="button" class="vs__link" data-testid="version-exit" @click="emit('exit-compare')">
-      {{ t('work.room.versions.exitCompare') }}
-    </button>
-    <span class="vs__fill" />
-    <template v-if="total > 0">
-      <BaseButton
-        kind="ghost"
-        size="sm"
-        icon="mdi-chevron-up"
-        density="compact"
-        :title="t('work.room.versions.prevChange')"
-        :aria-label="t('work.room.versions.prevChange')"
-        :disabled="(changeIndex ?? 0) <= 0"
-        data-testid="version-prev"
-        @click="emit('prev')"
-      />
-      <span class="vs__count">{{ t('work.room.versions.changeOf', { index: (changeIndex ?? 0) + 1, total }) }}</span>
-      <BaseButton
-        kind="ghost"
-        size="sm"
-        icon="mdi-chevron-down"
-        density="compact"
-        :title="t('work.room.versions.nextChange')"
-        :aria-label="t('work.room.versions.nextChange')"
-        :disabled="(changeIndex ?? 0) >= total - 1"
-        data-testid="version-next"
-        @click="emit('next')"
-      />
-    </template>
-  </div>
+    <div
+      v-else-if="mode === 'compare' && view.compare"
+      class="vs vs--cmp"
+      data-testid="version-strip"
+      data-mode="compare"
+    >
+      <v-icon size="16" class="vs__icon">mdi-compare-horizontal</v-icon>
+      <span class="vs__text">
+        {{ t('work.room.versions.compareBar', { base: view.compare.base, target: view.compare.target }) }}
+        <template v-if="!view.compact && !compareNote">· {{ legend }}</template>
+      </span>
+      <span v-if="compareNote" class="vs__note">{{ compareNote }}</span>
+      <button type="button" class="vs__link" data-testid="version-exit" @click="emit('exit-compare')">
+        {{ t('work.room.versions.exitCompare') }}
+      </button>
+      <span class="vs__fill" />
+      <template v-if="total > 0">
+        <BaseButton
+          kind="ghost"
+          size="sm"
+          icon="mdi-chevron-up"
+          density="compact"
+          :title="t('work.room.versions.prevChange')"
+          :aria-label="t('work.room.versions.prevChange')"
+          :disabled="(view.changeIndex ?? 0) <= 0"
+          data-testid="version-prev"
+          @click="emit('prev')"
+        />
+        <span class="vs__count">{{
+          t('work.room.versions.changeOf', { index: (view.changeIndex ?? 0) + 1, total })
+        }}</span>
+        <BaseButton
+          kind="ghost"
+          size="sm"
+          icon="mdi-chevron-down"
+          density="compact"
+          :title="t('work.room.versions.nextChange')"
+          :aria-label="t('work.room.versions.nextChange')"
+          :disabled="(view.changeIndex ?? 0) >= total - 1"
+          data-testid="version-next"
+          @click="emit('next')"
+        />
+      </template>
+    </div>
 
-  <div v-else-if="mode === 'hint' && hint" class="vs vs--hint" data-testid="version-strip" data-mode="hint">
-    <v-icon size="16" class="vs__icon">mdi-creation</v-icon>
-    <span class="vs__text">{{
-      t(hint.unit === 'cell' ? 'work.room.versions.hintCells' : 'work.room.versions.hint', {
-        count: hint.count,
-        base: hint.base,
-      })
-    }}</span>
-    <button type="button" class="vs__link" data-testid="version-view-changes" @click="emit('view-changes')">
-      {{ t('work.room.versions.viewChanges') }}
-    </button>
-    <button type="button" class="vs__link" data-testid="version-dismiss" @click="emit('dismiss')">
-      {{ t('work.room.versions.collapse') }}
-    </button>
-  </div>
+    <div v-else-if="mode === 'hint' && view.hint" class="vs vs--hint" data-testid="version-strip" data-mode="hint">
+      <v-icon size="16" class="vs__icon">mdi-creation</v-icon>
+      <span class="vs__text">{{
+        t(view.hint.unit === 'cell' ? 'work.room.versions.hintCells' : 'work.room.versions.hint', {
+          count: view.hint.count,
+          base: view.hint.base,
+        })
+      }}</span>
+      <button type="button" class="vs__link" data-testid="version-view-changes" @click="emit('view-changes')">
+        {{ t('work.room.versions.viewChanges') }}
+      </button>
+      <button type="button" class="vs__link" data-testid="version-dismiss" @click="emit('dismiss')">
+        {{ t('work.room.versions.collapse') }}
+      </button>
+    </div>
+  </FoldTransition>
 </template>
 
 <style scoped>
@@ -164,6 +183,9 @@ const legend = computed(() =>
   border-bottom: 1px solid var(--line);
   font-size: 13px;
   line-height: var(--lh-13);
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    color var(--dur-quick) var(--ease-standard);
 }
 .vs--hint {
   background: var(--accent-wash);
@@ -215,6 +237,7 @@ const legend = computed(() =>
   text-decoration: underline;
   text-underline-offset: 2px;
   white-space: nowrap;
+  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 .vs__link:hover {
   background: color-mix(in srgb, currentcolor 10%, transparent);

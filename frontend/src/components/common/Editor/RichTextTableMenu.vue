@@ -24,7 +24,7 @@ function insertTable(rows: number, cols: number) {
       <button
         v-bind="menu"
         type="button"
-        class="rt-tb rt-tb--menu"
+        class="rt-tb rt-tb--menu pressable"
         :aria-label="label('table')"
         :title="label('table')"
         :aria-pressed="state.inTable"

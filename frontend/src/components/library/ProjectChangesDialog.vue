@@ -36,37 +36,39 @@ const emit = defineEmits<{
     size="md"
     @update:model-value="(open: boolean) => !open && emit('close')"
   >
-    <BaseLoadError
-      v-if="props.failed"
-      :title="t('work.library.projectFiles.historyFailed')"
-      :error="props.failed"
-      @retry="emit('retry')"
-    />
-    <p v-else-if="props.loading" class="changes__loading t-meta">
-      {{ t('work.library.projectFiles.historyLoading') }}
-    </p>
-    <BaseEmptyState
-      v-else-if="!props.changes.length"
-      size="inline"
-      align="center"
-      :title="t('work.library.projectFiles.historyEmpty')"
-    />
-    <ol v-else class="changes__list" :aria-label="props.title">
-      <li v-for="change in props.changes" :key="change.sha" class="changes__row">
-        <div class="changes__main">
-          <span class="changes__what t-body" data-user-content>{{
-            change.task ? t('work.library.projectFiles.taskTitle', { title: change.task.title }) : change.subject
-          }}</span>
-          <span class="changes__meta t-meta c-muted">
-            <span data-user-content>{{ change.author }}</span>
-            <span>{{ relTime(change.at) }}</span>
-          </span>
-        </div>
-        <BaseButton v-if="change.task" size="sm" @click="emit('open-task', change.task.id)">
-          {{ t('work.library.projectFiles.openTask') }}
-        </BaseButton>
-      </li>
-    </ol>
+    <Transition name="m-reveal">
+      <BaseLoadError
+        v-if="props.failed"
+        :title="t('work.library.projectFiles.historyFailed')"
+        :error="props.failed"
+        @retry="emit('retry')"
+      />
+      <p v-else-if="props.loading" class="changes__loading t-meta">
+        {{ t('work.library.projectFiles.historyLoading') }}
+      </p>
+      <BaseEmptyState
+        v-else-if="!props.changes.length"
+        size="inline"
+        align="center"
+        :title="t('work.library.projectFiles.historyEmpty')"
+      />
+      <ol v-else class="changes__list" :aria-label="props.title">
+        <li v-for="change in props.changes" :key="change.sha" class="changes__row">
+          <div class="changes__main">
+            <span class="changes__what t-body" data-user-content>{{
+              change.task ? t('work.library.projectFiles.taskTitle', { title: change.task.title }) : change.subject
+            }}</span>
+            <span class="changes__meta t-meta c-muted">
+              <span data-user-content>{{ change.author }}</span>
+              <span>{{ relTime(change.at) }}</span>
+            </span>
+          </div>
+          <BaseButton v-if="change.task" size="sm" @click="emit('open-task', change.task.id)">
+            {{ t('work.library.projectFiles.openTask') }}
+          </BaseButton>
+        </li>
+      </ol>
+    </Transition>
   </AdaptiveDialog>
 </template>
 

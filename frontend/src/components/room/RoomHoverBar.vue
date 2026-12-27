@@ -17,6 +17,7 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useMessageLink } from '@/composables/useMessageLink'
 
 import AdaptiveMenu from '../common/AdaptiveMenu.vue'
+import SwapIcon from '../motion/SwapIcon.vue'
 
 import { copyMessage, QUICK_EMOJIS } from './messageActions'
 
@@ -301,7 +302,7 @@ function onFocusOut(event: FocusEvent) {
       <div class="hover-bar__wide">
         <button
           type="button"
-          class="hover-bar__act rx-toggle"
+          class="hover-bar__act rx-toggle pressable pressable--icon"
           :class="{ 'hover-bar__act--on': pickerOpen }"
           :title="t('work.room.message.react')"
           :aria-label="t('work.room.message.react')"
@@ -311,7 +312,7 @@ function onFocusOut(event: FocusEvent) {
         </button>
         <button
           type="button"
-          class="hover-bar__act"
+          class="hover-bar__act pressable pressable--icon"
           :title="t('work.room.message.reply')"
           :aria-label="t('work.room.message.reply')"
           @click="emit('reply', block)"
@@ -321,7 +322,7 @@ function onFocusOut(event: FocusEvent) {
         <button
           v-if="threadable"
           type="button"
-          class="hover-bar__act"
+          class="hover-bar__act pressable pressable--icon"
           :title="t('work.room.message.replyInThread')"
           :aria-label="t('work.room.message.replyInThread')"
           data-testid="reply-in-thread"
@@ -332,7 +333,7 @@ function onFocusOut(event: FocusEvent) {
         <button
           v-if="processable && isAgent && block.turn_id"
           type="button"
-          class="hover-bar__act"
+          class="hover-bar__act pressable pressable--icon"
           :title="t('work.room.message.process')"
           :aria-label="t('work.room.message.process')"
           data-testid="message-process"
@@ -343,7 +344,7 @@ function onFocusOut(event: FocusEvent) {
         <button
           v-if="editable"
           type="button"
-          class="hover-bar__act"
+          class="hover-bar__act pressable pressable--icon"
           :title="t('work.room.message.edit')"
           :aria-label="t('work.room.message.edit')"
           @click="emit('edit', block)"
@@ -352,12 +353,12 @@ function onFocusOut(event: FocusEvent) {
         </button>
         <button
           type="button"
-          class="hover-bar__act"
+          class="hover-bar__act pressable pressable--icon"
           :title="copied ? t('work.room.message.copied') : t('work.room.message.copy')"
           :aria-label="copied ? t('work.room.message.copied') : t('work.room.message.copy')"
           @click="copy"
         >
-          <v-icon size="15">{{ copied ? 'mdi-check' : 'mdi-content-copy' }}</v-icon>
+          <SwapIcon :key="block.id" :icon="copied ? 'mdi-check' : 'mdi-content-copy'" :size="15" />
         </button>
         <!-- 加书签放在这一排，不埋在 ⋯ 里：加一下是读对话时随手做的事，多一步
              就没人用。加上是实心，再点取消。图标和长按面板、浮条里的是同一枚书签，
@@ -365,30 +366,34 @@ function onFocusOut(event: FocusEvent) {
         <button
           v-if="chapterable && block.kind === 'message'"
           type="button"
-          class="hover-bar__act"
+          class="hover-bar__act pressable pressable--icon"
           :class="{ 'hover-bar__act--on': chapteredIds?.has(block.id) }"
           :title="chapteredIds?.has(block.id) ? t('work.room.chapter.unpin') : t('work.room.chapter.pin')"
           :aria-label="chapteredIds?.has(block.id) ? t('work.room.chapter.unpin') : t('work.room.chapter.pin')"
           @click="chapteredIds?.has(block.id) ? emit('unchapter', block) : emit('chapter', block)"
         >
-          <v-icon size="15">{{ chapteredIds?.has(block.id) ? 'mdi-bookmark' : 'mdi-bookmark-outline' }}</v-icon>
+          <SwapIcon
+            :key="block.id"
+            :icon="chapteredIds?.has(block.id) ? 'mdi-bookmark' : 'mdi-bookmark-outline'"
+            :size="15"
+          />
         </button>
         <!-- A deep link to this one message. Absent when the host has no router
              (there is no address to build) rather than a button that does nothing. -->
         <button
           v-if="canLink"
           type="button"
-          class="hover-bar__act"
+          class="hover-bar__act pressable pressable--icon"
           :title="linkCopied ? t('work.room.message.linkCopied') : t('work.room.message.copyLink')"
           :aria-label="linkCopied ? t('work.room.message.linkCopied') : t('work.room.message.copyLink')"
           @click="copyLink(block)"
         >
-          <v-icon size="15">{{ linkCopied ? 'mdi-check' : 'mdi-link-variant' }}</v-icon>
+          <SwapIcon :key="block.id" :icon="linkCopied ? 'mdi-check' : 'mdi-link-variant'" :size="15" />
         </button>
         <button
           v-if="!noUpgrade"
           type="button"
-          class="hover-bar__act"
+          class="hover-bar__act pressable pressable--icon"
           :title="t('work.room.message.upgrade')"
           :aria-label="t('work.room.message.upgrade')"
           @click="emit('upgrade', block.id)"
@@ -401,7 +406,7 @@ function onFocusOut(event: FocusEvent) {
           <button
             v-bind="menu"
             type="button"
-            class="hover-bar__act hover-bar__more"
+            class="hover-bar__act hover-bar__more pressable pressable--icon"
             :title="t('work.room.composer.more')"
             :aria-label="t('work.room.composer.more')"
           >
@@ -410,14 +415,26 @@ function onFocusOut(event: FocusEvent) {
         </template>
         <template #desktopHeader>
           <div class="hover-menu__emojis" role="group" :aria-label="t('work.room.message.react')">
-            <button v-for="emoji in QUICK_EMOJIS" :key="emoji" type="button" class="rx-pick" @click="menuReact(emoji)">
+            <button
+              v-for="emoji in QUICK_EMOJIS"
+              :key="emoji"
+              type="button"
+              class="rx-pick pressable pressable--icon"
+              @click="menuReact(emoji)"
+            >
               {{ emoji }}
             </button>
           </div>
         </template>
         <template #header>
           <div class="hover-menu__emojis" role="group" :aria-label="t('work.room.message.react')">
-            <button v-for="emoji in QUICK_EMOJIS" :key="emoji" type="button" class="rx-pick" @click="menuReact(emoji)">
+            <button
+              v-for="emoji in QUICK_EMOJIS"
+              :key="emoji"
+              type="button"
+              class="rx-pick pressable pressable--icon"
+              @click="menuReact(emoji)"
+            >
               {{ emoji }}
             </button>
           </div>
@@ -425,9 +442,15 @@ function onFocusOut(event: FocusEvent) {
       </AdaptiveMenu>
       <!-- MVP emoji picker: the 8 common reactions, Slack-style. 从那颗按钮下面长
            出来，收回也回到那里。 -->
-      <Transition name="rx-picker">
+      <Transition name="m-pop">
         <div v-if="pickerOpen" class="rx-picker">
-          <button v-for="e in QUICK_EMOJIS" :key="e" type="button" class="rx-pick" @click="emit('react', block, e)">
+          <button
+            v-for="e in QUICK_EMOJIS"
+            :key="e"
+            type="button"
+            class="rx-pick pressable pressable--icon"
+            @click="emit('react', block, e)"
+          >
             {{ e }}
           </button>
         </div>
@@ -489,7 +512,8 @@ function onFocusOut(event: FocusEvent) {
   scroll-margin-block: 6px;
   transition:
     background-color var(--dur-quick) var(--ease-standard),
-    color var(--dur-quick) var(--ease-standard);
+    color var(--dur-quick) var(--ease-standard),
+    transform var(--dur-quick) var(--ease-out);
 }
 .hover-bar__act:hover {
   background: var(--fill);
@@ -526,21 +550,6 @@ function onFocusOut(event: FocusEvent) {
   gap: 2px;
   padding: 4px;
 }
-.rx-picker-enter-active {
-  transition:
-    transform var(--dur-base) var(--ease-out),
-    opacity var(--dur-base) var(--ease-out);
-}
-.rx-picker-leave-active {
-  transition:
-    transform var(--dur-quick) var(--ease-in),
-    opacity var(--dur-quick) var(--ease-in);
-}
-.rx-picker-enter-from,
-.rx-picker-leave-to {
-  opacity: 0;
-  transform: translateY(-4px) scale(0.96);
-}
 .rx-picker {
   position: absolute;
   top: calc(100% + 4px);
@@ -566,6 +575,9 @@ function onFocusOut(event: FocusEvent) {
   font-size: 16px;
   line-height: 1;
   cursor: pointer;
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    transform var(--dur-quick) var(--ease-out);
 }
 .rx-pick:hover {
   background: var(--fill);

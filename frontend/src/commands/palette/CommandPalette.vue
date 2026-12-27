@@ -359,14 +359,16 @@ const activeDescendant = computed(() =>
               :has-target="!!selectedRow?.to"
             />
           </div>
-          <PaletteActions
-            v-if="acting && mdAndUp"
-            :title="acting.row.title"
-            :actions="acting.actions"
-            :selected="actSelected"
-            @select="actSelected = $event"
-            @run="runAction"
-          />
+          <Transition name="m-pop">
+            <PaletteActions
+              v-if="acting && mdAndUp"
+              :title="acting.row.title"
+              :actions="acting.actions"
+              :selected="actSelected"
+              @select="actSelected = $event"
+              @run="runAction"
+            />
+          </Transition>
         </div>
       </div>
     </Transition>

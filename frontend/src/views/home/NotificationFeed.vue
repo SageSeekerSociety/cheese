@@ -24,52 +24,71 @@
     <!-- Activity failed to load: replace this block in place with an error and a
          retry (docs/design-system.md §3.10). It used to only console.error and
          leave a blank, indistinguishable from "no notifications". -->
-    <BaseLoadError
-      v-if="failed"
-      class="notification-feed__load-error"
-      :title="t('notifications.common.loadFailed')"
-      :error="errorReason || null"
-      @retry="reload"
-    />
-    <!-- First load still in flight: the row shape is predictable, so draw a row
-         skeleton instead of leaving a blank. -->
-    <LoadingSkeleton v-else-if="loading && !notifications.length" variant="list" class="notification-feed__skel" />
-    <div v-else-if="notifications.length > 0" class="notification-feed__list">
-      <!-- New ones arrived while reading: say so on top instead of pushing the rows down. -->
-      <div v-if="fresh > 0" class="notification-feed__fresh">
-        <BaseButton size="sm" prepend-icon="mdi-arrow-up" @click="showFresh">
-          {{ t('notifications.common.newItems', { count: fresh }) }}
-        </BaseButton>
-      </div>
-      <template v-for="day in days" :key="day.key">
-        <h3 class="notification-feed__day">{{ day.label }}</h3>
-        <NotificationItem
-          v-for="notification in day.items"
-          :key="notification.id"
-          :notification="notification"
-          :time="clockTime(notification.createdAt)"
-          :on-mark-as-read="markAsRead"
-          :on-delete="deleteNotification"
-        />
-      </template>
-      <!-- Loading the next page failed: keep the pages we already have, append the
-           error and a retry under them, and do not blank the feed. -->
+    <Transition name="m-reveal">
       <BaseLoadError
-        v-if="moreFailed"
+        v-if="failed"
         class="notification-feed__load-error"
         :title="t('notifications.common.loadFailed')"
         :error="errorReason || null"
-        @retry="loadMore"
+        @retry="reload"
       />
-      <div v-else-if="hasMore" class="notification-feed__more">
-        <BaseButton size="sm" :loading="loading" @click="loadMore">
-          {{ t('notifications.common.loadMore') }}
-        </BaseButton>
+      <!-- First load still in flight: the row shape is predictable, so draw a row
+         skeleton instead of leaving a blank. -->
+      <LoadingSkeleton v-else-if="loading && !notifications.length" variant="list" class="notification-feed__skel" />
+      <div v-else-if="notifications.length > 0" class="notification-feed__list">
+        <!-- New ones arrived while reading: say so on top instead of pushing the rows down. -->
+        <FoldTransition :open="fresh > 0">
+          <div class="notification-feed__fresh">
+            <BaseButton size="sm" prepend-icon="mdi-arrow-up" @click="showFresh">
+              {{ t('notifications.common.newItems', { count: fresh }) }}
+            </BaseButton>
+          </div></FoldTransition
+        >
+        <!-- A deleted row, and its day with the last one, folds away. Rows that arrive with a page do
+           not play: only leaving does. -->
+        <TransitionGroup name="m-fold" enter-active-class="" enter-from-class="">
+          <template v-for="day in days" :key="day.key">
+            <div class="m-fold">
+              <div class="m-fold__inner">
+                <h3 class="notification-feed__day">{{ day.label }}</h3>
+              </div>
+            </div>
+            <div
+              v-for="(notification, i) in day.items"
+              :key="notification.id"
+              class="m-fold"
+              :class="{ 'notification-feed__first': i === 0 }"
+            >
+              <div class="m-fold__inner">
+                <NotificationItem
+                  :notification="notification"
+                  :time="clockTime(notification.createdAt)"
+                  :on-mark-as-read="markAsRead"
+                  :on-delete="deleteNotification"
+                />
+              </div>
+            </div>
+          </template>
+        </TransitionGroup>
+        <!-- Loading the next page failed: keep the pages we already have, append the
+           error and a retry under them, and do not blank the feed. -->
+        <BaseLoadError
+          v-if="moreFailed"
+          class="notification-feed__load-error"
+          :title="t('notifications.common.loadFailed')"
+          :error="errorReason || null"
+          @retry="loadMore"
+        />
+        <div v-else-if="hasMore" class="notification-feed__more">
+          <BaseButton size="sm" :loading="loading" @click="loadMore">
+            {{ t('notifications.common.loadMore') }}
+          </BaseButton>
+        </div>
       </div>
-    </div>
-    <p v-else-if="!loading" class="notification-feed__quiet t-body">
-      {{ unreadOnly ? t('notifications.common.noUnread') : t('notifications.common.noNotifications') }}
-    </p>
+      <p v-else-if="!loading" class="notification-feed__quiet t-body">
+        {{ unreadOnly ? t('notifications.common.noUnread') : t('notifications.common.noNotifications') }}
+      </p>
+    </Transition>
   </section>
 </template>
 
@@ -87,6 +106,7 @@ import BaseButton from '@/components/base/BaseButton.vue'
 import BaseLoadError from '@/components/base/BaseLoadError.vue'
 import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
 import NotificationItem from '@/components/common/Notification/NotificationItem.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { storageGet, storageSet } from '@/lib/browserStorage'
 import { dayKey, dayLabel } from '@/lib/chatGrouping'
 import { clockTime } from '@/lib/dateText'
@@ -342,7 +362,7 @@ onMounted(() => {
   font-weight: 600;
   line-height: var(--lh-12);
 }
-.notification-feed__day + :deep(.inbox-row) {
+.notification-feed__first :deep(.inbox-row) {
   border-top: none;
 }
 /* 首次加载的骨架坐在和真实列表同一张卡里，行到齐时这一块不换高度。 */

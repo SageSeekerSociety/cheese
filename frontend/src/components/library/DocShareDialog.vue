@@ -39,26 +39,30 @@ const emit = defineEmits<{ share: []; unshare: []; copy: [] }>()
     @primary="url ? emit('copy') : emit('share')"
   >
     <div class="doc-share">
-      <div v-if="loading" class="d-flex justify-center py-6" role="status">
-        <v-progress-circular indeterminate size="24" color="primary" />
-      </div>
-      <p v-else-if="!mayShare" class="t-body c-muted">{{ t('work.room.doc.shareDialog.notAllowed') }}</p>
-      <template v-else-if="url">
-        <v-text-field
-          :model-value="url"
-          :label="t('work.room.doc.shareDialog.link')"
-          variant="outlined"
-          density="compact"
-          readonly
-          autocomplete="off"
-          hide-details
-          data-testid="doc-share-url"
-          @focus="($event.target as HTMLInputElement).select()"
-        />
-        <p class="t-body c-muted">{{ t('work.room.doc.shareDialog.shared') }}</p>
-      </template>
-      <p v-else class="t-body c-muted">{{ t('work.room.doc.shareDialog.about') }}</p>
-      <v-alert v-if="error" type="error" variant="tonal" density="comfortable">{{ error }}</v-alert>
+      <Transition name="m-reveal">
+        <div v-if="loading" class="d-flex justify-center py-6" role="status">
+          <v-progress-circular indeterminate size="24" color="primary" />
+        </div>
+        <p v-else-if="!mayShare" class="t-body c-muted">{{ t('work.room.doc.shareDialog.notAllowed') }}</p>
+        <div v-else-if="url" class="doc-share__link">
+          <v-text-field
+            :model-value="url"
+            :label="t('work.room.doc.shareDialog.link')"
+            variant="outlined"
+            density="compact"
+            readonly
+            autocomplete="off"
+            hide-details
+            data-testid="doc-share-url"
+            @focus="($event.target as HTMLInputElement).select()"
+          />
+          <p class="t-body c-muted">{{ t('work.room.doc.shareDialog.shared') }}</p>
+        </div>
+        <p v-else class="t-body c-muted">{{ t('work.room.doc.shareDialog.about') }}</p>
+      </Transition>
+      <Transition name="m-fade">
+        <v-alert v-if="error" type="error" variant="tonal" density="comfortable">{{ error }}</v-alert>
+      </Transition>
     </div>
     <template v-if="url && mayShare" #actions>
       <BaseButton kind="danger" :loading="busy" @click="emit('unshare')">
@@ -69,10 +73,14 @@ const emit = defineEmits<{ share: []; unshare: []; copy: [] }>()
 </template>
 
 <style scoped>
-.doc-share {
+.doc-share,
+.doc-share__link {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.doc-share {
   padding-top: 8px;
 }
 </style>

@@ -41,6 +41,7 @@ import AcceptDeliveringFace from '@/components/accept/AcceptDeliveringFace.vue'
 import AcceptDockBar from '@/components/accept/AcceptDockBar.vue'
 import AcceptGateFace from '@/components/accept/AcceptGateFace.vue'
 import AcceptRejectForm from '@/components/accept/AcceptRejectForm.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 
 const props = defineProps<{
@@ -121,7 +122,7 @@ watch([loaded, phase], () => {
   if (loaded.value) emit('phase', phase.value)
 })
 
-const rejecting = () => !!pendingCard.value && showRejectInput.value
+const rejecting = computed(() => !!pendingCard.value && showRejectInput.value)
 watch(rejecting, (on) => emit('rejecting', on), { immediate: true })
 
 // 横条上真的画出了「退回 / 采纳」没有：导览的「采纳」那一站等的是这一刻，不是卡一出
@@ -140,68 +141,69 @@ defineExpose({ reload: card.reload })
 
 <template>
   <!-- 卡出现 / 收走是房间里真发生的一件事，要看得出是这里多了一块（折叠）。
-       打开房间时读到的那一张本来就在，不演：`animate` 只在第一次读完之后才打开。 -->
-  <Transition name="accept-fold" :css="animate">
+       打开房间时读到的那一张本来就在，不演：`animate` 只在第一次读完之后才打开。
+       这一层用 v-if，不用 FoldTransition：卡收走的那一刻 `bar` 已经改说「已采纳」了，
+       收拢的 150ms 里画着的必须还是走掉的那张卡。 -->
+  <Transition name="m-fold" :css="animate">
     <!-- The tour's accept stop rings this only once 退回 / 采纳 are on the bar. -->
-    <div v-if="hasBox" v-guide-anchor="decideShown ? 'accept-card' : ''" class="accept-fold">
-      <div class="accept-fold__inner">
+    <div v-if="hasBox" v-guide-anchor="decideShown ? 'accept-card' : ''" class="accept-fold m-fold">
+      <div class="m-fold__inner">
         <div class="accept-dock">
           <!-- 历史卡（闸门那两张、交付中那张）点横条才在它上面展开当年那张卡。 -->
-          <Transition name="accept-fold">
-            <div v-if="expanded && (gateCard || deliveringCard)" class="accept-fold">
-              <div class="accept-fold__inner">
-                <div id="accept-detail" class="accept-dock__detail">
-                  <AcceptGateFace
-                    v-if="gateCard"
-                    :card="gateCard"
-                    :open="showGateOutput"
-                    :agent-name="agentName"
-                    :agent-handle="agentHandle"
-                    @update:open="showGateOutput = $event"
-                  />
-                  <!-- 已采纳等合并 (`pr_open`, #718 退役): 历史卡的兜底脸，只读、不转圈。 -->
-                  <AcceptDeliveringFace
-                    v-else-if="deliveringCard"
-                    :card="deliveringCard"
-                    :checks="prChecks"
-                    :note="deliveryNote"
-                  />
-                </div>
-              </div>
+          <FoldTransition :open="expanded && !!(gateCard || deliveringCard)">
+            <div id="accept-detail" class="accept-dock__detail">
+              <AcceptGateFace
+                v-if="gateCard"
+                :card="gateCard"
+                :open="showGateOutput"
+                :agent-name="agentName"
+                :agent-handle="agentHandle"
+                @update:open="showGateOutput = $event"
+              />
+              <!-- 已采纳等合并 (`pr_open`, #718 退役): 历史卡的兜底脸，只读、不转圈。 -->
+              <AcceptDeliveringFace
+                v-else-if="deliveringCard"
+                :card="deliveringCard"
+                :checks="prChecks"
+                :note="deliveryNote"
+              />
             </div>
-          </Transition>
+          </FoldTransition>
 
-          <AcceptRejectForm
-            v-if="pendingCard && showRejectInput"
-            v-model:note="rejectNote"
-            :busy="acceptBusy"
-            :comments="rejectComments"
-            @cancel="cancelReject"
-            @confirm="onRejectCard"
-            @hold="comments.hold"
-          />
-          <AcceptDockBar
-            v-else
-            :title="bar.title"
-            :icon="bar.icon"
-            :color="bar.color"
-            :column="gateCard ? null : barColumn"
-            :decide="decideShown"
-            :accept-label="acceptLabel"
-            :blocked-title="acceptBlockedTitle"
-            :busy="acceptBusy"
-            :review-button="!!pendingCard && !gateCard && reviewButton"
-            :review-alongside="!!pendingCard && !gateCard && reviewAlongside"
-            :revoke="!pendingCard && !gateCard && !deliveringCard && !!acceptedCard"
-            :expandable="!!(gateCard || deliveringCard)"
-            :expanded="expanded"
-            :aside="unsent"
-            @review="emit('review')"
-            @toggle="expanded = !expanded"
-            @accept="onAcceptCard"
-            @reject="showRejectInput = true"
-            @revoke="onRevokeCard"
-          />
+          <!-- 退回和横条在同一处换：一个长出来、另一个收回去，框的高度连着变，不跳。 -->
+          <FoldTransition :open="rejecting">
+            <AcceptRejectForm
+              v-model:note="rejectNote"
+              :busy="acceptBusy"
+              :comments="rejectComments"
+              @cancel="cancelReject"
+              @confirm="onRejectCard"
+              @hold="comments.hold"
+            />
+          </FoldTransition>
+          <FoldTransition :open="!rejecting">
+            <AcceptDockBar
+              :title="bar.title"
+              :icon="bar.icon"
+              :color="bar.color"
+              :column="gateCard ? null : barColumn"
+              :decide="decideShown"
+              :accept-label="acceptLabel"
+              :blocked-title="acceptBlockedTitle"
+              :busy="acceptBusy"
+              :review-button="!!pendingCard && !gateCard && reviewButton"
+              :review-alongside="!!pendingCard && !gateCard && reviewAlongside"
+              :revoke="!pendingCard && !gateCard && !deliveringCard && !!acceptedCard"
+              :expandable="!!(gateCard || deliveringCard)"
+              :expanded="expanded"
+              :aside="unsent"
+              @review="emit('review')"
+              @toggle="expanded = !expanded"
+              @accept="onAcceptCard"
+              @reject="showRejectInput = true"
+              @revoke="onRevokeCard"
+            />
+          </FoldTransition>
         </div>
       </div>
     </div>
@@ -209,38 +211,6 @@ defineExpose({ reload: card.reload })
 </template>
 
 <style scoped>
-.accept-fold {
-  display: grid;
-  /* 列宽的下限不能是内容的最小宽度：卡里一个没有断点的长串（下划线连起来的标识符）
-     会把整张卡撑得比对话栏宽，右边被裁掉。 */
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 1fr;
-}
-.accept-fold__inner {
-  min-width: 0;
-  min-height: 0;
-}
-/* 进来走 --dur-base 的减速，走掉快一档、加速离开（§9.3）。 */
-.accept-fold-enter-active {
-  transition:
-    grid-template-rows var(--dur-base) var(--ease-out),
-    opacity var(--dur-base) var(--ease-out);
-}
-.accept-fold-leave-active {
-  transition:
-    grid-template-rows var(--dur-quick) var(--ease-in),
-    opacity var(--dur-quick) var(--ease-in);
-}
-/* 只在演的那一下里裁：平时裁的话，卡边上按钮的焦点环会被切掉一半。 */
-.accept-fold-enter-active .accept-fold__inner,
-.accept-fold-leave-active .accept-fold__inner {
-  overflow: hidden;
-}
-.accept-fold-enter-from,
-.accept-fold-leave-to {
-  grid-template-rows: 0fr;
-  opacity: 0;
-}
 /* 贴着输入框的那一块：一条边框把它和对话分开，底色和对话栏一样。展开的历史卡有上
    限，再长就在里面滚：它不能把对话整个盖住。 */
 /* 左右缩进和输入框里那一圈内边距（RoomComposer 的 12px）对齐。 */

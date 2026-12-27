@@ -20,6 +20,7 @@ import { environmentName } from '../lib/environment'
 import { externalHandles } from '../lib/externalMembers'
 import { whenIdle } from '../lib/idle'
 import { getAvatarUrl } from '../utils/materials'
+import { pinLeaving } from '../utils/motion'
 
 import AdaptiveMenu from './common/AdaptiveMenu.vue'
 import ExternalTag from './common/ExternalTag.vue'
@@ -192,7 +193,7 @@ async function onRemove(handle: string) {
       class="roster__empty"
       :title="t('work.room.roster.empty')"
     />
-    <ul v-else class="roster__list">
+    <TransitionGroup v-else tag="ul" name="m-list" class="roster__list" @before-leave="pinLeaving">
       <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- right-click opens a menu whose one action is the row's × button -->
       <li
         v-for="m in shownMembers"
@@ -234,7 +235,7 @@ async function onRemove(handle: string) {
         <button
           v-if="removable(m)"
           type="button"
-          class="roster__remove"
+          class="roster__remove pressable pressable--icon"
           :disabled="busy"
           :title="t('work.room.roster.remove')"
           @click="onRemove(m.member_handle)"
@@ -264,7 +265,7 @@ async function onRemove(handle: string) {
           />
         </div>
       </li>
-    </ul>
+    </TransitionGroup>
 
     <div v-if="machinesError" class="roster__hint">
       {{ t('compute.env.loadFailed') }}
@@ -350,6 +351,7 @@ async function onRemove(handle: string) {
   color: var(--muted);
 }
 .roster__list {
+  position: relative;
   list-style: none;
   margin: 0;
   padding: 4px 0;

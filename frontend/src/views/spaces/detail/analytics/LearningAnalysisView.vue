@@ -16,7 +16,7 @@
             :key="key"
             type="button"
             role="tab"
-            class="an-toggle"
+            class="an-toggle pressable"
             :class="{ 'an-toggle--on': key === sub && pointId == null }"
             :aria-selected="key === sub && pointId == null"
             @click="choose(key)"

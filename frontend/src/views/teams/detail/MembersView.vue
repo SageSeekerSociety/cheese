@@ -6,6 +6,7 @@ import type { TeamMember, TeamMembershipApplication } from '@/types'
 import { computed, nextTick, watch } from 'vue'
 
 import { getAvatarUrl } from '@/utils/materials'
+import { pinLeaving } from '@/utils/motion'
 
 import { useRowMenu } from '@/composables/useRowMenu'
 
@@ -15,6 +16,7 @@ import BaseLoadError from '@/components/base/BaseLoadError.vue'
 import AdaptiveMenu from '@/components/common/AdaptiveMenu.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 import UserRef from '@/components/common/UserRefLink.vue'
+import RollingNumber from '@/components/motion/RollingNumber.vue'
 import i18n, { t } from '@/i18n'
 import { secondaryIdentity, userName } from '@/lib/agentNames'
 
@@ -267,7 +269,9 @@ const getStatusText = (status: string) => {
     >
       <h2 class="settings-card__title members-card__title">
         {{ t('teams.members.tabRequests') }}
-        <span v-if="pendingRequests.length" class="members-card__count">{{ pendingRequests.length }}</span>
+        <span v-if="pendingRequests.length" class="members-card__count"
+          ><RollingNumber :value="pendingRequests.length"
+        /></span>
       </h2>
       <div v-if="loadingRequests && !joinRequests.length" class="members-card__loading">
         <v-progress-circular indeterminate size="24" color="primary" :aria-label="t('work.teamLink.loading')" />
@@ -279,7 +283,7 @@ const getStatusText = (status: string) => {
         :error="requestsError"
         @retry="emit('retryRequests')"
       />
-      <ul v-else class="members-list">
+      <TransitionGroup v-else tag="ul" name="m-list" class="members-list" @before-leave="pinLeaving">
         <li v-for="request in joinRequests" :key="request.id" class="members-row">
           <UserAvatar
             :avatar="getAvatarUrl(request.user.avatarId)"
@@ -326,13 +330,13 @@ const getStatusText = (status: string) => {
             <template v-else>{{ t('teams.members.processed') }}</template>
           </div>
         </li>
-      </ul>
+      </TransitionGroup>
     </section>
 
     <section id="team-members" class="settings-card">
       <h2 class="settings-card__title members-card__title">
         {{ t('home.nav.teamMembers') }}
-        <span v-if="members.length" class="members-card__count">{{ members.length }}</span>
+        <span v-if="members.length" class="members-card__count"><RollingNumber :value="members.length" /></span>
       </h2>
       <BaseLoadError
         v-if="failedMembers"
@@ -347,7 +351,7 @@ const getStatusText = (status: string) => {
         class="settings-empty"
         :title="t('teams.members.emptyMembers')"
       />
-      <ul v-else class="members-list">
+      <TransitionGroup v-else tag="ul" name="m-list" class="members-list" @before-leave="pinLeaving">
         <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- right-click opens the same menu as the row's ⋯ button, which is the keyboard's way -->
         <li
           v-for="member in members"
@@ -390,7 +394,7 @@ const getStatusText = (status: string) => {
             </template>
           </AdaptiveMenu>
         </li>
-      </ul>
+      </TransitionGroup>
     </section>
 
     <!-- 已发送邀请：有邀请时才有这一张。 -->
@@ -401,7 +405,9 @@ const getStatusText = (status: string) => {
     >
       <h2 class="settings-card__title members-card__title">
         {{ t('teams.members.tabInvitations') }}
-        <span v-if="pendingInvitations.length" class="members-card__count">{{ pendingInvitations.length }}</span>
+        <span v-if="pendingInvitations.length" class="members-card__count"
+          ><RollingNumber :value="pendingInvitations.length"
+        /></span>
       </h2>
       <div v-if="loadingInvitations && !invitations.length" class="members-card__loading">
         <v-progress-circular indeterminate size="24" color="primary" :aria-label="t('work.teamLink.loading')" />
@@ -413,7 +419,7 @@ const getStatusText = (status: string) => {
         :error="invitationsError"
         @retry="emit('retryInvitations')"
       />
-      <ul v-else class="members-list">
+      <TransitionGroup v-else tag="ul" name="m-list" class="members-list" @before-leave="pinLeaving">
         <li v-for="invitation in invitations" :key="invitation.id" class="members-row">
           <UserAvatar
             :avatar="getAvatarUrl(invitation.user.avatarId)"
@@ -438,7 +444,7 @@ const getStatusText = (status: string) => {
             {{ t('teams.members.cancelInvitation') }}
           </BaseButton>
         </li>
-      </ul>
+      </TransitionGroup>
     </section>
   </div>
 </template>
@@ -471,6 +477,7 @@ const getStatusText = (status: string) => {
 }
 
 .members-list {
+  position: relative;
   margin: 0;
   padding: 0;
   list-style: none;

@@ -484,7 +484,7 @@ describe('模型管理 · 审计区 diff', () => {
 
     // 再点一下收起。
     await fireEvent.click(page.getByRole('button', { name: 'models.audit.diff.hide' }))
-    expect(page.queryByText('models.audit.diff.field.label')).toBeNull()
+    await waitFor(() => expect(page.queryByText('models.audit.diff.field.label')).toBeNull())
   })
 
   it('订阅动作有词条：不再落成「其它操作」', async () => {

@@ -113,53 +113,57 @@ function finish(skipAll = false) {
           <span class="t-meta">{{ t('welcome.stepOf', { n: step, total: LAST }) }}</span>
         </div>
 
-        <template v-if="step === 1">
-          <p class="welcome__intro">{{ t('welcome.intro') }}</p>
-          <h1 class="t-page-title">{{ t('welcome.role.q') }}</h1>
-          <p class="welcome__why">{{ t('welcome.role.why') }}</p>
-          <div class="welcome__options">
-            <button
-              v-for="r in ROLES"
-              :key="r"
-              type="button"
-              class="welcome__option"
-              :aria-pressed="role === r"
-              @click="pickRole(r)"
-            >
-              <span class="welcome__icon"><v-icon :icon="ROLE_ICONS[r]" size="20" /></span>
-              <span class="welcome__label">
-                <span class="t-title">{{ t(`welcome.role.${r}`) }}</span>
-                <span v-if="r !== 'other'" class="welcome__hint">{{ t(`welcome.role.${r}Hint`) }}</span>
-              </span>
-            </button>
-          </div>
-          <label class="welcome__field" for="welcome-org">
-            <span class="welcome__field-label">{{ t('welcome.role.org') }}</span>
-            <input id="welcome-org" v-model="organization" class="welcome__input" autocomplete="off" />
-          </label>
-        </template>
-
-        <template v-else>
-          <h1 class="t-page-title">{{ t('welcome.starter.q') }}</h1>
-          <p class="welcome__why">{{ t('welcome.starter.why') }}</p>
-          <ul class="welcome__options welcome__options--stack" :aria-label="t('welcome.starter.list')">
-            <li v-for="key in starterOrder" :key="key" class="welcome__option welcome__option--static">
-              <span class="welcome__icon"><v-icon :icon="STARTER_ICONS[key]" size="20" /></span>
-              <span class="welcome__label">
-                <span class="t-title">
-                  {{ starterText(key, 'label') }}
-                  <span v-if="key === recommended" class="welcome__tag">{{ t('welcome.starter.recommended') }}</span>
+        <Transition name="m-swap" mode="out-in">
+          <div v-if="step === 1" key="role" class="welcome__step">
+            <p class="welcome__intro">{{ t('welcome.intro') }}</p>
+            <h1 class="t-page-title">{{ t('welcome.role.q') }}</h1>
+            <p class="welcome__why">{{ t('welcome.role.why') }}</p>
+            <div class="welcome__options">
+              <button
+                v-for="r in ROLES"
+                :key="r"
+                type="button"
+                class="welcome__option"
+                :aria-pressed="role === r"
+                @click="pickRole(r)"
+              >
+                <span class="welcome__icon"><v-icon :icon="ROLE_ICONS[r]" size="20" /></span>
+                <span class="welcome__label">
+                  <span class="t-title">{{ t(`welcome.role.${r}`) }}</span>
+                  <span v-if="r !== 'other'" class="welcome__hint">{{ t(`welcome.role.${r}Hint`) }}</span>
                 </span>
-                <span class="welcome__hint">{{ starterText(key, 'hint') }}</span>
-                <span class="welcome__hint">{{
-                  t('welcome.starter.yields', { what: starterText(key, 'yields') })
-                }}</span>
-              </span>
-            </li>
-          </ul>
-        </template>
+              </button>
+            </div>
+            <label class="welcome__field" for="welcome-org">
+              <span class="welcome__field-label">{{ t('welcome.role.org') }}</span>
+              <input id="welcome-org" v-model="organization" class="welcome__input" autocomplete="off" />
+            </label>
+          </div>
 
-        <p v-if="failure" class="welcome__failure" role="alert">{{ failure }}</p>
+          <div v-else key="starter" class="welcome__step">
+            <h1 class="t-page-title">{{ t('welcome.starter.q') }}</h1>
+            <p class="welcome__why">{{ t('welcome.starter.why') }}</p>
+            <ul class="welcome__options welcome__options--stack" :aria-label="t('welcome.starter.list')">
+              <li v-for="key in starterOrder" :key="key" class="welcome__option welcome__option--static">
+                <span class="welcome__icon"><v-icon :icon="STARTER_ICONS[key]" size="20" /></span>
+                <span class="welcome__label">
+                  <span class="t-title">
+                    {{ starterText(key, 'label') }}
+                    <span v-if="key === recommended" class="welcome__tag">{{ t('welcome.starter.recommended') }}</span>
+                  </span>
+                  <span class="welcome__hint">{{ starterText(key, 'hint') }}</span>
+                  <span class="welcome__hint">{{
+                    t('welcome.starter.yields', { what: starterText(key, 'yields') })
+                  }}</span>
+                </span>
+              </li>
+            </ul>
+          </div>
+        </Transition>
+
+        <Transition v-if="failure" name="m-fade" appear>
+          <p class="welcome__failure" role="alert">{{ failure }}</p>
+        </Transition>
 
         <div class="welcome__foot">
           <!-- 第一次走的时候有「跳过引导」（建一个占位项目）；从帮助菜单再看一遍的那次
@@ -199,22 +203,24 @@ function finish(skipAll = false) {
           />
         </div>
         <div class="welcome__side">
-          <template v-if="step >= 2">
-            <p class="t-title welcome__pname">{{ t('welcome.starter.space') }}</p>
-            <p v-for="key in starterOrder" :key="key" class="welcome__nav" :class="{ on: key === recommended }">
-              <v-icon :icon="STARTER_ICONS[key]" size="14" />{{ starterText(key, 'label') }}
-            </p>
-          </template>
-          <template v-else>
-            <p class="t-title welcome__pname">{{ fallbackName }}</p>
-            <p class="welcome__nav">
-              <v-icon icon="mdi-view-dashboard-outline" size="14" />{{ t('navigation.project.overview') }}
-            </p>
-            <p class="welcome__nav">
-              <v-icon icon="mdi-folder-outline" size="14" />{{ t('navigation.project.library') }}
-            </p>
-            <p class="welcome__nav on"><span class="welcome__hash">#</span>{{ t('navigation.project.general') }}</p>
-          </template>
+          <Transition name="m-swap" mode="out-in">
+            <div v-if="step >= 2" key="starters" class="welcome__navs">
+              <p class="t-title welcome__pname">{{ t('welcome.starter.space') }}</p>
+              <p v-for="key in starterOrder" :key="key" class="welcome__nav" :class="{ on: key === recommended }">
+                <v-icon :icon="STARTER_ICONS[key]" size="14" />{{ starterText(key, 'label') }}
+              </p>
+            </div>
+            <div v-else key="project" class="welcome__navs">
+              <p class="t-title welcome__pname">{{ fallbackName }}</p>
+              <p class="welcome__nav">
+                <v-icon icon="mdi-view-dashboard-outline" size="14" />{{ t('navigation.project.overview') }}
+              </p>
+              <p class="welcome__nav">
+                <v-icon icon="mdi-folder-outline" size="14" />{{ t('navigation.project.library') }}
+              </p>
+              <p class="welcome__nav on"><span class="welcome__hash">#</span>{{ t('navigation.project.general') }}</p>
+            </div>
+          </Transition>
         </div>
         <dl class="welcome__facts">
           <dt>{{ t('welcome.preview.members') }}</dt>
@@ -254,6 +260,11 @@ function finish(skipAll = false) {
   display: flex;
   flex-direction: column;
   justify-content: center;
+  gap: 16px;
+}
+.welcome__step {
+  display: flex;
+  flex-direction: column;
   gap: 16px;
 }
 .welcome__field {
@@ -302,6 +313,7 @@ function finish(skipAll = false) {
   height: 4px;
   border-radius: var(--radius-pill);
   background: var(--line-2);
+  transition: background-color var(--dur-base) var(--ease-standard);
 }
 .welcome__bar i.on {
   background: var(--ink);
@@ -336,8 +348,9 @@ function finish(skipAll = false) {
   background: var(--surface);
   cursor: pointer;
   transition:
-    border-color var(--dur-quick) var(--ease-out),
-    background-color var(--dur-quick) var(--ease-out);
+    border-color var(--dur-quick) var(--ease-standard),
+    box-shadow var(--dur-quick) var(--ease-standard),
+    background-color var(--dur-quick) var(--ease-standard);
 }
 .welcome__option:hover {
   background: var(--fill);
@@ -362,6 +375,9 @@ function finish(skipAll = false) {
   border-radius: var(--radius-md);
   background: var(--fill);
   color: var(--muted);
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    color var(--dur-quick) var(--ease-standard);
 }
 .welcome__option[aria-pressed='true'] .welcome__icon {
   background: var(--ink);
@@ -431,10 +447,12 @@ function finish(skipAll = false) {
 .welcome__side {
   border-right: 1px solid var(--line);
   padding: 12px 10px;
+  min-width: 0;
+}
+.welcome__navs {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  min-width: 0;
 }
 .welcome__pname {
   margin: 0 0 6px;

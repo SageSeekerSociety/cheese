@@ -48,7 +48,7 @@ defineExpose({ closeButton })
       <div class="lb-bar__group" role="group" :aria-label="t('work.image.groupView')">
         <button
           type="button"
-          class="lb-btn"
+          class="lb-btn pressable"
           :title="t('work.image.zoomOut')"
           :aria-label="t('work.image.zoomOut')"
           :disabled="scale <= 1 || cropping"
@@ -59,7 +59,7 @@ defineExpose({ closeButton })
         <span class="lb-bar__pct" aria-live="polite">{{ Math.round(scale * 100) }}%</span>
         <button
           type="button"
-          class="lb-btn"
+          class="lb-btn pressable"
           :title="t('work.image.zoomIn')"
           :aria-label="t('work.image.zoomIn')"
           :disabled="cropping"
@@ -67,14 +67,14 @@ defineExpose({ closeButton })
         >
           <v-icon size="18">mdi-plus</v-icon>
         </button>
-        <button type="button" class="lb-btn lb-btn--text" :disabled="cropping" @click="emit('fit')">
+        <button type="button" class="lb-btn lb-btn--text pressable" :disabled="cropping" @click="emit('fit')">
           {{ t('work.image.fit') }}
         </button>
       </div>
       <div class="lb-bar__group" role="group" :aria-label="t('work.image.groupEdit')">
         <button
           type="button"
-          class="lb-btn"
+          class="lb-btn pressable"
           :title="t('work.image.rotate')"
           :aria-label="t('work.image.rotate')"
           :disabled="cropping"
@@ -84,7 +84,7 @@ defineExpose({ closeButton })
         </button>
         <button
           type="button"
-          class="lb-btn"
+          class="lb-btn pressable"
           :class="{ 'lb-btn--on': adjust.flip }"
           :aria-pressed="adjust.flip"
           :title="t('work.image.flip')"
@@ -96,7 +96,7 @@ defineExpose({ closeButton })
         </button>
         <button
           type="button"
-          class="lb-btn"
+          class="lb-btn pressable"
           :class="{ 'lb-btn--on': cropping }"
           :aria-pressed="cropping"
           :title="t('work.image.crop')"
@@ -107,7 +107,7 @@ defineExpose({ closeButton })
         </button>
         <button
           type="button"
-          class="lb-btn"
+          class="lb-btn pressable"
           :class="{ 'lb-btn--on': toneOpen || adjust.brightness !== 100 || adjust.saturation !== 100 }"
           :aria-expanded="toneOpen"
           :title="t('work.image.tone')"
@@ -119,7 +119,7 @@ defineExpose({ closeButton })
         <template v-if="canHandOff">
           <button
             type="button"
-            class="lb-btn"
+            class="lb-btn pressable"
             :title="t('work.image.textHint')"
             :aria-label="t('work.image.text')"
             @click="emit('hand-off', 'text')"
@@ -128,7 +128,7 @@ defineExpose({ closeButton })
           </button>
           <button
             type="button"
-            class="lb-btn"
+            class="lb-btn pressable"
             :title="t('work.image.redactHint')"
             :aria-label="t('work.image.redact')"
             @click="emit('hand-off', 'redact')"
@@ -140,21 +140,26 @@ defineExpose({ closeButton })
       <div class="lb-bar__group">
         <button
           type="button"
-          class="lb-btn"
+          class="lb-btn pressable"
           :title="t('work.image.download')"
           :aria-label="t('work.image.download')"
           @click="emit('download')"
         >
           <v-icon size="18">mdi-download</v-icon>
         </button>
-        <button v-if="canHandOff" type="button" class="lb-btn lb-btn--primary" @click="emit('hand-off', 'select')">
+        <button
+          v-if="canHandOff"
+          type="button"
+          class="lb-btn lb-btn--primary pressable"
+          @click="emit('hand-off', 'select')"
+        >
           <v-icon size="16">mdi-dock-right</v-icon>
           <span class="lb-btn__label">{{ t('work.image.annotateInPanel') }}</span>
         </button>
         <button
           ref="closeButton"
           type="button"
-          class="lb-btn"
+          class="lb-btn pressable"
           :title="t('work.image.closeHint')"
           :aria-label="t('work.image.close')"
           @click="emit('close')"
@@ -163,30 +168,32 @@ defineExpose({ closeButton })
         </button>
       </div>
     </div>
-    <div v-if="toneOpen" class="lb-tone" data-testid="lightbox-tone">
-      <label class="lb-tone__row">
-        <span>{{ t('work.image.brightness') }}</span>
-        <input
-          type="range"
-          min="50"
-          max="150"
-          :value="adjust.brightness"
-          @input="emit('tone', 'brightness', Number(($event.target as HTMLInputElement).value))"
-        />
-        <span class="lb-tone__val">{{ adjust.brightness }}%</span>
-      </label>
-      <label class="lb-tone__row">
-        <span>{{ t('work.image.saturation') }}</span>
-        <input
-          type="range"
-          min="0"
-          max="200"
-          :value="adjust.saturation"
-          @input="emit('tone', 'saturation', Number(($event.target as HTMLInputElement).value))"
-        />
-        <span class="lb-tone__val">{{ adjust.saturation }}%</span>
-      </label>
-    </div>
+    <Transition name="m-pop">
+      <div v-if="toneOpen" class="lb-tone" data-testid="lightbox-tone">
+        <label class="lb-tone__row">
+          <span>{{ t('work.image.brightness') }}</span>
+          <input
+            type="range"
+            min="50"
+            max="150"
+            :value="adjust.brightness"
+            @input="emit('tone', 'brightness', Number(($event.target as HTMLInputElement).value))"
+          />
+          <span class="lb-tone__val">{{ adjust.brightness }}%</span>
+        </label>
+        <label class="lb-tone__row">
+          <span>{{ t('work.image.saturation') }}</span>
+          <input
+            type="range"
+            min="0"
+            max="200"
+            :value="adjust.saturation"
+            @input="emit('tone', 'saturation', Number(($event.target as HTMLInputElement).value))"
+          />
+          <span class="lb-tone__val">{{ adjust.saturation }}%</span>
+        </label>
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -252,7 +259,9 @@ defineExpose({ closeButton })
   border: 0;
   border-radius: var(--radius-md);
   cursor: pointer;
-  transition: background-color var(--dur-quick) var(--ease-standard);
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    transform var(--dur-quick) var(--ease-out);
 }
 .lb-btn:hover:not(:disabled),
 .lb-btn--on {
@@ -282,6 +291,7 @@ defineExpose({ closeButton })
   gap: 10px;
   width: 260px;
   padding: 12px 14px;
+  transform-origin: top right;
   color: var(--lightbox-ink);
   background: var(--lightbox-ground);
   border: 1px solid var(--lightbox-fill-2);

@@ -10,6 +10,8 @@ import type { AcceptCard } from '@/cx_types'
 
 import BaseButton from '@/components/base/BaseButton.vue'
 import UserRef from '@/components/common/UserRefLink.vue'
+import FoldChevron from '@/components/motion/FoldChevron.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 
 defineProps<{
@@ -39,15 +41,13 @@ defineEmits<{ (e: 'update:open', open: boolean): void }>()
           <template #agent><UserRef :handle="agentHandle" :name="agentName" /></template>
         </i18n-t>
       </div>
-      <BaseButton
-        kind="ghost"
-        size="sm"
-        :prepend-icon="open ? 'mdi-chevron-up' : 'mdi-chevron-down'"
-        @click="$emit('update:open', !open)"
-      >
+      <BaseButton kind="ghost" size="sm" :aria-expanded="open" @click="$emit('update:open', !open)">
+        <template #prepend><FoldChevron closed="down" :open="open" size="18" /></template>
         {{ open ? t('work.room.accept.hideGateOutput') : t('work.room.accept.showGateOutput') }}
       </BaseButton>
-      <pre v-if="open" class="gate-output mt-2">{{ card.gate_output || t('work.room.accept.noGateOutput') }}</pre>
+      <FoldTransition :open="open">
+        <pre class="gate-output mt-2">{{ card.gate_output || t('work.room.accept.noGateOutput') }}</pre>
+      </FoldTransition>
     </div>
   </v-card>
 </template>

@@ -216,7 +216,7 @@ useFocusReturn(blockOpen)
             {{ currentBlock.label }}
             <v-icon size="14">mdi-chevron-down</v-icon>
           </button>
-          <Transition name="doc-menu">
+          <Transition name="m-pop">
             <div v-if="blockOpen" class="doc-menu doc-bubble__menu" role="menu">
               <button
                 v-for="item in BLOCK_ITEMS"
@@ -410,7 +410,7 @@ useFocusReturn(blockOpen)
 }
 /* 键盘上方那一条在屏幕最下面：块样式的菜单往上开。 */
 .doc-bubble--bar .doc-bubble__menu {
-  --doc-menu-from: 4px;
+  transform-origin: bottom left;
   position: fixed;
   top: auto;
   bottom: calc(var(--doc-keyboard-bar-bottom, 0px) + 52px);

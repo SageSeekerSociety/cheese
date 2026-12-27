@@ -126,6 +126,9 @@ const steps = computed(() =>
   border: 2px solid var(--faint);
   border-radius: var(--radius-pill);
   background: var(--surface);
+  transition:
+    border-color var(--dur-quick) var(--ease-standard),
+    background-color var(--dur-quick) var(--ease-standard);
 }
 
 .sst__step--warn .sst__mark {

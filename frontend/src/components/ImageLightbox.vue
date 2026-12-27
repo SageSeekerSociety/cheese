@@ -78,7 +78,7 @@ const view = useZoomPan(
   () => sideways(adjust.value),
   () => margins.value
 )
-const { scale, offset, fitted, moving } = view
+const { scale, offset, fitted, moving, wheeling } = view
 
 /** 正在框裁剪范围：这时图不动，指针归裁剪框。 */
 const cropping = ref(false)
@@ -88,12 +88,21 @@ const area = ref({ left: 0, top: 0, width: 0, height: 0 })
 const saving = ref(false)
 const notice = ref('')
 
+// 屏幕上转到了多少度：一直往前累加。数据里转满一圈回到 0，直接拿它画的话，第四下会倒着
+// 转回去 270°。
+const angle = ref(adjust.value.rotate)
+watch(
+  () => adjust.value.rotate,
+  (next) => (angle.value += ((((next - angle.value) % 360) + 540) % 360) - 180),
+  { flush: 'sync' }
+)
+
 const style = computed(() => ({
   width: fitted.value.w ? `${fitted.value.w}px` : undefined,
   height: fitted.value.h ? `${fitted.value.h}px` : undefined,
   transform:
     `translate(${offset.value.x}px, ${offset.value.y}px) scale(${scale.value})` +
-    ` rotate(${adjust.value.rotate}deg) scaleX(${adjust.value.flip ? -1 : 1})`,
+    ` rotate(${angle.value}deg) scaleX(${adjust.value.flip ? -1 : 1})`,
   filter: cssFilter(adjust.value),
   // 框着裁剪范围时整张图都要看得见，好挪框。
   clipPath: cropping.value ? undefined : cssClip(adjust.value),
@@ -221,25 +230,70 @@ async function attach() {
   const file = await edited()
   if (!file) return
   actions.attach(file)
-  emit('close')
+  close()
 }
 
 function handOff(tool: 'select' | 'text' | 'redact') {
   if (!actions || !gallery.currentPath.value) return
   actions.openInPanel(gallery.currentPath.value, tool)
-  emit('close')
+  close()
+}
+
+// ---- 打开、关上：从点开它的那张缩略图上长出来，关上时收回那里 ----
+//
+// 缩略图和这里用的是同一条 object URL，按地址就找得到它。换到别的图、缩略图滚出了屏幕时
+// 没有地方可回，原地淡出。
+const shown = ref(true)
+let leaving = false
+async function close() {
+  if (!shown.value) return
+  shown.value = false
+  await nextTick()
+  // 没有过渡可演（测试里的 Transition 是个空壳）：直接说关了。
+  if (!leaving) emit('close')
+}
+
+function thumbnail(): DOMRect | null {
+  for (const img of document.images) {
+    if (img.src !== gallery.current.value || stage.value?.contains(img) || img.closest('.lightbox')) continue
+    const r = img.getBoundingClientRect()
+    if (r.width && r.height && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth) return r
+  }
+  return null
+}
+/** 从缩略图到图现在这个样子差多少，写成两个变量给样式用（见 .lightbox-enter-from）。 */
+function setOrigin(el: HTMLElement, size: { w: number; h: number }, centre: { x: number; y: number }) {
+  const thumb = thumbnail()
+  if (!thumb || !size.w || !size.h) return
+  const k = Math.max(thumb.width / size.w, thumb.height / size.h)
+  const x = thumb.left + thumb.width / 2 - centre.x - k * offset.value.x
+  const y = thumb.top + thumb.height / 2 - centre.y - k * offset.value.y
+  el.style.setProperty('--lightbox-from', `${x}px ${y}px`)
+  el.style.setProperty('--lightbox-from-scale', String(k))
+}
+function onEnter(el: Element) {
+  view.fit()
+  setOrigin(el as HTMLElement, fitted.value, view.centre())
+}
+function onBeforeLeave(el: Element) {
+  leaving = true
+  const now = el.querySelector('.lightbox__figure')?.getBoundingClientRect()
+  if (!now) return
+  const centre = { x: now.left + now.width / 2 - offset.value.x, y: now.top + now.height / 2 - offset.value.y }
+  setOrigin(el as HTMLElement, { w: now.width, h: now.height }, centre)
 }
 
 /** 点空白关掉。拖动过的那一下不算点：那是想看细节，不是想走。 */
 function onStageClick(event: MouseEvent) {
   if (event.target !== stage.value || view.dragged() || cropping.value) return
-  emit('close')
+  close()
 }
 
 function onKeydown(event: KeyboardEvent) {
+  if (!shown.value) return
   if (event.key === 'Escape') {
     if (cropping.value) finishCrop(false)
-    else emit('close')
+    else close()
     return
   }
   if (cropping.value) {
@@ -286,7 +340,7 @@ let historyPushed = false
 function onPopState() {
   if ((history.state as Record<string, unknown> | null)?.[HISTORY_MARK]) return
   historyPushed = false
-  emit('close')
+  close()
 }
 
 onMounted(() => {
@@ -307,129 +361,144 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <!-- The stage IS the dialog, so it cannot be a button: non-interactive
-         by role and holding the click. Keyboard stays on the window
-         listener (Escape to close, arrows to step) and the close button takes focus. -->
-    <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- the dialog itself; Escape is handled on window -->
-    <div
-      ref="stage"
-      class="lightbox"
-      :style="{ paddingTop: `${margins.top}px`, paddingBottom: `${margins.bottom}px` }"
-      role="dialog"
-      aria-modal="true"
-      :aria-label="gallery.name.value"
-      @click="onStageClick"
-      @wheel="cropping ? undefined : view.onWheel($event)"
-      @pointerdown="cropping ? undefined : view.onPointerDown($event)"
-      @pointermove="view.onPointerMove"
-      @pointerup="view.onPointerUp"
-      @pointercancel="view.onPointerUp"
-    >
-      <LightboxToolbar
-        ref="toolbar"
-        :name="gallery.name.value"
-        :index="gallery.index.value"
-        :total="gallery.total.value"
-        :scale="scale"
-        :adjust="adjust"
-        :cropping="cropping"
-        :can-hand-off="!!actions && !!gallery.currentPath.value"
-        @zoom="view.step"
-        @fit="view.reset"
-        @rotate="rotate"
-        @flip="flip"
-        @crop="startCrop"
-        @tone="(key, value) => change({ [key]: value })"
-        @hand-off="handOff"
-        @download="download"
-        @close="emit('close')"
-      />
-      <!-- 换节点也按地址：只是位置变了、图没变时不换节点——裁剪框量的是图上那一块，
-           换了节点量过的那块就飘了。 -->
-      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- the double-click shortcut; the toolbar and Escape are the keyboard path -->
-      <img
-        v-if="gallery.current.value"
-        :key="gallery.currentPath.value"
-        ref="figure"
-        class="lightbox__figure"
-        :class="{ 'lightbox__figure--moving': moving, 'lightbox__figure--zoomed': scale > 1 }"
-        :src="gallery.current.value"
-        :alt="gallery.name.value"
-        :title="t('work.image.zoomHint')"
-        :style="style"
-        draggable="false"
-        @load="view.fit"
-        @dblclick="cropping ? undefined : view.onDoubleClick($event)"
-      />
-      <span v-else class="lightbox__waiting">
-        {{ gallery.currentFailed.value ? t('work.image.failed') : t('work.image.loading') }}
-      </span>
-      <LightboxCrop v-if="cropping" v-model="draftCrop" :area="area" />
+    <Transition name="lightbox" appear @enter="onEnter" @before-leave="onBeforeLeave" @after-leave="emit('close')">
+      <!-- The stage IS the dialog, so it cannot be a button: non-interactive
+           by role and holding the click. Keyboard stays on the window
+           listener (Escape to close, arrows to step) and the close button takes focus. -->
+      <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- the dialog itself; Escape is handled on window -->
+      <div
+        v-if="shown"
+        ref="stage"
+        class="lightbox"
+        :style="{ paddingTop: `${margins.top}px`, paddingBottom: `${margins.bottom}px` }"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="gallery.name.value"
+        @click="onStageClick"
+        @wheel="cropping ? undefined : view.onWheel($event)"
+        @pointerdown="cropping ? undefined : view.onPointerDown($event)"
+        @pointermove="view.onPointerMove"
+        @pointerup="view.onPointerUp"
+        @pointercancel="view.onPointerUp"
+      >
+        <LightboxToolbar
+          ref="toolbar"
+          :name="gallery.name.value"
+          :index="gallery.index.value"
+          :total="gallery.total.value"
+          :scale="scale"
+          :adjust="adjust"
+          :cropping="cropping"
+          :can-hand-off="!!actions && !!gallery.currentPath.value"
+          @zoom="view.step"
+          @fit="view.reset"
+          @rotate="rotate"
+          @flip="flip"
+          @crop="startCrop"
+          @tone="(key, value) => change({ [key]: value })"
+          @hand-off="handOff"
+          @download="download"
+          @close="close"
+        />
+        <Transition name="m-fade">
+          <!-- 换节点也按地址：只是位置变了、图没变时不换节点——裁剪框量的是图上那一块，
+               换了节点量过的那块就飘了。 -->
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- the double-click shortcut; the toolbar and Escape are the keyboard path -->
+          <img
+            v-if="gallery.current.value"
+            :key="gallery.currentPath.value"
+            ref="figure"
+            class="lightbox__figure"
+            :class="{
+              'lightbox__figure--moving': moving,
+              'lightbox__figure--wheeling': wheeling,
+              'lightbox__figure--zoomed': scale > 1,
+            }"
+            :src="gallery.current.value"
+            :alt="gallery.name.value"
+            :title="t('work.image.zoomHint')"
+            :style="style"
+            draggable="false"
+            @load="view.fit"
+            @dblclick="cropping ? undefined : view.onDoubleClick($event)"
+          />
+          <span v-else class="lightbox__waiting">
+            {{ gallery.currentFailed.value ? t('work.image.failed') : t('work.image.loading') }}
+          </span>
+        </Transition>
+        <LightboxCrop v-if="cropping" v-model="draftCrop" :area="area" />
 
-      <template v-if="gallery.total.value > 1 && !cropping">
-        <button
-          type="button"
-          class="lightbox__nav lightbox__nav--prev"
-          :title="t('work.image.prev')"
-          :aria-label="t('work.image.prev')"
-          @click.stop="gallery.go(-1)"
-          @pointerdown.stop
-        >
-          <v-icon size="26">mdi-chevron-left</v-icon>
-        </button>
-        <button
-          type="button"
-          class="lightbox__nav lightbox__nav--next"
-          :title="t('work.image.next')"
-          :aria-label="t('work.image.next')"
-          @click.stop="gallery.go(1)"
-          @pointerdown.stop
-        >
-          <v-icon size="26">mdi-chevron-right</v-icon>
-        </button>
-      </template>
-
-      <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- only stops the stage from reading a click here as "click outside" -->
-      <div class="lightbox__foot" @click.stop @pointerdown.stop>
-        <div v-if="cropping" class="lightbox__actions" data-testid="lightbox-crop-actions">
-          <span class="lightbox__hint">{{ t('work.image.cropHint') }}</span>
-          <button type="button" class="lightbox__act" @click="finishCrop(false)">{{ t('work.image.cancel') }}</button>
-          <button type="button" class="lightbox__act lightbox__act--primary" @click="finishCrop(true)">
-            {{ t('work.image.cropApply') }}
-          </button>
-        </div>
-        <div v-else-if="isEdited(adjust)" class="lightbox__actions" data-testid="lightbox-save">
-          <span class="lightbox__hint">{{ notice || t('work.image.editedHint') }}</span>
-          <button type="button" class="lightbox__act" @click="restore">{{ t('work.image.restore') }}</button>
-          <button type="button" class="lightbox__act" :disabled="saving" @click="download">
-            {{ t('work.image.downloadEdited') }}
+        <template v-if="gallery.total.value > 1 && !cropping">
+          <button
+            type="button"
+            class="lightbox__nav lightbox__nav--prev"
+            :title="t('work.image.prev')"
+            :aria-label="t('work.image.prev')"
+            @click.stop="gallery.go(-1)"
+            @pointerdown.stop
+          >
+            <v-icon size="26">mdi-chevron-left</v-icon>
           </button>
           <button
-            v-if="canAttach"
             type="button"
-            class="lightbox__act lightbox__act--primary"
-            :disabled="saving"
-            @click="attach"
+            class="lightbox__nav lightbox__nav--next"
+            :title="t('work.image.next')"
+            :aria-label="t('work.image.next')"
+            @click.stop="gallery.go(1)"
+            @pointerdown.stop
           >
-            {{ t('work.image.attachEdited') }}
+            <v-icon size="26">mdi-chevron-right</v-icon>
           </button>
-        </div>
-        <div v-if="gallery.total.value > 1" class="lightbox__film" role="group" :aria-label="t('work.image.film')">
-          <button
-            v-for="(item, i) in gallery.paths.value"
-            :key="item"
-            type="button"
-            class="lightbox__thumb"
-            :class="{ 'lightbox__thumb--on': i === gallery.index.value }"
-            :aria-current="i === gallery.index.value"
-            :aria-label="t('work.image.goTo', { n: i + 1 })"
-            @click="gallery.goTo(i)"
-          >
-            <img v-if="gallery.urlAt(i)" :src="gallery.urlAt(i)" alt="" />
-          </button>
+        </template>
+
+        <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- only stops the stage from reading a click here as "click outside" -->
+        <div class="lightbox__foot" @click.stop @pointerdown.stop>
+          <Transition name="m-swap" mode="out-in">
+            <div v-if="cropping" class="lightbox__actions" data-testid="lightbox-crop-actions">
+              <span class="lightbox__hint">{{ t('work.image.cropHint') }}</span>
+              <button type="button" class="lightbox__act pressable" @click="finishCrop(false)">
+                {{ t('work.image.cancel') }}
+              </button>
+              <button type="button" class="lightbox__act lightbox__act--primary pressable" @click="finishCrop(true)">
+                {{ t('work.image.cropApply') }}
+              </button>
+            </div>
+            <div v-else-if="isEdited(adjust)" class="lightbox__actions" data-testid="lightbox-save">
+              <span class="lightbox__hint">{{ notice || t('work.image.editedHint') }}</span>
+              <button type="button" class="lightbox__act pressable" @click="restore">
+                {{ t('work.image.restore') }}
+              </button>
+              <button type="button" class="lightbox__act pressable" :disabled="saving" @click="download">
+                {{ t('work.image.downloadEdited') }}
+              </button>
+              <button
+                v-if="canAttach"
+                type="button"
+                class="lightbox__act lightbox__act--primary pressable"
+                :disabled="saving"
+                @click="attach"
+              >
+                {{ t('work.image.attachEdited') }}
+              </button>
+            </div>
+          </Transition>
+          <div v-if="gallery.total.value > 1" class="lightbox__film" role="group" :aria-label="t('work.image.film')">
+            <button
+              v-for="(item, i) in gallery.paths.value"
+              :key="item"
+              type="button"
+              class="lightbox__thumb"
+              :class="{ 'lightbox__thumb--on': i === gallery.index.value }"
+              :aria-current="i === gallery.index.value"
+              :aria-label="t('work.image.goTo', { n: i + 1 })"
+              @click="gallery.goTo(i)"
+            >
+              <img v-if="gallery.urlAt(i)" :src="gallery.urlAt(i)" alt="" />
+            </button>
+          </div>
         </div>
       </div>
-    </div>
+    </Transition>
   </Teleport>
 </template>
 
@@ -455,12 +524,47 @@ onBeforeUnmount(() => {
   max-height: 100%;
   user-select: none;
   -webkit-user-drag: none;
-  transition: transform var(--dur-quick) var(--ease-out);
+  /* translate、scale 是打开和关上用的那一段，和拖动缩放的 transform 各走各的。 */
+  transition:
+    transform var(--dur-base) var(--ease-out),
+    width var(--dur-base) var(--ease-out),
+    height var(--dur-base) var(--ease-out),
+    opacity var(--dur-base) var(--ease-out),
+    translate var(--dur-slow) var(--ease-move),
+    scale var(--dur-slow) var(--ease-move);
 }
-/* 手指还按着的时候不能有过渡：那会让跟随慢半拍。 */
-.lightbox__figure--moving {
+/* 手指还按着、滚轮还在滚的时候不能有过渡：那会让跟随慢半拍。 */
+.lightbox__figure--moving,
+.lightbox__figure--wheeling {
   transition: none;
+}
+.lightbox__figure--moving {
   cursor: grabbing;
+}
+/* 换到另一张：两张叠在原处交接。 */
+.lightbox > .m-fade-leave-active {
+  position: absolute;
+}
+.lightbox-enter-active {
+  transition: opacity var(--dur-base) var(--ease-out);
+}
+.lightbox-leave-active {
+  pointer-events: none;
+  transition: opacity var(--dur-base) var(--ease-in);
+}
+.lightbox-leave-active .lightbox__figure {
+  transition:
+    translate var(--dur-base) var(--ease-move),
+    scale var(--dur-base) var(--ease-move);
+}
+.lightbox-enter-from,
+.lightbox-leave-to {
+  opacity: 0;
+}
+.lightbox-enter-from .lightbox__figure,
+.lightbox-leave-to .lightbox__figure {
+  translate: var(--lightbox-from, 0);
+  scale: var(--lightbox-from-scale, 0.96);
 }
 .lightbox__figure--zoomed {
   cursor: grab;
@@ -577,7 +681,9 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-sm);
   opacity: 0.6;
   cursor: pointer;
-  transition: opacity var(--dur-quick) var(--ease-standard);
+  transition:
+    opacity var(--dur-quick) var(--ease-standard),
+    border-color var(--dur-quick) var(--ease-standard);
 }
 .lightbox__thumb:hover,
 .lightbox__thumb--on {

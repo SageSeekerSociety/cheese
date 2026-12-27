@@ -161,7 +161,9 @@ onMounted(async () => {
               </v-list>
             </v-menu>
           </div>
-          <p v-if="downloaded" class="dl-note">{{ firstOpenTip }}</p>
+          <Transition v-if="downloaded" name="m-fade" appear>
+            <p class="dl-note">{{ firstOpenTip }}</p>
+          </Transition>
           <p v-else-if="version" class="dl-note">
             {{ t('publicSite.downloadPage.version', { version }) }} ·
             <a href="#changelog" class="dl-link">{{ t('publicSite.downloadPage.changelog') }}</a>
@@ -188,12 +190,14 @@ onMounted(async () => {
 
       <section v-if="days.length" id="changelog" class="dl-log">
         <h2 class="dl-h2">{{ t('publicSite.downloadPage.changelog') }}</h2>
-        <div v-for="day in shownDays" :key="day.date" class="dl-log__day">
-          <time :datetime="day.date" class="dl-log__date">{{ dayLabel(day.date) }}</time>
-          <ul class="dl-log__changes">
-            <li v-for="change in day.changes" :key="change">{{ change }}</li>
-          </ul>
-        </div>
+        <TransitionGroup name="m-fade">
+          <div v-for="day in shownDays" :key="day.date" class="dl-log__day">
+            <time :datetime="day.date" class="dl-log__date">{{ dayLabel(day.date) }}</time>
+            <ul class="dl-log__changes">
+              <li v-for="change in day.changes" :key="change">{{ change }}</li>
+            </ul>
+          </div>
+        </TransitionGroup>
         <button v-if="days.length > 3 && !showAll" type="button" class="dl-log__more" @click="showAll = true">
           {{ t('publicSite.downloadPage.showAll') }}
         </button>
@@ -304,7 +308,7 @@ onMounted(async () => {
 }
 
 .dl-split__chevron {
-  transition: transform var(--dur-base) var(--ease-standard);
+  transition: transform var(--dur-base) var(--ease-move);
 }
 
 .dl-split__chevron.is-open {

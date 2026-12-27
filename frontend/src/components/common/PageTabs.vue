@@ -7,6 +7,7 @@
 import type { NavTarget } from '@/lib/navTarget'
 
 import NavLink from '@/components/common/NavLink.vue'
+import SlidingMark from '@/components/motion/SlidingMark.vue'
 
 defineProps<{
   tabs: ReadonlyArray<{ key: string; label: string; to: NavTarget }>
@@ -27,11 +28,13 @@ defineProps<{
     >
       {{ tab.label }}
     </NavLink>
+    <SlidingMark />
   </nav>
 </template>
 
 <style scoped>
 .page-tabs {
+  position: relative;
   display: flex;
   gap: 20px;
   padding: 0 16px;
@@ -63,7 +66,6 @@ defineProps<{
 }
 
 .page-tabs__tab--on {
-  border-bottom-color: var(--ink);
   color: var(--ink);
   font-weight: 600;
 }

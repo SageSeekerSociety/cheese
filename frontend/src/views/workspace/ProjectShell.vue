@@ -217,13 +217,16 @@ watch(
     <!-- 跳转还在路上（见 script 里的 trackNavigations）：内容区顶上一条进度条，点下去
          当帧就出现。不换掉现在这一页——换掉等于把屏幕上已有的东西闪一下；也不给每页
          各做一套骨架，那一帧里还不知道要去的是哪一页长什么样。 -->
-    <v-progress-linear
-      v-if="navigating"
-      class="project-shell__progress"
-      indeterminate
-      color="primary"
-      :aria-label="t('shell.loading')"
-    />
+    <!-- Appears in the frame of the click; only its going away fades. -->
+    <Transition name="m-fade" enter-from-class="" enter-active-class="">
+      <v-progress-linear
+        v-if="navigating"
+        class="project-shell__progress"
+        indeterminate
+        color="primary"
+        :aria-label="t('shell.loading')"
+      />
+    </Transition>
     <!-- Screen-reader heading for the frame. Text from the same store the top
          bar reads (the `project-frame` dynamic title), so the two can never
          drift. Hidden: on desktop the project name lives in the sidebar's top

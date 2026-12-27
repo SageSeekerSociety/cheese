@@ -47,7 +47,7 @@ export const VIEW_ACCOUNT_ENTRIES_B: CatalogEntry[] = [
         },
         props: {},
         // 正常态顶上没有那条错误提示：页头紧挨着按钮那一组。
-        expectSelector: '.account-heading + .account-actions',
+        expectSelector: '.account-heading ~ .account-actions',
       },
       {
         get name() {
@@ -104,7 +104,7 @@ export const VIEW_ACCOUNT_ENTRIES_B: CatalogEntry[] = [
         },
         props: {},
         // 正常态顶上没有提示条：页头紧挨着「一click的方式」那一组。
-        expectSelector: '.account-heading + .signin-alt',
+        expectSelector: '.account-heading ~ .signin-alt',
       },
       {
         get name() {
@@ -174,7 +174,7 @@ export const VIEW_ACCOUNT_ENTRIES_B: CatalogEntry[] = [
         },
         props: {},
         // 正常态顶上没有那条 alert：页头紧挨着表单。
-        expectSelector: '.account-heading + form',
+        expectSelector: '.account-heading ~ form',
       },
       {
         get name() {
@@ -232,7 +232,7 @@ export const VIEW_ACCOUNT_ENTRIES_B: CatalogEntry[] = [
         },
         props: {},
         // 正常态顶上没有那条 alert：页头紧挨着表单。
-        expectSelector: '.account-heading + form',
+        expectSelector: '.account-heading ~ form',
       },
       {
         get name() {
@@ -276,7 +276,7 @@ export const VIEW_ACCOUNT_ENTRIES_B: CatalogEntry[] = [
         },
         props: {},
         // 正常态顶上没有那条 alert：页头紧挨着表单。
-        expectSelector: '.account-heading + form',
+        expectSelector: '.account-heading ~ form',
       },
       {
         get name() {
@@ -324,7 +324,7 @@ export const VIEW_ACCOUNT_ENTRIES_B: CatalogEntry[] = [
         props: {},
         expect: '发送重置邮件',
         // 正常态顶上没有那条 alert：页头紧挨着表单。
-        expectSelector: '.account-heading + form',
+        expectSelector: '.account-heading ~ form',
       },
       {
         get name() {
@@ -336,7 +336,7 @@ export const VIEW_ACCOUNT_ENTRIES_B: CatalogEntry[] = [
         props: { sent: true },
         expect: '查收邮件',
         // 发出之后表单让位：页头下面直接就是那颗回登录页的主按钮。
-        expectSelector: '.account-heading + .account-submit',
+        expectSelector: '.account-heading ~ .account-submit',
       },
       {
         get name() {
@@ -371,7 +371,7 @@ export const VIEW_ACCOUNT_ENTRIES_B: CatalogEntry[] = [
         },
         props: {},
         // 正常态顶上没有那条 alert：页头紧挨着表单。
-        expectSelector: '.account-heading + form',
+        expectSelector: '.account-heading ~ form',
       },
       {
         get name() {
@@ -413,7 +413,7 @@ export const VIEW_ACCOUNT_ENTRIES_B: CatalogEntry[] = [
         },
         props: {},
         // 正常态顶上没有那条 alert：页头紧挨着表单。
-        expectSelector: '.account-heading + form',
+        expectSelector: '.account-heading ~ form',
       },
       {
         get name() {
@@ -483,7 +483,7 @@ export const VIEW_ACCOUNT_ENTRIES_B: CatalogEntry[] = [
         },
         props: {},
         // 正常态顶上没有那条 alert：页头紧挨着表单。
-        expectSelector: '.account-heading + form',
+        expectSelector: '.account-heading ~ form',
       },
       {
         get name() {

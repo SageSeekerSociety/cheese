@@ -8,6 +8,7 @@ import { computed, inject } from 'vue'
 
 import { fileName, useShareViewing, VIEWING_CONTEXT } from '../../lib/viewingContext'
 
+import SwapIcon from '@/components/motion/SwapIcon.vue'
 import { t } from '@/i18n'
 
 const props = defineProps<{ suppressed?: boolean }>()
@@ -23,7 +24,7 @@ const label = computed(() =>
   <button
     v-if="name && !props.suppressed"
     type="button"
-    class="composer-viewing"
+    class="composer-viewing pressable"
     :class="{ 'composer-viewing--off': !share }"
     data-testid="composer-viewing"
     :aria-pressed="share"
@@ -32,7 +33,7 @@ const label = computed(() =>
     "
     @click="toggle"
   >
-    <v-icon size="14">{{ share ? 'mdi-eye-outline' : 'mdi-eye-off-outline' }}</v-icon>
+    <SwapIcon :icon="share ? 'mdi-eye-outline' : 'mdi-eye-off-outline'" :size="14" />
     <span class="composer-viewing__text">{{ label }}</span>
   </button>
 </template>
@@ -52,6 +53,10 @@ button.composer-viewing {
   background: var(--fill);
   border-radius: var(--radius-pill);
   cursor: pointer;
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    color var(--dur-quick) var(--ease-standard),
+    transform var(--dur-quick) var(--ease-out);
 }
 button.composer-viewing:hover {
   color: var(--text);

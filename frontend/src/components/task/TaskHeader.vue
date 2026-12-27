@@ -39,6 +39,7 @@ import SegmentedControl from '@/components/common/SegmentedControl.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 import UserRef from '@/components/common/UserRefLink.vue'
 import EnvironmentMenu from '@/components/EnvironmentMenu.vue'
+import RollingNumber from '@/components/motion/RollingNumber.vue'
 import PanelToggle from '@/components/room/PanelToggle.vue'
 import CloseTaskDialog from '@/components/task/CloseTaskDialog.vue'
 import TaskStateFacts from '@/components/task/TaskStateFacts.vue'
@@ -434,7 +435,7 @@ function actionTestId(id: string): string | undefined {
       <button
         v-if="task?.owner_handle && !editorHead"
         type="button"
-        class="task-header__owner"
+        class="task-header__owner pressable"
         :title="t('work.task.ownerChip', { name: ownerName })"
         :aria-label="t('work.task.ownerChip', { name: ownerName })"
         data-testid="task-details"
@@ -792,7 +793,9 @@ function actionTestId(id: string): string | undefined {
           :data-task-block="block.key"
           @click="emit('toggle-block', block.key)"
         />
-        <span v-if="block.count" class="task-header__count" aria-hidden="true">{{ block.count }}</span>
+        <span v-if="block.count" class="task-header__count" aria-hidden="true"
+          ><RollingNumber :value="block.count"
+        /></span>
       </span>
       <v-menu v-if="moreBlocks.length || resetCommand" location="bottom end">
         <template #activator="{ props: menuProps }">
@@ -1095,7 +1098,6 @@ function actionTestId(id: string): string | undefined {
   color: var(--text);
   font-size: 13px;
   cursor: pointer;
-  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 .task-header__owner:hover {
   background: var(--fill);

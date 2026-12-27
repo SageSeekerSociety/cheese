@@ -61,13 +61,7 @@
         :title="t('account.modelConnections.devicesEmpty')"
       />
 
-      <div
-        v-for="c in connections"
-        :key="c.id"
-        class="mc-item"
-        :class="{ 'mc-item--open': isOpen(c.id) }"
-        :data-connection="c.id"
-      >
+      <div v-for="c in connections" :key="c.id" class="mc-item" :data-connection="c.id">
         <button
           type="button"
           class="mc-sum"
@@ -75,7 +69,7 @@
           :aria-controls="isOpen(c.id) ? `${uid}-${c.id}` : undefined"
           @click="toggle(c.id)"
         >
-          <v-icon class="mc-sum__chev" icon="mdi-chevron-right" size="18" aria-hidden="true" />
+          <FoldChevron class="mc-sum__chev" :open="isOpen(c.id)" :size="18" />
           <span class="mc-sum__name">{{ c.name || kindLabel(c) }}</span>
           <span v-if="c.owner_name" class="mc-sum__kind">{{ c.owner_name }}</span>
           <span v-if="c.name" class="mc-sum__kind">{{ kindLabel(c) }}</span>
@@ -89,78 +83,74 @@
             c.online ? t('account.modelConnections.ready') : t('account.devices.offline')
           }}</span>
         </button>
-        <Transition name="mc-body">
-          <div v-if="isOpen(c.id)" :id="`${uid}-${c.id}`" class="mc-body">
-            <div class="mc-body__inner">
-              <div class="mc-body__pad">
-                <p class="mc-note">{{ t('account.modelConnections.needsOnline', { computer: c.device_name }) }}</p>
-                <p v-if="c.owner_name" class="mc-note">{{ t('account.modelConnections.personalHint') }}</p>
-                <dl class="mc-spec">
-                  <template v-if="c.owner_name"
-                    ><dt>{{ t('account.modelConnections.owner') }}</dt>
-                    <dd>{{ c.owner_name }}</dd></template
-                  >
-                  <template v-if="c.account_email"
-                    ><dt>{{ t('account.modelConnections.loginAccount') }}</dt>
-                    <dd>{{ [c.account_email, c.account_org].filter(Boolean).join(' · ') }}</dd></template
-                  >
-                  <!-- Whoever can edit the models reads them in the field below instead. -->
-                  <template v-if="!c.can_manage"
-                    ><dt>{{ t('account.modelConnections.models') }}</dt>
-                    <dd>{{ c.allowed_models.join('、') }}</dd></template
-                  >
-                  <dt>{{ t('account.modelConnections.checkedAt') }}</dt>
-                  <dd>{{ relTime(c.checked_at) }}</dd>
-                  <dt>{{ t('account.modelConnections.lastUsed') }}</dt>
-                  <dd>{{ c.last_used_at ? relTime(c.last_used_at) : t('account.modelConnections.neverUsed') }}</dd>
-                </dl>
-                <div v-if="c.can_manage" class="mc-models">
-                  <v-combobox
-                    v-model="modelDraft[c.id]"
-                    autocomplete="off"
-                    :items="c.allowed_models"
-                    multiple
-                    chips
-                    density="compact"
-                    hide-details
-                    :label="t('account.modelConnections.models')"
-                  />
-                  <BaseButton
-                    kind="secondary"
-                    size="sm"
-                    :loading="busy === `${c.id}:models`"
-                    @click="emit('setModels', c.id, modelDraft[c.id] ?? [], true)"
-                    >{{ t('account.modelConnections.saveModels') }}</BaseButton
-                  >
-                </div>
-                <div v-if="c.can_manage || c.can_remove" class="mc-actions">
-                  <BaseButton
-                    v-if="c.can_manage"
-                    kind="secondary"
-                    size="sm"
-                    :disabled="!c.online"
-                    :title="c.online ? undefined : t('account.modelConnections.offlineHint')"
-                    :loading="busy === `${c.id}:check`"
-                    @click="emit('recheck', c.id)"
-                  >
-                    {{ t('account.modelConnections.recheck') }}
-                  </BaseButton>
-                  <template v-if="c.can_manage">
-                    <BaseButton kind="ghost" size="sm" @click="openRename(c.id, c.name, true)">
-                      {{ t('account.modelConnections.rename') }}
-                    </BaseButton>
-                    <BaseButton kind="ghost" size="sm" :loading="busy === `${c.id}:revoke`" @click="removing = c">
-                      {{ t('account.modelConnections.remove') }}
-                    </BaseButton>
-                  </template>
-                  <BaseButton v-if="c.can_remove" kind="ghost" size="sm" @click="emit('removePersonal', c.id)">{{
-                    t('account.modelConnections.removePersonal')
-                  }}</BaseButton>
-                </div>
-              </div>
+        <FoldTransition :open="isOpen(c.id)">
+          <div :id="`${uid}-${c.id}`" class="mc-body__pad">
+            <p class="mc-note">{{ t('account.modelConnections.needsOnline', { computer: c.device_name }) }}</p>
+            <p v-if="c.owner_name" class="mc-note">{{ t('account.modelConnections.personalHint') }}</p>
+            <dl class="mc-spec">
+              <template v-if="c.owner_name"
+                ><dt>{{ t('account.modelConnections.owner') }}</dt>
+                <dd>{{ c.owner_name }}</dd></template
+              >
+              <template v-if="c.account_email"
+                ><dt>{{ t('account.modelConnections.loginAccount') }}</dt>
+                <dd>{{ [c.account_email, c.account_org].filter(Boolean).join(' · ') }}</dd></template
+              >
+              <!-- Whoever can edit the models reads them in the field below instead. -->
+              <template v-if="!c.can_manage"
+                ><dt>{{ t('account.modelConnections.models') }}</dt>
+                <dd>{{ c.allowed_models.join('、') }}</dd></template
+              >
+              <dt>{{ t('account.modelConnections.checkedAt') }}</dt>
+              <dd>{{ relTime(c.checked_at) }}</dd>
+              <dt>{{ t('account.modelConnections.lastUsed') }}</dt>
+              <dd>{{ c.last_used_at ? relTime(c.last_used_at) : t('account.modelConnections.neverUsed') }}</dd>
+            </dl>
+            <div v-if="c.can_manage" class="mc-models">
+              <v-combobox
+                v-model="modelDraft[c.id]"
+                autocomplete="off"
+                :items="c.allowed_models"
+                multiple
+                chips
+                density="compact"
+                hide-details
+                :label="t('account.modelConnections.models')"
+              />
+              <BaseButton
+                kind="secondary"
+                size="sm"
+                :loading="busy === `${c.id}:models`"
+                @click="emit('setModels', c.id, modelDraft[c.id] ?? [], true)"
+                >{{ t('account.modelConnections.saveModels') }}</BaseButton
+              >
+            </div>
+            <div v-if="c.can_manage || c.can_remove" class="mc-actions">
+              <BaseButton
+                v-if="c.can_manage"
+                kind="secondary"
+                size="sm"
+                :disabled="!c.online"
+                :title="c.online ? undefined : t('account.modelConnections.offlineHint')"
+                :loading="busy === `${c.id}:check`"
+                @click="emit('recheck', c.id)"
+              >
+                {{ t('account.modelConnections.recheck') }}
+              </BaseButton>
+              <template v-if="c.can_manage">
+                <BaseButton kind="ghost" size="sm" @click="openRename(c.id, c.name, true)">
+                  {{ t('account.modelConnections.rename') }}
+                </BaseButton>
+                <BaseButton kind="ghost" size="sm" :loading="busy === `${c.id}:revoke`" @click="removing = c">
+                  {{ t('account.modelConnections.remove') }}
+                </BaseButton>
+              </template>
+              <BaseButton v-if="c.can_remove" kind="ghost" size="sm" @click="emit('removePersonal', c.id)">{{
+                t('account.modelConnections.removePersonal')
+              }}</BaseButton>
             </div>
           </div>
-        </Transition>
+        </FoldTransition>
       </div>
     </section>
 
@@ -187,13 +177,7 @@
         :title="t('account.modelConnections.heldEmpty')"
       />
 
-      <div
-        v-for="h in held"
-        :key="h.id"
-        class="mc-item"
-        :class="{ 'mc-item--open': isOpen(h.id) }"
-        :data-connection="h.id"
-      >
+      <div v-for="h in held" :key="h.id" class="mc-item" :data-connection="h.id">
         <button
           type="button"
           class="mc-sum"
@@ -201,7 +185,7 @@
           :aria-controls="isOpen(h.id) ? `${uid}-${h.id}` : undefined"
           @click="toggle(h.id)"
         >
-          <v-icon class="mc-sum__chev" icon="mdi-chevron-right" size="18" aria-hidden="true" />
+          <FoldChevron class="mc-sum__chev" :open="isOpen(h.id)" :size="18" />
           <span class="mc-sum__name">{{ h.name || heldLabel(h) }}</span>
           <span v-if="h.owner_name" class="mc-sum__kind">{{ h.owner_name }}</span>
           <span v-if="h.name" class="mc-sum__kind">{{ heldLabel(h) }}</span>
@@ -210,78 +194,74 @@
             h.check_error ? t('account.modelConnections.checkFailedState') : t('account.modelConnections.ready')
           }}</span>
         </button>
-        <Transition name="mc-body">
-          <div v-if="isOpen(h.id)" :id="`${uid}-${h.id}`" class="mc-body">
-            <div class="mc-body__inner">
-              <div class="mc-body__pad">
-                <p v-if="h.owner_name" class="mc-note">{{ t('account.modelConnections.personalHint') }}</p>
-                <p v-if="h.check_error" class="mc-note mc-note--failed">
-                  {{ t('account.modelConnections.checkFailed', { reason: h.check_error }) }}
-                </p>
-                <dl class="mc-spec">
-                  <template v-if="h.owner_name"
-                    ><dt>{{ t('account.modelConnections.owner') }}</dt>
-                    <dd>{{ h.owner_name }}</dd></template
-                  >
-                  <template v-if="!h.can_manage"
-                    ><dt>{{ t('account.modelConnections.models') }}</dt>
-                    <dd>{{ h.allowed_models.join('、') }}</dd></template
-                  >
-                  <dt>{{ t('account.modelConnections.storedOn') }}</dt>
-                  <dd>{{ t('account.modelConnections.keptOnAccount') }}</dd>
-                  <template v-if="h.service_host">
-                    <dt>{{ t('account.thisDevice.modelServiceUrl') }}</dt>
-                    <dd>{{ h.service_host }}</dd>
-                  </template>
-                  <dt>{{ t('account.thisDevice.modelServiceToken') }}</dt>
-                  <dd>····{{ h.key_last4 }}</dd>
-                  <dt>{{ t('account.modelConnections.checkedAt') }}</dt>
-                  <dd>{{ h.checked_at ? relTime(h.checked_at) : t('account.modelConnections.notChecked') }}</dd>
-                </dl>
-                <div v-if="h.can_manage" class="mc-models">
-                  <v-combobox
-                    v-model="modelDraft[h.id]"
-                    autocomplete="off"
-                    :items="h.allowed_models"
-                    multiple
-                    chips
-                    density="compact"
-                    hide-details
-                    :label="t('account.modelConnections.models')"
-                  />
-                  <BaseButton
-                    kind="secondary"
-                    size="sm"
-                    :loading="busy === `${h.id}:models`"
-                    @click="emit('setModels', h.id, modelDraft[h.id] ?? [], false)"
-                    >{{ t('account.modelConnections.saveModels') }}</BaseButton
-                  >
-                </div>
-                <div v-if="h.can_manage || h.can_remove" class="mc-actions">
-                  <template v-if="h.can_manage">
-                    <BaseButton
-                      kind="secondary"
-                      size="sm"
-                      :loading="busy === `${h.id}:check`"
-                      @click="emit('checkHeld', h.id)"
-                    >
-                      {{ t('account.modelConnections.check') }}
-                    </BaseButton>
-                    <BaseButton kind="ghost" size="sm" @click="openRename(h.id, h.name, false)">
-                      {{ t('account.modelConnections.rename') }}
-                    </BaseButton>
-                    <BaseButton kind="ghost" size="sm" :loading="busy === `${h.id}:revoke`" @click="removingHeld = h">
-                      {{ t('account.modelConnections.remove') }}
-                    </BaseButton>
-                  </template>
-                  <BaseButton v-if="h.can_remove" kind="ghost" size="sm" @click="emit('removePersonal', h.id)">{{
-                    t('account.modelConnections.removePersonal')
-                  }}</BaseButton>
-                </div>
-              </div>
+        <FoldTransition :open="isOpen(h.id)">
+          <div :id="`${uid}-${h.id}`" class="mc-body__pad">
+            <p v-if="h.owner_name" class="mc-note">{{ t('account.modelConnections.personalHint') }}</p>
+            <p v-if="h.check_error" class="mc-note mc-note--failed">
+              {{ t('account.modelConnections.checkFailed', { reason: h.check_error }) }}
+            </p>
+            <dl class="mc-spec">
+              <template v-if="h.owner_name"
+                ><dt>{{ t('account.modelConnections.owner') }}</dt>
+                <dd>{{ h.owner_name }}</dd></template
+              >
+              <template v-if="!h.can_manage"
+                ><dt>{{ t('account.modelConnections.models') }}</dt>
+                <dd>{{ h.allowed_models.join('、') }}</dd></template
+              >
+              <dt>{{ t('account.modelConnections.storedOn') }}</dt>
+              <dd>{{ t('account.modelConnections.keptOnAccount') }}</dd>
+              <template v-if="h.service_host">
+                <dt>{{ t('account.thisDevice.modelServiceUrl') }}</dt>
+                <dd>{{ h.service_host }}</dd>
+              </template>
+              <dt>{{ t('account.thisDevice.modelServiceToken') }}</dt>
+              <dd>····{{ h.key_last4 }}</dd>
+              <dt>{{ t('account.modelConnections.checkedAt') }}</dt>
+              <dd>{{ h.checked_at ? relTime(h.checked_at) : t('account.modelConnections.notChecked') }}</dd>
+            </dl>
+            <div v-if="h.can_manage" class="mc-models">
+              <v-combobox
+                v-model="modelDraft[h.id]"
+                autocomplete="off"
+                :items="h.allowed_models"
+                multiple
+                chips
+                density="compact"
+                hide-details
+                :label="t('account.modelConnections.models')"
+              />
+              <BaseButton
+                kind="secondary"
+                size="sm"
+                :loading="busy === `${h.id}:models`"
+                @click="emit('setModels', h.id, modelDraft[h.id] ?? [], false)"
+                >{{ t('account.modelConnections.saveModels') }}</BaseButton
+              >
+            </div>
+            <div v-if="h.can_manage || h.can_remove" class="mc-actions">
+              <template v-if="h.can_manage">
+                <BaseButton
+                  kind="secondary"
+                  size="sm"
+                  :loading="busy === `${h.id}:check`"
+                  @click="emit('checkHeld', h.id)"
+                >
+                  {{ t('account.modelConnections.check') }}
+                </BaseButton>
+                <BaseButton kind="ghost" size="sm" @click="openRename(h.id, h.name, false)">
+                  {{ t('account.modelConnections.rename') }}
+                </BaseButton>
+                <BaseButton kind="ghost" size="sm" :loading="busy === `${h.id}:revoke`" @click="removingHeld = h">
+                  {{ t('account.modelConnections.remove') }}
+                </BaseButton>
+              </template>
+              <BaseButton v-if="h.can_remove" kind="ghost" size="sm" @click="emit('removePersonal', h.id)">{{
+                t('account.modelConnections.removePersonal')
+              }}</BaseButton>
             </div>
           </div>
-        </Transition>
+        </FoldTransition>
       </div>
     </section>
 
@@ -420,6 +400,8 @@ import BaseButton from '@/components/base/BaseButton.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 import ConfirmDialog from '@/components/base/ConfirmDialog.vue'
 import AdaptiveDialog from '@/components/common/AdaptiveDialog.vue'
+import FoldChevron from '@/components/motion/FoldChevron.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 import { relTime } from '@/lib/relTime'
 
@@ -689,11 +671,6 @@ watch(
 .mc-sum__chev {
   flex-shrink: 0;
   color: var(--faint);
-  transition: transform var(--dur-base) var(--ease-standard);
-}
-
-.mc-item--open .mc-sum__chev {
-  transform: rotate(90deg);
 }
 
 .mc-sum__name {
@@ -769,31 +746,6 @@ watch(
 
 .mc-state--failed {
   color: var(--danger-ink);
-}
-
-/* Expand / collapse animates the height (§9.2): rows 0fr -> 1fr while the
-   details enter, back to 0fr, one step quicker, while they leave. */
-.mc-body {
-  display: grid;
-  grid-template-rows: 1fr;
-}
-
-.mc-body-enter-active {
-  transition: grid-template-rows var(--dur-base) var(--ease-out);
-}
-
-.mc-body-leave-active {
-  transition: grid-template-rows var(--dur-quick) var(--ease-in);
-}
-
-.mc-body-enter-from,
-.mc-body-leave-to {
-  grid-template-rows: 0fr;
-}
-
-.mc-body__inner {
-  min-height: 0;
-  overflow: hidden;
 }
 
 .mc-body__pad {

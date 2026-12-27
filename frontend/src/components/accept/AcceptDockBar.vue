@@ -13,6 +13,7 @@ import type { BoardColumn } from '@/cx_types'
 import { computed } from 'vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import FoldChevron from '@/components/motion/FoldChevron.vue'
 import { t } from '@/i18n'
 import { columnDotStyle } from '@/lib/board'
 
@@ -94,13 +95,16 @@ const goToChanges = computed(() => !props.expandable && !props.revoke && !props.
       :disabled="revoke"
       @click="onStatus"
     >
-      <span v-if="column" class="accept-bar__dot" :style="columnDotStyle(column)" aria-hidden="true" />
-      <v-icon v-else :color="color" size="18">{{ icon }}</v-icon>
-      <span class="accept-bar__title">{{ title }}</span>
+      <!-- 状态换了（检查跑完、采纳落定），圈和字一起换：读得出是同一条在往下走。 -->
+      <Transition name="m-swap" mode="out-in">
+        <span :key="title" class="accept-bar__state">
+          <span v-if="column" class="accept-bar__dot" :style="columnDotStyle(column)" aria-hidden="true" />
+          <v-icon v-else :color="color" size="18">{{ icon }}</v-icon>
+          <span class="accept-bar__title">{{ title }}</span>
+        </span>
+      </Transition>
       <span v-if="aside" class="accept-bar__aside">{{ aside }}</span>
-      <v-icon v-if="expandable" size="16" class="accept-bar__caret">{{
-        expanded ? 'mdi-chevron-down' : 'mdi-chevron-up'
-      }}</v-icon>
+      <FoldChevron v-if="expandable" closed="up" :open="expanded" class="accept-bar__caret" />
       <v-icon v-else-if="goToChanges" size="16" class="accept-bar__go" aria-hidden="true"> mdi-chevron-right </v-icon>
     </button>
     <BaseButton v-if="reviewButton" kind="primary" size="sm" @click="emit('review')">
@@ -109,34 +113,36 @@ const goToChanges = computed(() => !props.expandable && !props.revoke && !props.
     <BaseButton v-else-if="reviewAlongside" kind="secondary" size="sm" @click="emit('review')">
       {{ t('work.room.accept.review') }}
     </BaseButton>
-    <template v-if="decide && !reviewButton">
-      <BaseButton kind="secondary" size="sm" prepend-icon="mdi-undo" :disabled="busy" @click="emit('reject')">
-        {{ t('work.room.accept.sendBack') }}
-      </BaseButton>
-      <!-- 采纳 = 当场合并 (#718)：亮在后端会合的那两档，为什么灰写在 title 里。 -->
-      <span :title="blockedTitle ?? undefined" class="accept-bar__accept">
-        <BaseButton
-          kind="primary"
-          size="sm"
-          prepend-icon="mdi-check"
-          :loading="busy"
-          :disabled="busy || !!blockedTitle"
-          @click="emit('accept')"
-        >
-          {{ acceptLabel }}
+    <Transition name="m-swap" mode="out-in">
+      <div v-if="decide && !reviewButton" class="accept-bar__decide">
+        <BaseButton kind="secondary" size="sm" prepend-icon="mdi-undo" :disabled="busy" @click="emit('reject')">
+          {{ t('work.room.accept.sendBack') }}
         </BaseButton>
-      </span>
-    </template>
-    <BaseButton
-      v-else-if="revoke && !reviewButton && !reviewAlongside"
-      kind="ghost"
-      size="sm"
-      :loading="busy"
-      :disabled="busy"
-      @click="emit('revoke')"
-    >
-      {{ t('work.room.accept.revoke') }}
-    </BaseButton>
+        <!-- 采纳 = 当场合并 (#718)：亮在后端会合的那两档，为什么灰写在 title 里。 -->
+        <span :title="blockedTitle ?? undefined" class="accept-bar__accept">
+          <BaseButton
+            kind="primary"
+            size="sm"
+            prepend-icon="mdi-check"
+            :loading="busy"
+            :disabled="busy || !!blockedTitle"
+            @click="emit('accept')"
+          >
+            {{ acceptLabel }}
+          </BaseButton>
+        </span>
+      </div>
+      <BaseButton
+        v-else-if="revoke && !reviewButton && !reviewAlongside"
+        kind="ghost"
+        size="sm"
+        :loading="busy"
+        :disabled="busy"
+        @click="emit('revoke')"
+      >
+        {{ t('work.room.accept.revoke') }}
+      </BaseButton>
+    </Transition>
   </div>
 </template>
 
@@ -165,6 +171,13 @@ const goToChanges = computed(() => !props.expandable && !props.revoke && !props.
 }
 .accept-bar__status:disabled {
   cursor: default;
+}
+.accept-bar__state {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 .accept-bar__title {
   flex: 0 1 auto;
@@ -205,6 +218,12 @@ const goToChanges = computed(() => !props.expandable && !props.revoke && !props.
 .accept-bar__go {
   flex: none;
   color: var(--faint);
+}
+.accept-bar__decide {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
 }
 .accept-bar__accept {
   flex: none;

@@ -201,7 +201,7 @@
   display: inline-block;
   position: relative;
   white-space: nowrap;
-  transition: width 260ms var(--ease-out);
+  transition: width var(--dur-base) var(--ease-out);
 }
 
 .hero-mod-sizer {
@@ -629,6 +629,7 @@
 }
 
 .solutions-tabs {
+  position: relative;
   display: flex;
   border-bottom: 1px solid var(--line-2);
   gap: 32px;
@@ -644,9 +645,11 @@
   background: none;
   border: 0;
   border-bottom: 2px solid transparent;
-  transition:
-    color var(--dur-quick) var(--ease-standard),
-    border-color var(--dur-quick) var(--ease-standard);
+  transition: color var(--dur-quick) var(--ease-standard);
+}
+
+.solutions-tabs .solutions-mark::after {
+  background: var(--accent);
 }
 
 .solutions-tab:hover {
@@ -656,7 +659,6 @@
 .solutions-tab[aria-selected='true'] {
   font-weight: 600;
   color: var(--ink);
-  border-bottom-color: var(--accent);
 }
 
 .solution {
@@ -754,25 +756,6 @@
   font-size: 13px;
   color: var(--muted);
   content: '0' counter(flow);
-}
-
-.solution-swap-enter-active {
-  transition:
-    opacity var(--dur-base) var(--ease-out),
-    transform var(--dur-base) var(--ease-out);
-}
-
-.solution-swap-leave-active {
-  transition: opacity var(--dur-quick) var(--ease-in);
-}
-
-.solution-swap-enter-from {
-  opacity: 0;
-  transform: translateY(8px);
-}
-
-.solution-swap-leave-to {
-  opacity: 0;
 }
 
 /* ---- Vision ---- */
@@ -936,7 +919,6 @@
   /* The links no longer fit in the bar, so they drop below it as a panel
      the button opens. Same links, same accessible nav. */
   .site-nav {
-    display: none;
     position: absolute;
     inset: var(--bar-h) 0 auto;
     flex-direction: column;
@@ -947,10 +929,24 @@
     box-shadow: var(--shadow-1);
     font-size: 15px;
     line-height: var(--lh-15);
+    pointer-events: none;
+    visibility: hidden;
+    opacity: 0;
+    transform: translateY(-4px);
+    transition:
+      opacity var(--dur-quick) var(--ease-in),
+      transform var(--dur-quick) var(--ease-in),
+      visibility 0s var(--dur-quick);
   }
 
   .landing.menu-open .site-nav {
-    display: flex;
+    pointer-events: auto;
+    visibility: visible;
+    opacity: 1;
+    transform: none;
+    transition:
+      opacity var(--dur-base) var(--ease-out),
+      transform var(--dur-base) var(--ease-out);
   }
 
   .site-nav a {
@@ -1069,8 +1065,6 @@
     transition: none;
   }
 
-  .solution-swap-enter-active,
-  .solution-swap-leave-active,
   .hero-mod {
     transition: none;
   }

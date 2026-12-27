@@ -27,6 +27,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import PreviewSheetCards from './PreviewSheetCards.vue'
 import PreviewSheetChart from './PreviewSheetChart.vue'
 
+import SwapIcon from '@/components/motion/SwapIcon.vue'
 import { t } from '@/i18n'
 import { takeCodePoints } from '@/lib/codePoints'
 import { usePreviewNarrow } from '@/lib/previewNarrow'
@@ -802,22 +803,22 @@ watch(showSource, async () => {
         <button
           v-if="narrow && !showSource"
           type="button"
-          class="ps__toggle"
+          class="ps__toggle pressable"
           :aria-pressed="cards"
           data-testid="sheet-cards"
           @click="toggleCards"
         >
-          <v-icon size="16">{{ cards ? 'mdi-table' : 'mdi-card-text-outline' }}</v-icon>
+          <SwapIcon size="16" :icon="cards ? 'mdi-table' : 'mdi-card-text-outline'" />
           {{ cards ? t('work.room.preview.showTable') : t('work.room.preview.sheetCards') }}
         </button>
         <button
           v-if="canShowSource"
           type="button"
-          class="ps__toggle"
+          class="ps__toggle pressable"
           :aria-pressed="showSource"
           @click="showSource = !showSource"
         >
-          <v-icon size="16">{{ showSource ? 'mdi-table' : 'mdi-code-tags' }}</v-icon>
+          <SwapIcon size="16" :icon="showSource ? 'mdi-table' : 'mdi-code-tags'" />
           {{ showSource ? t('work.room.preview.showTable') : t('work.room.preview.showSource') }}
         </button>
       </div>
@@ -846,7 +847,7 @@ watch(showSource, async () => {
         <button
           v-if="moreCards"
           type="button"
-          class="ps__more"
+          class="ps__more pressable"
           data-testid="sheet-more"
           @click="cardRows += CARD_CHUNK"
         >
@@ -955,7 +956,7 @@ watch(showSource, async () => {
             :key="sheet.name"
             type="button"
             role="tab"
-            class="ps__tab"
+            class="ps__tab pressable"
             :class="{ 'ps__tab--on': i === activeIndex }"
             :aria-selected="i === activeIndex"
             @click="switchSheet(i)"
@@ -968,7 +969,7 @@ watch(showSource, async () => {
         <button
           v-if="activeCharts.length"
           type="button"
-          class="ps__tab ps__chart-tab"
+          class="ps__tab ps__chart-tab pressable"
           :class="{ 'ps__tab--on': showCharts }"
           :aria-pressed="showCharts"
           data-testid="sheet-charts"

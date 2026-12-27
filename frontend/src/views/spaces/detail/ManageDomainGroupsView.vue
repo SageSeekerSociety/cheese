@@ -10,32 +10,34 @@
     </div>
 
     <v-list v-else-if="domainGroups.length > 0" class="settings-list" bg-color="transparent">
-      <v-list-item
-        v-for="group in domainGroups"
-        :key="group.id"
-        :title="group.name"
-        :subtitle="group.description || undefined"
-      >
-        <template #prepend>
-          <v-icon size="18" class="c-faint">mdi-web</v-icon>
-        </template>
-        <template #append>
-          <BaseButton
-            kind="ghost"
-            icon="mdi-pencil-outline"
-            size="sm"
-            :aria-label="t('spaces.domainGroups.editGroup')"
-            @click="openEditDialog(group)"
-          />
-          <BaseButton
-            kind="ghost"
-            icon="mdi-delete-outline"
-            size="sm"
-            :aria-label="t('spaces.domainGroups.deleteGroup')"
-            @click="deleteGroup(group)"
-          />
-        </template>
-      </v-list-item>
+      <TransitionGroup name="m-list" @before-leave="pinLeaving">
+        <v-list-item
+          v-for="group in domainGroups"
+          :key="group.id"
+          :title="group.name"
+          :subtitle="group.description || undefined"
+        >
+          <template #prepend>
+            <v-icon size="18" class="c-faint">mdi-web</v-icon>
+          </template>
+          <template #append>
+            <BaseButton
+              kind="ghost"
+              icon="mdi-pencil-outline"
+              size="sm"
+              :aria-label="t('spaces.domainGroups.editGroup')"
+              @click="openEditDialog(group)"
+            />
+            <BaseButton
+              kind="ghost"
+              icon="mdi-delete-outline"
+              size="sm"
+              :aria-label="t('spaces.domainGroups.deleteGroup')"
+              @click="deleteGroup(group)"
+            />
+          </template>
+        </v-list-item>
+      </TransitionGroup>
     </v-list>
 
     <BaseEmptyState v-else size="inline" class="settings-empty" :title="t('spaces.domainGroups.noGroups')" />
@@ -111,6 +113,7 @@ import { useForm } from 'vee-validate'
 import { z } from 'zod'
 
 import { vuetifyConfig } from '@/utils/form'
+import { pinLeaving } from '@/utils/motion'
 
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'

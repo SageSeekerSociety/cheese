@@ -7,7 +7,7 @@
         v-for="preset in presets"
         :key="preset.key"
         type="button"
-        class="afb__preset"
+        class="afb__preset pressable"
         @click="$emit('apply-preset', preset.key)"
       >
         {{ t(`spaces.analytics.filter.preset.${preset.key}`) }}
@@ -122,9 +122,6 @@ const presets = [{ key: '30d' as const }, { key: '180d' as const }, { key: 'all'
   font-size: 13px;
   line-height: var(--lh-13);
   white-space: nowrap;
-  transition:
-    background-color var(--dur-quick) var(--ease-standard),
-    color var(--dur-quick) var(--ease-standard);
 }
 
 .afb__preset:hover {

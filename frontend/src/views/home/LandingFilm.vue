@@ -116,6 +116,7 @@ function rewind() {
   border: 0;
   align-items: center;
   gap: 2px;
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 
 .film-caption-play:hover {
@@ -124,11 +125,6 @@ function rewind() {
 
 .film-caption-arrow {
   color: var(--accent-press);
-  transition: transform var(--dur-base) var(--ease-out);
-}
-
-.film-caption-play:hover .film-caption-arrow {
-  transform: translateX(3px);
 }
 
 .film-frame {

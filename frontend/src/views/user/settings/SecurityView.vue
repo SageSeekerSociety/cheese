@@ -44,21 +44,23 @@
           {{ t('account.security.add') }}
         </BaseButton>
       </div>
-      <div v-for="passkey in passkeys" :key="passkey.id" class="srow srow--sub">
-        <span class="srow__k srow__k--quiet">
-          <v-icon icon="mdi-key-variant" size="18" />
-          {{ passkey.backedUp ? t('account.security.passkeySynced') : t('account.security.passkeyOneDevice') }}
-        </span>
-        <span class="srow__v">{{ t('account.security.addedOn', { date: formatDate(passkey.createdAt) }) }}</span>
-        <BaseButton
-          kind="ghost"
-          size="sm"
-          :loading="deletingPasskey === passkey.id"
-          @click="emit('delete-passkey', passkey.id)"
-        >
-          {{ t('account.security.remove') }}
-        </BaseButton>
-      </div>
+      <TransitionGroup name="m-list" @before-leave="pinLeaving">
+        <div v-for="passkey in passkeys" :key="passkey.id" class="srow srow--sub">
+          <span class="srow__k srow__k--quiet">
+            <v-icon icon="mdi-key-variant" size="18" />
+            {{ passkey.backedUp ? t('account.security.passkeySynced') : t('account.security.passkeyOneDevice') }}
+          </span>
+          <span class="srow__v">{{ t('account.security.addedOn', { date: formatDate(passkey.createdAt) }) }}</span>
+          <BaseButton
+            kind="ghost"
+            size="sm"
+            :loading="deletingPasskey === passkey.id"
+            @click="emit('delete-passkey', passkey.id)"
+          >
+            {{ t('account.security.remove') }}
+          </BaseButton>
+        </div>
+      </TransitionGroup>
 
       <div class="srow">
         <span class="srow__k">{{ t('account.security.twoFactor') }}</span>
@@ -89,37 +91,39 @@
       <h2 class="settings-card__title">{{ t('account.security.connections') }}</h2>
       <p class="settings-card__desc">{{ t('account.security.connectionsNote') }}</p>
 
-      <div v-for="conn in connections" :key="conn.id" class="srow">
-        <span class="srow__k">
-          <v-icon :icon="oauthProviderIcon(conn.providerId)" size="18" />
-          {{ oauthProviderName(conn.providerId) }}
-        </span>
-        <span class="srow__v" :class="{ 'srow__v--stack': conn.providerId === GITHUB_APP_PROVIDER_ID }">
-          <span class="srow__line">
-            <span v-if="conn.login" class="srow__strong">@{{ conn.login }}</span>
-            <template v-if="conn.connectedAt">{{
-              t('account.security.linkedOn', { date: formatDate(conn.connectedAt) })
-            }}</template>
+      <TransitionGroup name="m-list" @before-leave="pinLeaving">
+        <div v-for="conn in connections" :key="conn.id" class="srow">
+          <span class="srow__k">
+            <v-icon :icon="oauthProviderIcon(conn.providerId)" size="18" />
+            {{ oauthProviderName(conn.providerId) }}
           </span>
-          <template v-if="conn.providerId === GITHUB_APP_PROVIDER_ID">
-            <span v-if="githubExpired(conn)" class="srow__note srow__note--danger">{{
-              t('account.security.githubExpired')
-            }}</span>
-            <span v-else class="srow__note">{{ t('account.security.githubUse') }}</span>
-          </template>
-        </span>
-        <BaseButton
-          v-if="conn.providerId === GITHUB_APP_PROVIDER_ID && githubExpired(conn)"
-          kind="primary"
-          size="sm"
-          @click="emit('sign-in-github')"
-        >
-          {{ t('account.security.githubSignInAgain') }}
-        </BaseButton>
-        <BaseButton kind="ghost" size="sm" :loading="unbinding === conn.id" @click="emit('unbind', conn)">
-          {{ t('account.security.unlink') }}
-        </BaseButton>
-      </div>
+          <span class="srow__v" :class="{ 'srow__v--stack': conn.providerId === GITHUB_APP_PROVIDER_ID }">
+            <span class="srow__line">
+              <span v-if="conn.login" class="srow__strong">@{{ conn.login }}</span>
+              <template v-if="conn.connectedAt">{{
+                t('account.security.linkedOn', { date: formatDate(conn.connectedAt) })
+              }}</template>
+            </span>
+            <template v-if="conn.providerId === GITHUB_APP_PROVIDER_ID">
+              <span v-if="githubExpired(conn)" class="srow__note srow__note--danger">{{
+                t('account.security.githubExpired')
+              }}</span>
+              <span v-else class="srow__note">{{ t('account.security.githubUse') }}</span>
+            </template>
+          </span>
+          <BaseButton
+            v-if="conn.providerId === GITHUB_APP_PROVIDER_ID && githubExpired(conn)"
+            kind="primary"
+            size="sm"
+            @click="emit('sign-in-github')"
+          >
+            {{ t('account.security.githubSignInAgain') }}
+          </BaseButton>
+          <BaseButton kind="ghost" size="sm" :loading="unbinding === conn.id" @click="emit('unbind', conn)">
+            {{ t('account.security.unlink') }}
+          </BaseButton>
+        </div>
+      </TransitionGroup>
       <div v-if="connectionsLoaded && !connections.length" class="srow srow--empty">
         {{ t('account.security.noConnections') }}
       </div>
@@ -139,33 +143,35 @@
         </BaseButton>
       </div>
 
-      <div v-for="session in sessions" :key="session.id" class="srow">
-        <span class="srow__k">
-          <v-icon :icon="sessionIcon(session.userAgent)" size="18" />
-          {{ deviceLabel(session) }}
-        </span>
-        <span class="srow__v srow__v--parts">
-          <!-- The separator belongs to the part after it, so a wrapped row
-               never leaves a dot alone at the end of a line; one that lands
-               at the start of a line is clipped (see .srow__v--parts). -->
-          <span
-            v-for="(part, i) in sessionDetails(session)"
-            :key="i"
-            class="srow__part"
-            :class="{ srow__strong: i === 0 && session.current }"
-            ><span v-if="i" class="srow__sep" aria-hidden="true">·</span>{{ part }}</span
+      <TransitionGroup name="m-list" @before-leave="pinLeaving">
+        <div v-for="session in sessions" :key="session.id" class="srow">
+          <span class="srow__k">
+            <v-icon :icon="sessionIcon(session.userAgent)" size="18" />
+            {{ deviceLabel(session) }}
+          </span>
+          <span class="srow__v srow__v--parts">
+            <!-- The separator belongs to the part after it, so a wrapped row
+                 never leaves a dot alone at the end of a line; one that lands
+                 at the start of a line is clipped (see .srow__v--parts). -->
+            <span
+              v-for="(part, i) in sessionDetails(session)"
+              :key="i"
+              class="srow__part"
+              :class="{ srow__strong: i === 0 && session.current }"
+              ><span v-if="i" class="srow__sep" aria-hidden="true">·</span>{{ part }}</span
+            >
+          </span>
+          <BaseButton
+            v-if="!session.current"
+            kind="ghost"
+            size="sm"
+            :loading="signingOut === session.id"
+            @click="emit('sign-out-device', session.id)"
           >
-        </span>
-        <BaseButton
-          v-if="!session.current"
-          kind="ghost"
-          size="sm"
-          :loading="signingOut === session.id"
-          @click="emit('sign-out-device', session.id)"
-        >
-          {{ t('account.security.signOutDevice') }}
-        </BaseButton>
-      </div>
+            {{ t('account.security.signOutDevice') }}
+          </BaseButton>
+        </div>
+      </TransitionGroup>
       <div v-if="sessionsLoaded && !sessions.length" class="srow srow--empty">
         {{ t('account.security.noSessions') }}
       </div>
@@ -242,7 +248,7 @@
         </v-card-item>
 
         <v-card-text>
-          <transition name="setup-step" mode="out-in">
+          <transition name="m-swap" mode="out-in">
             <div v-if="setupStep === 'qr'" key="qr" class="setup">
               <p class="setup__lede">{{ t('account.security.scanLede') }}</p>
               <img :src="qrCodeData" :alt="t('account.security.qrAlt')" class="setup__qr" width="200" height="200" />
@@ -325,6 +331,7 @@ import type { ClosePreview, PasskeyInfo, SessionInfo } from '@/types/apiUsers'
 import { computed, ref } from 'vue'
 
 import { REGEX_PASSWORD } from '@/utils/form'
+import { pinLeaving } from '@/utils/motion'
 
 import CloseAccountDialog from '@/components/account/CloseAccountDialog.vue'
 import PasswordField from '@/components/account/PasswordField.vue'
@@ -626,24 +633,5 @@ const sessionIcon = (userAgent: string) =>
   list-style: none;
   background: var(--fill);
   border-radius: var(--radius-md);
-}
-
-.setup-step-enter-active {
-  transition:
-    opacity var(--dur-base) var(--ease-out),
-    transform var(--dur-base) var(--ease-out);
-}
-
-.setup-step-leave-active {
-  transition: opacity var(--dur-quick) var(--ease-in);
-}
-
-.setup-step-enter-from {
-  opacity: 0;
-  transform: translateX(8px);
-}
-
-.setup-step-leave-to {
-  opacity: 0;
 }
 </style>

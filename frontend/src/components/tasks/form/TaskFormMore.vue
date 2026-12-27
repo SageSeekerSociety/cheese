@@ -8,6 +8,8 @@ import { useI18n } from 'vue-i18n'
 
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 import BaseField from '@/components/base/BaseField.vue'
+import FoldChevron from '@/components/motion/FoldChevron.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 
 const props = defineProps<{
   /** 邮箱域名组的选项（外面从 `domainGroups` 映射好，带一句域名清单当副标题）。 */
@@ -54,63 +56,67 @@ const summary = computed(() => {
 <template>
   <section class="tfm">
     <button type="button" class="tfm__toggle" :aria-expanded="open" data-testid="task-form-more" @click="open = !open">
-      <v-icon size="18" class="tfm__chevron" :class="{ 'tfm__chevron--open': open }">mdi-chevron-right</v-icon>
+      <FoldChevron :open="open" :size="18" class="tfm__chevron" />
       <span class="tfm__title t-title">{{ t('tasks.form.more.title') }}</span>
-      <span v-if="!open" class="tfm__summary t-meta-read">{{ summary }}</span>
+      <Transition name="m-fade">
+        <span v-if="!open" class="tfm__summary t-meta-read">{{ summary }}</span>
+      </Transition>
     </button>
 
-    <div v-if="open" class="tfm__body">
-      <div class="tfm__row">
-        <BaseField data-agent-field="access" :label="t('tasks.form.more.access')">
-          <v-radio-group v-model="access" hide-details density="compact" class="tf-choices">
-            <v-radio value="all" :label="t('tasks.form.more.accessAll')" />
-            <v-radio value="domains" :label="t('tasks.form.more.accessDomains')" />
-          </v-radio-group>
-          <template v-if="accessControlEnabled">
-            <v-select
-              v-if="domainGroupItems.length > 0"
-              v-model="accessDomainGroupIds"
-              autocomplete="off"
-              :items="domainGroupItems"
-              :aria-label="t('tasks.form.more.accessDomains')"
-              item-title="title"
-              item-value="value"
-              variant="outlined"
-              density="comfortable"
-              multiple
-              chips
-              closable-chips
-              hide-details
-              class="tfm__groups"
-            >
-              <template #item="{ item, props: itemProps }">
-                <v-list-item v-bind="itemProps" :subtitle="item.raw?.subtitle" />
-              </template>
-            </v-select>
-            <BaseEmptyState v-else size="inline" class="tfm__empty" :title="t('tasks.form.more.noDomainGroups')" />
-          </template>
-        </BaseField>
-      </div>
+    <FoldTransition :open="open">
+      <div class="tfm__body">
+        <div class="tfm__row">
+          <BaseField data-agent-field="access" :label="t('tasks.form.more.access')">
+            <v-radio-group v-model="access" hide-details density="compact" class="tf-choices">
+              <v-radio value="all" :label="t('tasks.form.more.accessAll')" />
+              <v-radio value="domains" :label="t('tasks.form.more.accessDomains')" />
+            </v-radio-group>
+            <template v-if="accessControlEnabled">
+              <v-select
+                v-if="domainGroupItems.length > 0"
+                v-model="accessDomainGroupIds"
+                autocomplete="off"
+                :items="domainGroupItems"
+                :aria-label="t('tasks.form.more.accessDomains')"
+                item-title="title"
+                item-value="value"
+                variant="outlined"
+                density="comfortable"
+                multiple
+                chips
+                closable-chips
+                hide-details
+                class="tfm__groups"
+              >
+                <template #item="{ item, props: itemProps }">
+                  <v-list-item v-bind="itemProps" :subtitle="item.raw?.subtitle" />
+                </template>
+              </v-select>
+              <BaseEmptyState v-else size="inline" class="tfm__empty" :title="t('tasks.form.more.noDomainGroups')" />
+            </template>
+          </BaseField>
+        </div>
 
-      <div class="tfm__row">
-        <v-switch
-          v-model="requireRealName"
-          data-agent-field="real_name"
-          color="primary"
-          density="compact"
-          hide-details
-          inset
-          data-testid="task-form-real-name"
-        >
-          <template #label>
-            <span>
-              <span class="tfm__label">{{ t('tasks.form.more.realName') }}</span>
-              <span class="tf-choice-hint">{{ t('tasks.form.more.realNameHint') }}</span>
-            </span>
-          </template>
-        </v-switch>
+        <div class="tfm__row">
+          <v-switch
+            v-model="requireRealName"
+            data-agent-field="real_name"
+            color="primary"
+            density="compact"
+            hide-details
+            inset
+            data-testid="task-form-real-name"
+          >
+            <template #label>
+              <span>
+                <span class="tfm__label">{{ t('tasks.form.more.realName') }}</span>
+                <span class="tf-choice-hint">{{ t('tasks.form.more.realNameHint') }}</span>
+              </span>
+            </template>
+          </v-switch>
+        </div>
       </div>
-    </div>
+    </FoldTransition>
   </section>
 </template>
 
@@ -136,11 +142,6 @@ const summary = computed(() => {
 
 .tfm__chevron {
   color: var(--muted);
-  transition: transform var(--dur-quick) var(--ease-standard);
-}
-
-.tfm__chevron--open {
-  transform: rotate(90deg);
 }
 
 .tfm__summary {

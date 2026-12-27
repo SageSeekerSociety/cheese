@@ -32,7 +32,12 @@ const terms = computed(() => {
 <template>
   <v-menu location="bottom start" :close-on-content-click="false">
     <template #activator="{ props: menu }">
-      <button v-bind="menu" type="button" class="upt" :aria-label="t('usage.plan.label', { name: plan.name })">
+      <button
+        v-bind="menu"
+        type="button"
+        class="upt pressable"
+        :aria-label="t('usage.plan.label', { name: plan.name })"
+      >
         {{ plan.name }}
         <v-icon icon="mdi-chevron-down" size="14" aria-hidden="true" />
       </button>
@@ -63,7 +68,6 @@ const terms = computed(() => {
   font-weight: 500;
   line-height: var(--lh-12);
   cursor: pointer;
-  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 
 .upt:hover {

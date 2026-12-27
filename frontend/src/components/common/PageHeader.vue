@@ -205,7 +205,7 @@ const onScroll = (e: Event) => {
 .breadcrumb-link {
   text-decoration: none;
   color: inherit;
-  transition: color 0.2s;
+  transition: color var(--dur-quick) var(--ease-standard);
 
   &:hover {
     color: rgb(var(--v-theme-primary));

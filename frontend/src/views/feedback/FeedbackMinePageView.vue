@@ -105,7 +105,7 @@ const emptyState = computed(() =>
 
     <!-- 列表非空时的失败也要画出来，理由同反馈中心：不画的话，一次失败（比如在一条
          办完的反馈上点支持，服务端回 412）会让页面看着像什么都没发生。 -->
-    <FeedbackErrorBanner v-if="error && items.length" :message="error" @dismiss="emit('dismiss-error')" />
+    <FeedbackErrorBanner :message="items.length ? error || '' : ''" @dismiss="emit('dismiss-error')" />
 
     <!-- 骨架 3 行，和反馈中心同一档（§9.4）：两页的行一样高，一页画 4 行一页画 3 行
          会让「列表有多长」看起来是两个数。 -->

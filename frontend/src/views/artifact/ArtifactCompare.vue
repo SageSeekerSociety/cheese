@@ -117,59 +117,62 @@ const modes = computed(() => [
       />
     </div>
 
-    <p v-if="loading" class="t-body c-muted" role="status">{{ t('tasks.artifactComparison.loading') }}</p>
-    <p v-else-if="failed" class="t-body c-danger" role="alert">{{ failed }}</p>
+    <Transition name="m-reveal">
+      <p v-if="loading" class="t-body c-muted" role="status">{{ t('tasks.artifactComparison.loading') }}</p>
+      <p v-else-if="failed" class="t-body c-danger" role="alert">{{ failed }}</p>
 
-    <template v-else-if="comparison">
-      <!-- 地址：只比记下来的那个地址，网页当时长什么样没有留。 -->
-      <template v-if="comparison.kind === 'link'">
-        <p class="t-body" role="status">
-          {{
-            comparison.identical ? t('tasks.artifactComparison.sameLink') : t('tasks.artifactComparison.changedLink')
-          }}
+      <div v-else-if="comparison" :key="mode" class="compare__body">
+        <!-- 地址：只比记下来的那个地址，网页当时长什么样没有留。 -->
+        <template v-if="comparison.kind === 'link'">
+          <p class="t-body" role="status">
+            {{
+              comparison.identical ? t('tasks.artifactComparison.sameLink') : t('tasks.artifactComparison.changedLink')
+            }}
+          </p>
+          <p class="t-meta c-faint">{{ t('tasks.artifactComparison.link') }}</p>
+          <ul class="compare__links t-body">
+            <li v-if="beforeVersion?.url">
+              {{ t('tasks.artifactComparison.version', { number: beforeVersion.number }) }}
+              <a :href="beforeVersion.url" target="_blank" rel="noopener noreferrer">{{ beforeVersion.url }}</a>
+            </li>
+            <li v-if="afterVersion?.url">
+              {{ t('tasks.artifactComparison.version', { number: afterVersion.number }) }}
+              <a :href="afterVersion.url" target="_blank" rel="noopener noreferrer">{{ afterVersion.url }}</a>
+            </li>
+          </ul>
+        </template>
+
+        <p v-else-if="comparison.identical" class="t-body" role="status">
+          {{ t('tasks.artifactComparison.identical') }}
         </p>
-        <p class="t-meta c-faint">{{ t('tasks.artifactComparison.link') }}</p>
-        <ul class="compare__links t-body">
-          <li v-if="beforeVersion?.url">
-            {{ t('tasks.artifactComparison.version', { number: beforeVersion.number }) }}
-            <a :href="beforeVersion.url" target="_blank" rel="noopener noreferrer">{{ beforeVersion.url }}</a>
-          </li>
-          <li v-if="afterVersion?.url">
-            {{ t('tasks.artifactComparison.version', { number: afterVersion.number }) }}
-            <a :href="afterVersion.url" target="_blank" rel="noopener noreferrer">{{ afterVersion.url }}</a>
-          </li>
-        </ul>
-      </template>
 
-      <p v-else-if="comparison.identical" class="t-body" role="status">
-        {{ t('tasks.artifactComparison.identical') }}
-      </p>
+        <template v-else-if="mode === 'side' || sideOnly">
+          <p v-if="comparison.kind === 'unavailable'" class="t-meta c-faint">
+            {{ t('tasks.artifactComparison.unavailable') }}
+          </p>
+          <p v-else-if="fileNote && !office" class="t-meta c-faint">{{ fileNote }}</p>
+          <div v-if="beforeVersion && afterVersion" class="compare__side">
+            <ArtifactVersionPreview :project-id="projectId" :artifact-id="artifactId" :version="beforeVersion" />
+            <ArtifactVersionPreview :project-id="projectId" :artifact-id="artifactId" :version="afterVersion" />
+          </div>
+        </template>
 
-      <template v-else-if="mode === 'side' || sideOnly">
-        <p v-if="comparison.kind === 'unavailable'" class="t-meta c-faint">
-          {{ t('tasks.artifactComparison.unavailable') }}
-        </p>
-        <p v-else-if="fileNote && !office" class="t-meta c-faint">{{ fileNote }}</p>
-        <div v-if="beforeVersion && afterVersion" class="compare__side">
-          <ArtifactVersionPreview :project-id="projectId" :artifact-id="artifactId" :version="beforeVersion" />
-          <ArtifactVersionPreview :project-id="projectId" :artifact-id="artifactId" :version="afterVersion" />
-        </div>
-      </template>
+        <OfficeCompare v-else-if="office" :comparison="office" />
 
-      <OfficeCompare v-else-if="office" :comparison="office" />
-
-      <template v-else>
-        <p v-if="comparison.note" class="t-meta c-faint">{{ noteText(comparison.note) }}</p>
-        <ArtifactChanges :files="comparison.files" />
-      </template>
-    </template>
+        <template v-else>
+          <p v-if="comparison.note" class="t-meta c-faint">{{ noteText(comparison.note) }}</p>
+          <ArtifactChanges :files="comparison.files" />
+        </template>
+      </div>
+    </Transition>
   </div>
 </template>
 
 <style scoped lang="scss">
 @use '../../styles/breakpoints.scss' as bp;
 
-.compare {
+.compare,
+.compare__body {
   display: flex;
   flex-direction: column;
   gap: 16px;

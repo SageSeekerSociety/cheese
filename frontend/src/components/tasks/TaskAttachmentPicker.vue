@@ -10,6 +10,8 @@ import type { PickedAttachment } from '@/composables/useAttachmentUploads'
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import { pinLeaving } from '@/utils/motion'
+
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseField from '@/components/base/BaseField.vue'
 import { fmtFileSize, fmtSizeLimit } from '@/lib/usageFormat'
@@ -66,7 +68,7 @@ function onReplacement(event: Event) {
     :hint="maxFileBytes ? t('tasks.attachmentPicker.limit', { size: fmtSizeLimit(maxFileBytes) }) : undefined"
   >
     <div class="tap">
-      <ul v-if="files.length" class="tap__list">
+      <TransitionGroup v-if="files.length" tag="ul" name="m-list" class="tap__list" @before-leave="pinLeaving">
         <li v-for="file in files" :key="file.id" class="tap__row" data-testid="attached-file">
           <v-icon size="16" class="tap__icon">mdi-file-outline</v-icon>
           <span class="tap__name">{{ file.name }}</span>
@@ -89,7 +91,7 @@ function onReplacement(event: Event) {
             @click="emit('remove', file.id)"
           />
         </li>
-      </ul>
+      </TransitionGroup>
       <input
         v-if="replaceable"
         ref="replacement"
@@ -133,6 +135,7 @@ function onReplacement(event: Event) {
 }
 
 .tap__list {
+  position: relative;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -185,7 +188,9 @@ function onReplacement(event: Event) {
   font: inherit;
   font-size: 14px;
   cursor: pointer;
-  transition: background-color var(--dur-quick) var(--ease-standard);
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    opacity var(--dur-quick) var(--ease-standard);
 }
 
 .tap__add:hover:not(:disabled) {

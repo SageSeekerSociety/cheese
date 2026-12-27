@@ -218,7 +218,7 @@ function cellLabel(category: NotificationEventCategory, channel: NotificationEve
               <td v-for="channel in NOTIFICATION_EVENT_CHANNELS" :key="channel" class="notif-matrix__cell">
                 <button
                   type="button"
-                  class="notif-dot"
+                  class="notif-dot pressable pressable--icon"
                   :class="{ 'notif-dot--on': prefs.events[category][channel] }"
                   :aria-pressed="prefs.events[category][channel]"
                   :aria-label="cellLabel(category, channel)"
@@ -321,9 +321,6 @@ function cellLabel(category: NotificationEventCategory, channel: NotificationEve
   background: transparent;
   border: 1.5px solid var(--line-2);
   border-radius: var(--radius-pill);
-  transition:
-    background-color var(--dur-quick) var(--ease-standard),
-    border-color var(--dur-quick) var(--ease-standard);
 }
 
 .notif-dot:hover:not(:disabled) {

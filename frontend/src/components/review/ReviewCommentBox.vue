@@ -57,51 +57,55 @@ function onKeydown(e: KeyboardEvent) {
 </script>
 
 <template>
-  <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- the send and cancel shortcuts bubble here from the field -->
-  <div class="comment-box" @keydown="onKeydown">
-    <v-textarea
-      ref="field"
-      v-model="text"
-      autocomplete="off"
-      variant="outlined"
-      density="compact"
-      rows="2"
-      auto-grow
-      max-rows="10"
-      hide-details
-      :placeholder="t('work.room.review.placeholder')"
-      :aria-label="t('work.room.review.placeholder')"
-    />
-    <textarea
-      v-if="suggesting"
-      v-model="replacement"
-      class="comment-box__suggestion"
-      autocomplete="off"
-      spellcheck="false"
-      :rows="Math.min(12, Math.max(2, replacement.split('\n').length))"
-      :aria-label="t('work.room.review.suggestion')"
-    />
-    <div class="comment-box__bar">
-      <BaseButton
-        v-if="allowSuggestion"
-        kind="ghost"
-        size="sm"
-        prepend-icon="mdi-file-document-edit-outline"
-        :aria-pressed="suggesting"
-        :class="{ 'comment-box__toggle--on': suggesting }"
-        @click="toggleSuggestion"
-      >
-        {{ t('work.room.review.suggestion') }}
-      </BaseButton>
-      <span class="comment-box__grow" />
-      <BaseButton kind="ghost" size="sm" :disabled="busy" @click="emit('cancel')">
-        {{ t('work.room.accept.cancel') }}
-      </BaseButton>
-      <BaseButton kind="secondary" size="sm" :loading="busy" :disabled="busy" @click="submit">
-        {{ submitLabel }}
-      </BaseButton>
+  <Transition name="m-fade" appear>
+    <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- the send and cancel shortcuts bubble here from the field -->
+    <div class="comment-box" @keydown="onKeydown">
+      <v-textarea
+        ref="field"
+        v-model="text"
+        autocomplete="off"
+        variant="outlined"
+        density="compact"
+        rows="2"
+        auto-grow
+        max-rows="10"
+        hide-details
+        :placeholder="t('work.room.review.placeholder')"
+        :aria-label="t('work.room.review.placeholder')"
+      />
+      <Transition name="m-fade">
+        <textarea
+          v-if="suggesting"
+          v-model="replacement"
+          class="comment-box__suggestion"
+          autocomplete="off"
+          spellcheck="false"
+          :rows="Math.min(12, Math.max(2, replacement.split('\n').length))"
+          :aria-label="t('work.room.review.suggestion')"
+        />
+      </Transition>
+      <div class="comment-box__bar">
+        <BaseButton
+          v-if="allowSuggestion"
+          kind="ghost"
+          size="sm"
+          prepend-icon="mdi-file-document-edit-outline"
+          :aria-pressed="suggesting"
+          :class="{ 'comment-box__toggle--on': suggesting }"
+          @click="toggleSuggestion"
+        >
+          {{ t('work.room.review.suggestion') }}
+        </BaseButton>
+        <span class="comment-box__grow" />
+        <BaseButton kind="ghost" size="sm" :disabled="busy" @click="emit('cancel')">
+          {{ t('work.room.accept.cancel') }}
+        </BaseButton>
+        <BaseButton kind="secondary" size="sm" :loading="busy" :disabled="busy" @click="submit">
+          {{ submitLabel }}
+        </BaseButton>
+      </div>
     </div>
-  </div>
+  </Transition>
 </template>
 
 <style scoped>

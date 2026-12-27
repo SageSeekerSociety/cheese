@@ -294,7 +294,9 @@ function onTurnDone() {
       </ChatPanel>
     </template>
     <template v-if="topic" #panel>
-      <p v-if="keepFailed" class="dm-keep-failed t-meta" role="alert">{{ keepFailed }}</p>
+      <Transition name="m-fade">
+        <p v-if="keepFailed" class="dm-keep-failed t-meta" role="alert">{{ keepFailed }}</p>
+      </Transition>
       <PrivateChatFiles
         :rows="files.rows.value"
         :names="fileNames"

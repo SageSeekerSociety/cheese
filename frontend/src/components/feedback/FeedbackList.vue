@@ -41,9 +41,11 @@ const emit = defineEmits<{ more: [] }>()
   <LoadingSkeleton v-if="loading" variant="feedback" :rows="3" />
 
   <template v-else>
-    <div v-if="count" class="fb-list">
-      <slot />
-    </div>
+    <Transition v-if="count" name="m-fade" appear>
+      <div class="fb-list">
+        <slot />
+      </div>
+    </Transition>
     <slot v-else name="empty" />
 
     <!-- 翻页那一行只在**真的还有下一页**时出现（`hasMore` 比的是手上条数和总数）。

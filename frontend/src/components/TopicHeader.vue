@@ -258,9 +258,11 @@ useCommands(roomCommands)
       <span class="topic-header__meta">
         <!-- 全局那个房间没有「进行中 / 待验收」可言：它是项目本身，不是一件事。 -->
         <span v-if="isWorkTopic && state" class="pr-state" :class="state.cls">{{ state.label }}</span>
-        <span v-if="!connected" class="topic-header__disconnected" role="status">{{
-          t('work.room.header.disconnected')
-        }}</span>
+        <Transition name="m-fade">
+          <span v-if="!connected" class="topic-header__disconnected" role="status">{{
+            t('work.room.header.disconnected')
+          }}</span>
+        </Transition>
       </span>
     </div>
 
@@ -338,7 +340,9 @@ useCommands(roomCommands)
           :title="block.hint ?? block.label"
           @click="emit('toggle-block', block.key)"
         />
-        <span v-if="block.dot" class="topic-header__thing-dot" aria-hidden="true" />
+        <Transition name="m-fade">
+          <span v-if="block.dot" class="topic-header__thing-dot" aria-hidden="true" />
+        </Transition>
       </span>
       <v-menu v-if="moreBlocks.length || resetCommand" location="bottom end">
         <template #activator="{ props: menuProps }">
@@ -443,6 +447,7 @@ useCommands(roomCommands)
   cursor: pointer;
   background: none;
   border: 0;
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 .topic-header__title--button:hover {
   color: var(--accent-ink);

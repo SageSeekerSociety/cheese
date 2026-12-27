@@ -11,7 +11,7 @@ import type { DocThreadActions, DocThreadState, ThreadPlace } from '../../../lib
 
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 
-import { scrollBehavior } from '@/utils/motion'
+import { pinLeaving, scrollBehavior } from '@/utils/motion'
 
 import { useCommentMentions } from '../../../composables/useCommentMentions'
 import { useDocCommentDraft } from '../../../composables/useDocCommentDraft'
@@ -21,6 +21,7 @@ import MentionMenu from '../../room/MentionMenu.vue'
 import DocThreadCard from './DocThreadCard.vue'
 
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 
 const props = defineProps<{
@@ -72,6 +73,9 @@ const {
     props.sendComment ? props.sendComment(...args) : Promise.reject(new Error(t('work.room.comments.unavailable'))),
   () => {}
 )
+// 写评论的框收起的那一刻 draft 已经没了，框里的引文要陪它收完。
+const quote = ref('')
+watch(draft, (now) => now && (quote.value = now.quote ?? ''), { immediate: true, flush: 'sync' })
 watch(busy, (value) => emit('busy', value), { immediate: true, flush: 'sync' })
 
 const threads = computed(() => props.threadState.threads.filter((thread) => thread.state === props.filter))
@@ -101,7 +105,8 @@ function open(spot: CommentSpot, prefill?: string) {
   const topic = props.topicId
   void nextTick(() => {
     if (!disposed && topic === props.topicId) {
-      input.value?.focus()
+      // 正在展开，别让浏览器为了露出它去滚折叠的那一层。
+      input.value?.focus({ preventScroll: true })
       grow()
     }
   })
@@ -190,84 +195,92 @@ defineExpose({ open, locate })
       @add="outside.add"
       @dismiss="outside.dismiss"
     />
-    <div v-if="draft" class="doc-comments__draft">
-      <div v-if="draft.quote" class="doc-comments__quote" dir="auto">{{ draft.quote }}</div>
-      <textarea
-        ref="input"
-        v-model="text"
-        rows="2"
-        autocomplete="off"
-        class="doc-comments__input"
-        :aria-label="t('work.room.comments.write')"
-        :placeholder="t('work.room.comments.placeholder')"
-        :title="t('work.room.comments.keyHint')"
-        @keydown="onKey"
-      />
-      <MentionMenu
-        ref="mentionMenu"
-        :open="mentionVisible"
-        :matches="mentionMatches"
-        :active-index="mentionActive"
-        level="root"
-        enter-sends
-        :at="mentionAt"
-        @pick="mentions.pick"
-        @hover="mentions.hover"
-      />
-      <p v-if="errorMsg" class="doc-comments__error" role="alert">{{ errorMsg }}</p>
-      <div class="doc-comments__draft-actions">
-        <button type="button" class="doc-comments__button" :disabled="sending" @click="cancel">
-          {{ t('work.room.comments.cancel') }}
-        </button>
-        <button
-          type="button"
-          class="doc-comments__button doc-comments__button--primary"
-          :disabled="sending || !text.trim() || !sendComment"
-          @click="submit"
-        >
-          {{ t('work.room.comments.comment') }}
-        </button>
+    <FoldTransition :open="!!draft">
+      <div class="doc-comments__draft">
+        <div v-if="quote" class="doc-comments__quote" dir="auto">{{ quote }}</div>
+        <textarea
+          ref="input"
+          v-model="text"
+          rows="2"
+          autocomplete="off"
+          class="doc-comments__input"
+          :aria-label="t('work.room.comments.write')"
+          :placeholder="t('work.room.comments.placeholder')"
+          :title="t('work.room.comments.keyHint')"
+          @keydown="onKey"
+        />
+        <MentionMenu
+          ref="mentionMenu"
+          :open="mentionVisible"
+          :matches="mentionMatches"
+          :active-index="mentionActive"
+          level="root"
+          enter-sends
+          :at="mentionAt"
+          @pick="mentions.pick"
+          @hover="mentions.hover"
+        />
+        <p v-if="errorMsg" class="doc-comments__error" role="alert">{{ errorMsg }}</p>
+        <div class="doc-comments__draft-actions">
+          <button type="button" class="doc-comments__button pressable" :disabled="sending" @click="cancel">
+            {{ t('work.room.comments.cancel') }}
+          </button>
+          <button
+            type="button"
+            class="doc-comments__button doc-comments__button--primary pressable"
+            :disabled="sending || !text.trim() || !sendComment"
+            @click="submit"
+          >
+            {{ t('work.room.comments.comment') }}
+          </button>
+        </div>
       </div>
-    </div>
-    <button v-else-if="hasDraft" type="button" class="doc-comments__resume" @click="resume">
+    </FoldTransition>
+    <button v-if="!draft && hasDraft" type="button" class="doc-comments__resume" @click="resume">
       {{ t('work.room.comments.resumeDraft') }}
     </button>
 
-    <TransitionGroup tag="div" name="doc-comments-card" class="doc-comments__list">
-      <DocThreadCard
-        v-for="thread in threads"
-        :key="thread.comment.id"
-        :ref="(card) => (cards[thread.comment.id] = card as InstanceType<typeof DocThreadCard> | null)"
-        :thread="thread"
-        :active="openId === thread.comment.id"
-        :place="placeOf(thread.comment.id)"
-        :activity="threadState.activity[thread.comment.id]"
-        :busy="threadState.busy"
-        :unknown="threadState.unknown === thread.comment.id"
-        :error="threadState.errors[thread.comment.id]"
-        :agent-name="agentName"
-        :mention-names="mentionNames"
-        :mention-people="mentionPeople"
-        :name-of="nameOf"
-        :avatar-of="avatarOf"
-        :writable="writable"
-        :draft-key="`cheese.doc-thread.draft.v1:${author}:${topicId}:${thread.comment.id}`"
-        @select="select(thread.comment.id)"
-        @locate="select(thread.comment.id)"
-        @reply="reply(thread.comment.id, $event)"
-        @resolve="act(thread.comment.id, 'resolve')"
-        @reopen="act(thread.comment.id, 'reopen')"
-        @resend="resend(thread.comment.id)"
-        @stop-agent="stopAgent(thread.comment.id)"
+    <!-- Another tab is another list: it takes the old one's place at once and fades in. Within a
+         list, a thread that comes or goes moves its neighbours. -->
+    <Transition name="m-reveal">
+      <TransitionGroup :key="filter" tag="div" name="m-list" class="doc-comments__list" @before-leave="pinLeaving">
+        <DocThreadCard
+          v-for="thread in threads"
+          :key="thread.comment.id"
+          :ref="(card) => (cards[thread.comment.id] = card as InstanceType<typeof DocThreadCard> | null)"
+          :thread="thread"
+          :active="openId === thread.comment.id"
+          :place="placeOf(thread.comment.id)"
+          :activity="threadState.activity[thread.comment.id]"
+          :busy="threadState.busy"
+          :unknown="threadState.unknown === thread.comment.id"
+          :error="threadState.errors[thread.comment.id]"
+          :agent-name="agentName"
+          :mention-names="mentionNames"
+          :mention-people="mentionPeople"
+          :name-of="nameOf"
+          :avatar-of="avatarOf"
+          :writable="writable"
+          :draft-key="`cheese.doc-thread.draft.v1:${author}:${topicId}:${thread.comment.id}`"
+          @select="select(thread.comment.id)"
+          @locate="select(thread.comment.id)"
+          @reply="reply(thread.comment.id, $event)"
+          @resolve="act(thread.comment.id, 'resolve')"
+          @reopen="act(thread.comment.id, 'reopen')"
+          @resend="resend(thread.comment.id)"
+          @stop-agent="stopAgent(thread.comment.id)"
+        />
+      </TransitionGroup>
+    </Transition>
+    <Transition name="m-fade">
+      <BaseEmptyState
+        v-if="!threads.length && !draft"
+        size="inline"
+        align="center"
+        class="doc-comments__empty"
+        :title="filter === 'open' ? t('work.room.comments.emptyOpen') : t('work.room.comments.emptyResolved')"
       />
-    </TransitionGroup>
-    <BaseEmptyState
-      v-if="!threads.length && !draft"
-      size="inline"
-      align="center"
-      class="doc-comments__empty"
-      :title="filter === 'open' ? t('work.room.comments.emptyOpen') : t('work.room.comments.emptyResolved')"
-    />
+    </Transition>
   </div>
 </template>
 
@@ -278,7 +291,15 @@ defineExpose({ open, locate })
   gap: 12px;
   padding: 12px;
 }
+.doc-comments > :deep(.m-fold) {
+  /* 收着时连同和下一块之间的那道缝一起没有。 */
+  margin-bottom: -12px;
+}
+.doc-comments > :deep(.m-fold > .m-fold__inner > div) {
+  padding-bottom: 12px;
+}
 .doc-comments__list {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -375,23 +396,5 @@ defineExpose({ open, locate })
 }
 .doc-comments__draft:focus-within {
   border-color: var(--muted);
-}
-.doc-comments-card-enter-active {
-  transition:
-    opacity var(--dur-base) var(--ease-out),
-    transform var(--dur-base) var(--ease-out);
-}
-.doc-comments-card-leave-active {
-  transition: opacity var(--dur-quick) var(--ease-in);
-}
-.doc-comments-card-move {
-  transition: transform var(--dur-base) var(--ease-standard);
-}
-.doc-comments-card-enter-from {
-  opacity: 0;
-  transform: translateY(-4px);
-}
-.doc-comments-card-leave-to {
-  opacity: 0;
 }
 </style>

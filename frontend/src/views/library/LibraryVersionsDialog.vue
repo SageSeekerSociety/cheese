@@ -55,47 +55,51 @@ function restore() {
     size="md"
     @update:model-value="(open: boolean) => !open && emit('close')"
   >
-    <BaseLoadError v-if="failed" :title="t('work.library.versionsFailed')" :error="failed" @retry="emit('retry')" />
-    <p v-else-if="loading" class="lv__loading t-meta">{{ t('work.library.versionsLoading') }}</p>
-    <BaseEmptyState
-      v-else-if="!versions.length"
-      size="inline"
-      align="center"
-      :title="t('work.library.versionsEmpty')"
-    />
-    <ol v-else class="lv__list" :aria-label="t('work.library.versionsTitle', { name: path ?? '' })">
-      <li v-for="v in versions" :key="v.id" class="lv__row">
-        <div class="lv__main">
-          <span class="lv__num">
-            {{ t('work.library.versionNumber', { n: v.version }) }}
-            <span v-if="v.current" class="lv__current">{{ t('work.library.versionCurrent') }}</span>
-          </span>
-          <span class="lv__meta t-meta">
-            {{
-              [
-                v.added_by ?? t('work.library.unknownSource'),
-                v.added_at ? relTime(v.added_at) : null,
-                fmtBytes(v.bytes),
-              ]
-                .filter(Boolean)
-                .join(' · ')
-            }}
-          </span>
-        </div>
-        <BaseButton size="sm" @click="emit('download', v)">{{ t('work.library.download') }}</BaseButton>
-        <BaseButton
-          v-if="canRestore && !v.current"
-          size="sm"
-          kind="secondary"
-          :loading="restoring === v.id"
-          :disabled="restoring !== null"
-          @click="confirming = v"
-        >
-          {{ t('work.library.restoreVersion') }}
-        </BaseButton>
-      </li>
-    </ol>
-    <p v-if="actionError" class="lv__error" role="alert">{{ actionError }}</p>
+    <Transition name="m-reveal">
+      <BaseLoadError v-if="failed" :title="t('work.library.versionsFailed')" :error="failed" @retry="emit('retry')" />
+      <p v-else-if="loading" class="lv__loading t-meta">{{ t('work.library.versionsLoading') }}</p>
+      <BaseEmptyState
+        v-else-if="!versions.length"
+        size="inline"
+        align="center"
+        :title="t('work.library.versionsEmpty')"
+      />
+      <ol v-else class="lv__list" :aria-label="t('work.library.versionsTitle', { name: path ?? '' })">
+        <li v-for="v in versions" :key="v.id" class="lv__row">
+          <div class="lv__main">
+            <span class="lv__num">
+              {{ t('work.library.versionNumber', { n: v.version }) }}
+              <span v-if="v.current" class="lv__current">{{ t('work.library.versionCurrent') }}</span>
+            </span>
+            <span class="lv__meta t-meta">
+              {{
+                [
+                  v.added_by ?? t('work.library.unknownSource'),
+                  v.added_at ? relTime(v.added_at) : null,
+                  fmtBytes(v.bytes),
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+              }}
+            </span>
+          </div>
+          <BaseButton size="sm" @click="emit('download', v)">{{ t('work.library.download') }}</BaseButton>
+          <BaseButton
+            v-if="canRestore && !v.current"
+            size="sm"
+            kind="secondary"
+            :loading="restoring === v.id"
+            :disabled="restoring !== null"
+            @click="confirming = v"
+          >
+            {{ t('work.library.restoreVersion') }}
+          </BaseButton>
+        </li>
+      </ol>
+    </Transition>
+    <Transition name="m-fade">
+      <p v-if="actionError" class="lv__error" role="alert">{{ actionError }}</p>
+    </Transition>
 
     <!-- Restoring copies the old version as a new one; nothing is deleted, so one light confirm is enough. -->
     <ConfirmDialog

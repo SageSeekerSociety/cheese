@@ -42,17 +42,19 @@ function widthOf(value: number): string {
       <!-- 空态给破折号语义：没有数据 ≠ 全是 0。 -->
       <p v-if="!hasData" class="ash__none t-meta-read">—</p>
 
-      <div v-else class="ash__bar" aria-hidden="true">
-        <span
-          v-for="(seg, i) in segments"
-          :key="seg.label"
-          class="ash__seg"
-          :class="`ash__seg--${seg.shade}`"
-          :style="{ width: widthOf(seg.value) }"
-          :data-first="i === 0"
-          :data-last="i === segments.length - 1"
-        />
-      </div>
+      <Transition v-else name="m-fade" appear>
+        <div class="ash__bar" aria-hidden="true">
+          <span
+            v-for="(seg, i) in segments"
+            :key="seg.label"
+            class="ash__seg"
+            :class="`ash__seg--${seg.shade}`"
+            :style="{ width: widthOf(seg.value) }"
+            :data-first="i === 0"
+            :data-last="i === segments.length - 1"
+          />
+        </div>
+      </Transition>
 
       <!-- 图例是**真文本**（不是 aria-hidden 的色块），读屏直接读得到。 -->
       <ol class="ash__legend">

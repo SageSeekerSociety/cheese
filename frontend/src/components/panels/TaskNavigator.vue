@@ -21,6 +21,8 @@ import type { MenuAction } from '../common/menuAction'
 
 import { computed, ref, watch } from 'vue'
 
+import { pinLeaving } from '@/utils/motion'
+
 import AdaptiveMenu from '../common/AdaptiveMenu.vue'
 import FileKindMark from '../common/FileKindMark.vue'
 
@@ -31,6 +33,8 @@ import TaskFileBrowser from './TaskFileBrowser.vue'
 import TaskFileSearch from './TaskFileSearch.vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import RollingNumber from '@/components/motion/RollingNumber.vue'
+import SlidingMark from '@/components/motion/SlidingMark.vue'
 import { t } from '@/i18n'
 
 export type NavigatorView = 'files' | 'search' | 'changes'
@@ -188,6 +192,7 @@ function pickFound(path: string) {
   <div class="task-nav">
     <div class="task-nav__head">
       <div class="task-nav__views" role="group" :aria-label="t('work.room.navigator.views')">
+        <SlidingMark kind="pill" class="task-nav__mark" />
         <span v-for="v in VIEWS" :key="v.key" class="task-nav__view">
           <BaseButton
             kind="ghost"
@@ -199,7 +204,9 @@ function pickFound(path: string) {
             :aria-pressed="props.view === v.key ? 'true' : 'false'"
             @click="pickView(v.key)"
           />
-          <span v-if="v.count" class="task-nav__count" aria-hidden="true">{{ v.count }}</span>
+          <Transition name="m-fade">
+            <span v-if="v.count" class="task-nav__count" aria-hidden="true"><RollingNumber :value="v.count" /></span>
+          </Transition>
         </span>
       </div>
       <div v-if="props.view === 'files'" class="task-nav__actions">
@@ -269,7 +276,15 @@ function pickFound(path: string) {
     />
     <template v-else>
       <p v-if="!rows.length" class="task-nav__empty">{{ t('work.room.changes.noChanges') }}</p>
-      <ul v-else class="task-nav__list" :aria-label="changesTab.label">
+      <TransitionGroup
+        v-else
+        tag="ul"
+        role="list"
+        name="m-list"
+        class="task-nav__list"
+        :aria-label="changesTab.label"
+        @before-leave="pinLeaving"
+      >
         <li v-for="row in rows" :key="row.path">
           <button
             type="button"
@@ -292,7 +307,7 @@ function pickFound(path: string) {
             </span>
           </button>
         </li>
-      </ul>
+      </TransitionGroup>
     </template>
     <ChangesOpenFile v-model="finding" :files="props.files.files.value" @pick="pickFound" />
   </div>
@@ -322,15 +337,22 @@ function pickFound(path: string) {
   border-bottom: 1px solid var(--line);
 }
 .task-nav__views {
+  position: relative;
   display: flex;
   flex: 1 0 auto;
   gap: 2px;
   align-items: center;
   min-width: 0;
 }
+/* 按钮和角标叠在同一格里，这一层不定位：选中标记要从那一排的左边起量按钮的位置。 */
 .task-nav__view {
-  position: relative;
-  display: inline-flex;
+  display: inline-grid;
+}
+.task-nav__view > * {
+  grid-area: 1 / 1;
+}
+.task-nav__mark {
+  background: var(--fill-2);
 }
 .task-nav__actions {
   display: flex;
@@ -340,13 +362,12 @@ function pickFound(path: string) {
   margin-left: auto;
 }
 .task-nav__view--on {
-  background: var(--fill-2);
   color: var(--ink);
 }
 .task-nav__count {
-  position: absolute;
-  top: 0;
-  right: -2px;
+  position: relative;
+  place-self: start end;
+  margin-right: -2px;
   min-width: 16px;
   height: 16px;
   padding: 0 4px;
@@ -368,6 +389,7 @@ function pickFound(path: string) {
   color: var(--muted);
 }
 .task-nav__list {
+  position: relative;
   flex: 1 1 auto;
   min-height: 0;
   margin: 0;

@@ -377,6 +377,10 @@ function runStart(index: number) {
   color: var(--text);
 }
 
+.room-line-move {
+  transition: transform var(--dur-base) var(--ease-move);
+}
+
 .room-line-enter-active,
 .room-pane-enter-active {
   transition:
@@ -405,6 +409,7 @@ function runStart(index: number) {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .room-line-move,
   .room-line-enter-active,
   .room-line-leave-active,
   .room-pane-enter-active,

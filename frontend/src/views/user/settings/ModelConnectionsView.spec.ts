@@ -140,7 +140,7 @@ describe('ModelConnectionsView', () => {
     expect(summary('login-a').textContent).not.toContain('alice@work.example')
 
     await expand('login-b')
-    const detail = row('login-b').querySelector('.mc-body') as HTMLElement
+    const detail = document.getElementById(summary('login-b').getAttribute('aria-controls')!)!
     expect(detail.textContent).toContain('alice@work.example')
     expect(detail.textContent).toContain('Work Inc')
   })

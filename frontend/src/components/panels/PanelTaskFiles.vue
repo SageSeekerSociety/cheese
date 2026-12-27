@@ -215,44 +215,50 @@ function pickQuick(path: string) {
 <template>
   <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- listens for Ctrl+P inside the panel; the tree and the editor are the controls -->
   <div class="task-files" @keydown="onKeydown">
-    <div
-      v-if="environmentNote"
-      class="task-files__strip"
-      :class="{ 'task-files__strip--error': environmentNote === 'failed' }"
-    >
-      <TaskEnvironmentNote
-        class="task-files__strip-text"
-        :state="environmentNote"
-        :since="f.environment.since.value"
-        :detail="f.environment.detail.value"
-        :final="props.readOnly"
-        @retry="f.retryEnvironment()"
+    <Transition name="m-fade">
+      <div
+        v-if="environmentNote"
+        class="task-files__strip"
+        :class="{ 'task-files__strip--error': environmentNote === 'failed' }"
+      >
+        <TaskEnvironmentNote
+          class="task-files__strip-text"
+          :state="environmentNote"
+          :since="f.environment.since.value"
+          :detail="f.environment.detail.value"
+          :final="props.readOnly"
+          @retry="f.retryEnvironment()"
+        />
+      </div>
+      <div v-else-if="f.saveError.value" class="task-files__strip task-files__strip--error" role="alert">
+        <span class="task-files__strip-text">{{ f.saveError.value }}</span>
+        <BaseButton kind="ghost" size="sm" @click="f.retry()">{{ t('global.loadError.retry') }}</BaseButton>
+      </div>
+    </Transition>
+    <Transition name="m-fade">
+      <div v-if="f.arrangeError.value" class="task-files__strip task-files__strip--error" role="alert">
+        <span class="task-files__strip-text">{{ f.arrangeError.value }}</span>
+      </div>
+    </Transition>
+    <Transition name="m-fade">
+      <ReviewMergePicker
+        v-if="f.merge.value"
+        :regions="f.merge.value.regions"
+        :agent-name="props.agentName"
+        :busy="f.saving.value"
+        @resolve="f.resolveMerge($event)"
+        @cancel="f.cancelMerge()"
       />
-    </div>
-    <div v-else-if="f.saveError.value" class="task-files__strip task-files__strip--error" role="alert">
-      <span class="task-files__strip-text">{{ f.saveError.value }}</span>
-      <BaseButton kind="ghost" size="sm" @click="f.retry()">{{ t('global.loadError.retry') }}</BaseButton>
-    </div>
-    <div v-if="f.arrangeError.value" class="task-files__strip task-files__strip--error" role="alert">
-      <span class="task-files__strip-text">{{ f.arrangeError.value }}</span>
-    </div>
-    <ReviewMergePicker
-      v-if="f.merge.value"
-      :regions="f.merge.value.regions"
-      :agent-name="props.agentName"
-      :busy="f.saving.value"
-      @resolve="f.resolveMerge($event)"
-      @cancel="f.cancelMerge()"
-    />
-    <div v-else-if="f.conflict.value" class="task-files__strip task-files__strip--error" role="alert">
-      <span class="task-files__strip-text">{{ t('work.room.changes.conflict') }}</span>
-      <BaseButton kind="ghost" size="sm" @click="f.reloadLatest()">{{
-        t('work.room.changes.reloadLatest')
-      }}</BaseButton>
-      <BaseButton kind="danger" size="sm" :loading="f.saving.value" @click="f.keepMine()">
-        {{ t('work.room.changes.saveAnyway') }}
-      </BaseButton>
-    </div>
+      <div v-else-if="f.conflict.value" class="task-files__strip task-files__strip--error" role="alert">
+        <span class="task-files__strip-text">{{ t('work.room.changes.conflict') }}</span>
+        <BaseButton kind="ghost" size="sm" @click="f.reloadLatest()">{{
+          t('work.room.changes.reloadLatest')
+        }}</BaseButton>
+        <BaseButton kind="danger" size="sm" :loading="f.saving.value" @click="f.keepMine()">
+          {{ t('work.room.changes.saveAnyway') }}
+        </BaseButton>
+      </div>
+    </Transition>
 
     <div
       class="task-files__body"
@@ -350,7 +356,9 @@ function pickQuick(path: string) {
             </span>
             <!-- In the light form the path, and this mark beside it, are in the block's title bar. -->
             <CommittedCopyMark v-if="!props.light && f.committedCopy.value" />
-            <span class="task-files__status">{{ status }}</span>
+            <Transition name="m-swap" mode="out-in">
+              <span :key="status" class="task-files__status">{{ status }}</span>
+            </Transition>
           </div>
           <div v-if="f.fileError.value" class="task-files__failed">
             <BaseLoadError

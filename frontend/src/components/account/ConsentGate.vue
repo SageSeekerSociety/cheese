@@ -22,7 +22,9 @@
         <span style="color: var(--muted)"> · {{ t('account.legalEffectiveDate', { date: doc.effectiveDate }) }} </span>
       </li>
     </ul>
-    <p v-if="error" class="mt-3" style="color: rgb(var(--v-theme-error))">{{ error }}</p>
+    <Transition v-if="error" name="m-fade" appear>
+      <p class="mt-3" style="color: rgb(var(--v-theme-error))">{{ error }}</p>
+    </Transition>
   </ConfirmDialog>
 </template>
 

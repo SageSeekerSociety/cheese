@@ -15,6 +15,7 @@ import BaseButton from '@/components/base/BaseButton.vue'
 import CheeseAvatar from '@/components/CheeseAvatar.vue'
 import MarkdownView from '@/components/common/MarkdownView.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
+import FoldChevron from '@/components/motion/FoldChevron.vue'
 import { t } from '@/i18n'
 import { isAgentBlock } from '@/lib/authorship'
 import { artifactName, isImageBlock } from '@/lib/blockDisplay'
@@ -90,18 +91,18 @@ function download(block: Block) {
           :style="clamped ? { maxHeight: `${foldPx}px` } : undefined"
         >
           <MarkdownView class="thread-root__text" :source="root.content" as="chat" :names="refs" />
-          <div v-if="clamped" class="fold-fade" aria-hidden="true" />
+          <div v-if="foldable" class="fold-fade" :class="{ 'fold-fade--open': expanded }" aria-hidden="true" />
         </div>
         <button
           v-if="foldable"
           ref="foldToggleEl"
           type="button"
-          class="fold-toggle"
+          class="fold-toggle pressable"
           :aria-expanded="expanded"
           data-testid="thread-root-fold"
           @click="toggle"
         >
-          <v-icon size="16">{{ expanded ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
+          <FoldChevron :open="expanded" closed="down" />
           {{ expanded ? t('work.room.message.showLess') : t('work.room.message.showMore') }}
         </button>
         <!-- 和这条消息一起发出去的文件，按主线的样子跟在正文后面：图是图，别的

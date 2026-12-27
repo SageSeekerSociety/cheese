@@ -102,46 +102,53 @@ const changes = computed(() => {
     </div>
     <pre v-if="failure.log" ref="logBox" class="env-failure__log">{{ failure.log }}</pre>
 
-    <div v-if="diagnosis" class="env-failure__answer" data-testid="environment-diagnosis">
-      <p class="t-body">
-        <strong>{{ t('work.projectSettings.environment.failure.reason') }}</strong
-        >{{ diagnosis.reason }}
-      </p>
-      <p v-if="diagnosis.change" class="t-body">
-        <strong>{{ t('work.projectSettings.environment.failure.change') }}</strong
-        >{{ diagnosis.change }}
-      </p>
-      <div v-for="script in changes" :key="script.label" class="env-failure__diff">
-        <div class="t-meta c-muted">{{ script.label }}</div>
-        <pre class="env-failure__code"><span
+    <!-- v-if rather than FoldTransition: "dismiss" clears the diagnosis itself, and the leaving element keeps what it last showed. -->
+    <Transition name="m-fold">
+      <div v-if="diagnosis" class="m-fold">
+        <div class="m-fold__inner">
+          <div class="env-failure__answer" data-testid="environment-diagnosis">
+            <p class="t-body">
+              <strong>{{ t('work.projectSettings.environment.failure.reason') }}</strong
+              >{{ diagnosis.reason }}
+            </p>
+            <p v-if="diagnosis.change" class="t-body">
+              <strong>{{ t('work.projectSettings.environment.failure.change') }}</strong
+              >{{ diagnosis.change }}
+            </p>
+            <div v-for="script in changes" :key="script.label" class="env-failure__diff">
+              <div class="t-meta c-muted">{{ script.label }}</div>
+              <pre class="env-failure__code"><span
           v-for="(line, i) in script.lines"
           :key="i"
           :class="`env-diff env-diff--${line.kind}`"
         >{{ line.kind === 'added' ? '+ ' : line.kind === 'removed' ? '- ' : '  ' }}{{ line.text }}
 </span></pre>
+            </div>
+            <p class="t-meta c-faint">
+              {{
+                diagnosis.sure
+                  ? t('work.projectSettings.environment.failure.readOnly')
+                  : t('work.projectSettings.environment.failure.unsure')
+              }}
+            </p>
+            <div class="env-failure__actions">
+              <BaseButton kind="ghost" @click="emit('dismiss')">{{
+                t('work.projectSettings.environment.failure.dismiss')
+              }}</BaseButton>
+              <BaseButton
+                v-if="changes.length"
+                kind="primary"
+                :loading="retrying"
+                data-testid="environment-adopt"
+                @click="emit('adopt')"
+              >
+                {{ t('work.projectSettings.environment.failure.adopt') }}
+              </BaseButton>
+            </div>
+          </div>
+        </div>
       </div>
-      <p class="t-meta c-faint">
-        {{
-          diagnosis.sure
-            ? t('work.projectSettings.environment.failure.readOnly')
-            : t('work.projectSettings.environment.failure.unsure')
-        }}
-      </p>
-      <div class="env-failure__actions">
-        <BaseButton kind="ghost" @click="emit('dismiss')">{{
-          t('work.projectSettings.environment.failure.dismiss')
-        }}</BaseButton>
-        <BaseButton
-          v-if="changes.length"
-          kind="primary"
-          :loading="retrying"
-          data-testid="environment-adopt"
-          @click="emit('adopt')"
-        >
-          {{ t('work.projectSettings.environment.failure.adopt') }}
-        </BaseButton>
-      </div>
-    </div>
+    </Transition>
   </section>
 </template>
 

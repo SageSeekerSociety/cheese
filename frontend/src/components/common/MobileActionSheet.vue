@@ -7,20 +7,22 @@
 //   </MobileActionSheet>
 //
 // 点遮罩、按 Esc、往下拖都会关上（前两样是 v-bottom-sheet 自己的）。选中一项先关上
-// 面板，再跑它的 onSelect / 去它的 to。升起用 --dur-base / --ease-standard，收起快一
-// 档；减弱动效时直接出现。底部让出 safe-area-inset-bottom。
+// 面板，再跑它的 onSelect / 去它的 to。升起用 --dur-slow / --ease-move，收起快得多；
+// 减弱动效时直接出现。底部让出 safe-area-inset-bottom。
 //
 // 要「桌面是菜单、手机是面板」的，用 AdaptiveMenu，别在页面里自己分两支。
 //
 // 一项带 children 的是下一层：点它不关面板，面板换成那一层，顶上一颗返回回到上一层。
-// 面板很窄，旁边弹不出子菜单，所以就地换。
+// 面板很窄，旁边弹不出子菜单，所以就地换：新的一层从右边进来、返回时从左边进来，
+// 面板的高度接着上一层长过去。
 import type { MenuAction } from './menuAction'
 
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 
 import { useFocusReturn } from '@/composables/useFocusReturn'
 import { useNavigation } from '@/composables/useNavigation'
 
+import { animateHeight, animateWithTokens } from '@/components/motion/tokenAnimation'
 import { t } from '@/i18n'
 
 const open = defineModel<boolean>({ default: false })
@@ -59,6 +61,30 @@ function choose(action: MenuAction) {
   if (action.to) nav?.navigate(action.to)
 }
 
+// 换层：把手不动，它下面的东西换掉。上一层还没换完又点了：从此刻的高度接着走。
+let resizing: Animation | null = null
+watch(level, async (now, before) => {
+  const el = panel.value
+  const from = el?.offsetHeight ?? 0
+  resizing?.cancel()
+  await nextTick()
+  // 收起之后清回最上面那一层，那时看不见，不演。
+  if (!el || !from || !open.value) return
+  const deeper = !!now && !before
+  for (const part of Array.from(el.children).slice(1)) {
+    animateWithTokens(
+      part as HTMLElement,
+      [
+        { opacity: 0, transform: `translateX(${deeper ? 24 : -24}px)` },
+        { opacity: 1, transform: 'none' },
+      ],
+      '--dur-base',
+      '--ease-out'
+    )
+  }
+  resizing = animateHeight(el, from)
+})
+
 // ---- 往下拖着关 ------------------------------------------------------------
 //
 // 只在面板里能滚的那一块已经滚到顶、并且手指往下走的时候才算拖面板；否则是正常
@@ -67,8 +93,12 @@ const DRAG_START = 6
 const panel = ref<HTMLElement | null>(null)
 const offset = ref(0)
 const settling = ref(false)
+/** 是拖着甩下去的：收起要接着手指的速度走，不从零起步。 */
+const thrown = ref(false)
 let startY = 0
 let startAt = 0
+/** 手指落下时面板已经在多低的地方：弹回到一半又按住，就从那一刻接着拖。 */
+let grabbedAt = 0
 let atTop = true
 let dragging = false
 
@@ -84,8 +114,11 @@ function onTouchStart(e: TouchEvent) {
   startY = e.touches[0].clientY
   startAt = e.timeStamp
   atTop = scrolledToTop(e.target)
-  dragging = false
+  const at = settling.value && panel.value ? new DOMMatrixReadOnly(getComputedStyle(panel.value).transform).m42 : 0
   settling.value = false
+  grabbedAt = at
+  offset.value = at
+  dragging = at > 0
 }
 
 function onTouchMove(e: TouchEvent) {
@@ -94,15 +127,16 @@ function onTouchMove(e: TouchEvent) {
   if (!dragging && atTop && dy > DRAG_START) dragging = true
   if (!dragging) return
   e.preventDefault()
-  offset.value = Math.max(0, dy - DRAG_START)
+  offset.value = Math.max(0, grabbedAt > 0 ? grabbedAt + dy : dy - DRAG_START)
 }
 
 function onTouchEnd(e: TouchEvent) {
   if (!dragging) return
   dragging = false
   const height = panel.value?.offsetHeight ?? 0
-  const speed = offset.value / Math.max(1, e.timeStamp - startAt)
+  const speed = (offset.value - grabbedAt) / Math.max(1, e.timeStamp - startAt)
   if (offset.value > Math.min(120, height * 0.3) || speed > 0.6) {
+    thrown.value = true
     open.value = false
     return
   }
@@ -114,6 +148,7 @@ function onTouchEnd(e: TouchEvent) {
 function reset() {
   offset.value = 0
   settling.value = false
+  thrown.value = false
   level.value = null
 }
 
@@ -127,7 +162,7 @@ useFocusReturn(open)
   <v-bottom-sheet
     v-model="open"
     class="action-sheet"
-    content-class="action-sheet__content"
+    :content-class="thrown ? 'action-sheet__content action-sheet__content--thrown' : 'action-sheet__content'"
     transition="action-sheet"
     @after-leave="reset"
   >
@@ -143,7 +178,12 @@ useFocusReturn(open)
     >
       <div class="action-sheet__handle" aria-hidden="true" />
       <div v-if="level" class="action-sheet__header action-sheet__header--level">
-        <button type="button" class="action-sheet__back" :aria-label="t('global.back')" @click="level = null">
+        <button
+          type="button"
+          class="action-sheet__back pressable pressable--icon"
+          :aria-label="t('global.back')"
+          @click="level = null"
+        >
           <v-icon size="20" icon="mdi-chevron-left" />
         </button>
         <span class="t-meta">{{ level.label }}</span>
@@ -198,7 +238,7 @@ useFocusReturn(open)
   flex-direction: column;
   max-height: calc(var(--app-height, 100dvh) - var(--keyboard-inset, 0px) - 48px);
   padding-bottom: calc(8px + env(safe-area-inset-bottom));
-  overflow-y: auto;
+  overflow: hidden auto;
   overscroll-behavior: contain;
   background: var(--surface);
   border-top-left-radius: var(--radius-lg);
@@ -206,7 +246,7 @@ useFocusReturn(open)
   box-shadow: var(--shadow-2);
 }
 .action-sheet__panel--settling {
-  transition: transform var(--dur-base) var(--ease-standard);
+  transition: transform var(--dur-base) var(--ease-move);
 }
 /* 拖动的把手：告诉人这块可以往下拖。 */
 .action-sheet__handle {
@@ -341,10 +381,14 @@ useFocusReturn(open)
 }
 /* 选择器写到四级是为了压过 VBottomSheet.css 里那条三级的 transition-duration: .2s。 */
 .v-bottom-sheet.action-sheet > .v-overlay__content.action-sheet-enter-active {
-  transition: transform var(--dur-base) var(--ease-standard);
+  transition: transform var(--dur-slow) var(--ease-move);
 }
 .v-bottom-sheet.action-sheet > .v-overlay__content.action-sheet-leave-active {
   transition: transform var(--dur-quick) var(--ease-in);
+}
+/* 拖下去松手的：面板已经在动，加速那条曲线会让它先顿一下。 */
+.v-bottom-sheet.action-sheet > .v-overlay__content.action-sheet__content--thrown.action-sheet-leave-active {
+  transition: transform var(--dur-base) var(--ease-out);
 }
 .v-bottom-sheet.action-sheet > .v-overlay__content.action-sheet-enter-from,
 .v-bottom-sheet.action-sheet > .v-overlay__content.action-sheet-leave-to {

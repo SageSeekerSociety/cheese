@@ -18,6 +18,8 @@ import { useTaskOutputs } from '@/composables/useTaskOutputs'
 
 import BaseButton from '@/components/base/BaseButton.vue'
 import AdaptiveMenu from '@/components/common/AdaptiveMenu.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
+import RollingNumber from '@/components/motion/RollingNumber.vue'
 import { t } from '@/i18n'
 import { relTime } from '@/lib/relTime'
 
@@ -118,7 +120,7 @@ defineExpose({ reload: io.load })
     <div class="outs__head">
       <h3 class="outs__title">
         {{ t('work.task.outputs') }}
-        <span v-if="files.length" class="outs__count t-meta">· {{ files.length }}</span>
+        <span v-if="files.length" class="outs__count t-meta">· <RollingNumber :value="files.length" /></span>
       </h3>
       <BaseButton
         kind="ghost"
@@ -130,17 +132,21 @@ defineExpose({ reload: io.load })
         {{ t('tasks.preview.roomOutputs.newFromTemplate') }}
       </BaseButton>
     </div>
-    <ul v-if="choosing && !picking" class="outs__templates">
-      <li v-if="!templates.length" class="t-meta c-faint">
-        {{ t('tasks.preview.roomOutputs.readingTemplates') }}
-      </li>
-      <li v-for="tpl in templates" :key="tpl.id">
-        <button type="button" class="outs__template" @click="pick(tpl)">
-          <span class="t-body">{{ t('work.room.outputs.templateName', { name: tpl.name, suffix: tpl.suffix }) }}</span>
-          <span class="t-meta c-faint">{{ tpl.about }}</span>
-        </button>
-      </li>
-    </ul>
+    <FoldTransition :open="choosing && !picking">
+      <ul class="outs__templates">
+        <li v-if="!templates.length" class="t-meta c-faint">
+          {{ t('tasks.preview.roomOutputs.readingTemplates') }}
+        </li>
+        <li v-for="tpl in templates" :key="tpl.id">
+          <button type="button" class="outs__template" @click="pick(tpl)">
+            <span class="t-body">{{
+              t('work.room.outputs.templateName', { name: tpl.name, suffix: tpl.suffix })
+            }}</span>
+            <span class="t-meta c-faint">{{ tpl.about }}</span>
+          </button>
+        </li>
+      </ul>
+    </FoldTransition>
     <div v-if="picking" class="outs__new">
       <v-text-field
         v-model="newPath"
@@ -173,10 +179,12 @@ defineExpose({ reload: io.load })
           {{ name(output.path) }}
         </button>
         <span class="outs-row__when t-meta c-faint">{{ relTime(output.shown_at) }}</span>
-        <span v-if="saved[output.path]" class="t-meta c-faint">{{ saved[output.path] }}</span>
-        <BaseButton v-else kind="ghost" size="sm" :loading="saving === output.path" @click="save(output)">
-          {{ t('tasks.preview.roomOutputs.saveToLibrary') }}
-        </BaseButton>
+        <Transition name="m-reveal">
+          <span v-if="saved[output.path]" class="t-meta c-faint">{{ saved[output.path] }}</span>
+          <BaseButton v-else kind="ghost" size="sm" :loading="saving === output.path" @click="save(output)">
+            {{ t('tasks.preview.roomOutputs.saveToLibrary') }}
+          </BaseButton>
+        </Transition>
       </li>
     </ul>
   </section>

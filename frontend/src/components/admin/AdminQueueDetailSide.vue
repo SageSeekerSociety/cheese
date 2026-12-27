@@ -8,6 +8,8 @@ import { useI18n } from 'vue-i18n'
 import AdminAssigneeSelect from '@/components/admin/AdminAssigneeSelect.vue'
 import StatusRail from '@/components/admin/StatusRail.vue'
 import FeedbackAuthorAvatar from '@/components/feedback/FeedbackAuthorAvatar.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
+import SlidingMark from '@/components/motion/SlidingMark.vue'
 import { allStatuses, KIND_LABEL, PRIORITY_META, SOURCE_LABEL, statusMeta } from '@/lib/feedbackMeta'
 import { relTime } from '@/lib/relTime'
 
@@ -89,7 +91,7 @@ const assignWrap = ref<HTMLElement | null>(null)
  *  项，而 `.v-field__input` 是 Vuetify 自己的、不是我们两家的私约）。父组件把它原样
  *  暴露给队列页 —— 这正是 `defineExpose` 在这一件上也想要的原因。 */
 function focusAssignee() {
-  assignWrap.value?.querySelector<HTMLInputElement>('input')?.focus()
+  assignWrap.value?.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true })
 }
 
 defineExpose({ focusAssignee })
@@ -108,7 +110,7 @@ defineExpose({ focusAssignee })
 <template>
   <aside class="qdet__side">
     <div class="qdet__side-head">
-      <button type="button" class="qdet__back" @click="emit('close')">
+      <button type="button" class="qdet__back pressable" @click="emit('close')">
         <v-icon icon="mdi-arrow-left" size="16" aria-hidden="true" />
         {{ t('feedback.queueDetail.back') }}
       </button>
@@ -129,66 +131,76 @@ defineExpose({ focusAssignee })
     <section v-if="item" class="qdet__block">
       <div class="qdet__block-head">
         <span class="t-eyebrow-read">{{ t('feedback.queueDetail.triage') }}</span>
-        <button v-if="!triageOpen" type="button" class="qdet__toggle" @click="emit('update:triageOpen', true)">
+        <button
+          v-if="!triageOpen"
+          type="button"
+          class="qdet__toggle pressable"
+          @click="emit('update:triageOpen', true)"
+        >
           {{ t('feedback.queueDetail.expand') }}
         </button>
-        <button v-else type="button" class="qdet__toggle" @click="emit('update:triageOpen', false)">
+        <button v-else type="button" class="qdet__toggle pressable" @click="emit('update:triageOpen', false)">
           {{ t('feedback.queueDetail.collapse') }}
         </button>
       </div>
 
-      <p v-if="!triageOpen" class="qdet__summary t-body">{{ summary }}</p>
+      <FoldTransition :open="!triageOpen">
+        <p class="qdet__summary t-body">{{ summary }}</p>
+      </FoldTransition>
 
-      <div v-else class="qdet__fields">
-        <div class="qdet__field">
-          <div class="t-eyebrow-read qdet__label">{{ t('feedback.queueDetail.status') }}</div>
-          <div class="qdet__ladder" role="radiogroup" :aria-label="t('feedback.queueDetail.status')">
-            <button
-              v-for="s in statusItems"
-              :key="s.value"
-              type="button"
-              role="radio"
-              class="qdet__rung"
-              :class="{ 'qdet__rung--on': item.status === s.value }"
-              :aria-checked="item.status === s.value"
-              @click="item.status !== s.value && emit('triage', s.value)"
-            >
-              {{ s.title }}
-            </button>
+      <FoldTransition :open="triageOpen">
+        <div class="qdet__fields">
+          <div class="qdet__field">
+            <div class="t-eyebrow-read qdet__label">{{ t('feedback.queueDetail.status') }}</div>
+            <div class="qdet__ladder" role="radiogroup" :aria-label="t('feedback.queueDetail.status')">
+              <SlidingMark kind="pill" class="qdet__mark" />
+              <button
+                v-for="s in statusItems"
+                :key="s.value"
+                type="button"
+                role="radio"
+                class="qdet__rung"
+                :class="{ 'qdet__rung--on': item.status === s.value }"
+                :aria-checked="item.status === s.value"
+                @click="item.status !== s.value && emit('triage', s.value)"
+              >
+                {{ s.title }}
+              </button>
+            </div>
           </div>
-        </div>
 
-        <div class="qdet__field">
-          <div class="t-eyebrow-read qdet__label">{{ t('feedback.queueDetail.assign') }}</div>
-          <div ref="assignWrap">
-            <AdminAssigneeSelect
-              :model-value="item.assignee_handle"
-              :label="t('feedback.queueDetail.assignTo')"
-              :search="props.search"
-              :candidates="props.candidates"
-              :searching="props.searching"
-              dense
-              @update:model-value="(v: string | null) => emit('assign', item!.id, v)"
-              @update:search="(v: string) => emit('search', v)"
+          <div class="qdet__field">
+            <div class="t-eyebrow-read qdet__label">{{ t('feedback.queueDetail.assign') }}</div>
+            <div ref="assignWrap">
+              <AdminAssigneeSelect
+                :model-value="item.assignee_handle"
+                :label="t('feedback.queueDetail.assignTo')"
+                :search="props.search"
+                :candidates="props.candidates"
+                :searching="props.searching"
+                dense
+                @update:model-value="(v: string | null) => emit('assign', item!.id, v)"
+                @update:search="(v: string) => emit('search', v)"
+              />
+            </div>
+          </div>
+
+          <div class="qdet__field">
+            <label id="qdet-priority-label" for="qdet-priority" class="t-eyebrow-read qdet__label">{{
+              t('feedback.queueDetail.priority')
+            }}</label>
+            <v-select
+              id="qdet-priority"
+              :model-value="item.priority"
+              :items="priorityItems"
+              autocomplete="off"
+              density="compact"
+              hide-details
+              @update:model-value="(v: FeedbackPriority) => emit('priority', item!.id, v)"
             />
           </div>
         </div>
-
-        <div class="qdet__field">
-          <label id="qdet-priority-label" for="qdet-priority" class="t-eyebrow-read qdet__label">{{
-            t('feedback.queueDetail.priority')
-          }}</label>
-          <v-select
-            id="qdet-priority"
-            :model-value="item.priority"
-            :items="priorityItems"
-            autocomplete="off"
-            density="compact"
-            hide-details
-            @update:model-value="(v: FeedbackPriority) => emit('priority', item!.id, v)"
-          />
-        </div>
-      </div>
+      </FoldTransition>
     </section>
 
     <section v-if="item" class="qdet__block">
@@ -268,9 +280,6 @@ defineExpose({ focusAssignee })
   border-top-right-radius: var(--radius-md);
   border-bottom-right-radius: var(--radius-md);
   border-bottom-left-radius: var(--radius-md);
-  transition:
-    background-color 0.12s ease,
-    color 0.12s ease;
 }
 
 .qdet__back:hover {
@@ -337,7 +346,6 @@ defineExpose({ focusAssignee })
   border-top-right-radius: var(--radius-sm);
   border-bottom-right-radius: var(--radius-sm);
   border-bottom-left-radius: var(--radius-sm);
-  transition: background-color 0.12s ease;
 }
 
 .qdet__toggle:hover {
@@ -363,6 +371,7 @@ defineExpose({ focusAssignee })
 }
 
 .qdet__ladder {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -371,6 +380,7 @@ defineExpose({ focusAssignee })
 /* 梯子那一格 28px 高：和 `AdminNumberList` 的行同高，两块竖排的列表挨在一起时
    行距不会一紧一松。 */
 .qdet__rung {
+  position: relative;
   display: block;
   width: 100%;
   height: 28px;
@@ -387,8 +397,8 @@ defineExpose({ focusAssignee })
   border-bottom-right-radius: var(--radius-sm);
   border-bottom-left-radius: var(--radius-sm);
   transition:
-    background-color 0.12s ease,
-    color 0.12s ease;
+    background-color var(--dur-quick) var(--ease-standard),
+    color var(--dur-quick) var(--ease-standard);
 }
 
 .qdet__rung:hover {
@@ -402,6 +412,10 @@ defineExpose({ focusAssignee })
 .qdet__rung--on:hover {
   color: var(--ink);
   font-weight: 600;
+  background: transparent;
+}
+
+.qdet__mark.qdet__mark {
   background: var(--fill-2);
 }
 

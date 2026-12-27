@@ -329,52 +329,59 @@ const recommended = (text: string) => text.endsWith(RECOMMENDED)
         </li>
       </ul>
       <p v-if="closedLine" class="ask-replies__row ask-replies__closed">{{ closedLine }}</p>
-      <div v-if="choosing" class="ask-replies__options" role="group" :aria-label="t('ask.replies.label')">
-        <button
-          v-for="(option, index) in options"
-          :key="option.text"
-          type="button"
-          class="ask-replies__option"
-          :disabled="!canAnswer || locked"
-          @click="pick(option.text)"
-        >
-          <span class="ask-replies__num" aria-hidden="true">{{ index + 1 }}</span>
-          <span class="ask-replies__body">
-            <span class="ask-replies__label"
-              ><span class="ask-replies__text">{{ label(option.text) }}</span
-              ><span v-if="recommended(option.text)" class="ask-replies__tag">{{
-                t('ask.replies.recommended')
-              }}</span></span
+    </template>
+    <!-- Answered: the options fold away under the answer that just took their place; withdrawn, they grow back. -->
+    <Transition name="m-fold">
+      <div v-if="!finalAnswer && choosing" class="m-fold">
+        <div class="m-fold__inner">
+          <div class="ask-replies__options" role="group" :aria-label="t('ask.replies.label')">
+            <button
+              v-for="(option, index) in options"
+              :key="option.text"
+              type="button"
+              class="ask-replies__option"
+              :disabled="!canAnswer || locked"
+              @click="pick(option.text)"
             >
-            <span v-if="option.explain" class="ask-replies__explain">{{ option.explain }}</span>
-          </span>
-        </button>
-        <div class="ask-replies__other" :class="{ 'ask-replies__other--off': !canAnswer || locked }">
-          <textarea
-            ref="otherField"
-            v-model="otherText"
-            rows="1"
-            autocomplete="off"
-            class="ask-replies__other-input"
-            :disabled="!canAnswer || locked"
-            :placeholder="t('ask.replies.otherPlaceholder')"
-            :aria-label="t('ask.replies.otherPlaceholder')"
-            @input="fitOther"
-            @keydown="onOtherKey"
-          />
-          <BaseButton
-            class="ask-replies__other-send"
-            kind="ghost"
-            size="sm"
-            icon="mdi-arrow-up"
-            :disabled="!canAnswer || locked || !otherText.trim()"
-            :aria-label="t('ask.replies.otherSend')"
-            :title="t('ask.replies.otherSend')"
-            @click="sendOther"
-          />
+              <span class="ask-replies__num" aria-hidden="true">{{ index + 1 }}</span>
+              <span class="ask-replies__body">
+                <span class="ask-replies__label"
+                  ><span class="ask-replies__text">{{ label(option.text) }}</span
+                  ><span v-if="recommended(option.text)" class="ask-replies__tag">{{
+                    t('ask.replies.recommended')
+                  }}</span></span
+                >
+                <span v-if="option.explain" class="ask-replies__explain">{{ option.explain }}</span>
+              </span>
+            </button>
+            <div class="ask-replies__other" :class="{ 'ask-replies__other--off': !canAnswer || locked }">
+              <textarea
+                ref="otherField"
+                v-model="otherText"
+                rows="1"
+                autocomplete="off"
+                class="ask-replies__other-input"
+                :disabled="!canAnswer || locked"
+                :placeholder="t('ask.replies.otherPlaceholder')"
+                :aria-label="t('ask.replies.otherPlaceholder')"
+                @input="fitOther"
+                @keydown="onOtherKey"
+              />
+              <BaseButton
+                class="ask-replies__other-send"
+                kind="ghost"
+                size="sm"
+                icon="mdi-arrow-up"
+                :disabled="!canAnswer || locked || !otherText.trim()"
+                :aria-label="t('ask.replies.otherSend')"
+                :title="t('ask.replies.otherSend')"
+                @click="sendOther"
+              />
+            </div>
+          </div>
         </div>
       </div>
-    </template>
+    </Transition>
     <!-- 先弹一下确认：撤错了，这道题就当着全房间的面重新长出选项，比多点一次麻烦。 -->
     <ConfirmDialog
       v-if="mine"
@@ -593,6 +600,7 @@ const recommended = (text: string) => text.endsWith(RECOMMENDED)
   background: none;
   border: 0;
   text-decoration: underline;
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 /* 被后来的动作盖过的那几句：13px、--muted，和撤回按钮同一档。它们说的是「你先前说
    过什么」，不是算数的答案，所以比上面那一条淡一档，但不消失。 */

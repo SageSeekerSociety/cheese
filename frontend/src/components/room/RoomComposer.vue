@@ -735,64 +735,80 @@ defineExpose({
     />
     <!-- 输入框上方只有一种提示条，同一时刻只有一条，贴在盒子顶上：语音没成、贴了一大段、
          @ 了不在频道里的人（外面从 `strip` 插槽交进来）。就地说，不弹窗；忽略它，正文原样留着。 -->
-    <Transition name="composer-strip">
-      <div v-if="voice.trouble.value" key="voice" class="composer-strip composer-strip--danger" role="status">
-        <v-icon size="16">{{
-          voice.trouble.value.kind === 'denied' ? 'mdi-microphone-off' : 'mdi-alert-circle-outline'
-        }}</v-icon>
-        <span class="composer-strip__text">
-          {{
-            voice.trouble.value.kind === 'denied'
-              ? t('work.room.composer.voice.denied')
-              : voice.trouble.value.message || t('work.room.composer.voice.failed')
-          }}
-        </span>
-        <button
-          type="button"
-          class="composer-strip__x"
-          :aria-label="t('work.room.composer.voice.dismiss')"
-          :title="t('work.room.composer.voice.dismiss')"
-          @click="voice.trouble.value = null"
-        >
-          <v-icon size="14">mdi-close</v-icon>
-        </button>
+    <Transition name="m-fold">
+      <div v-if="voice.trouble.value" key="voice" class="m-fold">
+        <div class="m-fold__inner">
+          <div class="composer-strip composer-strip--danger" role="status">
+            <v-icon size="16">{{
+              voice.trouble.value.kind === 'denied' ? 'mdi-microphone-off' : 'mdi-alert-circle-outline'
+            }}</v-icon>
+            <span class="composer-strip__text">
+              {{
+                voice.trouble.value.kind === 'denied'
+                  ? t('work.room.composer.voice.denied')
+                  : voice.trouble.value.message || t('work.room.composer.voice.failed')
+              }}
+            </span>
+            <button
+              type="button"
+              class="composer-strip__x pressable pressable--icon"
+              :aria-label="t('work.room.composer.voice.dismiss')"
+              :title="t('work.room.composer.voice.dismiss')"
+              @click="voice.trouble.value = null"
+            >
+              <v-icon size="14">mdi-close</v-icon>
+            </button>
+          </div>
+        </div>
       </div>
       <!-- A very long plain-text paste: offer to carry it as a file instead of
            flooding the box. Ignoring it keeps the text exactly as pasted. -->
-      <div v-else-if="longPaste" key="paste" class="composer-strip">
-        <v-icon size="16">mdi-file-document-outline</v-icon>
-        <span class="composer-strip__text">
-          {{ t('work.room.composer.longPaste.offer', { count: longPaste.text.length }) }}
-        </span>
-        <BaseButton kind="ghost" size="sm" @click="pasteAsAttachment('txt')">
-          {{ t('work.room.composer.longPaste.txt') }}
-        </BaseButton>
-        <BaseButton kind="ghost" size="sm" @click="pasteAsAttachment('md')">
-          {{ t('work.room.composer.longPaste.md') }}
-        </BaseButton>
-        <button
-          type="button"
-          class="composer-strip__x"
-          :aria-label="t('work.room.composer.longPaste.keep')"
-          :title="t('work.room.composer.longPaste.keep')"
-          @click="keepLongPaste"
-        >
-          <v-icon size="14">mdi-close</v-icon>
-        </button>
+      <div v-else-if="longPaste" key="paste" class="m-fold">
+        <div class="m-fold__inner">
+          <div class="composer-strip">
+            <v-icon size="16">mdi-file-document-outline</v-icon>
+            <span class="composer-strip__text">
+              {{ t('work.room.composer.longPaste.offer', { count: longPaste.text.length }) }}
+            </span>
+            <BaseButton kind="ghost" size="sm" @click="pasteAsAttachment('txt')">
+              {{ t('work.room.composer.longPaste.txt') }}
+            </BaseButton>
+            <BaseButton kind="ghost" size="sm" @click="pasteAsAttachment('md')">
+              {{ t('work.room.composer.longPaste.md') }}
+            </BaseButton>
+            <button
+              type="button"
+              class="composer-strip__x pressable pressable--icon"
+              :aria-label="t('work.room.composer.longPaste.keep')"
+              :title="t('work.room.composer.longPaste.keep')"
+              @click="keepLongPaste"
+            >
+              <v-icon size="14">mdi-close</v-icon>
+            </button>
+          </div>
+        </div>
       </div>
-      <div v-else-if="askingRecipient && heldFor" key="recipient" class="composer-strip" role="status">
-        <span class="composer-strip__text">
-          {{ t('work.room.composer.recipient.closedAsk', { name: heldFor.label }) }}
-        </span>
-        <BaseButton kind="ghost" size="sm" @click="sendToHeldMate">
-          {{ t('work.room.composer.recipient.closedAskAgent', { name: heldFor.label }) }}
-        </BaseButton>
-        <BaseButton kind="ghost" size="sm" @click="postAsDiscussion">
-          {{ t('work.room.composer.recipient.closedAskPost') }}
-        </BaseButton>
+      <div v-else-if="askingRecipient && heldFor" key="recipient" class="m-fold">
+        <div class="m-fold__inner">
+          <div class="composer-strip" role="status">
+            <span class="composer-strip__text">
+              {{ t('work.room.composer.recipient.closedAsk', { name: heldFor.label }) }}
+            </span>
+            <BaseButton kind="ghost" size="sm" @click="sendToHeldMate">
+              {{ t('work.room.composer.recipient.closedAskAgent', { name: heldFor.label }) }}
+            </BaseButton>
+            <BaseButton kind="ghost" size="sm" @click="postAsDiscussion">
+              {{ t('work.room.composer.recipient.closedAskPost') }}
+            </BaseButton>
+          </div>
+        </div>
       </div>
-      <div v-else-if="$slots.strip" key="outside" class="composer-strip composer-strip--slot">
-        <slot name="strip" />
+      <div v-else-if="$slots.strip" key="outside" class="m-fold">
+        <div class="m-fold__inner">
+          <div class="composer-strip composer-strip--slot">
+            <slot name="strip" />
+          </div>
+        </div>
       </div>
     </Transition>
     <!-- 攒着的待发批注逐条列在输入框上方：加了几处、分别是哪一处、要改什么，一眼看得全；
@@ -868,7 +884,7 @@ defineExpose({
         </template>
         <!-- 录音条：从麦克风的位置往左展开成一整行，说完了再收回麦克风。 -->
         <template #voice>
-          <Transition name="voice-grow" :duration="{ enter: 320, leave: 180 }">
+          <Transition name="voice-grow">
             <ComposerVoiceBar
               v-if="voiceOpen"
               :state="voice.state.value"
@@ -903,7 +919,7 @@ defineExpose({
 /* 待发篮和输入框之间那一道缝：`.composer` 是纯块级（没有 gap），不加这一条两块的
    描边会贴在一起，看着像一个盒子里挤了两块东西。只给篮子加，别动 `.composer`——
    上面那条提示条是贴着输入框圆角顶的，拉开缝那对圆角就不成立了。 */
-.composer-pending {
+.composer-pending :deep(.pending) {
   margin-bottom: 8px;
 }
 /* 输入框上方的提示条：贴在盒子顶上的一片，安静的底。同一时刻只有一条（模板里是
@@ -948,27 +964,12 @@ defineExpose({
   border-radius: var(--radius-sm);
   color: inherit;
   cursor: pointer;
-  transition: background-color var(--dur-quick) var(--ease-standard);
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    transform var(--dur-quick) var(--ease-out);
 }
 .composer-strip__x:hover {
   background: var(--fill-2);
-}
-/* 长出来、收回去都是高度过渡（0fr → 1fr 那一招在 Transition 里换成 max-height 不行：
-   高度不定），这里只动透明度和一点位移，离场快一档。 */
-.composer-strip-enter-active {
-  transition:
-    opacity var(--dur-base) var(--ease-out),
-    transform var(--dur-base) var(--ease-out);
-}
-.composer-strip-leave-active {
-  transition:
-    opacity var(--dur-quick) var(--ease-in),
-    transform var(--dur-quick) var(--ease-in);
-}
-.composer-strip-enter-from,
-.composer-strip-leave-to {
-  opacity: 0;
-  transform: translateY(4px);
 }
 /* 输入区是一个控件。原来输入框和几颗按钮各自浮在页面上，读起来是几个零件而不是
    一件东西——一个圆角描边就把它们收成一块，顺带替掉了上面那条 divider。 */
@@ -991,17 +992,24 @@ defineExpose({
    第二像素靠 box-shadow 加，不靠 border-width——后者会改盒子尺寸，把输入框顶一下。
    这条排在 :focus-within 后面：拖进来的时候光标通常就在输入框里，两条同权，后面
    的赢。 */
-/* 录音条从麦克风的位置往左展开成整行（320ms 减速），说完了 180ms 加速收回麦克风。
+/* 录音条从麦克风的位置往左展开成整行，说完了快一档收回麦克风。
    收起时的形状就是麦克风那一格：28px 宽，贴着右边。 */
 .voice-grow-enter-active :deep(.voice-bar__body) {
   transition:
     clip-path var(--dur-slow) var(--ease-out),
-    opacity 120ms var(--ease-out);
+    opacity var(--dur-press) var(--ease-out);
 }
 .voice-grow-leave-active :deep(.voice-bar__body) {
   transition:
-    clip-path 180ms var(--ease-in),
-    opacity 180ms var(--ease-in);
+    clip-path var(--dur-quick) var(--ease-in),
+    opacity var(--dur-quick) var(--ease-in);
+}
+/* 动的是里面那一层，外面这层只报时长：Vue 从它身上读多久算完，减弱动效时跟着归零。 */
+.voice-grow-enter-active {
+  transition: opacity var(--dur-slow);
+}
+.voice-grow-leave-active {
+  transition: opacity var(--dur-quick);
 }
 .voice-grow-enter-from :deep(.voice-bar__body),
 .voice-grow-leave-to :deep(.voice-bar__body) {

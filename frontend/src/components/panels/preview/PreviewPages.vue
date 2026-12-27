@@ -992,12 +992,14 @@ onBeforeUnmount(() => {
         @click.stop="emit('mark', mark.id)"
       />
       <!-- The spot the reader just pointed at. -->
-      <span
-        v-if="marked && marked.page === slot.number"
-        class="pv__pin"
-        :style="{ left: `${marked.x * 100}%`, top: `${marked.y * 100}%` }"
-        aria-hidden="true"
-      />
+      <Transition name="m-fade">
+        <span
+          v-if="marked && marked.page === slot.number"
+          class="pv__pin"
+          :style="{ left: `${marked.x * 100}%`, top: `${marked.y * 100}%` }"
+          aria-hidden="true"
+        />
+      </Transition>
     </div>
   </div>
 </template>

@@ -14,6 +14,7 @@ import { computed, ref } from 'vue'
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 import UserRef from '@/components/common/UserRefLink.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 import { relTime } from '@/lib/relTime'
 
@@ -277,45 +278,49 @@ const fieldValue = (name: string) => props.values[name] ?? ''
                     </template>
                   </div>
                 </div>
-                <pre v-if="opened[server.name] === 'log' && server.run" class="mcp-log" data-testid="mcp-log">{{
-                  server.run.log.join('\n')
-                }}</pre>
-                <div v-if="opened[server.name] === 'values'" class="mcp-vars">
-                  <div v-for="variable in server.variables" :key="variable.name" class="mcp-var">
-                    <span class="t-meta mcp-var__name">{{ variable.name }}</span>
-                    <v-text-field
-                      :model-value="fieldValue(variable.name)"
-                      type="password"
-                      autocomplete="off"
-                      density="compact"
-                      variant="outlined"
-                      hide-details
-                      class="mcp-var__input"
-                      :aria-label="variable.name"
-                      :placeholder="variable.set ? t('work.mcp.valueSet') : ''"
-                      @update:model-value="(value) => emit('update:value', { name: variable.name, value })"
-                      @keydown.enter="emit('save', variable.name)"
-                    />
-                    <BaseButton
-                      kind="secondary"
-                      size="sm"
-                      :disabled="!fieldValue(variable.name).trim()"
-                      :loading="busy === variable.name"
-                      @click="emit('save', variable.name)"
-                    >
-                      {{ t('work.mcp.action.save') }}
-                    </BaseButton>
-                    <BaseButton v-if="variable.set" kind="ghost" size="sm" @click="emit('clear', variable.name)">
-                      {{ t('work.mcp.action.clear') }}
-                    </BaseButton>
-                    <span v-if="variable.set && variable.updated_by" class="t-meta">
-                      <i18n-t scope="global" keypath="work.mcp.valueSetBy" tag="span">
-                        <template #name><UserRef :handle="variable.updated_by" /></template>
-                        <template #when>{{ relTime(variable.updated_at) }}</template>
-                      </i18n-t>
-                    </span>
+                <FoldTransition :open="opened[server.name] === 'log' && !!server.run">
+                  <div class="mcp-more">
+                    <pre class="mcp-log" data-testid="mcp-log">{{ server.run?.log.join('\n') }}</pre>
                   </div>
-                </div>
+                </FoldTransition>
+                <FoldTransition :open="opened[server.name] === 'values'">
+                  <div class="mcp-more mcp-vars">
+                    <div v-for="variable in server.variables" :key="variable.name" class="mcp-var">
+                      <span class="t-meta mcp-var__name">{{ variable.name }}</span>
+                      <v-text-field
+                        :model-value="fieldValue(variable.name)"
+                        type="password"
+                        autocomplete="off"
+                        density="compact"
+                        variant="outlined"
+                        hide-details
+                        class="mcp-var__input"
+                        :aria-label="variable.name"
+                        :placeholder="variable.set ? t('work.mcp.valueSet') : ''"
+                        @update:model-value="(value) => emit('update:value', { name: variable.name, value })"
+                        @keydown.enter="emit('save', variable.name)"
+                      />
+                      <BaseButton
+                        kind="secondary"
+                        size="sm"
+                        :disabled="!fieldValue(variable.name).trim()"
+                        :loading="busy === variable.name"
+                        @click="emit('save', variable.name)"
+                      >
+                        {{ t('work.mcp.action.save') }}
+                      </BaseButton>
+                      <BaseButton v-if="variable.set" kind="ghost" size="sm" @click="emit('clear', variable.name)">
+                        {{ t('work.mcp.action.clear') }}
+                      </BaseButton>
+                      <span v-if="variable.set && variable.updated_by" class="t-meta">
+                        <i18n-t scope="global" keypath="work.mcp.valueSetBy" tag="span">
+                          <template #name><UserRef :handle="variable.updated_by" /></template>
+                          <template #when>{{ relTime(variable.updated_at) }}</template>
+                        </i18n-t>
+                      </span>
+                    </div>
+                  </div>
+                </FoldTransition>
               </li>
             </ul>
           </section>
@@ -377,9 +382,13 @@ const fieldValue = (name: string) => props.values[name] ?? ''
   align-items: center;
 }
 
-.mcp-log,
-.mcp-vars {
+/* 行距 8px 挪进摊开的那一块里：留在外面的话，刚一点开整行先跳 8px 再长。 */
+.mcp-row > :deep(.m-fold) {
   grid-column: 1 / -1;
+  margin-top: -8px;
+}
+.mcp-more {
+  padding-top: 8px;
 }
 
 .mcp-row__name {

@@ -824,11 +824,13 @@ void openPlace()
     <!-- 桌面上它在对话那一格里（页面这一格只放页头）。 -->
     <Teleport v-if="!selectedTopic" :to="conversationTarget" :disabled="!conversationTarget">
       <div class="room-state flex-grow-1 d-flex align-center justify-center">
-        <v-progress-circular v-if="resolving || redirecting" indeterminate color="primary" />
-        <div v-else class="text-center">
-          <div class="t-body c-muted">{{ t('work.topic.notFound') }}</div>
-          <div class="t-meta mt-1">{{ t('work.topic.notFoundHint') }}</div>
-        </div>
+        <Transition name="m-reveal">
+          <v-progress-circular v-if="resolving || redirecting" indeterminate color="primary" />
+          <div v-else class="text-center">
+            <div class="t-body c-muted">{{ t('work.topic.notFound') }}</div>
+            <div class="t-meta mt-1">{{ t('work.topic.notFoundHint') }}</div>
+          </div>
+        </Transition>
       </div>
     </Teleport>
 
@@ -879,8 +881,10 @@ void openPlace()
 
       <Teleport v-if="taskId && !currentTask" :to="conversationTarget" :disabled="!conversationTarget">
         <div class="task-state room-state flex-grow-1">
-          <v-progress-circular v-if="taskLoading" indeterminate color="primary" size="24" />
-          <span v-else class="t-body c-muted">{{ taskLoadError ?? t('work.task.notFound') }}</span>
+          <Transition name="m-reveal">
+            <v-progress-circular v-if="taskLoading" indeterminate color="primary" size="24" />
+            <span v-else class="t-body c-muted">{{ taskLoadError ?? t('work.task.notFound') }}</span>
+          </Transition>
         </div>
       </Teleport>
       <!-- 手机：支线是一整页，← 回到频道。 -->

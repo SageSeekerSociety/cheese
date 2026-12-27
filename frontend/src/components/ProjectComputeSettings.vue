@@ -12,6 +12,7 @@ import EnvironmentPicker from './EnvironmentPicker.vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
 import SettingsRow from '@/components/base/SettingsRow.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 
 defineProps<{
   projectId: string
@@ -47,16 +48,16 @@ const agents = (count: number) => t('work.projectMachine.agents', { count })
         </div>
       </SettingsRow>
       <p class="t-body c-muted mt-1 mb-2">{{ t('work.projectMachine.hint') }}</p>
-      <EnvironmentPicker
-        v-if="editing"
-        class="mt-2"
-        :current="state.default"
-        :devices="state.devices"
-        :specs="state.specs"
-        :busy="busy"
-        @select="(env) => emit('save', env)"
-        @cancel="emit('toggle')"
-      />
+      <FoldTransition :open="editing">
+        <EnvironmentPicker
+          :current="state.default"
+          :devices="state.devices"
+          :specs="state.specs"
+          :busy="busy"
+          @select="(env) => emit('save', env)"
+          @cancel="emit('toggle')"
+        />
+      </FoldTransition>
 
       <div class="distribution" data-testid="project-distribution">
         <div class="distribution-title">{{ t('work.projectMachine.distribution') }}</div>

@@ -11,6 +11,7 @@ import { sameEnvironment } from '../lib/environment'
 import { responseText } from '../lib/noticeText'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 
 const props = defineProps<{
   current: Environment | null
@@ -57,29 +58,31 @@ function submit() {
         <span class="env-hint">{{ t('compute.env.sandboxHint') }}</span>
       </span>
     </label>
-    <fieldset v-if="kind === 'sandbox'" class="env-sub">
-      <legend class="env-legend">{{ t('compute.env.specHeading') }}</legend>
-      <label
-        v-for="s in specs"
-        :key="s.spec"
-        :for="`${uid}-spec-${s.spec}`"
-        class="env-row"
-        :data-testid="`env-spec-${s.spec}`"
-      >
-        <input
-          :id="`${uid}-spec-${s.spec}`"
-          v-model="spec"
-          type="radio"
-          name="env-spec"
-          :value="s.spec"
-          :disabled="busy"
-        />
-        <span class="env-body">
-          <span class="env-label">{{ s.label }}</span>
-          <span v-if="s.description" class="env-hint">{{ responseText(s, 'description') }}</span>
-        </span>
-      </label>
-    </fieldset>
+    <FoldTransition :open="kind === 'sandbox'">
+      <fieldset class="env-sub">
+        <legend class="env-legend">{{ t('compute.env.specHeading') }}</legend>
+        <label
+          v-for="s in specs"
+          :key="s.spec"
+          :for="`${uid}-spec-${s.spec}`"
+          class="env-row"
+          :data-testid="`env-spec-${s.spec}`"
+        >
+          <input
+            :id="`${uid}-spec-${s.spec}`"
+            v-model="spec"
+            type="radio"
+            name="env-spec"
+            :value="s.spec"
+            :disabled="busy"
+          />
+          <span class="env-body">
+            <span class="env-label">{{ s.label }}</span>
+            <span v-if="s.description" class="env-hint">{{ responseText(s, 'description') }}</span>
+          </span>
+        </label>
+      </fieldset>
+    </FoldTransition>
 
     <label :for="`${uid}-self_hosted`" class="env-row" data-testid="env-self_hosted">
       <input
@@ -97,31 +100,35 @@ function submit() {
         }}</span>
       </span>
     </label>
-    <fieldset v-if="kind === 'self_hosted'" class="env-sub">
-      <legend class="env-legend">{{ t('compute.env.whichDevice') }}</legend>
-      <label
-        v-for="device in devices"
-        :key="device.device_id"
-        :for="`${uid}-device-${device.device_id}`"
-        class="env-row"
-        :data-testid="`env-device-${device.device_id}`"
-      >
-        <input
-          :id="`${uid}-device-${device.device_id}`"
-          v-model="deviceId"
-          type="radio"
-          name="env-device"
-          :value="device.device_id"
-          :disabled="busy || !device.owned"
-        />
-        <span class="env-body">
-          <span class="env-label">{{ device.name }}</span>
-          <span class="env-hint">{{
-            device.owned ? t(device.online ? 'compute.env.online' : 'compute.env.offline') : t('compute.env.ownerOnly')
-          }}</span>
-        </span>
-      </label>
-    </fieldset>
+    <FoldTransition :open="kind === 'self_hosted'">
+      <fieldset class="env-sub">
+        <legend class="env-legend">{{ t('compute.env.whichDevice') }}</legend>
+        <label
+          v-for="device in devices"
+          :key="device.device_id"
+          :for="`${uid}-device-${device.device_id}`"
+          class="env-row"
+          :data-testid="`env-device-${device.device_id}`"
+        >
+          <input
+            :id="`${uid}-device-${device.device_id}`"
+            v-model="deviceId"
+            type="radio"
+            name="env-device"
+            :value="device.device_id"
+            :disabled="busy || !device.owned"
+          />
+          <span class="env-body">
+            <span class="env-label">{{ device.name }}</span>
+            <span class="env-hint">{{
+              device.owned
+                ? t(device.online ? 'compute.env.online' : 'compute.env.offline')
+                : t('compute.env.ownerOnly')
+            }}</span>
+          </span>
+        </label>
+      </fieldset>
+    </FoldTransition>
 
     <div class="env-actions">
       <BaseButton kind="secondary" size="sm" :disabled="busy" data-testid="env-cancel" @click="emit('cancel')">{{
@@ -144,10 +151,14 @@ function submit() {
 .env-picker {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+}
+/* 间距由每一块自己带着，不写成 gap：收起来的那一块收完时不会多剩一道缝。 */
+.env-picker > .m-fold + .env-row,
+.env-picker > .env-row + .env-row {
+  margin-top: 4px;
 }
 .env-sub {
-  margin: 0 0 0 24px;
+  margin: 4px 0 0 24px;
   padding: 0;
   border: 0;
 }
@@ -164,6 +175,7 @@ function submit() {
   border-radius: var(--radius-md);
   font-size: 13px;
   cursor: pointer;
+  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 .env-row:hover {
   background: var(--fill);
@@ -183,6 +195,7 @@ function submit() {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+  margin-top: 4px;
   padding: 8px;
 }
 </style>

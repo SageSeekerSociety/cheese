@@ -7,6 +7,8 @@ import type { DocPeer } from '../../../composables/useDocCollab'
 
 import { computed } from 'vue'
 
+import { pinLeaving } from '@/utils/motion'
+
 import CheeseAvatar from '../../CheeseAvatar.vue'
 import UserAvatar from '../../common/UserAvatar.vue'
 
@@ -39,7 +41,7 @@ const more = computed(() => people.value.length - shown.value.length)
 
 <template>
   <div class="doc-presence">
-    <div v-if="shown.length" class="doc-presence__faces">
+    <TransitionGroup tag="div" name="m-list" class="doc-presence__faces" @before-leave="pinLeaving">
       <span
         v-for="peer in shown"
         :key="peer.handle"
@@ -56,8 +58,8 @@ const more = computed(() => people.value.length - shown.value.length)
           :alt="displayName(peer)"
         />
       </span>
-      <span v-if="more > 0" class="doc-presence__more">+{{ more }}</span>
-    </div>
+      <span v-if="more > 0" key="more" class="doc-presence__more">+{{ more }}</span>
+    </TransitionGroup>
   </div>
 </template>
 
@@ -68,6 +70,7 @@ const more = computed(() => people.value.length - shown.value.length)
   gap: 8px;
 }
 .doc-presence__faces {
+  position: relative;
   display: inline-flex;
   align-items: center;
 }

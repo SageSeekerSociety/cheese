@@ -7,45 +7,45 @@
   <div>
     <!-- Once the mail is out the form has done its job, so it gives way to
          what happens next rather than staying up with a banner over it. -->
-    <template v-if="sent">
-      <AccountHeading :title="t('account.recover.sentTitle')" :lede="t('account.recover.sent')" />
-      <BaseButton block kind="primary" size="lg" to="/account/signin" class="account-submit">
-        {{ t('account.backToSignIn') }}
-      </BaseButton>
-    </template>
-
-    <template v-else>
-      <AccountHeading :title="t('account.recover.title')" :lede="t('account.recover.lede')" />
-
-      <v-alert v-if="error" type="error" variant="tonal" density="comfortable" class="mb-6">
-        {{ error }}
-      </v-alert>
-
-      <v-form @submit.prevent="submit">
-        <AccountField :label="t('account.recover.email')" input-id="recover-email">
-          <v-text-field
-            id="recover-email"
-            v-model="email"
-            autocomplete="email"
-            autocapitalize="none"
-            autocorrect="off"
-            spellcheck="false"
-            name="email"
-            type="email"
-            v-bind="emailProps"
-          />
-        </AccountField>
-
-        <BaseButton block kind="primary" size="lg" type="submit" class="account-submit" :loading="submitting">
-          {{ t('account.recover.submit') }}
+    <Transition name="m-swap" mode="out-in">
+      <div v-if="sent" key="sent">
+        <AccountHeading :title="t('account.recover.sentTitle')" :lede="t('account.recover.sent')" />
+        <BaseButton block kind="primary" size="lg" to="/account/signin" class="account-submit">
+          {{ t('account.backToSignIn') }}
         </BaseButton>
+      </div>
 
-        <p class="account-foot">
-          {{ t('account.recover.rememberPassword') }}
-          <NavLink to="/account/signin" class="account-link">{{ t('account.backToSignIn') }}</NavLink>
-        </p>
-      </v-form>
-    </template>
+      <div v-else key="form">
+        <AccountHeading :title="t('account.recover.title')" :lede="t('account.recover.lede')" />
+
+        <FoldAlert :text="error" class="mb-6" />
+
+        <v-form @submit.prevent="submit">
+          <AccountField :label="t('account.recover.email')" input-id="recover-email">
+            <v-text-field
+              id="recover-email"
+              v-model="email"
+              autocomplete="email"
+              autocapitalize="none"
+              autocorrect="off"
+              spellcheck="false"
+              name="email"
+              type="email"
+              v-bind="emailProps"
+            />
+          </AccountField>
+
+          <BaseButton block kind="primary" size="lg" type="submit" class="account-submit" :loading="submitting">
+            {{ t('account.recover.submit') }}
+          </BaseButton>
+
+          <p class="account-foot">
+            {{ t('account.recover.rememberPassword') }}
+            <NavLink to="/account/signin" class="account-link">{{ t('account.backToSignIn') }}</NavLink>
+          </p>
+        </v-form>
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -60,6 +60,7 @@ import AccountField from '@/components/account/AccountField.vue'
 import AccountHeading from '@/components/account/AccountHeading.vue'
 import BaseButton from '@/components/base/BaseButton.vue'
 import NavLink from '@/components/common/NavLink.vue'
+import FoldAlert from '@/components/motion/FoldAlert.vue'
 import { t } from '@/i18n'
 import { toTypedSchema } from '@/lib/zodTypedSchema'
 

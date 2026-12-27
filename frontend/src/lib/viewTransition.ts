@@ -11,6 +11,8 @@ import type { Router } from 'vue-router'
 
 import { nextTick } from 'vue'
 
+import { reducedMotion } from '@/utils/motion'
+
 interface ViewTransitionHandle {
   ready: Promise<void>
   finished: Promise<void>
@@ -50,6 +52,30 @@ export function withViewTransition(update: () => unknown): void {
       await nextTick()
     })
   )
+}
+
+/**
+ * 深浅色切换：整页一起从旧的淡到新的，任何宽度都做。
+ *
+ * 不靠各处自己的颜色过渡：写了 transition 的按钮会慢慢变、没写的背景已经跳过去了，
+ * 一屏里分好几拍。切换的那一刻先把它们全关掉（`.theme-switching`，见 style.css），
+ * 只淡这两张快照。
+ */
+export function withThemeTransition(update: () => void): void {
+  const start = typeof document === 'undefined' ? undefined : (document as VTDocument).startViewTransition
+  if (typeof start !== 'function' || reducedMotion()) {
+    update()
+    return
+  }
+  const root = document.documentElement
+  root.classList.add('theme-switching')
+  const handle = start.call(document, async () => {
+    update()
+    await nextTick()
+  })
+  quiet(handle)
+  const end = () => root.classList.remove('theme-switching')
+  handle.finished.then(end, end)
 }
 
 /**

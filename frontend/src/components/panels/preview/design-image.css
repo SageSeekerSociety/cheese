@@ -32,6 +32,7 @@
   top: 40px;
   right: 10px;
   z-index: 6;
+  transform-origin: top right;
   display: flex;
   flex-direction: column;
   gap: 10px;

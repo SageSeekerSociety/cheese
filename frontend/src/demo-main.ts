@@ -9,6 +9,7 @@
 import '@/styles/content.scss'
 import '@/styles/fonts.css'
 import './style.css'
+import '@/styles/motion.css'
 
 import type { Component } from 'vue'
 

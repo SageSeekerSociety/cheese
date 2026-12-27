@@ -179,6 +179,12 @@ defineExpose({
      让出安全区，两者各自让开。桌面和没有安全区的设备上 `env()` 是 0，形状不变。 */
   padding-top: env(safe-area-inset-top, 0px);
   padding-bottom: env(safe-area-inset-bottom, 0px);
+  animation: rt-editor-full var(--dur-base) var(--ease-out);
+}
+@keyframes rt-editor-full {
+  from {
+    opacity: 0;
+  }
 }
 .rt-editor.is-fullscreen .rt-editor__body {
   padding: 24px max(16px, calc((100% - 760px) / 2));

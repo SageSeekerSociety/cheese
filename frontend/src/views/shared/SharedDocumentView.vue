@@ -9,20 +9,22 @@
       <div v-else-if="!doc" class="d-flex justify-center py-10" role="status">
         <v-progress-circular indeterminate color="primary" />
       </div>
-      <template v-else>
-        <h1 class="t-page-title shared-title">{{ doc.title || t('work.room.doc.untitled') }}</h1>
-        <p class="t-meta-read shared-meta">{{ t('publicSite.sharedDoc.updated', { time: updated }) }}</p>
-        <MarkdownView class="md-content t-reading" :source="doc.content" />
-        <footer class="shared-colophon">
-          <span>{{ colophonText }}</span>
-          <NavLink v-if="invite" :to="invite.to" class="shared-colophon__link" data-testid="colophon-invite">
-            {{ t('publicSite.sharedDoc.colophon.enter') }} →
-          </NavLink>
-          <NavLink v-else to="/" class="shared-colophon__link"
-            >{{ t('publicSite.sharedDoc.colophon.enter') }} →</NavLink
-          >
-        </footer>
-      </template>
+      <Transition v-else name="m-fade" appear>
+        <div>
+          <h1 class="t-page-title shared-title">{{ doc.title || t('work.room.doc.untitled') }}</h1>
+          <p class="t-meta-read shared-meta">{{ t('publicSite.sharedDoc.updated', { time: updated }) }}</p>
+          <MarkdownView class="md-content t-reading" :source="doc.content" />
+          <footer class="shared-colophon">
+            <span>{{ colophonText }}</span>
+            <NavLink v-if="invite" :to="invite.to" class="shared-colophon__link" data-testid="colophon-invite">
+              {{ t('publicSite.sharedDoc.colophon.enter') }} →
+            </NavLink>
+            <NavLink v-else to="/" class="shared-colophon__link"
+              >{{ t('publicSite.sharedDoc.colophon.enter') }} →</NavLink
+            >
+          </footer>
+        </div>
+      </Transition>
     </article>
   </main>
 </template>
