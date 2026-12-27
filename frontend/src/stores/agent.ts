@@ -354,7 +354,7 @@ export function plainView(): AgentPanelView {
   }
 }
 
-/** 更早的话题怎么画：读回来的，只给看，不给撤销。 */
+/** 更早的话题怎么画：读回来的；草稿卡不给撤销，记忆卡和设置卡照它们自己的。 */
 export function earlierView() {
   const topics = agentThread.earlier.value
   const editsOf = (messages: AssistantMessage[]) => messages.flatMap((m) => m.edits ?? [])

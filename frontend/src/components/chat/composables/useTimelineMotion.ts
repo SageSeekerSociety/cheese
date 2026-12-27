@@ -10,6 +10,8 @@ import type { Ref } from 'vue'
 
 import { nextTick, reactive, ref, watch } from 'vue'
 
+import { reducedMotion } from '@/utils/motion'
+
 export interface TimelineMotionDeps {
   atBottom: Ref<boolean>
   hasNewer: Ref<boolean>
@@ -73,6 +75,7 @@ export function useTimelineMotion(deps: TimelineMotionDeps) {
   // 跳过去（设计系统 §9.2）。
   function collapseLeave(el: Element, done: () => void) {
     const row = el as HTMLElement
+    if (reducedMotion()) return done()
     let finished = false
     const finish = () => {
       if (finished) return
@@ -81,6 +84,9 @@ export function useTimelineMotion(deps: TimelineMotionDeps) {
     }
     row.style.height = `${row.offsetHeight}px`
     row.style.overflow = 'hidden'
+    row.style.transition = ['height', 'margin-top', 'padding-top', 'padding-bottom', 'opacity']
+      .map((name) => `${name} var(--dur-quick) var(--ease-in)`)
+      .join(', ')
     requestAnimationFrame(() => {
       row.style.height = '0'
       row.style.marginTop = '0'
@@ -89,7 +95,7 @@ export function useTimelineMotion(deps: TimelineMotionDeps) {
       row.style.opacity = '0'
     })
     row.addEventListener('transitionend', (ev) => ev.target === row && finish())
-    setTimeout(finish, 400) // transitionend 不来（减弱动效、元素被提前拿走）也得收尾
+    setTimeout(finish, 400) // transitionend 不来（这一栏被藏起来、元素被提前拿走）也得收尾
   }
 
   // 跳到某一条之后，让它闪一下：滚动停下来的那一刻，眼睛要知道落在哪一行。

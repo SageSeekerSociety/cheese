@@ -2,14 +2,16 @@
 import type { MyDevice } from '@/cx_types'
 import type { NoticeMessage } from '@/lib/noticeText'
 
-/** What the machine last said; its owner's only. `reason` is the sentence it said, in the `apiError` catalog. */
+/** What the machine last said; shown to those who manage it. `reason` is the sentence it said, in the `apiError`
+ *  catalog; `command` the one command that fixes it on the machine, or null where none does. */
 export interface DeviceSandbox {
   isolates: boolean
   reason: NoticeMessage | null
+  command: string | null
   checked_at: string
 }
 
-/** 「我的设备」里这台电脑说过的话；null 是还没被问过。 */
+/** 设备列表里这台电脑说过的话；null 是还没被问过，或看的人不管这台设备。 */
 export function sandboxOf(device: MyDevice): DeviceSandbox | null {
-  return (device as MyDevice & { sandbox?: DeviceSandbox | null }).sandbox ?? null
+  return device.sandbox ?? null
 }

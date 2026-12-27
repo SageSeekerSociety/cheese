@@ -3,8 +3,12 @@
   "addFailed": "添加失败",
   "addFailedBecause": "添加失败：{reason}",
   "added": "已将 {names} 添加到频道",
+  "askPrivate": "{names}不在这个频道，看不到这条消息，要把 TA 加进来吗？ | {names}不在这个频道，看不到这条消息，要把他们加进来吗？",
+  "askPrivateDoc": "{names}不在这个频道，打不开这份文档，要把 TA 加进来吗？ | {names}不在这个频道，打不开这份文档，要把他们加进来吗？",
+  "askPublic": "{names}不在这个频道，要把 TA 加进来吗？ | {names}不在这个频道，要把他们加进来吗？",
   "close": "关闭",
   "dismiss": "不添加",
+  "noPermission": "你没有添加频道成员的权限",
   "notInPrivate": "{names} 不在这个频道，看不到这条消息",
   "notInPrivateDoc": "{names} 不在这个频道，打不开这份文档",
   "notInPublic": "{names} 未加入这个频道"

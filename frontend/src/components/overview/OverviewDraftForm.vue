@@ -3,6 +3,8 @@
 // 材料由上一层放进资料库，AI 队友和以后的人都从那里读；这一层只收集和交出去。
 import { computed, ref } from 'vue'
 
+import { pinLeaving } from '@/utils/motion'
+
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseField from '@/components/base/BaseField.vue'
 import { t } from '@/i18n'
@@ -68,7 +70,7 @@ function start() {
     </BaseField>
 
     <div class="draft__files">
-      <ul v-if="files.length" class="draft__list">
+      <TransitionGroup v-if="files.length" tag="ul" name="m-list" class="draft__list" @before-leave="pinLeaving">
         <li v-for="file in files" :key="file.name" class="draft__file t-body">
           <span class="draft__name">{{ file.name }}</span>
           <BaseButton
@@ -79,7 +81,7 @@ function start() {
             @click="remove(file)"
           />
         </li>
-      </ul>
+      </TransitionGroup>
       <input
         ref="picker"
         type="file"
@@ -124,6 +126,7 @@ function start() {
   gap: 8px;
 }
 .draft__list {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 4px;

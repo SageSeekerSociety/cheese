@@ -33,7 +33,15 @@ const nameOf = (h: string) => h.toUpperCase()
 describe('teammates stopped on a failure nobody came back to', () => {
   it('lists the teammate a failure names, with its code and when it happened', () => {
     const lines = agentFailures([failure('cedar', 'login_expired', '2026-11-17T13:57:00Z')], new Set(), nameOf)
-    expect(lines).toEqual([{ handle: 'cedar', name: 'CEDAR', code: 'login_expired', since: '2026-11-17T13:57:00Z' }])
+    expect(lines).toEqual([
+      {
+        id: '2026-11-17T13:57:00Z',
+        handle: 'cedar',
+        name: 'CEDAR',
+        code: 'login_expired',
+        since: '2026-11-17T13:57:00Z',
+      },
+    ])
     expect(needsRelogin(lines[0])).toBe(true)
   })
 

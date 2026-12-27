@@ -128,6 +128,13 @@ _TOOL_ARG = {
     "cheese_task.state": "note",
     "cheese_web.fetch": "url",
     "cheese_web.search": "query",
+    # 记忆：动的是哪一条，说那一条的名字；翻一页说翻的是哪一份。别人的 private
+    # 那一条，名字的位置上读到的是 `privacy.HIDDEN`（`privacy.hidden_input`）。
+    "cheese_memory.list": "scope",
+    "cheese_memory.read": "name",
+    "cheese_memory.create": "name",
+    "cheese_memory.update": "name",
+    "cheese_memory.delete": "name",
     "cheese_decision": "text",
     "cheese_room.rename": "text",
     "cheese_notify": "title",

@@ -7,6 +7,7 @@ import LandingTopic from './LandingTopic.vue'
 import BrandScene from '@/components/account/brandScene/BrandScene.vue'
 import BaseButton from '@/components/base/BaseButton.vue'
 import NavLink from '@/components/common/NavLink.vue'
+import SlidingMark from '@/components/motion/SlidingMark.vue'
 import { t } from '@/i18n'
 
 // The page for the people who bring Cheese into an organisation — schools,
@@ -201,6 +202,7 @@ const trust = computed(() => [
         <p class="solutions-lead">{{ t('publicSite.solutions.lead') }}</p>
       </div>
       <div class="solutions-tabs" role="tablist" :aria-label="t('publicSite.solutions.tabsLabel')">
+        <SlidingMark class="solutions-mark" />
         <button
           v-for="item in solutions"
           :id="`solution-${item.id}`"
@@ -217,7 +219,7 @@ const trust = computed(() => [
           {{ item.label }}
         </button>
       </div>
-      <Transition name="solution-swap" mode="out-in">
+      <Transition name="m-swap" mode="out-in">
         <div
           id="solution-panel"
           :key="solution.id"

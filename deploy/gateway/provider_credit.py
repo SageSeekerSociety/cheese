@@ -86,11 +86,16 @@ _ROWS_KEY = "cheese_out_of_credit_rows"
 #              […] has reached the set usage limit … model service has been paused"}}
 #   OpenCode   429 FreeUsageLimitError "Free usage limit reached. Subscribe …"
 #   OpenAI     429 insufficient_quota; Anthropic 400 "credit balance is too low"
+#   Moark      400 {"error":"本月成员额度已用完，无法继续使用组织付费资源，请申请临时额度
+#              或调整成员额度后重试。"}: the platform is a member of an organisation
+#              on Moark and its monthly allowance there is spent. No code, no
+#              type: the sentence is all there is.
 # and "quota exhausted" for the ones whose wording was never captured (MiMo).
 # Not "quota exceeded": Gemini says that for its per-minute rate limit.
 _OUT_OF_CREDIT = re.compile(
     r"insufficient[ _](balance|quota|funds)"
     r"|余额不足|请充值|\[1113\]|\brecharge\b"
+    r"|成员额度已用完|组织付费资源"
     r"|exceeded_current_quota"
     r"|SetLimitExceeded"
     r"|FreeUsageLimitError"

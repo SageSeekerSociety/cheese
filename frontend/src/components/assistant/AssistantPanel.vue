@@ -24,14 +24,14 @@
 
     <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- only catches clicks on the links in the answers; Enter on a focused link fires the same click -->
     <div ref="scroller" class="ap__chat" @click="followLink" @scroll.passive="nearTop">
-      <button v-if="hasOlder" type="button" class="ap__older" @click="readBack(() => emit('older'))">
+      <button v-if="hasOlder" type="button" class="ap__older pressable" @click="readBack(() => emit('older'))">
         {{ t('tasks.assistant.olderTopics') }}
       </button>
       <section v-for="topic in earlier" :key="topic.id" class="ap__topic" :aria-label="topic.title">
         <button
           v-if="topic.earlier"
           type="button"
-          class="ap__older"
+          class="ap__older pressable"
           @click="readBack(() => emit('olderMessages', topic.id))"
         >
           {{ t('tasks.assistant.olderMessages') }}
@@ -57,6 +57,8 @@
               :proposals="m.proposals ?? []"
               :files="m.handed ?? []"
               :rules="m.rules ?? []"
+              @undo="(id, key) => emit('undo', id, key)"
+              @undo-all="(rows) => emit('undoAll', rows)"
               @download-file="(file) => emit('downloadFile', file)"
             >
               <template #text="{ text }">
@@ -79,7 +81,13 @@
           <p class="ap__text">{{ greeting ?? t('tasks.assistant.greeting') }}</p>
         </div>
         <div class="ap__starters">
-          <button v-for="s in starterList" :key="s" type="button" class="ap__starter" @click="emit('send', s)">
+          <button
+            v-for="s in starterList"
+            :key="s"
+            type="button"
+            class="ap__starter pressable"
+            @click="emit('send', s)"
+          >
             {{ s }}
           </button>
         </div>
@@ -88,7 +96,7 @@
       <button
         v-if="currentEarlier"
         type="button"
-        class="ap__older"
+        class="ap__older pressable"
         @click="readBack(() => emit('olderMessages', null))"
       >
         {{ t('tasks.assistant.olderMessages') }}
@@ -169,51 +177,59 @@
         </AssistantTurn>
       </div>
 
-      <p v-if="notice" class="ap__notice" role="status">
-        {{ notice }}
-        <NavLink
-          v-if="creditRefused"
-          :to="{ name: 'TeamsDetailCredits', params: { handle: personalTeamHandle } }"
-          class="ap__usage"
-          >{{ t('usage.viewUsage') }}</NavLink
-        >
-      </p>
+      <Transition name="m-fade">
+        <p v-if="notice" class="ap__notice" role="status">
+          {{ notice }}
+          <NavLink
+            v-if="creditRefused"
+            :to="{ name: 'TeamsDetailCredits', params: { handle: personalTeamHandle } }"
+            class="ap__usage"
+            >{{ t('usage.viewUsage') }}</NavLink
+          >
+        </p>
+      </Transition>
     </div>
 
     <footer class="ap__foot" :class="{ 'ap__foot--drop': dragOver }">
-      <Transition name="ap-strip">
-        <div v-if="voice.trouble.value" class="ap__strip" role="status">
-          <v-icon size="16">{{
-            voice.trouble.value.kind === 'denied' ? 'mdi-microphone-off' : 'mdi-alert-circle-outline'
-          }}</v-icon>
-          <span class="ap__strip-text">
-            {{
-              voice.trouble.value.kind === 'denied'
-                ? t('work.room.composer.voice.denied')
-                : voice.trouble.value.message || t('work.room.composer.voice.failed')
-            }}
-          </span>
-          <button
-            type="button"
-            class="ap__strip-x"
-            :aria-label="t('work.room.composer.voice.dismiss')"
-            :title="t('work.room.composer.voice.dismiss')"
-            @click="voice.trouble.value = null"
-          >
-            <v-icon size="14">mdi-close</v-icon>
-          </button>
+      <Transition name="m-fold">
+        <div v-if="voice.trouble.value" class="m-fold ap__strip-fold">
+          <div class="m-fold__inner">
+            <div class="ap__strip" role="status">
+              <v-icon size="16">{{
+                voice.trouble.value.kind === 'denied' ? 'mdi-microphone-off' : 'mdi-alert-circle-outline'
+              }}</v-icon>
+              <span class="ap__strip-text">
+                {{
+                  voice.trouble.value.kind === 'denied'
+                    ? t('work.room.composer.voice.denied')
+                    : voice.trouble.value.message || t('work.room.composer.voice.failed')
+                }}
+              </span>
+              <button
+                type="button"
+                class="ap__strip-x pressable pressable--icon"
+                :aria-label="t('work.room.composer.voice.dismiss')"
+                :title="t('work.room.composer.voice.dismiss')"
+                @click="voice.trouble.value = null"
+              >
+                <v-icon size="14">mdi-close</v-icon>
+              </button>
+            </div>
+          </div>
         </div>
       </Transition>
       <!-- The same box as the channel composer's: the chip row, the editor, the action row. -->
       <div class="ap__box">
-        <CiteMenu
-          v-if="cite.open.value"
-          ref="citeMenu"
-          class="ap__cite-menu"
-          :picker="cite"
-          :project="project"
-          :most="MOST_CITED"
-        />
+        <Transition name="m-pop">
+          <CiteMenu
+            v-if="cite.open.value"
+            ref="citeMenu"
+            class="ap__cite-menu"
+            :picker="cite"
+            :project="project"
+            :most="MOST_CITED"
+          />
+        </Transition>
         <AssistantContextRow
           :page="pageLabel"
           :page-off="pageOff"
@@ -267,7 +283,7 @@
           </template>
           <!-- The recording bar grows out of the microphone, as in the channel composer. -->
           <template #voice>
-            <Transition name="voice-grow" :duration="{ enter: 320, leave: 180 }">
+            <Transition name="voice-grow">
               <ComposerVoiceBar
                 v-if="voiceOpen"
                 :state="voice.state.value"
@@ -868,6 +884,7 @@ function nearTop() {
   bottom: calc(100% + 4px);
   left: 0;
   z-index: 3;
+  transform-origin: bottom left;
 }
 
 .ap__box:focus-within {
@@ -879,13 +896,17 @@ function nearTop() {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0 8px;
+  margin: 0 8px 8px;
   padding: 4px 4px 4px 12px;
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   background: var(--danger-wash);
   font-size: 13px;
   line-height: var(--lh-13);
   color: var(--danger-ink);
+}
+/* 抵掉这一列的间距，由里面那条带着：收完不会剩 8px 再一跳。 */
+.ap__strip-fold {
+  margin-bottom: -8px;
 }
 .ap__strip-text {
   flex: 1 1 auto;
@@ -904,36 +925,30 @@ function nearTop() {
   border-radius: var(--radius-sm);
   color: inherit;
   cursor: pointer;
-  transition: background-color var(--dur-quick) var(--ease-standard);
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    transform var(--dur-quick) var(--ease-out);
 }
 .ap__strip-x:hover {
   background: var(--fill-2);
-}
-.ap-strip-enter-active {
-  transition:
-    opacity var(--dur-base) var(--ease-out),
-    transform var(--dur-base) var(--ease-out);
-}
-.ap-strip-leave-active {
-  transition:
-    opacity var(--dur-quick) var(--ease-in),
-    transform var(--dur-quick) var(--ease-in);
-}
-.ap-strip-enter-from,
-.ap-strip-leave-to {
-  opacity: 0;
-  transform: translateY(4px);
 }
 /* 录音条从麦克风的位置往左展开成整行，说完了收回麦克风（同工作台输入框）。 */
 .voice-grow-enter-active :deep(.voice-bar__body) {
   transition:
     clip-path var(--dur-slow) var(--ease-out),
-    opacity 120ms var(--ease-out);
+    opacity var(--dur-press) var(--ease-out);
 }
 .voice-grow-leave-active :deep(.voice-bar__body) {
   transition:
-    clip-path 180ms var(--ease-in),
-    opacity 180ms var(--ease-in);
+    clip-path var(--dur-quick) var(--ease-in),
+    opacity var(--dur-quick) var(--ease-in);
+}
+/* 动的是里面那一层，外面这层只报时长：Vue 从它身上读多久算完，减弱动效时跟着归零。 */
+.voice-grow-enter-active {
+  transition: opacity var(--dur-slow);
+}
+.voice-grow-leave-active {
+  transition: opacity var(--dur-quick);
 }
 .voice-grow-enter-from :deep(.voice-bar__body),
 .voice-grow-leave-to :deep(.voice-bar__body) {

@@ -1,0 +1,150 @@
+/* 全站共用的几个动作（docs/design-system.md §9.3）。同一种变化用同一个名字，页面里写
+   `<Transition name="m-pop">` 就行，不各写一份时长和位移。
+
+   m-fade  原地出现、消失：提示、角标、加载好的内容
+   m-reveal 加载 → 内容：转圈、骨架当帧就走，内容淡入
+   m-pop   从触发它的地方长出来的浮层：菜单、选单、气泡（原点由 transform-origin 定）
+   m-dialog 对话框：在屏幕中央浮上来
+   m-swap  同一块地方换一份内容（配 mode="out-in"）
+   m-list  列表增删重排（<TransitionGroup>）：新来的淡入，走掉的淡出，其余的滑到新位置
+   m-fold  展开、收起：用 <FoldTransition>，不直接写
+
+   类名写三遍是为了优先级：元素自己常有一条管悬停颜色的 transition，同级时它会盖掉这里，
+   位移就没了过渡，看着是跳过去的。
+
+   减弱动效由 style.css 底部那条全局兜底管：时长压到接近 0，直接到位。 */
+
+/* ---- m-fade ---- */
+.m-fade-enter-active.m-fade-enter-active.m-fade-enter-active {
+  transition: opacity var(--dur-base) var(--ease-out);
+}
+.m-fade-leave-active.m-fade-leave-active.m-fade-leave-active {
+  transition: opacity var(--dur-quick) var(--ease-in);
+}
+.m-fade-enter-from.m-fade-enter-from.m-fade-enter-from,
+.m-fade-leave-to.m-fade-leave-to.m-fade-leave-to {
+  opacity: 0;
+}
+
+/* ---- m-reveal ----
+   旧的那一份不占着地方淡出：两份同时在场，内容会先被挤到下面再跳上来。 */
+.m-reveal-enter-active.m-reveal-enter-active.m-reveal-enter-active {
+  transition: opacity var(--dur-base) var(--ease-out);
+}
+.m-reveal-enter-from.m-reveal-enter-from.m-reveal-enter-from {
+  opacity: 0;
+}
+.m-reveal-leave-active.m-reveal-leave-active.m-reveal-leave-active {
+  display: none !important;
+}
+
+/* ---- m-pop、m-dialog ----
+   Vuetify 的菜单和对话框也走这两个名字（plugins/vuetify.ts）。外壳进出时不接点击：
+   正在收起的菜单不该挡住下面的按钮。 */
+.m-pop-enter-active.m-pop-enter-active.m-pop-enter-active,
+.m-dialog-enter-active.m-dialog-enter-active.m-dialog-enter-active {
+  transition:
+    opacity var(--dur-quick) var(--ease-out),
+    transform var(--dur-base) var(--ease-out);
+}
+.m-pop-leave-active.m-pop-leave-active.m-pop-leave-active,
+.m-dialog-leave-active.m-dialog-leave-active.m-dialog-leave-active {
+  pointer-events: none;
+  transition:
+    opacity var(--dur-press) var(--ease-in),
+    transform var(--dur-press) var(--ease-in);
+}
+.m-pop-enter-from.m-pop-enter-from.m-pop-enter-from,
+.m-pop-leave-to.m-pop-leave-to.m-pop-leave-to {
+  opacity: 0;
+  transform: scale(0.96);
+}
+.m-dialog-enter-from.m-dialog-enter-from.m-dialog-enter-from {
+  opacity: 0;
+  transform: translateY(8px) scale(0.98);
+}
+.m-dialog-leave-to.m-dialog-leave-to.m-dialog-leave-to {
+  opacity: 0;
+  transform: scale(0.98);
+}
+
+/* ---- m-swap ---- */
+.m-swap-enter-active.m-swap-enter-active.m-swap-enter-active {
+  transition:
+    opacity var(--dur-quick) var(--ease-out),
+    transform var(--dur-base) var(--ease-out);
+}
+.m-swap-leave-active.m-swap-leave-active.m-swap-leave-active {
+  transition: opacity var(--dur-press) var(--ease-in);
+}
+.m-swap-enter-from.m-swap-enter-from.m-swap-enter-from {
+  opacity: 0;
+  transform: translateY(4px);
+}
+.m-swap-leave-to.m-swap-leave-to.m-swap-leave-to {
+  opacity: 0;
+}
+
+/* ---- m-list ----
+   走掉的那一项脱离文档流，其余的才能在同一刻滑过去补位；列表容器要有定位，并挂上
+   `@before-leave="pinLeaving"`（utils/motion.ts），不然它会先跳到容器最前面。 */
+.m-list-move.m-list-move.m-list-move,
+.m-list-enter-active.m-list-enter-active.m-list-enter-active {
+  transition:
+    transform var(--dur-base) var(--ease-move),
+    opacity var(--dur-base) var(--ease-out);
+}
+.m-list-leave-active.m-list-leave-active.m-list-leave-active {
+  position: absolute;
+  box-sizing: border-box;
+  pointer-events: none;
+  transition: opacity var(--dur-press) var(--ease-in);
+}
+.m-list-enter-from.m-list-enter-from.m-list-enter-from {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+.m-list-leave-to.m-list-leave-to.m-list-leave-to {
+  opacity: 0;
+}
+
+/* ---- m-fold（components/motion/FoldTransition.vue） ---- */
+.m-fold {
+  display: grid;
+  /* 下限写 0：里面一个没有断点的长串不能把这一块撑宽。 */
+  grid-template-rows: 1fr;
+  grid-template-columns: minmax(0, 1fr);
+}
+.m-fold__inner {
+  min-width: 0;
+  min-height: 0;
+}
+.m-fold-enter-active {
+  transition:
+    grid-template-rows var(--dur-base) var(--ease-out),
+    opacity var(--dur-base) var(--ease-out);
+}
+.m-fold-leave-active {
+  transition:
+    grid-template-rows var(--dur-quick) var(--ease-in),
+    opacity var(--dur-quick) var(--ease-in);
+}
+/* 只在动的时候裁：平时裁的话，里面按钮的焦点环和投影会被切掉。 */
+.m-fold-enter-active > .m-fold__inner,
+.m-fold-leave-active > .m-fold__inner {
+  overflow: hidden;
+}
+.m-fold-enter-from,
+.m-fold-leave-to {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+/* 比一屏半还高的内容不过渡高度（FoldTransition 里量），只淡入淡出。 */
+.m-fold--plain.m-fold-enter-active,
+.m-fold--plain.m-fold-leave-active {
+  transition-property: opacity;
+}
+.m-fold--plain.m-fold-enter-from,
+.m-fold--plain.m-fold-leave-to {
+  grid-template-rows: 1fr;
+}

@@ -6,7 +6,7 @@
 set -euo pipefail
 
 # Box-local settings. dev sets CHEESE_BACKUP_HOURLY_DAYS here; a box without
-# the file (prod) keeps the plain RETENTION_DAYS prune below.
+# the file (the old RUC box) keeps the plain RETENTION_DAYS prune below.
 BACKUP_ENV="${CHEESE_BACKUP_ENV:-/home/nictheboy/ops/backup.env}"
 if [ -f "$BACKUP_ENV" ]; then
   # shellcheck disable=SC1090

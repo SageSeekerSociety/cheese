@@ -2,26 +2,20 @@
 
 `decode_answer` 只认两种形状的 JSON（`{"decisions": [...]}` 和裸的 `[...]`），
 `build_plan` 把调用方读好的旧记忆（`OldEntry`）和这串决定合成一份
-`MigrationPlan`。这一块判的是「这份计划搬不搬得动」：去处不合法、缺理由、目标文件
-不存在、private 升级进 team…… 每一条拒绝都点名**是哪一条、哪里不对**，因为这次
+`MigrationPlan`。这一块判的是「这份计划搬不搬得动」：去处不合法、缺理由、目标那条
+记忆不存在、private 升级进 team…… 每一条拒绝都点名**是哪一条、哪里不对**，因为这次
 迁移要人复核。
 
-形状和常量在 `plan.py`，要写的文件由 `layout.py` 码，报告在 `report.py`。
+形状和常量在 `plan.py`，要写的记忆由 `layout.py` 码，报告在 `report.py`。
 """
 
 import json
 
 from app.core.sentences import listing, say
-from app.domain.memory.files import (
-    INDEX_NAME,
-    MemoryFileScope,
-    MemoryType,
-    prefix_of,
-    valid_name,
-)
+from app.domain.memory.files import MemoryFileScope, MemoryType, clean_name, valid_name
 from app.domain.memory.migration_sources import OldEntry, Source, sources_digest
 
-from .layout import _lay_out
+from .layout import Existing, _lay_out
 from .plan import (
     _ALLOWED_TYPES,
     REASON_MAX,
@@ -29,6 +23,7 @@ from .plan import (
     Destination,
     MigrationError,
     MigrationPlan,
+    where_of,
 )
 
 
@@ -64,33 +59,29 @@ def build_plan(
     *,
     project_id: str,
     entries: list[OldEntry],
-    existing: dict[str, str],
+    existing: Existing,
     owners: list[str],
-    files: list[tuple[MemoryFileScope, str, str, int]],
     raw_decisions: list[dict],
 ) -> MigrationPlan:
     """决定 → 完整计划（要写什么 + 报告）。
 
-    `existing` 是路径（`team/x.md`）→ 正文，`files` 是每个作用域现有哪些文件
-    （作用域, 主人, 文件名, 版本）——包括那份 `MEMORY.md`。两者都由调用方从
-    `memory_files` 读出来，这里只看不读。`owners` 是**可以收 private 记忆的人**：
-    一棵还没写过的 `private/<handle>` 树是可以现建的，一个不在名单上的人不是
+    `existing` 是现在已经有的记忆：位置（`team/x`、`private/alice/y`）→ 那一条和
+    它的版本，由调用方从 `memory_files` 读出来，这里只看不读。`owners` 是**可以收
+    private 记忆的人**：一个还没有私人记忆的人可以现有，一个不在名单上的人不行
     ——那是把记忆写给一个不存在的人。
     """
     by_id = {entry.source_id: entry for entry in entries}
     if len(by_id) != len(entries):
         raise MigrationError(say("migrationDuplicateSource"))
-    decisions = _decisions(raw_decisions, by_id=by_id, owners=owners, files=files)
-    planned, indexes, suggestions = _lay_out(
-        decisions=decisions, existing=existing, files=files
-    )
+    decisions = _decisions(raw_decisions, by_id=by_id, owners=owners, existing=existing)
+    planned, suggestions = _lay_out(decisions=decisions, existing=existing)
     return MigrationPlan(
         project_id=project_id,
         sources=tuple(entries),
         decisions=tuple(decisions),
-        files=tuple(planned),
-        indexes=tuple(indexes),
+        memories=tuple(planned),
         suggestions=tuple(suggestions),
+        team_before=sum(1 for where in existing if where.startswith("team/")),
         sources_digest=sources_digest(entries),
         raw_decisions=tuple(raw_decisions),
     )
@@ -101,19 +92,15 @@ def _decisions(
     *,
     by_id: dict[str, OldEntry],
     owners: list[str],
-    files: list[tuple[MemoryFileScope, str, str, int]],
+    existing: Existing,
 ) -> list[Decision]:
     """一串原始决定 → 校验过的决定，**一条旧记忆都不许漏**。
 
-    `keep` 是「能写的地方」：`team` 永远可以（一个项目的 team 树是它本来就有的
-    那一棵，还没写过就是空的），`private/<handle>` 要么这个人已经在名单上、要么
-    他已经有一棵树。别的一律拒——写给一个不存在的人，和写错地方是同一种错。
+    `keep` 是「能写的地方」：`team` 永远可以（一个项目的 team 记忆还没写过就是
+    空的），`private/<handle>` 要这个人在名单上（名单里已经包括有私人记忆的人）。
+    别的一律拒——写给一个不存在的人，和写错地方是同一种错。
     """
-    keep = {"team"} | {f"private/{owner}" for owner in owners}
-    keep |= {prefix_of(scope, owner) for scope, owner, _, _ in files}
-    known_files = {
-        f"{prefix_of(scope, owner)}/{name}" for scope, owner, name, _ in files
-    }
+    keep = {"team"} | {where_of(MemoryFileScope.private, owner) for owner in owners}
     decisions: list[Decision] = []
     seen: set[str] = set()
     for item in raw:
@@ -123,8 +110,8 @@ def _decisions(
                 say("migrationTwoDestinations", source=decision.source_id)
             )
         seen.add(decision.source_id)
-        target = decision.target_path()
-        if decision.destination is Destination.merge and target not in known_files:
+        target = decision.target_where()
+        if decision.destination is Destination.merge and target not in existing:
             raise MigrationError(
                 say(
                     "migrationMergeTargetMissing",
@@ -134,9 +121,9 @@ def _decisions(
             )
         if (
             decision.destination in (Destination.team, Destination.private)
-            and target in known_files
+            and target in existing
         ):
-            # 新建一条撞上已经存在的文件，落笔就是**整份覆盖**——把那条记忆连同
+            # 新建一条撞上已经存在的那一条，落笔就是**整条覆盖**——把那条记忆连同
             # 别人写进去的东西一起换掉。这次迁移没有「覆盖」这个动作：要动一条已经
             # 存在的记忆，只有 merge。
             raise MigrationError(
@@ -210,7 +197,7 @@ def _one(
         source_id=source_id,
         destination=destination,
         reason=reason,
-        path=_slug(item, destination=destination, source_id=source_id),
+        name=_slug(item, destination=destination, source_id=source_id),
         owner=owner,
         scope=scope,
         type=kind,
@@ -223,14 +210,8 @@ def _one(
 
 
 def _slug(item: dict, *, destination: Destination, source_id: str) -> str:
-    """`path` / `name` 都当 slug 收，`.md` 后缀写了也认。"""
-    raw = str(item.get("path") or item.get("name") or "").strip()
-    if raw.endswith(".md"):
-        raw = raw[: -len(".md")]
-    if raw.upper() == INDEX_NAME[: -len(".md")]:
-        raise MigrationError(
-            say("migrationIntoIndex", source=source_id, index=INDEX_NAME)
-        )
+    """`name` 当 slug 收，`.md` 后缀写了也认（模型习惯这么写）。"""
+    raw = clean_name(str(item.get("name") or ""))
     if raw and not valid_name(raw):
         raise MigrationError(
             say("migrationNameNotKebab", source=source_id, name=repr(raw))
@@ -250,7 +231,7 @@ def _check(decision: Decision, *, entry: OldEntry, keep: set[str]) -> None:
         Destination.team,
         Destination.merge,
     ):
-        if decision.target_prefix() == "team":
+        if decision.target_scope() == "team":
             raise MigrationError(
                 say("migrationPersonalIntoTeam", source=decision.source_id)
             )
@@ -261,7 +242,7 @@ def _check(decision: Decision, *, entry: OldEntry, keep: set[str]) -> None:
     if decision.destination is Destination.suggest:
         return
     if decision.destination is Destination.merge:
-        # 并进去的那一段要有正文；目标文件的 type 说了算，不从这一条上取。
+        # 并进去的那一段要有正文；目标那条的 type 说了算，不从这一条上取。
         if not decision.body:
             raise MigrationError(say("migrationMergeNoBody", source=decision.source_id))
         return
@@ -281,8 +262,8 @@ def _check(decision: Decision, *, entry: OldEntry, keep: set[str]) -> None:
         raise MigrationError(say("migrationNoDescription", source=decision.source_id))
     if not decision.body:
         raise MigrationError(say("migrationNoBody", source=decision.source_id))
-    prefix = decision.target_prefix()
-    if prefix not in keep:
+    where = decision.target_scope()
+    if where not in keep:
         raise MigrationError(
-            say("migrationScopeMissing", source=decision.source_id, scope=prefix)
+            say("migrationScopeMissing", source=decision.source_id, scope=where)
         )

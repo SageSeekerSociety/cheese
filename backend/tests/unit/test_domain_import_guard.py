@@ -159,15 +159,6 @@ _EXEMPT: frozenset[tuple[str, str]] = frozenset(
         # 项目表、读额度。拆模块没有新增跨包的边，只是发起方从 chat.py 换成了
         # work_policy.py，所以按同一笔债入账。
         ("app.domain.agent.work_policy", "app.domain.project.repositories"),
-        # agent.memory_ledger 是从 agent.chat 里拆出来的那一块（这一间房的记忆
-        # 账：每轮对一次账、以及平台自己过一遍的整理）。它摸的三个 repository
-        # 正是原先 chat.py 那一组里跟着它走的：读话题表（这一间房是谁的）、读
-        # 项目表（整理的判据与项目的主人）、写 block（整理的结论说进总览那一行；
-        # block 领域没有 service 层，`platform_stats.pipeline` 那条注释讲的是同
-        # 一件事）。拆模块没有新增跨包的边，只是发起方从 chat.py 换成了
-        # memory_ledger.py，所以按同一笔债入账。
-        ("app.domain.agent.memory_ledger", "app.domain.project.repositories"),
-        ("app.domain.agent.memory_ledger", "app.domain.topic.repositories"),
         # agent.document.question 是文档里的芝士从 api/ 挪进来的那一块（每个问题
         # 带上的上下文）。它读房间最近的消息，读的是 block：block 领域没有
         # service 层，`platform_stats.pipeline` 那条注释讲的是同一件事。这条边在
@@ -237,7 +228,7 @@ _EXEMPT: frozenset[tuple[str, str]] = frozenset(
         ("app.domain.review.services._shared", "app.domain.project.repositories"),
         ("app.domain.review.services._shared", "app.domain.topic.repositories"),
         # --- room_task ---
-        # 任务是一条从房间里长出来的活，它落户时房间里要说的那两句（开一条支线的
+        # 任务是一条从房间里长出来的活，它落户时房间里要说的那两句（开一条讨论串的
         # 标题、这里开了一条活）由本包写。`block` 没有 service 层，只有 repository，
         # 和上面 thread 那条同形。2026-10-16 这批函数从 `topic.services` 搬来时
         # 发起方换了名字，被摸的 module 一个没多 —— 同一笔债挪了发起方。挪过来
@@ -261,7 +252,7 @@ _EXEMPT: frozenset[tuple[str, str]] = frozenset(
         ("app.domain.task.services", "app.domain.user.repositories"),
         ("app.domain.task.visibility_service", "app.domain.space.repositories"),
         ("app.domain.task.visibility_service", "app.domain.user.repositories"),
-        # --- thread --- 支线摘要要每条支线最后说的那一句：一次查询读一批块，
+        # --- thread --- 讨论串摘要要每条讨论串最后说的那一句：一次查询读一批块，
         # block 领域没有 service 层。
         ("app.domain.thread.reads", "app.domain.block.repositories"),
         # --- topic / topic_membership ---

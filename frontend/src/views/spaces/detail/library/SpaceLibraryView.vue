@@ -186,7 +186,7 @@ const pane = usePaneWidth('cheese.library.previewShare', detailRef)
               v-for="k in KINDS"
               :key="k"
               type="button"
-              class="slib__kind t-meta"
+              class="slib__kind t-meta pressable"
               :aria-pressed="kind === k"
               @click="kind = k"
             >
@@ -416,9 +416,6 @@ const pane = usePaneWidth('cheese.library.previewShare', detailRef)
   background: none;
   border: 1px solid var(--line-2);
   border-radius: var(--radius-pill);
-  transition:
-    background-color var(--dur-quick) var(--ease-standard),
-    color var(--dur-quick) var(--ease-standard);
 }
 
 .slib__kind:hover {

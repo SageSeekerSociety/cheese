@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.domain.memory.files_store import IndexSection, MemoryIndex
+from app.domain.memory.files_store import MemoryIndex
 from app.domain.prompts import build_session_opening, teaching_section
 from app.domain.task.protocol import Protocol, Teaching, resolve
 from app.domain.task.teaching import TeachingContext
@@ -32,10 +32,7 @@ GUIDE = {
 
 def _index(*lines: str) -> MemoryIndex:
     """A turn's L1 index, built by hand — the prompt only ever sees this shape."""
-    return MemoryIndex(
-        sections=[IndexSection(label="项目", prefix="team", text="\n".join(lines))],
-        warnings=[],
-    )
+    return MemoryIndex(team="\n".join(lines), notes=[])
 
 
 def _space(teaching=None) -> SimpleNamespace:
@@ -64,7 +61,7 @@ def _prompt(**kw) -> str:
     """一条新会话开场听到的项目现状（辅导学生那一段是现状，在开场快照里）。"""
     return build_session_opening(
         doc="DOC",
-        memory=_index("- [记忆](memory.md) — MEMORY"),
+        memory=_index("- `memory` (project) — MEMORY"),
         keeps_memory=True,
         **kw,
     ).text

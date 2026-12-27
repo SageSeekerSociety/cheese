@@ -39,7 +39,10 @@
       "title": "Memory",
       "saved": "Remembered",
       "changed": "Updated",
-      "forgotten": "Forgotten"
+      "forgotten": "Forgotten",
+      "undone": "Undone",
+      "cleared": "Content cleared",
+      "moved": "Changed afterwards, so it can no longer be undone"
     },
     "title": "Form changes",
     "created": "New draft",

@@ -14,10 +14,19 @@
 
 ## 准备
 
-1. **评测专用的网关 key**，放在 `~/.config/cheese-eval/key`（不进仓库）。它在 dev 网关上开，有预算上限，只能调芝士和评审用的模型。没有就在 dev 机器上用网关的管理 key 开一把：
+1. **评测专用的网关 key**，放在 `~/.config/cheese-eval/key`（不进仓库）。它在 dev 网关上开，有预算上限，只能调芝士和评审用的模型。网关只接受后端发来的写（`deploy/compose/gateway-proxy.cfg`），所以没有的话，在 dev 机器的后端容器里开一把：
 
    ```bash
-   ssh cheese-dev 'K=$(docker exec cheese-backend-1 printenv LLM_GATEWAY_ADMIN_KEY); curl -s -X POST -H "Authorization: Bearer $K" -H "Content-Type: application/json" http://172.17.0.1:4000/key/generate -d "{\"key_alias\":\"eval-personal-assistant\",\"models\":[\"deepseek-flash\",\"glm-5.2\"],\"max_budget\":30}"'
+   ssh cheese-dev 'docker exec -i cheese-backend-1 python -' <<'PY'
+   import os, httpx
+   r = httpx.post(
+       os.environ["LLM_GATEWAY_ADMIN_BASE"] + "/key/generate",
+       headers={"Authorization": "Bearer " + os.environ["LLM_GATEWAY_ADMIN_KEY"]},
+       json={"key_alias": "eval-personal-assistant", "models": ["deepseek-flash", "glm-5.2"], "max_budget": 30},
+   )
+   r.raise_for_status()
+   print(r.json()["key"])
+   PY
    ```
 
    评测从不拿网关的管理 key：平台要开的每把 key（个人的、授权判断的）都换成这一把，所以不会在 dev 网关上多出用户，也不会删掉 dev 正在用的 key。

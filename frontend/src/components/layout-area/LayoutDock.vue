@@ -14,9 +14,21 @@
  * applied on top of dockview's groups; the tabs and cell actions are ours, styled with
  * the product tokens.
  *
- * Space is not shared in proportion when the area resizes (`proportional-layout` off): a
- * cell with a width of its own is a low-priority view in dockview's terms and keeps that
- * width, and the other cells absorb the change, as a code editor's side bar does.
+ * A cell can float: it is a dockview floating group, a window over the grid that the reader
+ * moves by its title bar and resizes from its edges, kept wholly inside the area (also when
+ * the area shrinks). The panel keeps its instance, and a panel rendered always (an iframe, a
+ * terminal) is not even moved in the page. A floating group's title bar is dockview's own,
+ * blank: the area teleports the panel's title bar into it (`floatHead`). Docking it back
+ * reloads the layout with the panels kept (`reuseExistingPanels`), the panel in the place the
+ * area gives it (`homeOf`).
+ *
+ * Space is not shared by dockview's proportions (`proportional-layout` off): a cell with a
+ * width of its own (or, in a column, a height) keeps it in px, as a code editor's side bar and
+ * terminal do, and the other cells share what those leave by the weights in the arrangement
+ * (`keepShares`). Those weights change only when the reader drags a divider, a split is evened
+ * out or the cells are moved; the area resizing, a cell coming or going, a cell held to its own
+ * width or squeezed to its minimum leave them as they were, so the split comes back as it was
+ * once the room does, and a reload lays out the same split.
  */
 import 'dockview-vue/dist/styles/dockview.css'
 
@@ -31,8 +43,8 @@ import type {
   IDockviewPanelHeaderProps,
   IDockviewPanelProps,
 } from 'dockview-vue'
-import type { LayoutArrangement, LayoutCell, SplitDirection } from './arrangement'
-import type { CellSizing } from './dockviewJson'
+import type { LayoutArrangement, LayoutCell, LayoutNode, LayoutSplit, SplitDirection } from './arrangement'
+import type { CellSizing, FloatBox } from './dockviewJson'
 import type { LayoutPanelInfo } from './types'
 
 import { computed, markRaw, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
@@ -45,9 +57,13 @@ import {
   cellOfPanel,
   cellsOf,
   defaultWeights,
+  defaultWeightsAmong,
+  gridCellsOf,
   hasPlacementFault,
   hidesTabs,
   homeCell,
+  isSplit,
+  keepWeights,
   parentDirection,
   placedPanels,
   placePanel,
@@ -56,8 +72,9 @@ import {
   setCollapsed,
   spawnLanding,
   withCellIds,
+  withoutFloating,
 } from './arrangement'
-import { fromDockview, STRIP_SIZE, toDockview } from './dockviewJson'
+import { fitFloat, floatBoxes, fromDockview, STRIP_SIZE, toDockview, weight } from './dockviewJson'
 import LayoutAddMenu from './LayoutAddMenu.vue'
 import LayoutSignal from './LayoutSignal.vue'
 import { clampWidth } from './widths'
@@ -84,10 +101,19 @@ const props = defineProps<{
   maximized: string | null
   /** The width each panel with a width of its own should have now. */
   fixedWidths: Record<string, number>
+  /** The height each panel with a height of its own should have now. */
+  fixedHeights: Record<string, number>
   /** The page's default: double-clicking a divider gives its split these sizes back. */
   defaultArrangement: LayoutArrangement
-  /** Show this panel (and open its cell), or fold or open its cell; acted on once per `n`. */
-  request: { id: string; fold?: boolean; n: number } | null
+  /**
+   * Show this panel (and open its cell), fold or open its cell, or pop it out of the grid into
+   * a floating window and dock it back (`float`); acted on once per `n`.
+   */
+  request: { id: string; fold?: boolean; float?: boolean; n: number } | null
+  /** Where this panel floated last, if it has. */
+  floatBox: (id: string) => FloatBox | undefined
+  /** The arrangement with a panel that floated (and is now in no cell) back in its place. */
+  homeOf: (arrangement: LayoutArrangement, id: string) => LayoutArrangement
 }>()
 
 const emit = defineEmits<{
@@ -97,8 +123,8 @@ const emit = defineEmits<{
   shown: [id: string]
   /** The first arrangement is laid out; its hosts follow. */
   ready: []
-  /** The reader dragged the divider of a cell with a width of its own. */
-  resized: [id: string, width: number]
+  /** The reader dragged the divider of a cell with a width (or height) of its own. */
+  resized: [id: string, size: number, axis: 'width' | 'height']
   /** dockview maximized a cell, or let it go (also when something else ended it). */
   maximized: [id: string | null]
   /** The reader picked this panel's tab. */
@@ -111,6 +137,10 @@ const emit = defineEmits<{
   close: [id: string]
   /** The reader double-clicked the tab of a temporary panel. */
   keep: [id: string]
+  /** The title bar of the floating window this panel is the visible one of, or null when it is no longer one. */
+  floatHead: [id: string, element: HTMLElement | null]
+  /** Where the floating window holding these panels sits now. */
+  floatMoved: [ids: string[], box: FloatBox]
 }>()
 
 const { t } = useI18n()
@@ -125,6 +155,10 @@ const pinned = (id: string) => info.value.get(id)?.pinned === true
 /** Bare cells (the page head, the sidebar) take no dropped tab; a lone pinned panel's cell does. */
 const bareGroup = (group: DockviewGroupPanel) =>
   group.panels.length > 0 && group.panels.every((panel) => info.value.get(panel.id)?.bare)
+/** A cell with no tab strip to drop a tab on. */
+const tablessGroup = (group: DockviewGroupPanel) =>
+  group.panels.length > 0 &&
+  group.panels.every((panel) => info.value.get(panel.id)?.bare || info.value.get(panel.id)?.titled)
 
 /** The arrangement as dockview shows it now; what the cell chrome reads. */
 const model = shallowRef<LayoutArrangement>({ root: null })
@@ -132,8 +166,14 @@ const model = shallowRef<LayoutArrangement>({ root: null })
 let collapsed = new Set<string>()
 /** For each collapsed group, the size it opens back to. */
 let expanded = new Map<string, number>()
-/** The group dockview has maximized, if any. */
+/**
+ * The maximized group, if any. Maximizing is done here, by hiding the other cells, and
+ * not with dockview's own maximize: that one hides every other cell, the page head and
+ * the sidebar among them, and those two stay where they are.
+ */
 const maximizedGroup = ref<string | null>(null)
+/** The groups hidden for the maximized one, shown again when it ends. */
+let hiddenForMaximize: string[] = []
 let loading = false
 
 const panelInfo = (id: string) => info.value.get(id)
@@ -155,13 +195,27 @@ function box() {
   return { width: root.value?.clientWidth || 1200, height: root.value?.clientHeight || 800 }
 }
 
-function load(arrangement: LayoutArrangement) {
+const isFloatingGroup = (group: DockviewGroupPanel) => group.api.location.type === 'floating'
+
+/** Where a floating cell opens: where its panel floated last, else in the middle of the area. */
+function floatBoxOf(cell: LayoutCell): FloatBox {
+  const remembered = props.floatBox(cell.active ?? cell.panels[0])
+  if (remembered) return remembered
+  const area = box()
+  return { left: (area.width - 480) / 2, top: (area.height - 320) / 2, width: 480, height: 320 }
+}
+
+/**
+ * Lays an arrangement out afresh. `keepPanels` moves the panels dockview already has into it
+ * instead of making them anew: their content is not mounted again (docking a window back).
+ */
+function load(arrangement: LayoutArrangement, keepPanels = false) {
   const dock = api.value
   if (!dock) return
   loading = true
+  const next = withCellIds(reconcile(arrangement, declared.value))
   try {
-    if (dock.hasMaximizedGroup()) dock.exitMaximizedGroup()
-    const next = withCellIds(reconcile(arrangement, declared.value))
+    exitMaximize()
     stripped.clear()
     constrained.clear()
     fitted.clear()
@@ -171,8 +225,19 @@ function load(arrangement: LayoutArrangement) {
       collapsed = new Set()
       expanded = new Map()
     } else {
-      const { layout, expandedSizes } = toDockview({ root: next.root }, box(), panelState, props.sizing)
-      dock.fromJSON(layout)
+      const size = box()
+      const { layout, expandedSizes } = toDockview(
+        { root: next.root, floating: next.floating },
+        size,
+        panelState,
+        props.sizing,
+        floatBoxOf
+      )
+      dock.fromJSON(layout, keepPanels ? { reuseExistingPanels: true } : undefined)
+      // Saved sizes need not add up to the area as it is now (a cell hidden or folded when they
+      // were taken): the grid is laid out to the area itself, or it keeps their sum until the
+      // area next changes size, leaving the rest of the area empty.
+      dock.layout(size.width, size.height, true)
       collapsed = new Set(
         cellsOf(next)
           .filter((cell) => cell.collapsed)
@@ -184,6 +249,9 @@ function load(arrangement: LayoutArrangement) {
     loading = false
   }
   dock.panels.forEach(watchVisibility)
+  // Its weights are the ones laid out: what dockview reads back is them squeezed to the area.
+  model.value = next
+  adoptSizes = false
   sync()
   if (props.maximized) maximize(props.maximized)
   for (const group of dock.groups) if (group.activePanel) revealTab(group.activePanel.id)
@@ -203,13 +271,17 @@ function sync() {
   const dock = api.value
   if (!dock || loading) return
   // Maximizing hides the other cells only for the moment; the arrangement is unchanged.
-  if (dock.hasMaximizedGroup()) return
+  if (maximizedGroup.value) return
   const derived = fromDockview(dock.toJSON(), collapsed, expanded)
   if (hasPlacementFault(derived, declared.value)) {
     load(derived)
     return
   }
-  const next = reconcile(derived, declared.value)
+  const read = reconcile(derived, declared.value)
+  // The px dockview shows are the weights only when the reader set them; otherwise they are
+  // the weights as the room now allows, and the weights stay.
+  const next = adoptSizes || dragging ? read : keepWeights(read, model.value)
+  adoptSizes = false
   collapsed = new Set(
     cellsOf(next)
       .filter((cell) => cell.collapsed)
@@ -217,8 +289,165 @@ function sync() {
   )
   model.value = next
   applyPolicies()
+  if (!dragging && !adoptSizes) keepShares(dock)
   refreshActives()
+  refreshFloats()
   emit('change', next)
+}
+
+/**
+ * The px of the cells sharing a split are their weights only when the reader dragged a divider
+ * or a split was evened out: the next pass reads them back as the weights.
+ */
+let adoptSizes = false
+function adoptNow() {
+  adoptSizes = true
+  schedule()
+}
+
+/** What `keepShares` asked of each split in its last pass: an ask that did not take is not repeated in a loop. */
+let sharesAsked = new Set<string>()
+/**
+ * Gives the cells of each split in sight the shares their weights give them of what the cells
+ * keeping a size of their own (a width, a height, a strip, their content's height) leave, as
+ * the weights say and whatever dockview did to the px since: the area resizing gives or takes
+ * from whichever cell it reaches first, a cell shown takes its room from its neighbour. A cell
+ * is given at least its minimum, the others share the rest. Outer splits first: their sizes are
+ * the room the inner ones share.
+ */
+function keepShares(dock: DockviewApi) {
+  const root = model.value.root
+  if (!root || !isSplit(root) || maximizedGroup.value) return
+  const asked = new Set<string>()
+  const inSight = (node: LayoutNode): DockviewGroupPanel[] =>
+    gridCellsOf({ root: node })
+      .map((cell) => (cell.id ? (dock.getGroup(cell.id) as DockviewGroupPanel | undefined) : undefined))
+      .filter((group): group is DockviewGroupPanel => !!group && group.api.isVisible && !isFloatingGroup(group))
+  const minimum = (node: LayoutNode, axis: 'width' | 'height'): number => {
+    if (!isSplit(node)) {
+      const group = node.id ? dock.getGroup(node.id) : undefined
+      if (!group?.api.isVisible) return 0
+      return axis === 'width' ? group.minimumWidth : group.minimumHeight
+    }
+    const mins = node.children.map((child) => minimum(child, axis))
+    return (node.direction === 'row') === (axis === 'width') ? mins.reduce((a, b) => a + b, 0) : Math.max(0, ...mins)
+  }
+  const keepsOwn = (group: DockviewGroupPanel, axis: 'width' | 'height') =>
+    collapsed.has(group.id) ||
+    heldSize(group)?.axis === axis ||
+    (axis === 'width' ? group.minimumWidth === group.maximumWidth : group.minimumHeight === group.maximumHeight)
+  // The view a child of the split takes: the outermost `.dv-view` around its cells that holds
+  // none of its siblings' cells.
+  const viewOf = (own: DockviewGroupPanel[], others: DockviewGroupPanel[]) => {
+    let view: Element | null = null
+    for (let at = own[0].element.closest('.dv-view'); at; at = at.parentElement?.closest('.dv-view') ?? null) {
+      if (others.some((group) => at!.contains(group.element))) break
+      view = at
+    }
+    return view && own.every((group) => view!.contains(group.element)) ? view : null
+  }
+  const walk = (split: LayoutSplit) => {
+    const axis = split.direction === 'row' ? 'width' : 'height'
+    const children = split.children
+      .map((node) => ({ node, groups: inSight(node) }))
+      .filter((child) => child.groups.length > 0)
+    const views = children.map((child) =>
+      viewOf(
+        child.groups,
+        children.flatMap((other) => (other === child ? [] : other.groups))
+      )
+    )
+    const parent = views[0]?.parentElement
+    const matches = views.every((view) => view && view.parentElement === parent)
+    if (children.length > 1 && matches) {
+      const extent = (view: Element) => view.getBoundingClientRect()[axis]
+      const fixed = children.map((child, i) =>
+        !isSplit(child.node) && keepsOwn(child.groups[0], axis) ? extent(views[i]!) : undefined
+      )
+      const sizes = resetSizes(
+        views.reduce((sum, view) => sum + extent(view!), 0),
+        children.map((child) => weight(child.node)),
+        fixed,
+        children.map((child) => minimum(child.node, axis))
+      )
+      // dockview takes a cell's change out of the others in its own order, which knows nothing
+      // of the weights (the last cell first, whatever it is): set every cell but the last in
+      // order, and again while one was pushed off its size by a later one.
+      const off = () => children.some((_, i) => Math.abs(extent(views[i]!) - sizes[i]) > 1)
+      const ask = `${children.map((child) => child.groups[0].id)}:${sizes}:${views.map((view) => Math.round(extent(view!)))}`
+      if (off()) asked.add(ask)
+      for (let round = 0; round < 3 && off() && !sharesAsked.has(ask); round += 1) {
+        children.slice(0, -1).forEach((child, i) => {
+          if (Math.abs(extent(views[i]!) - sizes[i]) > 1) child.groups[0].api.setSize(sizeOf(axis, sizes[i]))
+        })
+      }
+    }
+    for (const child of children) if (isSplit(child.node)) walk(child.node)
+  }
+  walk(root)
+  sharesAsked = asked
+}
+
+// ---------------------------------------------------------------- floating windows
+
+/** The title bar each panel that is the visible one of a floating window is handed, and the boxes last reported. */
+const floatHeads = new Map<string, HTMLElement>()
+let boxesBefore = ''
+function refreshFloats() {
+  const dock = api.value
+  if (!dock) return
+  const heads = new Map<string, HTMLElement>()
+  for (const group of dock.groups) {
+    const bar = isFloatingGroup(group)
+      ? group.element.closest('.dv-resize-container')?.querySelector<HTMLElement>(':scope > .dv-floating-titlebar')
+      : null
+    if (bar && group.activePanel) heads.set(group.activePanel.id, bar)
+  }
+  for (const [id, bar] of floatHeads) if (heads.get(id) !== bar) emit('floatHead', id, null)
+  for (const [id, bar] of heads) if (floatHeads.get(id) !== bar) emit('floatHead', id, bar)
+  floatHeads.clear()
+  heads.forEach((bar, id) => floatHeads.set(id, bar))
+  const boxes = floatBoxes(dock.toJSON())
+  const key = JSON.stringify(boxes)
+  if (key === boxesBefore) return
+  boxesBefore = key
+  for (const { panels, box } of boxes) emit('floatMoved', panels, box)
+}
+
+/** Pops the cell of this panel out of the grid: where it floated last, else just inside where it sits now. */
+function float(id: string) {
+  const dock = api.value
+  const panel = dock?.getPanel(id)
+  if (!dock || !panel || isFloatingGroup(panel.group) || !root.value) return
+  exitMaximize()
+  const split = splitOf(panel.group)
+  const here = panel.group.element.getBoundingClientRect()
+  const area = root.value.getBoundingClientRect()
+  const at = fitFloat(
+    props.floatBox(id) ?? {
+      left: here.left - area.left + 24,
+      top: here.top - area.top + 24,
+      width: Math.min(Math.max(here.width, 440), 560),
+      height: Math.min(Math.max(here.height, 260), 360),
+    },
+    box()
+  )
+  dock.addFloatingGroup(panel, { position: { left: at.left, top: at.top }, width: at.width, height: at.height })
+  // The cells left in its split share the room as when a cell of the kind is hidden.
+  if (info.value.get(id)?.evensOut && split?.isConnected) evenOut(split, false)
+  schedule()
+}
+
+/** Puts a floating panel back in the grid, where the area says it belongs, its instance kept. */
+function dockBack(id: string) {
+  const dock = api.value
+  const panel = dock?.getPanel(id)
+  if (!dock || !panel || !isFloatingGroup(panel.group)) return
+  load(props.homeOf(withoutFloating(model.value, id), id), true)
+  const back = dock.getPanel(id)
+  const split = back ? splitOf(back.group) : null
+  if (info.value.get(id)?.evensOut && split) evenOut(split, false)
+  back?.api.setActive()
 }
 
 // ---------------------------------------------------------------- what is on screen
@@ -229,12 +458,11 @@ let shownBefore = ''
 function refreshActives() {
   const dock = api.value
   if (!dock) return
-  const maximized = dock.hasMaximizedGroup()
   const shown: string[] = []
   for (const group of dock.groups) {
     const id = group.activePanel?.id
     if (activeOf[group.id] !== id) activeOf[group.id] = id
-    const inSight = group.api.isVisible && !collapsed.has(group.id) && (!maximized || group.api.isMaximized())
+    const inSight = group.api.isVisible && !collapsed.has(group.id)
     if (id && inSight) shown.push(id)
   }
   const key = shown.join('\n')
@@ -250,20 +478,48 @@ const constrained = new Map<string, string>()
 
 /** Groups currently held to their content's height, at that height. */
 const fitted = new Map<string, number>()
-/** Groups with a width of their own, and the width last given to each. */
+/** Groups with a width (or, in a column, a height) of their own, and the size last given to each. */
 const held = new Map<string, number>()
+
+/** The width a group keeps in a row, or the height it keeps in a column, if it keeps one. */
+function heldSize(group: DockviewGroupPanel): { id: string; axis: 'width' | 'height'; size: number } | undefined {
+  const column = parentDirection(model.value, group.id) === 'column'
+  const axis = column ? 'height' : 'width'
+  const fixed = infosOf(group).find((panel) => panel[axis])
+  const size = fixed ? (column ? props.fixedHeights : props.fixedWidths)[fixed.id] : undefined
+  return fixed && size !== undefined ? { id: fixed.id, axis, size } : undefined
+}
+function sizeOf(axis: 'width' | 'height', size: number): { width: number } | { height: number } {
+  return axis === 'width' ? { width: size } : { height: size }
+}
+// Measured, not `group.api.width`: that one follows dockview's own size events and still
+// says the old size in the pass where a neighbour was just shown or resized.
+function sizeAlong(group: DockviewGroupPanel, axis: 'width' | 'height'): number {
+  const rect = group.element.getBoundingClientRect()
+  return axis === 'width' ? rect.width : rect.height
+}
 
 function applyPolicies() {
   const dock = api.value
   if (!dock) return
   // The page hid the panels of the maximized cell: the maximize ends with them.
-  const big = dock.groups.find((group) => group.api.isMaximized())
-  if (big && infosOf(big).length && infosOf(big).every((panel) => panel.hidden)) dock.exitMaximizedGroup()
+  const big = dock.groups.find((group) => group.id === maximizedGroup.value)
+  if (maximizedGroup.value && (!big || (infosOf(big).length && infosOf(big).every((panel) => panel.hidden)))) {
+    exitMaximize()
+  }
   /** A cell appeared, disappeared or changed its limits: the room the others had changed. */
   let reshaped = false
   for (const group of dock.groups) {
     const id = group.id
     const panels = infosOf(group)
+    if (isFloatingGroup(group)) {
+      // A window over the grid: no strip, no limits, no share of a split. The page hiding its
+      // panel hides the window; showing it again brings the window back where it was.
+      if (group.header.hidden !== hidesTabs(panels)) group.header.hidden = hidesTabs(panels)
+      const hidden = panels.length > 0 && panels.every((panel) => panel.hidden)
+      if (!maximizedGroup.value && group.api.isVisible === hidden) group.api.setVisible(!hidden)
+      continue
+    }
     const folded = collapsed.has(id)
     const headerHidden = folded || hidesTabs(panels)
     if (group.header.hidden !== headerHidden) group.header.hidden = headerHidden
@@ -282,7 +538,9 @@ function applyPolicies() {
       : {
           minimumWidth: min,
           maximumWidth: width?.max ?? UNBOUNDED,
-          minimumHeight: fitHeight ?? 0,
+          // A height of its own has a floor; no ceiling here, so a cell left alone in its
+          // column still fills it.
+          minimumHeight: fitHeight ?? (column ? panels.find((panel) => panel.height)?.height?.min : undefined) ?? 0,
           maximumHeight: fitHeight ?? UNBOUNDED,
         }
     const key = JSON.stringify(constraints)
@@ -296,20 +554,21 @@ function applyPolicies() {
       group.api.setSize({ height: fitHeight })
     }
     const hidden = panels.length > 0 && panels.every((panel) => panel.hidden)
-    // dockview hides the other cells while one is maximized, and shows them again itself.
-    if (!dock.hasMaximizedGroup() && group.api.isVisible === hidden) {
+    // While a cell is maximized the others are hidden for it, and shown again when it ends.
+    if (!maximizedGroup.value && group.api.isVisible === hidden) {
       group.api.setVisible(!hidden)
       // Shown again at the size it had when hidden: its own width may have changed since.
       held.delete(id)
       reshaped = true
+      const split = splitOf(group)
+      if (split && panels.some((panel) => panel.evensOut)) evenSplits.add(split)
     }
-    // A width of its own changed elsewhere (another place showing the same panel): follow
-    // it, once per new value, never in the middle of a drag.
-    const fixed = panels.find((panel) => panel.width)
-    const wanted = fixed && !column ? props.fixedWidths[fixed.id] : undefined
-    if (wanted !== undefined && !dragging && group.api.isVisible && held.get(id) !== wanted) {
-      held.set(id, wanted)
-      if (Math.abs(group.api.width - wanted) > 1) group.api.setSize({ width: wanted })
+    // A width (or height) of its own changed elsewhere (another place showing the same
+    // panel): follow it, once per new value, never in the middle of a drag.
+    const wanted = heldSize(group)
+    if (wanted && !dragging && group.api.isVisible && held.get(id) !== wanted.size) {
+      held.set(id, wanted.size)
+      if (Math.abs(sizeAlong(group, wanted.axis) - wanted.size) > 1) group.api.setSize(sizeOf(wanted.axis, wanted.size))
     }
     if (folded && !stripped.has(id)) {
       stripped.add(id)
@@ -325,14 +584,37 @@ function applyPolicies() {
   // while the page still showed more cells than the window holds). With the room back, it
   // returns to the width the reader gave it.
   if (reshaped && !dragging) restoreHeldWidths(dock)
+  // A cell that evens out its split came or went: the cells in sight there go back to their shares.
+  if (!dragging) for (const split of evenSplits) evenOut(split, false)
+  evenSplits.clear()
 }
 
+/** Splits whose cells go back to their default shares once this pass has shown and hidden cells. */
+const evenSplits = new Set<Element>()
+/** The split container a cell sits in. */
+function splitOf(group: DockviewGroupPanel): Element | null {
+  return group.element.closest('.dv-view')?.parentElement?.parentElement ?? null
+}
+
+function sizesNow(dock: DockviewApi): string {
+  return dock.groups
+    .map((group) => `${Math.round(sizeAlong(group, 'width'))}x${Math.round(sizeAlong(group, 'height'))}`)
+    .join(' ')
+}
 function restoreHeldWidths(dock: DockviewApi) {
-  for (const group of dock.groups) {
-    const fixed = infosOf(group).find((panel) => panel.width)
-    if (!fixed || !group.api.isVisible || parentDirection(model.value, group.id) === 'column') continue
-    const wanted = props.fixedWidths[fixed.id]
-    if (wanted !== undefined && Math.abs(group.api.width - wanted) > 1) group.api.setSize({ width: wanted })
+  const off = (group: DockviewGroupPanel) => {
+    const wanted = heldSize(group)
+    return wanted && group.api.isVisible && Math.abs(sizeAlong(group, wanted.axis) - wanted.size) > 1
+      ? wanted
+      : undefined
+  }
+  // Giving one cell its width can be what gives the next one room (the first asked while the
+  // row was still cramped), so the round repeats while it keeps changing something.
+  for (let round = 0, before = ''; round < 3 && before !== (before = sizesNow(dock)); round += 1) {
+    for (const group of dock.groups) {
+      const wanted = off(group)
+      if (wanted) group.api.setSize(sizeOf(wanted.axis, wanted.size))
+    }
   }
 }
 
@@ -341,7 +623,7 @@ function restoreHeldWidths(dock: DockviewApi) {
 function collapse(group: DockviewGroupPanel) {
   const dock = api.value
   if (!dock || !canCollapse(model.value, group.id)) return
-  if (dock.hasMaximizedGroup()) dock.exitMaximizedGroup()
+  exitMaximize()
   const column = parentDirection(model.value, group.id) === 'column'
   expanded.set(group.id, column ? group.api.height : group.api.width)
   collapsed.add(group.id)
@@ -360,11 +642,36 @@ function expand(cellId: string, panelId?: string) {
   schedule()
 }
 
-function toggleMaximize(group: DockviewGroupPanel) {
+/** Hides every cell but this one, the page head and the sidebar: it fills what they leave. */
+function enterMaximize(group: DockviewGroupPanel) {
   const dock = api.value
-  if (!dock) return
-  if (dock.hasMaximizedGroup()) dock.exitMaximizedGroup()
-  else if (group.activePanel) dock.maximizeGroup(group.activePanel)
+  if (!dock || maximizedGroup.value === group.id) return
+  exitMaximize()
+  maximizedGroup.value = group.id
+  hiddenForMaximize = []
+  for (const other of dock.groups) {
+    if (other === group || bareGroup(other) || !other.api.isVisible) continue
+    other.api.setVisible(false)
+    hiddenForMaximize.push(other.id)
+  }
+  emit('maximized', group.activePanel?.id ?? null)
+  refreshActives()
+}
+
+function exitMaximize() {
+  const dock = api.value
+  if (!dock || !maximizedGroup.value) return
+  maximizedGroup.value = null
+  for (const id of hiddenForMaximize) dock.getGroup(id)?.api.setVisible(true)
+  hiddenForMaximize = []
+  emit('maximized', null)
+  refreshActives()
+  if (!loading) schedule()
+}
+
+function toggleMaximize(group: DockviewGroupPanel) {
+  if (maximizedGroup.value) exitMaximize()
+  else enterMaximize(group)
 }
 
 /** Fills the area with the cell of this panel; null gives the others their space back. */
@@ -372,12 +679,9 @@ function maximize(id: string | null) {
   const dock = api.value
   if (!dock) return
   const panel = id ? dock.getPanel(id) : undefined
-  if (!panel) {
-    if (dock.hasMaximizedGroup()) dock.exitMaximizedGroup()
-    return
-  }
-  if (panel.group.api.isMaximized() || !panel.group.api.isVisible) return
-  dock.maximizeGroup(panel)
+  if (!panel) return void exitMaximize()
+  if (maximizedGroup.value === panel.group.id || !panel.group.api.isVisible || isFloatingGroup(panel.group)) return
+  enterMaximize(panel.group)
 }
 
 watch(
@@ -406,7 +710,7 @@ function addTo(group: DockviewGroupPanel | null, id: string) {
   })
 }
 
-const cellCount = computed(() => cellsOf(model.value).length)
+const cellCount = computed(() => gridCellsOf(model.value).length)
 
 const groupOf = (id: string) => info.value.get(id)?.group
 
@@ -492,12 +796,13 @@ function onReady(event: DockviewReadyEvent) {
       if (pinned(e.panel.id)) e.nativeEvent.preventDefault()
     }),
     dock.onWillDragGroup((e) => {
-      if (e.group.panels.some((panel) => pinned(panel.id))) e.nativeEvent.preventDefault()
+      // A floating window goes back by its own button, not by being dragged onto the grid.
+      if (isFloatingGroup(e.group) || e.group.panels.some((panel) => pinned(panel.id))) e.nativeEvent.preventDefault()
     }),
     dock.onWillShowOverlay((e) => {
       // Nothing lands around the whole area, in a folded cell or in a cell without tabs.
       if (e.kind === 'edge') return void e.preventDefault()
-      if (e.group && (!acceptsDrop(model.value, e.group.id) || bareGroup(e.group))) e.preventDefault()
+      if (e.group && (!acceptsDrop(model.value, e.group.id) || tablessGroup(e.group))) e.preventDefault()
     }),
     dock.onDidActivePanelChange(() => refreshActives()),
     dock.onDidAddPanel(watchVisibility),
@@ -505,17 +810,29 @@ function onReady(event: DockviewReadyEvent) {
       visibility.get(panel.id)?.dispose()
       visibility.delete(panel.id)
     }),
-    dock.onDidMaximizedGroupChange((e) => {
-      maximizedGroup.value = e.isMaximized ? e.group.id : null
-      emit('maximized', e.isMaximized ? e.group.activePanel?.id ?? null : null)
-      refreshActives()
-      if (!e.isMaximized) schedule()
+    dock.onDidRemoveGroup((group) => {
+      if (group.id === maximizedGroup.value) exitMaximize()
     }),
     dock.onDidLayoutChange(schedule)
   )
   load(props.arrangement)
+  if (root.value) resizes?.observe(root.value)
   void nextTick(() => emit('ready'))
 }
+
+// The area resized: dockview lays itself out a frame later, giving the change to whichever cell
+// it reaches first, and says nothing. Laid out here, at once, the cells get their shares back in
+// the same frame.
+const resizes =
+  typeof ResizeObserver === 'undefined'
+    ? null
+    : new ResizeObserver(() => {
+        const dock = api.value
+        if (!dock || !root.value?.offsetParent) return
+        const { width, height } = box()
+        dock.layout(width, height)
+        schedule()
+      })
 
 watch(
   () => props.loadKey,
@@ -560,10 +877,12 @@ watch(
     const panel = dock.getPanel(request.id)
     if (!panel) return
     const group = panel.group
+    if (request.float === true) return void float(request.id)
+    if (request.float === false) return void dockBack(request.id)
     if (request.fold === true) return void collapse(group)
     if (request.fold === false || collapsed.has(group.id)) expand(group.id)
     if (request.fold !== undefined) return
-    if (dock.hasMaximizedGroup() && !group.api.isMaximized()) dock.exitMaximizedGroup()
+    if (maximizedGroup.value && maximizedGroup.value !== group.id) exitMaximize()
     panel.api.setActive()
     refreshActives()
     revealTab(request.id)
@@ -592,7 +911,10 @@ watch(
 /** A divider is being dragged: the widths cells keep on their own may change now. */
 let dragging = false
 function onPointerDown(event: PointerEvent) {
-  if (!(event.target instanceof Element) || !event.target.closest('.dv-sash')) return
+  if (!(event.target instanceof Element)) return
+  // dockview floats a tab or a cell on shift-press; here only a title bar's button floats one.
+  if (event.shiftKey && event.target.closest('.dv-tab, .dv-void-container')) return void event.preventDefault()
+  if (!event.target.closest('.dv-sash')) return
   dragging = true
   window.addEventListener('pointerup', endDrag)
   window.addEventListener('pointercancel', endDrag)
@@ -602,13 +924,13 @@ function endDrag() {
   window.removeEventListener('pointercancel', endDrag)
   if (!dragging) return
   dragging = false
+  // What the reader dragged the cells to are the split's weights from now on.
+  adoptNow()
   const dock = api.value
   if (!dock) return
   for (const group of dock.groups) {
-    const fixed = infosOf(group).find((panel) => panel.width)
-    if (fixed && group.api.isVisible && parentDirection(model.value, group.id) !== 'column') {
-      emit('resized', fixed.id, Math.round(group.api.width))
-    }
+    const fixed = heldSize(group)
+    if (fixed && group.api.isVisible) emit('resized', fixed.id, Math.round(sizeAlong(group, fixed.axis)), fixed.axis)
   }
 }
 
@@ -620,10 +942,20 @@ function endDrag() {
  * rest by their default weights. A split the default has no counterpart for stays as is.
  */
 function onDoubleClick(event: MouseEvent) {
-  const dock = api.value
   const sash = event.target instanceof Element ? event.target.closest('.dv-sash') : null
   const container = sash?.closest('.dv-split-view-container')
-  if (!dock || !container || dock.hasMaximizedGroup()) return
+  if (container) evenOut(container, true)
+}
+
+/**
+ * Gives a split's cells in sight the sizes the page's default gives them: the others share
+ * what the cells with a width of their own leave by their default weights. On a double-click
+ * (`initial`) those cells go back to their initial width too; when cells come and go they
+ * keep the width they have.
+ */
+function evenOut(container: Element, initial: boolean) {
+  const dock = api.value
+  if (!dock || maximizedGroup.value) return
   const horizontal = container.classList.contains('dv-horizontal')
   const children = [...container.querySelectorAll(':scope > .dv-view-container > .dv-view')]
     .filter((view) => view.classList.contains('visible'))
@@ -632,32 +964,42 @@ function onDoubleClick(event: MouseEvent) {
       return { view, groups, panels: groups.flatMap((group) => group.panels.map((panel) => panel.id)) }
     })
   if (children.length < 2 || children.some((child) => !child.groups.length)) return
-  const weights = defaultWeights(
-    props.defaultArrangement,
-    children.map((child) => child.panels)
-  )
+  const weights = initial
+    ? defaultWeights(
+        props.defaultArrangement,
+        children.map((child) => child.panels)
+      )
+    : defaultWeightsAmong(
+        props.defaultArrangement,
+        children.map((child) => child.panels)
+      )
   if (!weights) return
-  const fixedOf = (panels: string[]) =>
-    horizontal && panels.length ? panels.map((id) => info.value.get(id)?.width).find((width) => width) : undefined
-  const fixed = children.map((child) => {
-    const width = child.groups.length === 1 ? fixedOf(child.panels) : undefined
-    return width ? clampWidth(width, width.initial) : undefined
-  })
+  const axis = horizontal ? 'width' : 'height'
+  const fixedOf = (panels: string[]) => panels.map((id) => info.value.get(id)?.[axis]).find((extent) => extent)
   const extent = (view: Element) =>
     horizontal ? view.getBoundingClientRect().width : view.getBoundingClientRect().height
+  const fixed = children.map((child) => {
+    const width = child.groups.length === 1 ? fixedOf(child.panels) : undefined
+    if (!width) return undefined
+    return initial ? clampWidth(width, width.initial) : extent(child.view)
+  })
   const total = children.reduce((sum, child) => sum + extent(child.view), 0)
   const sizes = resetSizes(total, weights, fixed)
   // dockview gives each change to the last cell of the split: set all but that one, in order.
   children.slice(0, -1).forEach((child, i) => {
     child.groups[0].api.setSize(horizontal ? { width: sizes[i] } : { height: sizes[i] })
   })
+  // The sizes it gave are the split's weights from now on.
+  adoptNow()
+  if (!initial) return
   children.forEach((child) => {
     const own = fixedOf(child.panels)
-    if (own) emit('resized', child.panels.find((id) => info.value.get(id)?.width)!, clampWidth(own, own.initial))
+    if (own) emit('resized', child.panels.find((id) => info.value.get(id)?.[axis])!, clampWidth(own, own.initial), axis)
   })
 }
 
 onBeforeUnmount(() => {
+  resizes?.disconnect()
   endDrag()
   disposables.forEach((d) => d.dispose())
   visibility.forEach((d) => d.dispose())
@@ -678,7 +1020,7 @@ const noContextMenu = () => []
     <DockviewVue
       class="layout-dock__view"
       :theme="theme"
-      :disable-floating-groups="true"
+      floating-group-bounds="boundedWithinViewport"
       :disable-dnd="locked"
       :proportional-layout="false"
       :get-tab-context-menu-items="noContextMenu"
@@ -946,6 +1288,12 @@ const noContextMenu = () => []
   --dv-inactivegroup-hiddenpanel-tab-color: var(--muted);
   --dv-separator-border: var(--line);
   --dv-paneview-header-border-color: var(--line);
+  /* A floating window: a dialog's elevation; its title bar is the panel's own (see below). */
+  --dv-floating-border: 1px solid var(--line);
+  --dv-floating-box-shadow: var(--shadow-2);
+  --dv-floating-titlebar-height: auto;
+  --dv-floating-titlebar-background-color: var(--surface);
+  --dv-floating-group-dragging-opacity: 1;
 
   font-family: inherit;
   color: var(--text);
@@ -1036,6 +1384,69 @@ const noContextMenu = () => []
 .layout-dock-theme .dv-drop-target-selection,
 .layout-dock-theme .dv-drop-target-anchor {
   border-radius: var(--radius-md);
+}
+
+/* A floating window, rounded as a dialog. Its title bar holds the panel's own bar (teleported in
+   by the area), so it takes that bar's height; its content keeps inside the rounded corners. */
+.layout-dock-theme .dv-resize-container {
+  min-width: 240px;
+  min-height: 120px;
+  border-radius: var(--radius-lg);
+}
+.layout-dock-theme .dv-resize-container > .dv-floating-titlebar {
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+.layout-dock-theme .dv-resize-container > .dv-grid-view,
+.layout-dock-theme .dv-render-overlay.dv-render-overlay-float {
+  overflow: hidden;
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+
+/* A window's edges resize it. dockview's grips are 4px straddling the edge, and over a panel
+   rendered always (a terminal, an iframe) the panel covers their inner half: they reach out
+   past the edge instead, as a desktop window's do. */
+.layout-dock-theme .dv-resize-container .dv-resize-handle-top,
+.layout-dock-theme .dv-resize-container .dv-resize-handle-bottom {
+  height: 8px;
+}
+.layout-dock-theme .dv-resize-container .dv-resize-handle-left,
+.layout-dock-theme .dv-resize-container .dv-resize-handle-right {
+  width: 8px;
+}
+.layout-dock-theme .dv-resize-container .dv-resize-handle-top {
+  top: -6px;
+}
+.layout-dock-theme .dv-resize-container .dv-resize-handle-bottom {
+  bottom: -6px;
+}
+.layout-dock-theme .dv-resize-container .dv-resize-handle-left {
+  left: -6px;
+}
+.layout-dock-theme .dv-resize-container .dv-resize-handle-right {
+  right: -6px;
+}
+.layout-dock-theme .dv-resize-container .dv-resize-handle-topleft,
+.layout-dock-theme .dv-resize-container .dv-resize-handle-topright,
+.layout-dock-theme .dv-resize-container .dv-resize-handle-bottomleft,
+.layout-dock-theme .dv-resize-container .dv-resize-handle-bottomright {
+  width: 12px;
+  height: 12px;
+}
+.layout-dock-theme .dv-resize-container .dv-resize-handle-topleft {
+  top: -6px;
+  left: -6px;
+}
+.layout-dock-theme .dv-resize-container .dv-resize-handle-topright {
+  top: -6px;
+  right: -6px;
+}
+.layout-dock-theme .dv-resize-container .dv-resize-handle-bottomleft {
+  bottom: -6px;
+  left: -6px;
+}
+.layout-dock-theme .dv-resize-container .dv-resize-handle-bottomright {
+  right: -6px;
+  bottom: -6px;
 }
 
 /* Global, not scoped: DockviewVue renders a fragment, so the scope attribute never reaches it. */

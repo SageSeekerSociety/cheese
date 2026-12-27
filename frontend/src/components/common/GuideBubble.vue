@@ -20,6 +20,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useEventListener } from '@vueuse/core'
 
+import { useFadeOutOnUnmount } from '@/components/motion/tokenAnimation'
 import { t } from '@/i18n'
 
 const props = withDefaults(
@@ -39,6 +40,10 @@ const props = withDefaults(
   { ring: true, canNext: true, step: undefined, total: undefined }
 )
 const emit = defineEmits<{ back: []; next: []; skip: []; dismiss: [] }>()
+
+// 导览走完、人离开这一页：整块随组件一起卸载，也要淡出。
+const root = ref<HTMLElement | null>(null)
+useFadeOutOnUnmount(() => root.value)
 
 const RING_PAD = 6
 const BUBBLE_GAP = 10
@@ -419,48 +424,52 @@ const last = computed(() => !!props.total && props.step === props.total)
   <!-- 挂到 <body> 上：换页时内容区演一个带 transform 的动画，fixed 的定位基准会被
        祖先的 transform 换掉，留在原地的话小窗会跟着横着挪一下。 -->
   <Teleport to="body">
-    <section v-if="box && ringStyle" :key="title" class="gb" :aria-label="t('welcome.tour.aria')">
-      <div v-if="ring" class="gb__ring" :style="ringStyle" aria-hidden="true" />
-      <div
-        v-if="bubbleStyle"
-        :ref="holdBubble"
-        class="gb__bubble"
-        :class="{ 'gb__bubble--parked': parked }"
-        :style="bubbleStyle"
-        role="dialog"
-        :aria-label="title"
-      >
+    <Transition name="m-fade" appear>
+      <section v-if="box && ringStyle" ref="root" :key="title" class="gb" :aria-label="t('welcome.tour.aria')">
+        <div v-if="ring" class="gb__ring" :style="ringStyle" aria-hidden="true" />
         <div
-          class="gb__head"
-          :title="t('welcome.tour.dragHint')"
-          @pointerdown="startDrag"
-          @pointermove="moveDrag"
-          @pointerup="endDrag"
-          @pointercancel="endDrag"
+          v-if="bubbleStyle"
+          :ref="holdBubble"
+          class="gb__bubble"
+          :class="{ 'gb__bubble--parked': parked }"
+          :style="bubbleStyle"
+          role="dialog"
+          :aria-label="title"
         >
-          <span class="t-title">{{ title }}</span>
-          <span v-if="total" class="t-meta">{{ step }}/{{ total }}</span>
-        </div>
-        <p class="gb__text">{{ text }}</p>
-        <div class="gb__foot">
-          <template v-if="total">
-            <button type="button" class="gb__quiet" @click="emit('skip')">{{ t('welcome.tour.skip') }}</button>
-            <span class="gb__go">
-              <button v-if="(step ?? 1) > 1" type="button" class="gb__quiet" @click="emit('back')">
-                {{ t('welcome.tour.back') }}
+          <div
+            class="gb__head"
+            :title="t('welcome.tour.dragHint')"
+            @pointerdown="startDrag"
+            @pointermove="moveDrag"
+            @pointerup="endDrag"
+            @pointercancel="endDrag"
+          >
+            <span class="t-title">{{ title }}</span>
+            <span v-if="total" class="t-meta">{{ step }}/{{ total }}</span>
+          </div>
+          <p class="gb__text">{{ text }}</p>
+          <div class="gb__foot">
+            <template v-if="total">
+              <button type="button" class="gb__quiet pressable" @click="emit('skip')">
+                {{ t('welcome.tour.skip') }}
               </button>
-              <button v-if="canNext" type="button" class="gb__primary" @click="emit('next')">
-                {{ last ? t('welcome.tour.done') : t('welcome.tour.next') }}
-              </button>
-              <span v-else class="gb__auto">{{ t('welcome.tour.auto') }}</span>
-            </span>
-          </template>
-          <button v-else type="button" class="gb__primary gb__end" @click="emit('dismiss')">
-            {{ t('welcome.tour.gotIt') }}
-          </button>
+              <span class="gb__go">
+                <button v-if="(step ?? 1) > 1" type="button" class="gb__quiet pressable" @click="emit('back')">
+                  {{ t('welcome.tour.back') }}
+                </button>
+                <button v-if="canNext" type="button" class="gb__primary pressable" @click="emit('next')">
+                  {{ last ? t('welcome.tour.done') : t('welcome.tour.next') }}
+                </button>
+                <span v-else class="gb__auto">{{ t('welcome.tour.auto') }}</span>
+              </span>
+            </template>
+            <button v-else type="button" class="gb__primary gb__end pressable" @click="emit('dismiss')">
+              {{ t('welcome.tour.gotIt') }}
+            </button>
+          </div>
         </div>
-      </div>
-    </section>
+      </section>
+    </Transition>
   </Teleport>
 </template>
 
@@ -479,7 +488,6 @@ const last = computed(() => !!props.total && props.step === props.total)
   box-shadow:
     0 0 0 2px var(--accent),
     0 0 0 8px color-mix(in srgb, var(--accent) 18%, transparent);
-  animation: gb-in var(--dur-base) var(--ease-out);
 }
 .gb__bubble {
   position: fixed;
@@ -494,7 +502,11 @@ const last = computed(() => !!props.total && props.step === props.total)
   display: flex;
   flex-direction: column;
   gap: 6px;
-  animation: gb-in var(--dur-base) var(--ease-out);
+}
+/* 正在退场的上一站不接点击：它可能盖着下一站的按钮。 */
+.m-fade-leave-active .gb__bubble,
+.gb[inert] .gb__bubble {
+  pointer-events: none;
 }
 .gb__bubble--parked {
   visibility: hidden;
@@ -556,13 +568,5 @@ const last = computed(() => !!props.total && props.step === props.total)
 }
 .gb__end {
   margin-left: auto;
-}
-@keyframes gb-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
 }
 </style>

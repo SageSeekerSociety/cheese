@@ -343,9 +343,8 @@ const hostedLabel = (runner: string) => runner.replace(/^hosted: /, t('ciActivit
           }}
         </p>
         <AdminFlash
-          v-if="board?.sweep?.error"
           tone="error"
-          :text="t('ciActivity.sweep.error', { error: board.sweep.error })"
+          :text="board?.sweep?.error ? t('ciActivity.sweep.error', { error: board.sweep.error }) : null"
         />
 
         <div class="aci__kpis">
@@ -447,68 +446,76 @@ const hostedLabel = (runner: string) => runner.replace(/^hosted: /, t('ciActivit
           </h2>
           <p v-if="jobsLoading && !jobs.length" class="aci__note t-meta-read">{{ t('ciActivity.state.loading') }}</p>
           <BaseEmptyState v-else-if="!jobs.length" size="inline" :title="t('ciActivity.jobs.empty')" />
-          <table v-else class="aci__table" :class="{ 'aci__table--busy': jobsLoading }">
-            <thead>
-              <tr>
-                <th scope="col">{{ t('ciActivity.jobs.col.job') }}</th>
-                <th scope="col">{{ t('ciActivity.jobs.col.runs') }}</th>
-                <th scope="col">p50</th>
-                <th scope="col">p90</th>
-                <th scope="col">{{ t('ciActivity.jobs.col.max') }}</th>
-                <th scope="col">{{ t('ciActivity.jobs.col.wait') }}</th>
-                <th scope="col">{{ t('ciActivity.jobs.col.failed') }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <template v-for="j in jobs" :key="JSON.stringify([j.workflow_path, j.name])">
-                <tr :class="{ 'aci__row--on': selectedJob(j) }">
-                  <td>
-                    <button
-                      type="button"
-                      class="aci__pick"
-                      :aria-expanded="selectedJob(j)"
-                      @click="emit('setJob', selectedJob(j) ? null : { name: j.name, workflow_path: j.workflow_path })"
-                    >
-                      {{ j.name }}
-                    </button>
-                    <span class="aci__sub t-meta">{{ j.workflow }}</span>
-                  </td>
-                  <td class="t-num">{{ fmtNum(j.jobs) }}</td>
-                  <td class="t-num">{{ dash(seconds(j.duration_s.p50)) }}</td>
-                  <td class="t-num">{{ dash(seconds(j.duration_s.p90)) }}</td>
-                  <td class="t-num">{{ dash(seconds(j.duration_s.max)) }}</td>
-                  <td class="t-num">{{ dash(seconds(j.wait_p50_s)) }}</td>
-                  <td class="t-num">{{ fmtNum(j.failed) }}</td>
+          <Transition v-else name="m-fade" appear>
+            <table class="aci__table" :class="{ 'aci__table--busy': jobsLoading }">
+              <thead>
+                <tr>
+                  <th scope="col">{{ t('ciActivity.jobs.col.job') }}</th>
+                  <th scope="col">{{ t('ciActivity.jobs.col.runs') }}</th>
+                  <th scope="col">p50</th>
+                  <th scope="col">p90</th>
+                  <th scope="col">{{ t('ciActivity.jobs.col.max') }}</th>
+                  <th scope="col">{{ t('ciActivity.jobs.col.wait') }}</th>
+                  <th scope="col">{{ t('ciActivity.jobs.col.failed') }}</th>
                 </tr>
-                <tr v-if="selectedJob(j)">
-                  <td colspan="7" class="aci__steps">
-                    <p v-if="stepsLoading && !steps.length" class="t-meta-read">{{ t('ciActivity.state.loading') }}</p>
-                    <p v-else-if="!steps.length" class="t-meta-read">{{ t('ciActivity.steps.empty') }}</p>
-                    <table v-else class="aci__table aci__table--inner">
-                      <thead>
-                        <tr>
-                          <th scope="col">{{ t('ciActivity.steps.col.step') }}</th>
-                          <th scope="col">{{ t('ciActivity.jobs.col.runs') }}</th>
-                          <th scope="col">p50</th>
-                          <th scope="col">p90</th>
-                          <th scope="col">{{ t('ciActivity.jobs.col.max') }}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr v-for="s in steps" :key="s.name">
-                          <td>{{ s.name }}</td>
-                          <td class="t-num">{{ fmtNum(s.duration_s.n) }}</td>
-                          <td class="t-num">{{ dash(seconds(s.duration_s.p50)) }}</td>
-                          <td class="t-num">{{ dash(seconds(s.duration_s.p90)) }}</td>
-                          <td class="t-num">{{ dash(seconds(s.duration_s.max)) }}</td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </td>
-                </tr>
-              </template>
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                <template v-for="j in jobs" :key="JSON.stringify([j.workflow_path, j.name])">
+                  <tr :class="{ 'aci__row--on': selectedJob(j) }">
+                    <td>
+                      <button
+                        type="button"
+                        class="aci__pick"
+                        :aria-expanded="selectedJob(j)"
+                        @click="
+                          emit('setJob', selectedJob(j) ? null : { name: j.name, workflow_path: j.workflow_path })
+                        "
+                      >
+                        {{ j.name }}
+                      </button>
+                      <span class="aci__sub t-meta">{{ j.workflow }}</span>
+                    </td>
+                    <td class="t-num">{{ fmtNum(j.jobs) }}</td>
+                    <td class="t-num">{{ dash(seconds(j.duration_s.p50)) }}</td>
+                    <td class="t-num">{{ dash(seconds(j.duration_s.p90)) }}</td>
+                    <td class="t-num">{{ dash(seconds(j.duration_s.max)) }}</td>
+                    <td class="t-num">{{ dash(seconds(j.wait_p50_s)) }}</td>
+                    <td class="t-num">{{ fmtNum(j.failed) }}</td>
+                  </tr>
+                  <tr v-if="selectedJob(j)">
+                    <td colspan="7" class="aci__steps">
+                      <p v-if="stepsLoading && !steps.length" class="t-meta-read">
+                        {{ t('ciActivity.state.loading') }}
+                      </p>
+                      <p v-else-if="!steps.length" class="t-meta-read">{{ t('ciActivity.steps.empty') }}</p>
+                      <Transition v-else name="m-fade" appear>
+                        <table class="aci__table aci__table--inner">
+                          <thead>
+                            <tr>
+                              <th scope="col">{{ t('ciActivity.steps.col.step') }}</th>
+                              <th scope="col">{{ t('ciActivity.jobs.col.runs') }}</th>
+                              <th scope="col">p50</th>
+                              <th scope="col">p90</th>
+                              <th scope="col">{{ t('ciActivity.jobs.col.max') }}</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            <tr v-for="s in steps" :key="s.name">
+                              <td>{{ s.name }}</td>
+                              <td class="t-num">{{ fmtNum(s.duration_s.n) }}</td>
+                              <td class="t-num">{{ dash(seconds(s.duration_s.p50)) }}</td>
+                              <td class="t-num">{{ dash(seconds(s.duration_s.p90)) }}</td>
+                              <td class="t-num">{{ dash(seconds(s.duration_s.max)) }}</td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </Transition>
+                    </td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </Transition>
         </section>
       </template>
     </div>
@@ -602,6 +609,7 @@ const hostedLabel = (runner: string) => runner.replace(/^hosted: /, t('ciActivit
   background: none;
   border: 0;
   cursor: pointer;
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 
 .aci__pick:hover,

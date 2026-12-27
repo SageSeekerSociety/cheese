@@ -93,7 +93,7 @@ const searchError = defineModel<unknown>('searchError', { required: true })
               @retry="emit('fetch-search-results', searchQuery)"
             />
             <!-- 搜索结果 -->
-            <v-fade-transition>
+            <Transition name="m-reveal">
               <div v-if="!searchFailed && searchTeamsData.length" class="search-results">
                 <div class="d-flex align-center mb-3">
                   <v-icon icon="mdi-magnify" color="primary" class="mr-2"></v-icon>
@@ -125,7 +125,7 @@ const searchError = defineModel<unknown>('searchError', { required: true })
                   </v-list-item>
                 </v-list>
               </div>
-            </v-fade-transition>
+            </Transition>
 
             <BaseEmptyState
               v-if="!searchFailed && hasSearched && !searchTeamsData.length"
@@ -170,12 +170,9 @@ const searchError = defineModel<unknown>('searchError', { required: true })
   border: 1px solid rgba(var(--v-theme-on-surface), 0.08);
 }
 
-.search-field {
-  transition: opacity 0.3s ease;
-}
-
 .search-field:deep(.v-field__outline) {
   opacity: 0.7;
+  transition: opacity var(--dur-quick) var(--ease-standard);
 }
 
 .search-field:hover:deep(.v-field__outline) {
@@ -184,8 +181,8 @@ const searchError = defineModel<unknown>('searchError', { required: true })
 
 .team-list-item {
   transition:
-    background-color 0.2s ease,
-    border-color 0.2s ease;
+    background-color var(--dur-quick) var(--ease-standard),
+    border-color var(--dur-quick) var(--ease-standard);
   margin-bottom: 8px;
   border: 1px solid transparent;
 }
@@ -200,12 +197,10 @@ const searchError = defineModel<unknown>('searchError', { required: true })
 }
 
 .create-btn {
-  transition: transform 0.2s ease;
   box-shadow: var(--shadow-1);
 }
 
 .create-btn:hover {
-  transform: translateY(-2px);
   box-shadow: var(--shadow-2);
 }
 

@@ -343,3 +343,34 @@ it('现状：写成过就在最上面，还没有可写的就不占地方', asyn
   const empty = mount({ agentName: '芝士', situation: { content: '', written_at: null, writing: false } })
   expect(empty.queryByTestId('overview-situation')).toBeNull()
 })
+
+it('draws the submission card only for a project that came from a task', () => {
+  const plain = mount({ overviewText: '## 赛题要求', submission: null })
+  expect(plain.queryByTestId('overview-submission')).toBeNull()
+  plain.unmount()
+  const claimed = mount({
+    overviewText: '## 赛题要求',
+    submission: { entries: [{ prompt: 'SQL', type: 'TEXT' }], hasTests: false, submittable: true, latest: null },
+  })
+  expect(claimed.queryByTestId('overview-submission')).not.toBeNull()
+})
+
+it('draws the learning card only when the board has the analysis on', async () => {
+  const plain = mount({ learning: null })
+  expect(plain.queryByTestId('overview-learning')).toBeNull()
+  plain.unmount()
+  const claimed = mount({
+    learning: {
+      focus: { name: 'SQL 聚合函数与分组', level: 'weak' },
+      due: 0,
+      open: 1,
+      left: 6,
+    },
+  })
+  const card = claimed.getByTestId('overview-learning')
+  expect(card.textContent).toContain('SQL 聚合函数与分组')
+  expect(card.textContent).toContain('薄弱')
+  expect(card.textContent).toContain('1 组巩固题没做完')
+  await fireEvent.click(claimed.getByTestId('overview-learning-go'))
+  expect(claimed.emitted('open-learning')).toHaveLength(1)
+})

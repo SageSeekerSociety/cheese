@@ -18,57 +18,64 @@
     />
 
     <v-list v-else-if="categories.length > 0" class="settings-list" bg-color="transparent">
-      <v-list-item
-        v-for="category in categories"
-        :key="category.id"
-        :title="
-          category.name + (defaultCategoryId === category.id ? ' ' + t('spaces.detail.manageCategories.isDefault') : '')
-        "
-        :subtitle="category.description || undefined"
-        @contextmenu="rowMenu.open(category.id, $event)"
-      >
-        <template #prepend>
-          <v-icon size="18" class="c-faint">{{
-            category.archivedAt ? 'mdi-archive-outline' : 'mdi-shape-outline'
-          }}</v-icon>
-        </template>
-        <template #append>
-          <v-tooltip v-if="!category.archivedAt && defaultCategoryId !== category.id" location="top">
-            <template #activator="{ props }">
-              <BaseButton
-                v-bind="props"
-                kind="ghost"
-                icon="mdi-star-outline"
-                size="sm"
-                :aria-label="t('spaces.detail.manageCategories.setAsDefault')"
-                @click="emit('setDefault', category.id)"
-              />
-            </template>
-            {{ t('spaces.detail.manageCategories.setAsDefault') }}
-          </v-tooltip>
+      <TransitionGroup name="m-list" @before-leave="pinLeaving">
+        <v-list-item
+          v-for="category in categories"
+          :key="category.id"
+          :title="
+            category.name +
+            (defaultCategoryId === category.id ? ' ' + t('spaces.detail.manageCategories.isDefault') : '')
+          "
+          :subtitle="category.description || undefined"
+          @contextmenu="rowMenu.open(category.id, $event)"
+        >
+          <template #prepend>
+            <v-icon size="18" class="c-faint">{{
+              category.archivedAt ? 'mdi-archive-outline' : 'mdi-shape-outline'
+            }}</v-icon>
+          </template>
+          <template #append>
+            <v-tooltip v-if="!category.archivedAt && defaultCategoryId !== category.id" location="top">
+              <template #activator="{ props }">
+                <BaseButton
+                  v-bind="props"
+                  kind="ghost"
+                  icon="mdi-star-outline"
+                  size="sm"
+                  :aria-label="t('spaces.detail.manageCategories.setAsDefault')"
+                  @click="emit('setDefault', category.id)"
+                />
+              </template>
+              {{ t('spaces.detail.manageCategories.setAsDefault') }}
+            </v-tooltip>
 
-          <BaseButton
-            v-if="!category.archivedAt"
-            kind="ghost"
-            icon="mdi-pencil-outline"
-            size="sm"
-            :aria-label="t('spaces.detail.manageCategories.updateCategory')"
-            @click="openEditDialog(category)"
-          />
+            <BaseButton
+              v-if="!category.archivedAt"
+              kind="ghost"
+              icon="mdi-pencil-outline"
+              size="sm"
+              :aria-label="t('spaces.detail.manageCategories.updateCategory')"
+              @click="openEditDialog(category)"
+            />
 
-          <AdaptiveMenu v-bind="rowMenu.bind(category.id)" :actions="categoryActions(category)" :title="category.name">
-            <template #activator="{ props }">
-              <BaseButton
-                v-bind="props"
-                kind="ghost"
-                icon="mdi-dots-horizontal"
-                size="sm"
-                :aria-label="t('navigation.shell.more')"
-              />
-            </template>
-          </AdaptiveMenu>
-        </template>
-      </v-list-item>
+            <AdaptiveMenu
+              v-bind="rowMenu.bind(category.id)"
+              :actions="categoryActions(category)"
+              :title="category.name"
+            >
+              <template #activator="{ props }">
+                <BaseButton
+                  v-bind="props"
+                  kind="ghost"
+                  icon="mdi-dots-horizontal"
+                  size="sm"
+                  :aria-label="t('navigation.shell.more')"
+                />
+              </template>
+            </AdaptiveMenu>
+          </template>
+        </v-list-item>
+      </TransitionGroup>
     </v-list>
 
     <BaseEmptyState
@@ -143,6 +150,7 @@ import { useForm } from 'vee-validate'
 import { z } from 'zod'
 
 import { vuetifyConfig } from '@/utils/form'
+import { pinLeaving } from '@/utils/motion'
 
 import { useRowMenu } from '@/composables/useRowMenu'
 

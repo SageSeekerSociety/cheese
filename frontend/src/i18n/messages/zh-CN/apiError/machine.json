@@ -5,6 +5,7 @@
   "cloudVmBusy": "云端资源紧张，暂时无法准备虚拟机沙箱，请稍后再试。对话和平台工具仍可用。",
   "cloudVmKeepsFailing": "虚拟机沙箱准备失败：云端在 {minutes} 分钟内连续 {failures} 次没能开出资源，之后每 {probe} 分钟再试一次。对话和平台工具仍可用。",
   "deviceApproveSignIn": "需要登录才能批准设备",
+  "deviceCredentialUnknown": "这台设备的凭据无效",
   "deviceManageSignIn": "需要登录才能管理设备",
   "deviceNotFound": "设备不存在",
   "deviceNotInProject": "设备不属于当前项目",
@@ -43,6 +44,7 @@
   "unarchiveBeforeEnvironmentChange": "请先取消归档，再修改频道环境",
   "warmMachineLinkExpired": "环境的连接已失效，请稍后重试",
   "workComputerJustSwitched": "环境刚被更换过，刷新后重试",
+  "environmentOldProcessNotStopped": "这台机器没有确认停下这个 agent 正在运行的进程，环境没有更换，请稍后再试",
   "workComputerPreparing": "环境仍在准备，对话和平台工具仍可用",
   "specTeamDevices": "团队设备",
   "specTeamDevicesAbout": "环境放在团队接入的设备上，不收费；设备由团队管理员在团队设置的「设备」里接入。",
@@ -51,6 +53,8 @@
   "deviceCodeSpent": "这个设备码已失效，请在设备上重新运行 cheesehost auth login",
   "deviceTokenNotReplaced": "只有平台自己开的机器能更换令牌，这台机器是成员自己接入的",
   "modelPathNotProxied": "模型代理只转发调用模型的接口（{path} 不在其中）",
-  "taskMachinePreparing": "任务的环境正在准备，稍后再保存",
-  "taskMachinePrepareFailed": "保存失败：任务的环境未能准备好，稍后重试"
+  "taskMachinePreparing": "任务的环境正在准备，准备好后再试",
+  "taskMachinePrepareFailed": "任务的环境未能准备好，稍后重试",
+  "connectorStillUpdating": "这台电脑上的知是正在更新，稍后再试",
+  "claudeLoginNotAnswered": "这台电脑没能回答登录状态的检查（退出码 {code}），登录状态保持上次检查的结果"
 }

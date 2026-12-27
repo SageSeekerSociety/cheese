@@ -13,6 +13,7 @@ import { computed } from 'vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
 import FileBytesPreview from '@/components/common/FileBytesPreview.vue'
+import FoldChevron from '@/components/motion/FoldChevron.vue'
 import { t } from '@/i18n'
 import { buildFileRows } from '@/lib/changesTree'
 import { KIND_ICONS, kindOf } from '@/lib/libraryKinds'
@@ -90,12 +91,7 @@ const prose = computed(() => {
             :aria-expanded="row.type === 'dir' ? !props.collapsedDirs.has(row.path) : undefined"
             @click="row.type === 'dir' ? emit('toggle-dir', row.path) : emit('select', row.path)"
           >
-            <v-icon
-              v-if="row.type === 'dir'"
-              :icon="props.collapsedDirs.has(row.path) ? 'mdi-chevron-right' : 'mdi-chevron-down'"
-              size="16"
-              class="c-faint"
-            />
+            <FoldChevron v-if="row.type === 'dir'" :open="!props.collapsedDirs.has(row.path)" class="c-faint" />
             <span v-else-if="!searching" class="project-files__gap" />
             <v-icon
               :icon="row.type === 'dir' ? 'mdi-folder-outline' : KIND_ICONS[kindOf(row.path)]"

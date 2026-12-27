@@ -96,7 +96,7 @@ agent 的对话进程跑在一边，真正干活的机器在另一边：这一�
 | 机器上的目录名 | `namespace` / `namespace_of` | 项目编号，同项目的沙箱共用包缓存 | 对话编号，什么都不共用 |
 | 会话凭据签给的是不是它 | `signed_for` | 凭据里的项目和频道代数与现在一致 | 凭据里的主人和对话与现在一致 |
 
-一台沙箱的行（`sandbox_homes.topic_id`）和它的计时（`compute_runs.topic_id`）都指向对话总表 `conversations`，不指向某一种对话的表。频道里每条会话、每个任务和支线的沙箱都算频道的；个人芝士对话在总表里登记为 `personal`，`project_id` 为空，它的沙箱和计时的 `project_id` 也为空。别人的电脑和不进沙箱直接用只有频道的环境会选到，项目以外的归属方只走平台机器上的标准沙箱。
+一台沙箱的行（`sandbox_homes.topic_id`）和它的计时（`compute_runs.topic_id`）都指向对话总表 `conversations`，不指向某一种对话的表。频道里每条会话、每个任务和讨论串的沙箱都算频道的；个人芝士对话在总表里登记为 `personal`，`project_id` 为空，它的沙箱和计时的 `project_id` 也为空。别人的电脑和不进沙箱直接用只有频道的环境会选到，项目以外的归属方只走平台机器上的标准沙箱。
 
 ### 个人芝士对话的沙箱 {#personal-sandbox}
 
@@ -132,7 +132,7 @@ On first start, the connector moves the old shared login directories into the si
 
 On macOS, migration writes `<login>/keychain/security` to map the moved login's OAuth and Console service names to its original Keychain items. CLI commands, probes and session launches use this command, so a session started before migration still refreshes the same items used by the enrollment. `CLAUDE_SECURESTORAGE_CONFIG_DIR` points to the new login directory, keeping `.credentials.json` fallback there. No command reads the removed directories. New logins use their own Keychain items without a mapping.
 
-The backend probe resolves `CHEESE_PROFILE_ROOT` on the device, and session launches find the login files under that same root. `claude_logins` already identifies a login by `(device_id, local_id)`, so identical local ids in different enrollments remain separate without a database migration. Uninstall removes that enrollment's login files while retaining other profiles and shared binaries.
+The backend probe resolves `CHEESE_PROFILE_ROOT` on the device, and session launches find the login files under that same root. `claude_logins` identifies a login by its connection record and local id, `(host_id, local_id)`, so identical local ids in different enrollments remain separate without a database migration. Uninstall removes that enrollment's login files while retaining other profiles and shared binaries.
 
 ## 环境与工具的发放 {#toolchain}
 

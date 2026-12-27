@@ -74,26 +74,28 @@ function widthOf(value: number): string {
       <span class="abr__none-desc">{{ t('feedback.dashboard.empty.desc') }}</span>
     </p>
 
-    <ol v-else class="abr__rows">
-      <li v-for="(row, i) in rows" :key="row.id ?? i" class="abr__item">
-        <!-- 名字可能很长（项目名是用户起的）。省略号 + `title`：屏幕上先保住「这是哪几个
-             项目」的可扫读性，完整名字鼠标停一下就有，读屏念的是全文。 -->
-        <NavLink v-if="row.to" :to="row.to" class="abr__row abr__row--link">
-          <span class="abr__label" :title="row.label">{{ row.label }}</span>
-          <span class="abr__track" aria-hidden="true">
-            <span class="abr__bar" :style="{ width: widthOf(row.value) }" />
-          </span>
-          <span class="abr__value t-num">{{ fmtNum(row.value) }}</span>
-        </NavLink>
-        <div v-else class="abr__row">
-          <span class="abr__label" :title="row.label">{{ row.label }}</span>
-          <span class="abr__track" aria-hidden="true">
-            <span class="abr__bar" :style="{ width: widthOf(row.value) }" />
-          </span>
-          <span class="abr__value t-num">{{ fmtNum(row.value) }}</span>
-        </div>
-      </li>
-    </ol>
+    <Transition v-else name="m-fade" appear>
+      <ol class="abr__rows">
+        <li v-for="(row, i) in rows" :key="row.id ?? i" class="abr__item">
+          <!-- 名字可能很长（项目名是用户起的）。省略号 + `title`：屏幕上先保住「这是哪几个
+               项目」的可扫读性，完整名字鼠标停一下就有，读屏念的是全文。 -->
+          <NavLink v-if="row.to" :to="row.to" class="abr__row abr__row--link">
+            <span class="abr__label" :title="row.label">{{ row.label }}</span>
+            <span class="abr__track" aria-hidden="true">
+              <span class="abr__bar" :style="{ width: widthOf(row.value) }" />
+            </span>
+            <span class="abr__value t-num">{{ fmtNum(row.value) }}</span>
+          </NavLink>
+          <div v-else class="abr__row">
+            <span class="abr__label" :title="row.label">{{ row.label }}</span>
+            <span class="abr__track" aria-hidden="true">
+              <span class="abr__bar" :style="{ width: widthOf(row.value) }" />
+            </span>
+            <span class="abr__value t-num">{{ fmtNum(row.value) }}</span>
+          </div>
+        </li>
+      </ol>
+    </Transition>
   </div>
 </template>
 
@@ -146,7 +148,7 @@ function widthOf(value: number): string {
    焦点环收进 -2px —— 行高只有 22px，外扩的焦点环会画到隔壁行上。 */
 .abr__row--link {
   cursor: pointer;
-  transition: background-color 0.12s ease;
+  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 
 @media (hover: hover) and (pointer: fine) {

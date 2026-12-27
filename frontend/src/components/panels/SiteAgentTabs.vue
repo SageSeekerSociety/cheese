@@ -7,6 +7,7 @@
 // 这排会当场塌成一个 tab，人就切不回去了。
 //
 // 只有一个队友时不画：那时候没有可筛的。
+import SlidingMark from '@/components/motion/SlidingMark.vue'
 import { t } from '@/i18n'
 import { vRovingTabs } from '@/lib/rovingTabs'
 
@@ -32,6 +33,7 @@ defineEmits<{ (e: 'select', handle: string | null): void }>()
     role="tablist"
     :aria-label="t('work.room.site.agents.label')"
   >
+    <SlidingMark kind="pill" class="site-agents__mark" />
     <button
       type="button"
       role="tab"
@@ -63,13 +65,18 @@ defineEmits<{ (e: 'select', handle: string | null): void }>()
 /* 按队友看：一排文字按钮，选中的那个换底色和墨色，不用琥珀——这里不是主操作。 */
 /* 钉住的是外层表头（`.site-head`），不是这一排自己：两个 sticky 同顶会互相盖住。 */
 .site-agents {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
   padding: 6px 12px;
   background: var(--surface);
 }
+.site-agents__mark {
+  background: var(--fill);
+}
 .site-agents__tab {
+  position: relative;
   padding: 2px 8px;
   border: 0;
   border-radius: var(--radius-sm);
@@ -77,13 +84,14 @@ defineEmits<{ (e: 'select', handle: string | null): void }>()
   font-size: 13px;
   color: var(--muted);
   cursor: pointer;
-  transition: background-color var(--dur-quick) var(--ease-standard);
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    color var(--dur-quick) var(--ease-standard);
 }
 .site-agents__tab:hover {
   background: var(--fill);
 }
 .site-agents__tab--on {
-  background: var(--fill);
   color: var(--ink);
   font-weight: 600;
 }

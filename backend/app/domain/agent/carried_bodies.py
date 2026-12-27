@@ -38,7 +38,11 @@ _BODIES_LIMIT = 256
 
 
 async def carried_bodies(session: AsyncSession, topic, names: list[str]) -> str:
-    """``names`` 的说明书，按 ``native_skill_bodies`` 那套 ``---`` 拼起来。"""
+    """``names`` 的说明书，按 ``native_skill_bodies`` 那套 ``---`` 拼起来。
+
+    要去机器上读时，先读完索引行，再结束 ``session`` 的事务，然后才问机器：
+    每条最多等 ``READ_TIMEOUT_S``，事务开着就一直占着它读过的表的锁（#5507）。
+    调用方在这之前读的东西照样能用，写的东西一并提交。"""
     chunks: list[str] = []
     shipped = native_skill_bodies(names)
     if shipped:
@@ -49,8 +53,13 @@ async def carried_bodies(session: AsyncSession, topic, names: list[str]) -> str:
     device_id = room_device(topic)
     if device_id is None:
         return "\n\n---\n\n".join(chunks)
-    for name in mine:
-        body = await _from_machine(session, device_id, name)
+    skills = MachineSkillService(session)
+    indexed = [
+        (name, row) for name in mine if (row := await skills.find(device_id, name))
+    ]
+    await session.commit()
+    for name, row in indexed:
+        body = await _from_machine(device_id, name, row.digest, row.source_root)
         if body:
             chunks.append(body)
     return "\n\n---\n\n".join(chunks)
@@ -71,16 +80,15 @@ def room_device(topic) -> str | None:
     return screens[0].device_id if screens else None
 
 
-async def _from_machine(session: AsyncSession, device_id: str, name: str) -> str:
-    """一条机器技能的正文，或者空串（没这条、读不回来）。"""
-    row = await MachineSkillService(session).find(device_id, name)
-    # 索引里有这一行就读：人把它勾给队友（或装进当前这位）就算带上，不再先「采纳」一道。
-    if row is None:
-        return ""
-    key = (device_id, name, row.digest)
+async def _from_machine(
+    device_id: str, name: str, digest: str, source_root: str
+) -> str:
+    """索引里一条机器技能的正文，或者空串（读不回来）。索引里有这一行就读：人把它
+    勾给队友（或装进当前这位）就算带上，不再先「采纳」一道。"""
+    key = (device_id, name, digest)
     if key in _BODIES:
         return _BODIES[key]
-    body = await _read(device_id, row.source_root)
+    body = await _read(device_id, source_root)
     if body:
         if len(_BODIES) >= _BODIES_LIMIT:
             _BODIES.clear()

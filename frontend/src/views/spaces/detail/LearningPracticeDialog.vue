@@ -41,17 +41,22 @@
               <span data-user-content>{{ option }}</span>
             </button>
           </div>
-          <p
-            v-if="item.chosen !== null"
-            class="lp__explain"
-            :class="item.correct ? 'lp__explain--ok' : 'lp__explain--bad'"
-            data-testid="practice-explanation"
-          >
-            <strong>{{
-              item.correct ? t('spaces.learningAnalysis.practice.right') : t('spaces.learningAnalysis.practice.wrong')
-            }}</strong>
-            <span data-user-content>{{ item.explanation }}</span>
-          </p>
+          <FoldTransition :open="item.chosen !== null">
+            <div class="lp__fold">
+              <p
+                class="lp__explain"
+                :class="item.correct ? 'lp__explain--ok' : 'lp__explain--bad'"
+                data-testid="practice-explanation"
+              >
+                <strong>{{
+                  item.correct
+                    ? t('spaces.learningAnalysis.practice.right')
+                    : t('spaces.learningAnalysis.practice.wrong')
+                }}</strong>
+                <span data-user-content>{{ item.explanation }}</span>
+              </p>
+            </div>
+          </FoldTransition>
         </section>
 
         <p v-if="result" class="lp__result" data-testid="practice-result">
@@ -108,6 +113,7 @@ import { useI18n } from 'vue-i18n'
 
 import BaseButton from '@/components/base/BaseButton.vue'
 import { DIALOG_WIDTH } from '@/components/base/dialogSize'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -226,7 +232,10 @@ const resultLine = computed(() => {
   background: var(--surface);
   color: var(--text);
   text-align: left;
-  transition: border-color var(--dur-quick) var(--ease-standard);
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    border-color var(--dur-quick) var(--ease-standard),
+    color var(--dur-quick) var(--ease-standard);
 }
 
 .lp__option:hover:not(:disabled) {
@@ -258,6 +267,15 @@ const resultLine = computed(() => {
   flex: none;
   font-family: var(--font-mono);
   color: var(--muted);
+}
+
+/* 8px 的间距挪进展开的那一块里：留在外面的话，答完先跳 8px 再长。 */
+.lp__q > :deep(.m-fold) {
+  margin-top: -8px;
+}
+
+.lp__fold {
+  padding-top: 8px;
 }
 
 .lp__explain {

@@ -82,15 +82,17 @@ const index = (p: AgentPreset) => flat.value.indexOf(p)
         :placeholder="asksOnly ? t('work.room.docAgent.askPlaceholder') : t('work.room.docAgent.placeholder')"
         @keydown="onKey"
       />
-      <button
-        v-if="text.trim() && !flat.length"
-        type="button"
-        class="doc-agent-box__send"
-        :aria-label="t('work.room.docAgent.send')"
-        @click="emit('say', text.trim())"
-      >
-        <v-icon size="16">mdi-arrow-up</v-icon>
-      </button>
+      <Transition name="m-fade">
+        <button
+          v-if="text.trim() && !flat.length"
+          type="button"
+          class="doc-agent-box__send"
+          :aria-label="t('work.room.docAgent.send')"
+          @click="emit('say', text.trim())"
+        >
+          <v-icon size="16">mdi-arrow-up</v-icon>
+        </button>
+      </Transition>
     </div>
     <div v-if="flat.length" :id="listId" class="doc-agent-box__list" role="listbox">
       <template v-for="group in ['edit', 'ask'] as const" :key="group">

@@ -21,7 +21,6 @@ from app.domain.user.services import faces_by_handle
 async def listing(
     db: AsyncSession,
     project_id: uuid.UUID,
-    viewer_user_id: int | None,
     is_online,
     project_settings: dict[str, Any] | None,
 ) -> list[dict]:
@@ -58,7 +57,7 @@ async def listing(
         machine = None
         if login is not None and owned.device_id is not None and project is not None:
             machine = {
-                "name": login.storage_name(project.team_id, viewer_user_id),
+                "name": login.device_name,
                 "online": bool(is_online(owned.device_id)),
             }
         rows.append(
@@ -121,7 +120,7 @@ async def my_connections(
             "name": login.name,
             "service_host": login.service_host,
             "on_account": login.on_account,
-            "machine_name": login.storage_name(project.team_id, viewer_user_id),
+            "machine_name": login.device_name,
             "owner_user_id": login.owner_user_id,
             "online": login.on_account or bool(is_online(login.device_id)),
             "added": login.id in here,

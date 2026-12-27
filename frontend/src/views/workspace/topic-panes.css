@@ -67,14 +67,14 @@
   transform: translateX(100%);
   visibility: hidden;
   transition:
-    transform var(--dur-base) var(--ease-standard),
-    visibility 0s linear var(--dur-base);
+    transform var(--dur-quick) var(--ease-in),
+    visibility 0s linear var(--dur-quick);
 }
 .panel-host--open {
   transform: none;
   visibility: visible;
   transition:
-    transform var(--dur-base) var(--ease-out),
+    transform var(--dur-slow) var(--ease-move),
     visibility 0s;
 }
 
@@ -85,9 +85,11 @@
   z-index: var(--z-panel);
   background: var(--overlay);
 }
-.panel-scrim-enter-active,
+.panel-scrim-enter-active {
+  transition: opacity var(--dur-slow) var(--ease-out);
+}
 .panel-scrim-leave-active {
-  transition: opacity var(--dur-base) var(--ease-standard);
+  transition: opacity var(--dur-quick) var(--ease-in);
 }
 .panel-scrim-enter-from,
 .panel-scrim-leave-to {

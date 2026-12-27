@@ -265,6 +265,42 @@ describe('AssistantPanel', () => {
     expect(view.emitted('older')).toHaveLength(1)
   })
 
+  it('a card in an earlier topic is undone like one in the current topic', async () => {
+    const remembered: AssistantMessage[] = [
+      { role: 'user', text: '记住周报写法', at: '2026-10-01T08:00:00Z' },
+      {
+        role: 'assistant',
+        text: '记住了。',
+        at: '2026-10-01T08:00:05Z',
+        edits: [
+          {
+            id: 9,
+            kind: 'memory',
+            title: '记忆',
+            changed: { memory: { label: '周报按三段写', before: null, after: 'x' } },
+            undone: [],
+            undoable: true,
+          } as unknown as AssistantEdit,
+        ],
+      },
+    ]
+    const view = mount({
+      messages: [],
+      earlier: [
+        {
+          id: 'a',
+          title: '记住周报写法',
+          at: '2026-10-01T08:00:00Z',
+          messages: panelMessages(remembered, { categories: [], topics: [] }),
+        },
+      ],
+    })
+
+    await fireEvent.click(view.getByRole('button', { name: /^撤销/ }))
+
+    expect(view.emitted('undo')).toEqual([[9, 'memory']])
+  })
+
   it('pins itself to the right, or floats, when the page can dock it', async () => {
     const view = mount({ dockable: true, docked: false })
     await fireEvent.click(view.getByRole('button', { name: '固定到右侧' }))

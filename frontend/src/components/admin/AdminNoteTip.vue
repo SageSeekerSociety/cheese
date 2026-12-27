@@ -43,7 +43,7 @@ defineProps<{
   border-bottom-right-radius: var(--radius-sm);
   color: var(--muted);
   cursor: pointer;
-  transition: color 0.12s ease;
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 
 .ant:hover,

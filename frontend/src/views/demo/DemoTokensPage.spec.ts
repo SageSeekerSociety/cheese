@@ -103,7 +103,7 @@ describe('设计 token 页', () => {
     withStyle(html)
     const view = render(DemoTokensPage)
     // 曲线是从产品声明的四个数画出来的，不是照一张图描的。
-    expect(view.container.querySelectorAll('svg.ease').length).toBe(3)
+    expect(view.container.querySelectorAll('svg.ease').length).toBe(4)
     expect(view.container.textContent).toContain('220ms')
   })
 

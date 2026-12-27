@@ -40,7 +40,7 @@ from sqlalchemy import (
     Subquery,
     Uuid,
     column,
-    literal,
+    func,
     select,
     table,
     union_all,
@@ -60,40 +60,62 @@ from app.domain.user.tokens import digest_token
 class DeviceIdentity:
     device_id: str
     name: str
-    credential_host: bool = False
 
 
 def token_holders(digest) -> Subquery:
-    """Who connects with the token whose digest is ``digest``: an enrolled
-    device, or a model-credential host, as rows of ``device_id``, ``name``
-    and ``credential_host``. A device is the answer before a host: ordered
-    by ``credential_host``, the first row is the holder. The one rule for
-    which machine a connector token is; the busiest poll there is reads it
-    joined to what runs there (`agent.device_sessions.running_for_token`)."""
-    return union_all(
+    """Who connects with the token whose digest is ``digest``, as one row of
+    ``device_id`` and ``name``: the connection record holding it
+    (`device.models.ModelCredentialHost`), every connector's one token. Its
+    id is the machine's: an enrolled machine's record has the device's id,
+    and is named after the device. The one rule for which machine a
+    connector token is; the busiest poll there is reads it joined to what
+    runs there (`agent.device_sessions.running_for_token`)."""
+    return (
         select(
-            DeviceRow.device_id.label("device_id"),
-            DeviceRow.name.label("name"),
-            literal(False).label("credential_host"),
-        ).where(DeviceRow.token_digest == digest),
-        select(ModelCredentialHost.id, ModelCredentialHost.name, literal(True)).where(
-            ModelCredentialHost.token_digest == digest
-        ),
-    ).subquery("holder")
+            ModelCredentialHost.id.label("device_id"),
+            func.coalesce(DeviceRow.name, ModelCredentialHost.name).label("name"),
+        )
+        .outerjoin(DeviceRow, DeviceRow.device_id == ModelCredentialHost.id)
+        .where(ModelCredentialHost.token_digest == digest)
+        .subquery("holder")
+    )
 
 
 async def device_for_token(session: AsyncSession, token: str) -> DeviceIdentity | None:
     if not token:
         return None
     holder = token_holders(digest_token(token))
-    row = (
-        await session.execute(
-            select(holder).order_by(holder.c.credential_host).limit(1)
-        )
-    ).one_or_none()
+    row = (await session.execute(select(holder))).one_or_none()
     if row is None:
         return None
-    return DeviceIdentity(row.device_id, row.name, row.credential_host)
+    return DeviceIdentity(row.device_id, row.name)
+
+
+async def enrolled(session: AsyncSession, device_id: str) -> bool:
+    """Whether the machine connecting as ``device_id`` is an execution machine
+    (a device with its connection record's id), not only a computer holding
+    subscription logins."""
+    return (
+        await session.scalar(
+            select(DeviceRow.device_id).where(DeviceRow.device_id == device_id)
+        )
+        is not None
+    )
+
+
+async def credential_revoked(session: AsyncSession, token: str) -> bool:
+    """Whether ``token`` is one the platform revoked on purpose: a credential
+    host's, once nothing used it (`device.credential_host`)."""
+    if not token:
+        return False
+    return (
+        await session.scalar(
+            select(ModelCredentialHost.id).where(
+                ModelCredentialHost.revoked_token_digest == digest_token(token)
+            )
+        )
+        is not None
+    )
 
 
 async def execution_device_authorized(

@@ -3,6 +3,8 @@ import type { MyDevice, MyTeam } from '@/cx_types'
 import type { NavTarget } from '@/lib/navTarget'
 import type { RunningDeviceSession } from '@/types/deviceSessions'
 
+import { pinLeaving } from '@/utils/motion'
+
 import NavLink from '@/components/common/NavLink.vue'
 import i18n, { t } from '@/i18n'
 import { teammateName } from '@/lib/agentNames'
@@ -51,21 +53,27 @@ function sessionLink(session: RunningDeviceSession): NavTarget {
       <p v-if="!enrollments.length" class="settings-card__desc this-device__last-desc">
         {{ t('account.thisDevice.noEnrollments') }}
       </p>
-      <div v-for="device in enrollments" :key="device.device_id" class="srow this-device__row">
-        <div class="this-device__col">
-          <NavLink
-            v-if="teamOf(device)"
-            class="this-device__primary"
-            :to="`/teams/${teamOf(device)!.handle}/compute`"
-            >{{ teamOf(device)!.name }}</NavLink
-          >
-          <span class="this-device__muted">{{ device.name }}</span>
+      <TransitionGroup name="m-list" @before-leave="pinLeaving">
+        <div v-for="device in enrollments" :key="device.device_id" class="srow this-device__row">
+          <div class="this-device__col">
+            <NavLink
+              v-if="teamOf(device)"
+              class="this-device__primary"
+              :to="`/teams/${teamOf(device)!.handle}/compute`"
+              >{{ teamOf(device)!.name }}</NavLink
+            >
+            <span class="this-device__muted">{{ device.name }}</span>
+          </div>
+          <span class="this-device__status">
+            <span
+              class="status-dot"
+              :class="device.online ? 'status-dot--ok' : 'status-dot--muted'"
+              aria-hidden="true"
+            />
+            {{ device.online ? t('teams.compute.online') : t('teams.compute.offline') }}
+          </span>
         </div>
-        <span class="this-device__status">
-          <span class="status-dot" :class="device.online ? 'status-dot--ok' : 'status-dot--muted'" aria-hidden="true" />
-          {{ device.online ? t('teams.compute.online') : t('teams.compute.offline') }}
-        </span>
-      </div>
+      </TransitionGroup>
     </section>
     <section class="settings-card">
       <h2 class="settings-card__title">{{ t('account.thisDevice.sessions') }}</h2>
@@ -73,21 +81,23 @@ function sessionLink(session: RunningDeviceSession): NavTarget {
       <p v-else-if="!sessions.length" class="settings-card__desc this-device__last-desc">
         {{ t('account.thisDevice.noSessions') }}
       </p>
-      <div v-for="session in sessions" :key="session.session_id" class="srow this-device__work-row">
-        <div class="this-device__col">
-          <span class="this-device__primary">{{ teammateName(session.agent_name, session.agent_name_source) }}</span>
-          <span class="this-device__muted">{{ session.team_name }} · {{ session.project_name }}</span>
-          <NavLink class="this-device__link" :to="sessionLink(session)">{{ session.conversation_title }}</NavLink>
+      <TransitionGroup name="m-list" @before-leave="pinLeaving">
+        <div v-for="session in sessions" :key="session.session_id" class="srow this-device__work-row">
+          <div class="this-device__col">
+            <span class="this-device__primary">{{ teammateName(session.agent_name, session.agent_name_source) }}</span>
+            <span class="this-device__muted">{{ session.team_name }} · {{ session.project_name }}</span>
+            <NavLink class="this-device__link" :to="sessionLink(session)">{{ session.conversation_title }}</NavLink>
+          </div>
+          <div class="this-device__col">
+            <span class="this-device__roles">{{
+              session.roles.map((role) => t(`account.thisDevice.role.${role}`)).join(' / ')
+            }}</span>
+            <time :datetime="session.since" class="this-device__muted">{{
+              t('account.thisDevice.since', { time: new Date(session.since).toLocaleString(i18n.global.locale.value) })
+            }}</time>
+          </div>
         </div>
-        <div class="this-device__col">
-          <span class="this-device__roles">{{
-            session.roles.map((role) => t(`account.thisDevice.role.${role}`)).join(' / ')
-          }}</span>
-          <time :datetime="session.since" class="this-device__muted">{{
-            t('account.thisDevice.since', { time: new Date(session.since).toLocaleString(i18n.global.locale.value) })
-          }}</time>
-        </div>
-      </div>
+      </TransitionGroup>
     </section>
     <section class="settings-card">
       <div class="settings-card__head">

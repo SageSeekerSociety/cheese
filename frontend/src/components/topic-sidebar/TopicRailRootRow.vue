@@ -125,7 +125,7 @@ const addChannel = computed(() => props.single === true && props.canCreate === t
         >{{ label }}</v-list-item-title
       >
       <template #append>
-        <TopicRailLight v-if="rootLight" :light="rootLight" />
+        <Transition name="m-fade"><TopicRailLight v-if="rootLight" :light="rootLight" /></Transition>
         <div v-if="rootActions?.length || addChannel" class="row-actions" @click.stop>
           <!-- eslint-disable-next-line vue/no-restricted-syntax -- nav bar button whose look this component styles exactly (design-system §3.6 exception) -->
           <v-btn

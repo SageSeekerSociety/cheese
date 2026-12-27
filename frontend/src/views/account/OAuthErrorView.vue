@@ -11,9 +11,7 @@
          not, so the failure is not stated twice. -->
     <AccountHeading :title="t('account.oauth.error.title')" />
 
-    <v-alert v-if="errorDescription" type="error" variant="tonal" density="comfortable" class="mb-6">
-      {{ errorDescription }}
-    </v-alert>
+    <FoldAlert :text="errorDescription" class="mb-6" />
 
     <div class="account-actions">
       <BaseButton block kind="primary" size="lg" to="/account/signin" class="account-submit">
@@ -29,6 +27,7 @@
 <script lang="ts" setup>
 import AccountHeading from '@/components/account/AccountHeading.vue'
 import BaseButton from '@/components/base/BaseButton.vue'
+import FoldAlert from '@/components/motion/FoldAlert.vue'
 import { t } from '@/i18n'
 
 defineProps<{

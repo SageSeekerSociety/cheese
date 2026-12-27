@@ -1,4 +1,4 @@
-"""每晚分析里给老师那一侧备的三件事（§ learning analysis, step 3）。
+"""学情分析里给老师那一侧备的三件事（§ learning analysis, step 3）。
 
 第 2 步读完每个成员的新发言之后，同一晚、同一块板接着做：
 
@@ -30,6 +30,7 @@ from typing import Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domain.gateway_chat import Completion, unreadable_note
 from app.domain.space.learning_class_repositories import (
     STUCK_LEVELS,
     JudgmentRow,
@@ -40,14 +41,17 @@ from app.domain.space.models import SpaceKnowledgePoint
 
 logger = logging.getLogger(__name__)
 
-#: 「不足 3 人，不分析」：任何一组（一个知识点、一簇问题、一种误解、一道题……）不到
-#: 这么多个不同的人，就不做分析、不显示内容。
+#: 「不足 3 人，不分析」：一个知识点、一簇问题、一道题、一个词、一个时段不到这么多
+#: 个不同的人，就不做分析、不显示内容。**常见误解不按这条**：一种误解列不列只看有没
+#: 有人归到它（``learning_class_service.point_detail``）—— 它是模型归纳的通用说法，
+#: 摘录只标不可逆代号，不指向谁。这里仍按它选讲课建议要提的几种误解：建议只讲人多的
+#: 那几个，一两个人的不说。
 MIN_PEOPLE = 3
 #: 一次聚类交给模型几条新提问、几个已有的簇。
 CLUSTER_BATCH = 50
 CLUSTER_CONTEXT = 80
 MAX_CLUSTER_LABEL_CHARS = 80
-#: 每晚为卡住最多的几个知识点写讲课建议。
+#: 每小时为卡住最多的几个知识点写讲课建议。
 ADVICE_POINTS = 3
 MAX_ADVICE_CHARS = 400
 #: 讲课建议里交给模型的误解条数。
@@ -55,12 +59,17 @@ ADVICE_MISCONCEPTIONS = 3
 
 
 class Ask(Protocol):
-    """第 2 步那个调用口：上限、记账、失败都在它里面。"""
+    """第 2 步那个调用口：上限、记账、失败都在它里面。
+
+    ``spot`` 只说这一次问的是哪一路（``member`` / ``clusters`` / ``advice``），
+    供日志分辨。调用失败为 ``None``。"""
 
     def capped(self) -> bool: ...
 
-    async def __call__(self, *, system: str, prompt: str) -> str | None:
-        """模型的回答；调用失败为 ``None``。"""
+    async def __call__(
+        self, *, system: str, prompt: str, spot: str
+    ) -> Completion | None:
+        """模型的回答（含 ``finish_reason`` 与用量）；调用失败为 ``None``。"""
         ...
 
 
@@ -237,14 +246,20 @@ async def cluster_questions(
         answer = await ask(
             system=CLUSTER_PROMPT,
             prompt=cluster_material(points=points, clusters=clusters, asked=asked),
+            spot="clusters",
         )
         if answer is None:
             return "failed"
         grouping = parse_clustering(
-            answer, points=points, clusters=clusters, asked=asked
+            answer.content, points=points, clusters=clusters, asked=asked
         )
         if grouping is None:
-            logger.warning("learning clustering: unreadable answer space=%s", space_id)
+            logger.warning(
+                "learning clustering: unreadable answer space=%s output_tokens=%s (%s)",
+                space_id,
+                answer.usage.completion_tokens,
+                unreadable_note(answer),
+            )
             return "failed"
         for cid, ids in grouping.assigned.items():
             await writes.assign(space_id=space_id, cluster_id=cid, ids=ids)
@@ -391,12 +406,18 @@ async def refresh_advice(
                 involved=len(c.involved),
                 misconceptions=[(labels[mid][1], len(people)) for mid, people in top],
             ),
+            spot="advice",
         )
         if answer is None:
             return "failed"
-        advice = parse_advice(answer)
+        advice = parse_advice(answer.content)
         if advice is None:
-            logger.warning("learning advice: unreadable answer space=%s", space_id)
+            logger.warning(
+                "learning advice: unreadable answer space=%s output_tokens=%s (%s)",
+                space_id,
+                answer.usage.completion_tokens,
+                unreadable_note(answer),
+            )
             return "failed"
         await writes.write_advice(
             space_id=space_id,

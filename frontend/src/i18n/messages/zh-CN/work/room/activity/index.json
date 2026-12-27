@@ -8,6 +8,7 @@
   "working": "{name}正在工作…",
   "workingShort": "正在工作",
   "failure": {
+    "dismiss": "关掉这条，不再显示",
     "failedLogin": "登录已过期，已停止 {time}",
     "failedModel": "调用的模型出错了，已停止 {time}",
     "failedOther": "这次没做完，已停止 {time}",

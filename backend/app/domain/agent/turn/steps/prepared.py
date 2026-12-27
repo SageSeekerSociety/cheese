@@ -79,3 +79,10 @@ class PreparedSend:
     # digest, kept with what it was told (`remember_opening`).
     private: tuple[PrivateText, ...] = ()
     talk_told: tuple[tuple[str, str], ...] = ()
+    # Whose private memory this turn may touch through `cheese_memory`, as the
+    # turn's memory grant records it (`memory.grants.issue`): in a private
+    # chat the person (`turn_speakers.private_memory_for`), elsewhere the
+    # people it answers (`turn_speakers.talk_notes_for`). Both already held to
+    # who reads the session's machine.
+    private_for: str | None = None
+    speakers: tuple[str, ...] = ()

@@ -7,6 +7,7 @@ import { useI18n } from 'vue-i18n'
 
 import AdminSourceFields from '@/components/admin/models/AdminSourceFields.vue'
 import AdaptiveDialog from '@/components/common/AdaptiveDialog.vue'
+import FoldAlert from '@/components/motion/FoldAlert.vue'
 import { defaultOrder, draftFromSource, draftValid, emptySourceDraft, wouldLead } from '@/lib/adminSources'
 
 // 添加 / 编辑一条线路的框。和模型表单同一条分工：这一层收字、先按服务端的规则自查、
@@ -84,14 +85,6 @@ function submit() {
   >
     <AdminSourceFields v-model="draft" :editing="mode === 'edit'" :siblings="mode === 'add' ? siblings : undefined" />
 
-    <v-alert v-if="error" type="error" density="compact" variant="tonal" class="asd__alert" role="alert">
-      {{ error }}
-    </v-alert>
+    <FoldAlert :text="error" density="compact" class="mt-3" />
   </AdaptiveDialog>
 </template>
-
-<style scoped>
-.asd__alert {
-  margin-top: 12px;
-}
-</style>

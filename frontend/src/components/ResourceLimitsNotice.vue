@@ -4,6 +4,7 @@ import { onMounted, ref } from 'vue'
 import { useResourceLimits } from '@/composables/useResourceLimits'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 
 const { limits, failed, load } = useResourceLimits()
@@ -23,7 +24,7 @@ onMounted(load)
         <span role="status">{{ t('work.resourceLimits.concurrent', { count: limits.max_concurrent_turns }) }}</span>
         <button
           type="button"
-          class="resource-limits__toggle"
+          class="resource-limits__toggle pressable pressable--icon"
           :aria-expanded="expanded"
           aria-controls="resource-limits-detail"
           @click="expanded = !expanded"
@@ -36,9 +37,9 @@ onMounted(load)
           </svg>
         </button>
       </div>
-      <div v-if="expanded" id="resource-limits-detail" class="resource-limits__detail">
-        <div>{{ t('work.resourceLimits.projects') }}</div>
-      </div>
+      <FoldTransition id="resource-limits-detail" :open="expanded">
+        <div class="resource-limits__detail">{{ t('work.resourceLimits.projects') }}</div>
+      </FoldTransition>
     </template>
     <template v-else-if="failed">
       <span role="status">{{ t('work.resourceLimits.failed') }}</span>

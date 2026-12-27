@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/SageSeekerSociety/cheese/cli/internal/link"
+	"github.com/SageSeekerSociety/cheese/cli/internal/runtimepath"
 	"github.com/SageSeekerSociety/cheese/cli/internal/terminal"
 )
 
@@ -43,6 +44,7 @@ func isolatedManager(t *testing.T) *terminal.Manager {
 
 func TestRestartRestoresIdentityAndCanCloseWithoutReopening(t *testing.T) {
 	m := isolatedManager(t)
+	t.Setenv(runtimepath.Python, "/placed/python3")
 	newHost := func(base string) *Host {
 		return &Host{tm: tmuxScreens{m}, base: base, conn: link.New("", "", "", ""),
 			ctx: context.Background(), sessions: map[string]*sess{}}
@@ -137,6 +139,7 @@ func TestAServerRequestedCloseEndsTheScreen(t *testing.T) {
 // session host held 900 of them.
 func TestEndedScreensAreClosedAndRunningOnesKept(t *testing.T) {
 	m := isolatedManager(t)
+	t.Setenv(runtimepath.Python, "/placed/python3")
 	grace, check := exitedScreenGrace, exitedScreenCheck
 	exitedScreenGrace, exitedScreenCheck = 0, 20*time.Millisecond
 	t.Cleanup(func() { exitedScreenGrace, exitedScreenCheck = grace, check })

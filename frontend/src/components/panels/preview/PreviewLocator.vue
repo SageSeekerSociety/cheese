@@ -332,7 +332,7 @@ function send(event: KeyboardEvent | MouseEvent) {
 </script>
 
 <template>
-  <Transition name="locator">
+  <Transition name="m-pop">
     <button
       v-if="armed && anchor"
       type="button"
@@ -427,38 +427,40 @@ function send(event: KeyboardEvent | MouseEvent) {
               <span class="locator__recipient-text">{{ t(current.label) }}</span>
               <v-icon size="14">mdi-chevron-down</v-icon>
             </button>
-            <ul
-              v-if="menuOpen"
-              class="locator__menu"
-              role="listbox"
-              tabindex="-1"
-              :aria-label="t('work.room.preview.recipientLabel')"
-              @keydown.esc.stop.prevent="closeMenu"
-              @keydown.down="moveFocus($event, 1)"
-              @keydown.up="moveFocus($event, -1)"
-            >
-              <li
-                v-for="item in offered"
-                :key="item.value"
-                ref="options"
-                role="option"
-                class="locator__option"
-                :class="{ 'locator__option--on': item.value === recipient }"
-                :aria-selected="item.value === recipient"
-                :aria-disabled="busy"
-                :data-testid="`locator-recipient-${item.value}`"
+            <Transition name="m-pop">
+              <ul
+                v-if="menuOpen"
+                class="locator__menu"
+                role="listbox"
                 tabindex="-1"
-                @click="choose(item.value)"
-                @keydown.enter.prevent="choose(item.value)"
-                @keydown.space.prevent="choose(item.value)"
+                :aria-label="t('work.room.preview.recipientLabel')"
+                @keydown.esc.stop.prevent="closeMenu"
+                @keydown.down="moveFocus($event, 1)"
+                @keydown.up="moveFocus($event, -1)"
               >
-                <v-icon size="16" class="locator__option-icon">{{ item.icon }}</v-icon>
-                <span class="locator__option-text">
-                  <span class="locator__option-label">{{ t(item.label) }}</span>
-                  <span class="locator__option-hint">{{ t(item.hint) }}</span>
-                </span>
-              </li>
-            </ul>
+                <li
+                  v-for="item in offered"
+                  :key="item.value"
+                  ref="options"
+                  role="option"
+                  class="locator__option"
+                  :class="{ 'locator__option--on': item.value === recipient }"
+                  :aria-selected="item.value === recipient"
+                  :aria-disabled="busy"
+                  :data-testid="`locator-recipient-${item.value}`"
+                  tabindex="-1"
+                  @click="choose(item.value)"
+                  @keydown.enter.prevent="choose(item.value)"
+                  @keydown.space.prevent="choose(item.value)"
+                >
+                  <v-icon size="16" class="locator__option-icon">{{ item.icon }}</v-icon>
+                  <span class="locator__option-text">
+                    <span class="locator__option-label">{{ t(item.label) }}</span>
+                    <span class="locator__option-hint">{{ t(item.hint) }}</span>
+                  </span>
+                </li>
+              </ul>
+            </Transition>
           </div>
           <span class="locator__spacer" />
           <BaseButton
@@ -513,6 +515,14 @@ function send(event: KeyboardEvent | MouseEvent) {
   border: 1px solid var(--line-2);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-2);
+}
+.locator,
+button.locator-arm {
+  transform-origin: bottom left;
+}
+/* 从指着的那一处长出来：摆在它下面时从上沿，摆在上面时从下沿。 */
+[data-side]:not([data-side='above']) {
+  transform-origin: top left;
 }
 .locator > * {
   flex-shrink: 0;
@@ -669,6 +679,7 @@ button.locator__recipient:focus-visible {
   position: absolute;
   bottom: calc(100% + 6px);
   left: 0;
+  transform-origin: bottom left;
   z-index: var(--z-raised-2);
   /* 够一行放下最长的那句说明（「带当前位置私下问你的个人芝士，不发到群里」）：窄了
      三项的说明都折成两行，菜单比原型高出一截（原型 276×172；260 宽时 260×229）。 */
@@ -732,24 +743,5 @@ button.locator__recipient:focus-visible {
   /* 文字用 ink 那一档：`--danger` 是标记（点、边框、图标）的颜色，压在浅底上做正文
      对比度不够（`.claude/rules/frontend.md` 里那条）。 */
   color: var(--danger-ink);
-}
-.locator-enter-active {
-  transition:
-    opacity var(--dur-base) var(--ease-out),
-    transform var(--dur-base) var(--ease-out);
-}
-.locator-leave-active {
-  transition:
-    opacity var(--dur-quick) var(--ease-in),
-    transform var(--dur-quick) var(--ease-in);
-}
-.locator-enter-from,
-.locator-leave-to {
-  opacity: 0;
-  transform: translateY(6px);
-}
-[data-side='above'].locator-enter-from,
-[data-side='above'].locator-leave-to {
-  transform: translateY(-6px);
 }
 </style>

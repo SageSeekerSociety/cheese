@@ -19,7 +19,10 @@ import type { SpaceKnowledgePoint, SpaceKnowledgeSuggestion } from '@/types'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import { pinLeaving } from '@/utils/motion'
+
 import BaseButton from '@/components/base/BaseButton.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 
 /** 清单读到哪一步了。`error` 不能当成「没有」——见上。 */
 type KnowledgeListState = 'loading' | 'ready' | 'error'
@@ -160,22 +163,24 @@ const confidence = (item: SpaceKnowledgeSuggestion) =>
         </BaseButton>
       </div>
 
-      <div v-if="open && state === 'ready'" class="kp__menu">
-        <p v-if="knowledgePoints.length === 0" class="kp__empty" data-testid="knowledge-point-list-empty">
-          {{ t('spaces.learningAnalysis.field.noList') }}
-        </p>
-        <div v-else class="kp__list" data-testid="knowledge-point-list">
-          <v-checkbox
-            v-for="point in knowledgePoints"
-            :key="point.id"
-            :model-value="modelValue.includes(point.id)"
-            :label="point.name"
-            density="compact"
-            hide-details
-            @update:model-value="(on: unknown) => toggle(point.id, on === true)"
-          />
+      <FoldTransition :open="open && state === 'ready'">
+        <div class="kp__menu">
+          <p v-if="knowledgePoints.length === 0" class="kp__empty" data-testid="knowledge-point-list-empty">
+            {{ t('spaces.learningAnalysis.field.noList') }}
+          </p>
+          <div v-else class="kp__list" data-testid="knowledge-point-list">
+            <v-checkbox
+              v-for="point in knowledgePoints"
+              :key="point.id"
+              :model-value="modelValue.includes(point.id)"
+              :label="point.name"
+              density="compact"
+              hide-details
+              @update:model-value="(on: unknown) => toggle(point.id, on === true)"
+            />
+          </div>
         </div>
-      </div>
+      </FoldTransition>
 
       <div v-if="canSuggest" class="kp__ai">
         <div class="kp__aihead">
@@ -200,7 +205,13 @@ const confidence = (item: SpaceKnowledgeSuggestion) =>
           {{ t('spaces.learningAnalysis.field.suggestFailed') }}
         </p>
 
-        <div v-if="!suggesting && !suggestFailed" class="kp__suggestions">
+        <TransitionGroup
+          v-if="!suggesting && !suggestFailed"
+          tag="div"
+          name="m-list"
+          class="kp__suggestions"
+          @before-leave="pinLeaving"
+        >
           <div v-for="item in pending" :key="item.name" class="kp__suggestion" data-testid="knowledge-point-suggestion">
             <div class="kp__suggestion-main">
               <b class="kp__name">{{ item.name }}</b>
@@ -215,10 +226,10 @@ const confidence = (item: SpaceKnowledgeSuggestion) =>
               {{ t('spaces.learningAnalysis.field.ignore') }}
             </BaseButton>
           </div>
-          <p v-if="allHandled" class="kp__empty" data-testid="knowledge-points-all-handled">
+          <p v-if="allHandled" key="handled" class="kp__empty" data-testid="knowledge-points-all-handled">
             {{ t('spaces.learningAnalysis.field.allHandled') }}
           </p>
-        </div>
+        </TransitionGroup>
       </div>
     </template>
   </div>
@@ -307,6 +318,10 @@ const confidence = (item: SpaceKnowledgeSuggestion) =>
 .kp__aihint {
   font-size: 0.75rem;
   color: var(--muted);
+}
+
+.kp__suggestions {
+  position: relative;
 }
 
 .kp__suggestion {

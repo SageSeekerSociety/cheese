@@ -18,6 +18,7 @@ import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 
 import BaseButton from './base/BaseButton.vue'
+import SwapIcon from './motion/SwapIcon.vue'
 
 import { t } from '@/i18n'
 import { ATTACHMENT_SOURCE, NO_ATTACHMENT_SOURCE } from '@/lib/attachmentSource'
@@ -331,7 +332,9 @@ onBeforeUnmount(() => {
         data-testid="video-screen"
         @click="toggle"
       >
-        <v-icon v-if="!playing" size="44" class="video-card__play">mdi-play-circle</v-icon>
+        <Transition name="m-fade">
+          <v-icon v-if="!playing" size="44" class="video-card__play">mdi-play-circle</v-icon>
+        </Transition>
       </button>
 
       <div v-if="starting && !poster" class="video-card__busy" role="status">
@@ -368,20 +371,20 @@ onBeforeUnmount(() => {
     <div v-if="url && failure !== 'play' && !coarse" class="video-card__ctl">
       <button
         type="button"
-        class="video-card__key"
+        class="video-card__key pressable pressable--icon"
         :title="playing ? t('work.room.video.pause') : t('work.room.video.play')"
         :aria-label="playing ? t('work.room.video.pause') : t('work.room.video.play')"
         data-testid="video-play"
         @click="toggle"
       >
-        <v-icon size="20">{{ playing ? 'mdi-pause' : 'mdi-play' }}</v-icon>
+        <SwapIcon :icon="playing ? 'mdi-pause' : 'mdi-play'" :size="20" />
       </button>
       <!-- 面板那一档多两颗一秒钟的步进：长录屏里要停在某一帧上说话，拖进度条
            到不了那么准，原生控件里也没有这一步。 -->
       <template v-if="panel">
         <button
           type="button"
-          class="video-card__key"
+          class="video-card__key pressable pressable--icon"
           :title="t('work.room.video.backSecond')"
           :aria-label="t('work.room.video.backSecond')"
           data-testid="video-back"
@@ -391,7 +394,7 @@ onBeforeUnmount(() => {
         </button>
         <button
           type="button"
-          class="video-card__key"
+          class="video-card__key pressable pressable--icon"
           :title="t('work.room.video.forwardSecond')"
           :aria-label="t('work.room.video.forwardSecond')"
           data-testid="video-forward"
@@ -402,13 +405,13 @@ onBeforeUnmount(() => {
       </template>
       <button
         type="button"
-        class="video-card__key"
+        class="video-card__key pressable pressable--icon"
         :title="muted ? t('work.room.video.unmute') : t('work.room.video.mute')"
         :aria-label="muted ? t('work.room.video.unmute') : t('work.room.video.mute')"
         data-testid="video-mute"
         @click="toggleMute"
       >
-        <v-icon size="18">{{ muted ? 'mdi-volume-off' : 'mdi-volume-high' }}</v-icon>
+        <SwapIcon :icon="muted ? 'mdi-volume-off' : 'mdi-volume-high'" :size="18" />
       </button>
       <div class="video-card__track">
         <input

@@ -19,7 +19,8 @@
   color: var(--muted);
   transition:
     background-color var(--dur-quick) var(--ease-standard),
-    color var(--dur-quick) var(--ease-standard);
+    color var(--dur-quick) var(--ease-standard),
+    transform var(--dur-quick) var(--ease-out);
 }
 .rt-tb--menu {
   padding: 0 0 0 4px;

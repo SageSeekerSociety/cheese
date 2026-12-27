@@ -15,6 +15,7 @@ import TopicRailTaskFold from './TopicRailTaskFold.vue'
 
 import { menuActionOf } from '@/commands'
 import AdaptiveMenu from '@/components/common/AdaptiveMenu.vue'
+import FoldChevron from '@/components/motion/FoldChevron.vue'
 import { t } from '@/i18n'
 import { brightest } from '@/lib/roomLight'
 import { channelGlyph, topicTitle } from '@/lib/topicState'
@@ -171,9 +172,7 @@ onBeforeUnmount(() => window.clearTimeout(pendingTimer))
           :aria-expanded="!row.collapsed"
           @click.stop="emit('toggle-collapse', row.topic.id)"
         >
-          <v-icon size="15">
-            {{ row.collapsed ? 'mdi-chevron-right' : 'mdi-chevron-down' }}
-          </v-icon>
+          <FoldChevron :open="!row.collapsed" :size="15" />
         </button>
         <TopicRailTaskFold
           v-if="taskCount"
@@ -227,7 +226,7 @@ onBeforeUnmount(() => window.clearTimeout(pendingTimer))
       </template>
     </v-list-item-title>
     <template #append>
-      <TopicRailLight v-if="rowLight" :light="rowLight" />
+      <Transition name="m-fade"><TopicRailLight v-if="rowLight" :light="rowLight" /></Transition>
       <!-- The menu has its own layout slot, including on touch screens. -->
       <div class="row-actions" @click.stop>
         <AdaptiveMenu

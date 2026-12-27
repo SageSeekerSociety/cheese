@@ -317,9 +317,11 @@ def _sources():
             "shell_stop.py",
             # The parts of `client.py` it imports from beside itself: the
             # command it runs for the build's shell prefix, the namespace it
-            # enters a session into, and the files a turn hands a person.
+            # enters a session into and the Seatbelt rules that stand in for
+            # one on a Mac, and the files a turn hands a person.
             "shell_prefix.py",
             "namespace.py",
+            "confinement.py",
             "send_user_file.py",
             # Windows' locks, process trees and detached starts, which
             # `shell_stop.py` and `runtime.py` load from beside them there.
@@ -522,9 +524,11 @@ def stage(home, sources, seat="", session_id="", background=False):
     (``place.seat_dir``), where its execution target and everything the client
     prepared beside it live; empty is a caller with no seat to name, which
     resolves to the room-level directory files sat in before seats existed.
-    The transcript config dir is the room's. A named seat owns its helpers and
-    hook settings, so releasing it cannot replace another seat's tool code or
-    redirect its hooks. The busy check still reads room transcripts.
+    A named seat owns its helpers, hook settings and transcripts, so releasing
+    it cannot replace another seat's tool code or redirect its hooks, and it
+    waits only for its own session's turn. The busy check reads the seat's own
+    transcripts (`device_launch`) and the room's, which hold those from before
+    each seat kept its own.
     ``background``: the session has a command running in the background. The
     release leaves the process and its commands running, so that only matters
     where the release would unmount the forwarded view the command may be
@@ -549,11 +553,14 @@ def stage(home, sources, seat="", session_id="", background=False):
     ready = directory / "release-ready"
     if ready.exists() and ready.read_text() == version:
         return {"changed": False, "version": version}
-    transcripts = list(
-        (config / "projects").glob(
+    configs = [Path(expanded_path(seat)) / ".claude"] if seat else []
+    transcripts = [
+        path
+        for where in [*configs, config]
+        for path in (where / "projects").glob(
             f"*/{session_id}.jsonl" if session_id else "*/*.jsonl"
         )
-    )
+    ]
     if transcripts:
         busy = False
         latest = max(transcripts, key=lambda path: path.stat().st_mtime_ns)

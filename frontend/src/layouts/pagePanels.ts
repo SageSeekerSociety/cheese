@@ -6,13 +6,15 @@
  * panel — says so here: which panels it has and how they sit by default. The shell puts
  * them in cells below the page's own head and gives each an outlet; the page renders the
  * panel's content into that outlet (a Teleport), so the content stays the page's own
- * component, with the page's provides and state. A page that says nothing is one panel,
+ * component, with the page's provides and state. A titled panel (`titled`) gets a second
+ * outlet in its title bar (`headOutlet`), for what the bar says before its buttons. A page that says nothing is one panel,
  * and needs nothing from this module.
  *
  * The page never learns which cell a panel is in. It can ask for a panel to be shown (its
  * cell opens and it becomes the visible tab there), for one panel's cell to fill the area
  * (maximize) and give the space back, and it can hide a panel for now. It hears which tab
- * the reader picked, which panels are on screen, and a transient tab closed or kept.
+ * the reader picked, which panels are on screen, which float over the others (popped out of
+ * their cells by the reader), and a transient tab closed or kept.
  *
  * Where no shell provides this (phone and tablet layouts, a component mounted on its
  * own), `active` is false and the page lays its panels out in place.
@@ -34,8 +36,11 @@ import {
   watch,
 } from 'vue'
 
-/** A page's panel, as the layer takes it (titles, signals, closing, groups…), less what the shell owns. */
-export type PagePanel = Omit<LayoutPanel, 'component' | 'props' | 'width' | 'fitHeight' | 'foldKey' | 'pinned'>
+/**
+ * A page's panel, as the layer takes it (titles, signals, closing, groups, a width of its
+ * own…), less what the shell owns.
+ */
+export type PagePanel = Omit<LayoutPanel, 'component' | 'props' | 'fitHeight' | 'foldKey' | 'pinned'>
 
 export interface PagePanels {
   /** Pages under the same key share the arrangement the reader dragged into shape. */
@@ -73,10 +78,14 @@ export interface PagePanelsHost {
   claim: ShallowRef<Claim | null>
   /** Where each of those panels renders, once its cell exists. */
   outlets: Record<string, HTMLElement | undefined>
+  /** Where a titled panel's title bar takes what the page puts in it, once the bar exists. */
+  headOutlets: Record<string, HTMLElement | undefined>
   /** The panel whose cell fills the area, or null. Not remembered. */
   maximized: Ref<string | null>
   /** The panels on screen now. */
   visible: Ref<string[]>
+  /** The panels floating over the area, popped out of their cells. */
+  floating: Ref<string[]>
   /** The shell's layout area, while it is mounted. */
   area: ShallowRef<PagePanelsArea | null>
   /** A panel a page asked to show before the area was mounted. */
@@ -90,8 +99,10 @@ export function providePagePanels(): PagePanelsHost {
   const host: PagePanelsHost = {
     claim: shallowRef(null),
     outlets: reactive({}),
+    headOutlets: reactive({}),
     maximized: ref(null),
     visible: ref([]),
+    floating: ref([]),
     area: shallowRef(null),
     pendingShow: ref(null),
   }
@@ -109,12 +120,16 @@ export interface PagePanelsHandle {
   /** The shell lays these panels out: render each into `outlet(id)`. */
   active: ComputedRef<boolean>
   outlet: (id: string) => HTMLElement | undefined
+  /** A titled panel's title bar: render what it says (before its buttons) into `headOutlet(id)`. */
+  headOutlet: (id: string) => HTMLElement | undefined
   /** The page panel that fills the area now, if any. */
   maximized: ComputedRef<string | null>
   maximize: (id: string) => void
   restore: () => void
   /** The page's panels on screen now (the visible tab of each cell in sight). */
   visible: ComputedRef<ReadonlySet<string>>
+  /** The page's panels floating over the others: they take no place in the page's rows and columns. */
+  floating: ComputedRef<ReadonlySet<string>>
   /** Shows a panel: brings it back if it was closed, opens its cell, makes it the visible tab. */
   show: (id: string) => void
   /** The reader has moved the page's panels away from its default arrangement. */
@@ -163,6 +178,7 @@ export function usePagePanels(spec: () => PagePanels | null): PagePanelsHandle {
   return {
     active,
     outlet: (id) => (active.value ? host!.outlets[id] : undefined),
+    headOutlet: (id) => (active.value ? host!.headOutlets[id] : undefined),
     maximized: computed(() => {
       const id = host?.maximized.value ?? null
       return id && declared.value.includes(id) ? id : null
@@ -175,6 +191,9 @@ export function usePagePanels(spec: () => PagePanels | null): PagePanelsHandle {
     },
     visible: computed(
       () => new Set(active.value ? host!.visible.value.filter((id) => declared.value.includes(id)) : [])
+    ),
+    floating: computed(
+      () => new Set(active.value ? host!.floating.value.filter((id) => declared.value.includes(id)) : [])
     ),
     show: (id) => {
       if (!host || !active.value) return

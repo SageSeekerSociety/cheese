@@ -83,14 +83,20 @@ const emit = defineEmits<{
         </template>
       </BaseField>
 
-      <div class="hand-in__files" :aria-label="t('work.room.accept.handIn.files')">
-        <v-progress-linear v-if="files === null" indeterminate />
-        <span v-for="file in files ?? []" :key="file.path" class="hand-in__file t-meta">
-          <span class="hand-in__path" :title="file.path">{{ file.path }}</span>
-          <span class="hand-in__add">+{{ file.additions }}</span>
-          <span class="hand-in__del">−{{ file.deletions }}</span>
-        </span>
-      </div>
+      <Transition name="m-reveal">
+        <div
+          :key="files === null ? 'loading' : 'files'"
+          class="hand-in__files"
+          :aria-label="t('work.room.accept.handIn.files')"
+        >
+          <v-progress-linear v-if="files === null" indeterminate />
+          <span v-for="file in files ?? []" :key="file.path" class="hand-in__file t-meta">
+            <span class="hand-in__path" :title="file.path">{{ file.path }}</span>
+            <span class="hand-in__add">+{{ file.additions }}</span>
+            <span class="hand-in__del">−{{ file.deletions }}</span>
+          </span>
+        </div>
+      </Transition>
 
       <BaseField :label="t('work.room.accept.handIn.reviewer')">
         <template #default="{ id }">

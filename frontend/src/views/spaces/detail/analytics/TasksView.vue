@@ -24,22 +24,22 @@
       />
       <button
         type="button"
-        class="an-toggle"
+        class="an-toggle pressable"
         :class="{ 'an-toggle--on': hasPendingApproval }"
         :aria-pressed="hasPendingApproval"
         @click="emit('togglePendingApproval')"
       >
-        <v-icon size="16">{{ hasPendingApproval ? 'mdi-checkbox-marked' : 'mdi-checkbox-blank-outline' }}</v-icon>
+        <SwapIcon :icon="hasPendingApproval ? 'mdi-checkbox-marked' : 'mdi-checkbox-blank-outline'" :size="16" />
         {{ t('spaces.analytics.tasks.pendingClaims') }}
       </button>
       <button
         type="button"
-        class="an-toggle"
+        class="an-toggle pressable"
         :class="{ 'an-toggle--on': hasPendingReview }"
         :aria-pressed="hasPendingReview"
         @click="emit('togglePendingReview')"
       >
-        <v-icon size="16">{{ hasPendingReview ? 'mdi-checkbox-marked' : 'mdi-checkbox-blank-outline' }}</v-icon>
+        <SwapIcon :icon="hasPendingReview ? 'mdi-checkbox-marked' : 'mdi-checkbox-blank-outline'" :size="16" />
         {{ t('spaces.analytics.tasks.pendingReviews') }}
       </button>
       <div class="an-bar__end">
@@ -124,6 +124,7 @@ import BaseTable from '@/components/base/BaseTable.vue'
 import BaseTableTh from '@/components/base/BaseTableTh.vue'
 import TablePager from '@/components/base/TablePager.vue'
 import { useClientTable } from '@/components/base/tableSort'
+import SwapIcon from '@/components/motion/SwapIcon.vue'
 
 // 管理员看板「题目」那一格的画法：一串筛选（出题人、排序、两个待办开关）加一张题目明细表。
 // 取数与导出在页面里（`Tasks.vue`），这里只吃数据、往上报动作。

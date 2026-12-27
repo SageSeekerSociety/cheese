@@ -13,12 +13,23 @@ future 和它们的序号。``send`` 是这条链路唯一的写入口（一把�
 """
 
 import asyncio
+import contextlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from app.domain.agent.device_contract import HubScreen, LinkInterrupted
+from app.domain.agent.device_contract import (
+    RECONNECT_GRACE_S,
+    HubScreen,
+    LinkInterrupted,
+)
 from app.domain.agent.place import ROOT_PLACEHOLDER, footprint_root
+
+
+class Reconnected(Exception):
+    """The link was replaced between a caller's look at what the connector on
+    it can run and its frame's turn to go out: nothing was sent, and the
+    replacement has not been looked at (``HubDevice.send``'s ``connection``)."""
 
 
 class DeviceTransport(Protocol):
@@ -26,9 +37,13 @@ class DeviceTransport(Protocol):
     and trivially fakeable.
 
     ``send_json`` raises ``ConnectionError`` when the channel can no longer carry
-    a frame; the hub then treats the device as gone."""
+    a frame; the hub then treats the device as gone. ``close`` hangs up on the
+    machine with a WebSocket close code and a reason it can log; a channel
+    already gone is closed already, and closing it again does nothing."""
 
     async def send_json(self, msg: dict[str, Any]) -> None: ...
+
+    async def close(self, code: int, reason: str) -> None: ...
 
 
 @dataclass
@@ -80,6 +95,18 @@ class HubDevice:
     screens: dict[str, HubScreen] = field(default_factory=dict)
     exec_seq: int = 0
 
+    async def heard(self) -> None:
+        """Wait, up to ``RECONNECT_GRACE_S``, for the connection the machine has
+        dialled in on to say in ``hello`` what it can run. Until then a request
+        that needs to know (the platform's Python) cannot be answered either
+        way: on a reconnect the connector may be another build, and a
+        connection owner that has just started has heard from no machine yet.
+        Returns at once when there is no connection, or it has spoken."""
+        if self.transport is not None and not self.announced.is_set():
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(RECONNECT_GRACE_S):
+                    await self.announced.wait()
+
     def spelled(self, value: str) -> str:
         """``value``, a path the connector resolves itself (a screen's or a
         command's environment, a working directory, an executor's state), as
@@ -104,6 +131,10 @@ class HubDevice:
     executor_pending: dict[str, tuple[asyncio.Future[Any], bytearray]] = field(
         default_factory=dict
     )
+    # The calls in ``executor_pending`` that are programs (``run``): answered
+    # with what the program printed, as it printed it, where an executor call
+    # is answered with ``{"result": ...}``.
+    program_calls: set[str] = field(default_factory=set)
     session_pending: dict[str, asyncio.Future[Any]] = field(default_factory=dict)
     local_fs_pending: dict[str, asyncio.Future[Any]] = field(default_factory=dict)
     # Streams the machine's sandboxes opened on their platform sockets, by
@@ -116,10 +147,19 @@ class HubDevice:
     # not imported here for the same reason).
     streams: bool = False
     open_streams: dict[str, Any] = field(default_factory=dict)
+    # Whether the connector on THIS connection runs the platform's programs on
+    # the Python it placed (`hello`, ``device_link.PYTHON``).
+    python: bool = False
+    # Whether the connector on THIS connection answers an ``execution.run``
+    # (`hello`, ``device_link.execution_run``).
+    runs: bool = False
+    # Why the connector on THIS connection placed no Python of the platform's,
+    # in its words (`hello`); empty where it placed one.
+    no_python: str = ""
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     connection_generation: int = 0
 
-    async def send(self, msg: dict[str, Any]) -> bool:
+    async def send(self, msg: dict[str, Any], *, connection: int | None = None) -> bool:
         """Write one frame to the machine; ``False`` when there was no link.
 
         A caller that tells anyone what it did must not report a frame that had
@@ -127,7 +167,14 @@ class HubDevice:
         after a send that quietly did nothing, so the room believed the screen
         was up and its turn waited on a runner that was never started.
 
-        A frame that raises did not go out either — the link is gone."""
+        A frame that raises did not go out either — the link is gone.
+
+        ``connection``, a ``connection_generation``, is the link a frame is for:
+        the one whose ``hello`` the caller read before sending a frame only some
+        connectors can serve. Frames queue here behind each other, and a
+        machine that dials in again while this one waits replaces the link
+        under it; the frame then raises ``Reconnected`` rather than go to a
+        connector nobody asked."""
         # Serialize sends to one device: a WebSocket is not safe for concurrent
         # writes, and the orchestrator, exec, and every viewer's fan-out all send
         # here. Without this, interleaved frames corrupt the channel.
@@ -135,6 +182,8 @@ class HubDevice:
             transport = self.transport
             if transport is None:
                 return False
+            if connection is not None and connection != self.connection_generation:
+                raise Reconnected
             # A write to a peer that stopped reading does not fail: the server
             # waits for its buffer to drain, which on a machine that went to
             # sleep behind the proxy is until the socket finally closes —

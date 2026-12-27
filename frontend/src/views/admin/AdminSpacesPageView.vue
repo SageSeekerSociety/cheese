@@ -129,9 +129,8 @@ function avatarUrl(avatarId: number | null | undefined): string {
         <!-- 通过 / 驳回失败：一条 token 画的横条。驳回框开着时这一句在框里说
              （见下面的对话框），读的人不会去页面上找。 -->
         <AdminFlash
-          v-if="writeError && !selected"
           tone="error"
-          :text="writeError"
+          :text="selected ? null : writeError"
           :dismiss-aria="t('spaces.review.dismiss')"
           @dismiss="writeError = ''"
         />
@@ -154,58 +153,65 @@ function avatarUrl(avatarId: number | null | undefined): string {
             </li>
           </ul>
           <BaseEmptyState v-else-if="!items.length" size="compact" :title="t('spaces.review.empty')" />
-          <ul v-else class="asp__list">
-            <li v-for="item in items" :key="`${item.kind}-${item.requestId ?? item.id}`" class="asp__row">
-              <div class="asp__main">
-                <div class="asp__head">
-                  <!-- **装饰**：名字就在旁边，头像只是让眼睛在一列里更快找到人。 -->
-                  <span class="asp__pfp" aria-hidden="true">
-                    <UserAvatar
-                      :name="item.owner ?? item.name"
-                      :avatar="avatarUrl(item.avatarId)"
-                      :size="22"
-                      kind="org"
-                    />
-                  </span>
-                  <!-- A space that is up opens at its own address: platform admins manage every space. -->
-                  <NavLink v-if="opens(item)" class="asp__name asp__name--link" :to="spaceAt(item)" :title="item.name">
-                    {{ item.name }}
-                  </NavLink>
-                  <span v-else class="asp__name" :title="item.name">{{ item.name }}</span>
-                  <span v-if="item.reviewStatus !== 'PENDING'" class="asp__chip">
-                    {{ item.reviewStatus === 'APPROVED' ? t('spaces.review.APPROVED') : t('spaces.review.REJECTED') }}
-                  </span>
-                  <span class="asp__meta"
-                    >{{ t('spaces.review.applicant') }}：<UserRef v-if="item.owner" :handle="item.owner" /><template
-                      v-else
-                      >—</template
-                    ></span
-                  >
-                  <span class="asp__meta" :title="localStamp(item.createdAt)">{{ relTime(item.createdAt) }}</span>
+          <Transition v-else name="m-fade" appear>
+            <ul class="asp__list">
+              <li v-for="item in items" :key="`${item.kind}-${item.requestId ?? item.id}`" class="asp__row">
+                <div class="asp__main">
+                  <div class="asp__head">
+                    <!-- **装饰**：名字就在旁边，头像只是让眼睛在一列里更快找到人。 -->
+                    <span class="asp__pfp" aria-hidden="true">
+                      <UserAvatar
+                        :name="item.owner ?? item.name"
+                        :avatar="avatarUrl(item.avatarId)"
+                        :size="22"
+                        kind="org"
+                      />
+                    </span>
+                    <!-- A space that is up opens at its own address: platform admins manage every space. -->
+                    <NavLink
+                      v-if="opens(item)"
+                      class="asp__name asp__name--link"
+                      :to="spaceAt(item)"
+                      :title="item.name"
+                    >
+                      {{ item.name }}
+                    </NavLink>
+                    <span v-else class="asp__name" :title="item.name">{{ item.name }}</span>
+                    <span v-if="item.reviewStatus !== 'PENDING'" class="asp__chip">
+                      {{ item.reviewStatus === 'APPROVED' ? t('spaces.review.APPROVED') : t('spaces.review.REJECTED') }}
+                    </span>
+                    <span class="asp__meta"
+                      >{{ t('spaces.review.applicant') }}：<UserRef v-if="item.owner" :handle="item.owner" /><template
+                        v-else
+                        >—</template
+                      ></span
+                    >
+                    <span class="asp__meta" :title="localStamp(item.createdAt)">{{ relTime(item.createdAt) }}</span>
+                  </div>
+                  <p v-if="item.kind === 'open'" class="asp__desc">
+                    {{ t('spaces.review.openScope', { scope: (item.openScope ?? []).join('、') }) }}
+                  </p>
+                  <p v-if="blurb(item).main" class="asp__desc">{{ blurb(item).main }}</p>
+                  <p v-if="blurb(item).extra" class="asp__desc asp__desc--sub">{{ blurb(item).extra }}</p>
+                  <p v-if="item.reviewReason" class="asp__meta asp__meta--wrap">
+                    {{ t('spaces.review.reason') }}：{{ item.reviewReason }}
+                  </p>
+                  <p v-if="item.reviewedBy" class="asp__meta asp__meta--wrap">
+                    <UserRef :handle="item.reviewedBy" /> ·
+                    <span :title="localStamp(item.reviewedAt)">{{ relTime(item.reviewedAt) }}</span>
+                  </p>
                 </div>
-                <p v-if="item.kind === 'open'" class="asp__desc">
-                  {{ t('spaces.review.openScope', { scope: (item.openScope ?? []).join('、') }) }}
-                </p>
-                <p v-if="blurb(item).main" class="asp__desc">{{ blurb(item).main }}</p>
-                <p v-if="blurb(item).extra" class="asp__desc asp__desc--sub">{{ blurb(item).extra }}</p>
-                <p v-if="item.reviewReason" class="asp__meta asp__meta--wrap">
-                  {{ t('spaces.review.reason') }}：{{ item.reviewReason }}
-                </p>
-                <p v-if="item.reviewedBy" class="asp__meta asp__meta--wrap">
-                  <UserRef :handle="item.reviewedBy" /> ·
-                  <span :title="localStamp(item.reviewedAt)">{{ relTime(item.reviewedAt) }}</span>
-                </p>
-              </div>
-              <div v-if="item.reviewStatus === 'PENDING'" class="asp__actions">
-                <BaseButton kind="primary" size="sm" :disabled="saving" @click="emit('approve', item)">
-                  {{ t('spaces.review.approve') }}
-                </BaseButton>
-                <BaseButton size="sm" :disabled="saving" @click="emit('reject', item)">
-                  {{ t('spaces.review.reject') }}
-                </BaseButton>
-              </div>
-            </li>
-          </ul>
+                <div v-if="item.reviewStatus === 'PENDING'" class="asp__actions">
+                  <BaseButton kind="primary" size="sm" :disabled="saving" @click="emit('approve', item)">
+                    {{ t('spaces.review.approve') }}
+                  </BaseButton>
+                  <BaseButton size="sm" :disabled="saving" @click="emit('reject', item)">
+                    {{ t('spaces.review.reject') }}
+                  </BaseButton>
+                </div>
+              </li>
+            </ul>
+          </Transition>
         </div>
 
         <!-- 只有一页时不留一排灰按钮：分页控件是「还有别的东西」的意思。 -->
@@ -234,7 +240,7 @@ function avatarUrl(avatarId: number | null | undefined): string {
       @primary="emit('submit-reject')"
     >
       <p class="asp__who t-body">{{ selected?.name }}</p>
-      <AdminFlash v-if="writeError" tone="error" :text="writeError" />
+      <AdminFlash tone="error" :text="writeError" />
       <v-textarea
         v-model="reason"
         autocomplete="off"

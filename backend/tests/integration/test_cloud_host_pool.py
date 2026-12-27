@@ -48,11 +48,11 @@ from app.domain.machine.services import (
 )
 from app.domain.run_record.models import RunRecord
 from app.domain.user.repositories import UserRepository
-from app.domain.user.tokens import digest_token
 from tests.integration.conftest import post_project, session_auth_headers
 from tests.microcloud import FakeMicroCloud
 from tests.support.devices import enrollment_team
 from tests.support.environments import change_environment, unplaced_environment
+from tests.support.held_locks import MACHINE_TABLES, parked_on
 
 
 class Case:
@@ -294,7 +294,6 @@ def _warm_machine_ready(case: Case) -> str:
                     team_id=await enrollment_team(sql_device_service(db), owner.id),
                     device_id="warm-1",
                     name="warm-1",
-                    token_digest=digest_token("warm-token"),
                     owner_user_id=owner.id,
                     supply=Supply.cloud,
                     created_at=datetime.now(UTC),
@@ -870,7 +869,6 @@ def test_the_device_owner_admits_tool_calls_only_on_live_hosts(pool):
                     team_id=await enrollment_team(sql_device_service(db), owner.id),
                     device_id="host-device",
                     name="host",
-                    token_digest=digest_token("host-token"),
                     owner_user_id=owner.id,
                     supply=Supply.cloud,
                     created_at=datetime.now(UTC),
@@ -1144,6 +1142,75 @@ def test_a_host_given_up_loses_its_homes_in_one_statement(pool, monkeypatch):
             )
 
     assert pool.run(left) == []
+
+
+def test_the_provider_is_asked_about_each_host_with_nothing_held_on_device(
+    pool, monkeypatch
+):
+    """A host the provider forgot takes its machine's record with it; the
+    provider is not then asked about the next host while that transaction is
+    still open on `device` (#5507)."""
+    monkeypatch.setattr(settings, "microcloud_reconcile_interval_s", 0)
+    sessions = pool.room("alice", 3)
+    first = pool.place("alice", sessions[0])
+    pool.up(first)
+    pool.place("alice", sessions[1])
+    second = pool.place("alice", sessions[2])
+    assert second != first
+    pool.up(second)
+    pool.cloud.machines.pop(pool.host(first).machine_id)
+    asked = pool.cloud.get_machine
+    parked: list[list[str]] = []
+
+    async def get_machine(machine_id):
+        parked.append(await parked_on(pool.client.test_factory))
+        return await asked(machine_id)
+
+    monkeypatch.setattr(pool.cloud, "get_machine", get_machine)
+    pool.pool("refresh_due")
+
+    assert len(parked) == 2, "the provider was asked about both hosts"
+    assert parked == [[], []]
+    assert pool.host(first) is None, "the host the provider forgot is let go"
+
+
+def test_a_tool_call_on_a_host_still_starting_asks_the_provider_holding_nothing(
+    pool, monkeypatch
+):
+    """A tool call whose sandbox is on a host MicroCloud is still bringing up
+    asks MicroCloud how far it got. The turn read its machine's record and
+    locked its room before that; neither is held while MicroCloud answers, so
+    a migration on `device` is not kept waiting behind it (#5507)."""
+    [session] = pool.room("alice", 1)
+    host_id = pool.place("alice", session)
+    assert pool.host(host_id).status == MachineStatus.provisioning
+    asked = pool.cloud.get_machine
+    parked: list[list[str]] = []
+
+    async def get_machine(machine_id):
+        parked.append(
+            await parked_on(
+                pool.client.test_factory, (*MACHINE_TABLES, "topics", "conversations")
+            )
+        )
+        return await asked(machine_id)
+
+    monkeypatch.setattr(pool.cloud, "get_machine", get_machine)
+
+    async def tool_call():
+        async with pool.client.test_request_factory() as db:
+            # What a turn reads before it places its sandbox (`session_work`).
+            await db.execute(select(DeviceRow).limit(1))
+            host = await HostPool(db, pool.cloud).place(
+                pool.environments[session],
+                actor=pool.projects["alice"]["actor"],
+                resource_id=str(uuid.uuid4()),
+            )
+            await db.commit()
+            return host.id
+
+    assert pool.run(tool_call) == host_id, "the sandbox stays where it is"
+    assert parked == [[]], "MicroCloud was asked once, with nothing held"
 
 
 def test_a_vanished_host_still_counted_as_failed_drops_its_homes_at_once(

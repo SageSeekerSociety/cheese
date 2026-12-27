@@ -22,6 +22,8 @@ SAMPLES = (
     "/oauth/callback?code=abc123&state=1",
     "db_password='x' api_key=y anthropic_auth_token: z",
     "jwt eyJhbGciOi.eyJzdWIiOi.c2lnbmF0dXJl",
+    "password=abc123；第 2 到（token=def456）",
+    "printf 'GITHUB_TOKEN=x1\\npassword=\\\"y2\\\"\\n'",
 )
 
 

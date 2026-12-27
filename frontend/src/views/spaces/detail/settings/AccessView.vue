@@ -11,6 +11,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 
 export type AccessMode = 'members' | 'open'
 
@@ -108,24 +109,26 @@ function submit() {
       </v-radio-group>
     </div>
 
-    <div v-if="mode === 'open'" class="srow srow--field">
-      <label id="space-access-scope-label" class="srow__k srow__k--stack" for="space-access-scope">
-        {{ t('spaces.access.scope') }}
-        <small class="field-note">{{ t('spaces.access.scopeHint') }}</small>
-      </label>
-      <v-textarea
-        id="space-access-scope"
-        v-model="scopeText"
-        autocomplete="off"
-        variant="outlined"
-        density="compact"
-        rows="3"
-        auto-grow
-        :placeholder="t('spaces.access.scopePlaceholder')"
-        :error-messages="scopeError"
-        hide-details="auto"
-      />
-    </div>
+    <FoldTransition :open="mode === 'open'">
+      <div class="srow srow--field access__scope">
+        <label id="space-access-scope-label" class="srow__k srow__k--stack" for="space-access-scope">
+          {{ t('spaces.access.scope') }}
+          <small class="field-note">{{ t('spaces.access.scopeHint') }}</small>
+        </label>
+        <v-textarea
+          id="space-access-scope"
+          v-model="scopeText"
+          autocomplete="off"
+          variant="outlined"
+          density="compact"
+          rows="3"
+          auto-grow
+          :placeholder="t('spaces.access.scopePlaceholder')"
+          :error-messages="scopeError"
+          hide-details="auto"
+        />
+      </div>
+    </FoldTransition>
 
     <div class="settings-foot">
       <BaseButton kind="primary" :loading="saving" @click="submit">
@@ -219,5 +222,10 @@ function submit() {
   .access__note {
     padding: 12px 16px;
   }
+}
+
+/* 套在折叠里它成了那一层的第一个，settings-card.css 会把第一行的上边线去掉：这一行上面还有别的行。 */
+.srow.srow--field.access__scope:first-child {
+  border-top: 1px solid var(--line);
 }
 </style>

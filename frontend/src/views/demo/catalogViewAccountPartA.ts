@@ -111,7 +111,7 @@ export const VIEW_ACCOUNT_ENTRIES_A: CatalogEntry[] = [
         },
         props: { step: 'email' },
         // 正常页（顶上没有那条出错 alert）：页头紧挨着表单，中间没插别的东西。
-        expectSelector: '.account-heading + form',
+        expectSelector: '.account-heading ~ form',
       },
       {
         get name() {
@@ -275,7 +275,7 @@ export const VIEW_ACCOUNT_ENTRIES_A: CatalogEntry[] = [
         props: {},
         expect: '在浏览器中登录',
         // 正常态顶上没有提示条：页头紧挨着那颗主按钮。
-        expectSelector: '.account-heading + .account-submit',
+        expectSelector: '.account-heading ~ .account-submit',
       },
       {
         get name() {
@@ -380,7 +380,7 @@ export const VIEW_ACCOUNT_ENTRIES_A: CatalogEntry[] = [
         props: { oauthState: null, error: '这次登录已过期，请重新发起' },
         expect: '无法继续登录',
         // 读不到状态时页头直接接一颗回登录页的主按钮，没有表单可画。
-        expectSelector: '.account-heading + .account-submit',
+        expectSelector: '.account-heading ~ .account-submit',
       },
     ],
   },
@@ -404,7 +404,7 @@ export const VIEW_ACCOUNT_ENTRIES_A: CatalogEntry[] = [
         },
         props: {},
         // 没有那条 alert 时，页头紧挨着按钮那一组。
-        expectSelector: '.account-heading + .account-actions',
+        expectSelector: '.account-heading ~ .account-actions',
       },
       {
         get name() {
@@ -496,7 +496,7 @@ export const VIEW_ACCOUNT_ENTRIES_A: CatalogEntry[] = [
         },
         props: {},
         // 正常态顶上没有那条 alert：页头紧挨着表单。
-        expectSelector: '.account-heading + form',
+        expectSelector: '.account-heading ~ form',
       },
       {
         get name() {

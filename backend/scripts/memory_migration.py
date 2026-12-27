@@ -135,7 +135,7 @@ async def _list_plans(project: str) -> int:
         for row in rows:
             print(
                 f"{row.id}  {row.status:8}  {row.created_at:%Y-%m-%d %H:%M}  "
-                f"{len(row.source_ids):4} 条 → {len(row.files)} 个文件  "
+                f"{len(row.source_ids):4} 条 → {len(row.files)} 条记忆  "
                 f"复核={row.approved_by or '-'}  {row.summary}"
             )
         return 0

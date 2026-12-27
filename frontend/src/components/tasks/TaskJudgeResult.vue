@@ -22,6 +22,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { renderNoticeMessage } from '@/lib/noticeText'
 
 const props = withDefaults(
@@ -267,37 +268,39 @@ const margin = computed(() =>
               <span class="tjr__pts t-num">{{ entry.status === 'ok' ? entry.points : 0 }}/{{ entry.points }}</span>
             </template>
           </div>
-          <div v-if="open.has(index) && mode === 'SCRIPT'" class="tjr__detail">
-            <div class="tjr__io">
-              <span class="tjr__label">{{ t('tasks.judge.result.message') }}</span>
-              <pre class="tjr__pre" data-testid="task-judge-message">{{ entry.message }}</pre>
+          <FoldTransition :open="open.has(index)">
+            <div v-if="mode === 'SCRIPT'" class="tjr__detail">
+              <div class="tjr__io">
+                <span class="tjr__label">{{ t('tasks.judge.result.message') }}</span>
+                <pre class="tjr__pre" data-testid="task-judge-message">{{ entry.message }}</pre>
+              </div>
             </div>
-          </div>
-          <div v-else-if="open.has(index)" class="tjr__detail">
-            <div v-if="inputOf(entry, index) != null" class="tjr__io">
-              <span class="tjr__label">{{ t('tasks.judge.result.input') }}</span>
-              <pre class="tjr__pre">{{ inputOf(entry, index) }}</pre>
+            <div v-else class="tjr__detail">
+              <div v-if="inputOf(entry, index) != null" class="tjr__io">
+                <span class="tjr__label">{{ t('tasks.judge.result.input') }}</span>
+                <pre class="tjr__pre">{{ inputOf(entry, index) }}</pre>
+              </div>
+              <div v-if="expectedOf(entry, index) != null" class="tjr__io">
+                <span class="tjr__label">{{ t('tasks.judge.result.expected') }}</span>
+                <pre class="tjr__pre">{{ expectedOf(entry, index) }}</pre>
+              </div>
+              <div v-if="entry.actual != null" class="tjr__io">
+                <span class="tjr__label">{{ t('tasks.judge.result.actual') }}</span>
+                <pre class="tjr__pre">{{ entry.actual }}</pre>
+              </div>
+              <p
+                v-if="entry.status === 'wrong' && firstDiff(expectedOf(entry, index), entry.actual) != null"
+                class="tjr__diff"
+                data-testid="task-judge-diff"
+              >
+                {{ t('tasks.judge.result.firstDiff', { line: firstDiff(expectedOf(entry, index), entry.actual) }) }}
+              </p>
+              <div v-if="entry.stderr" class="tjr__io">
+                <span class="tjr__label">{{ t('tasks.judge.result.stderr') }}</span>
+                <pre class="tjr__pre">{{ entry.stderr }}</pre>
+              </div>
             </div>
-            <div v-if="expectedOf(entry, index) != null" class="tjr__io">
-              <span class="tjr__label">{{ t('tasks.judge.result.expected') }}</span>
-              <pre class="tjr__pre">{{ expectedOf(entry, index) }}</pre>
-            </div>
-            <div v-if="entry.actual != null" class="tjr__io">
-              <span class="tjr__label">{{ t('tasks.judge.result.actual') }}</span>
-              <pre class="tjr__pre">{{ entry.actual }}</pre>
-            </div>
-            <p
-              v-if="entry.status === 'wrong' && firstDiff(expectedOf(entry, index), entry.actual) != null"
-              class="tjr__diff"
-              data-testid="task-judge-diff"
-            >
-              {{ t('tasks.judge.result.firstDiff', { line: firstDiff(expectedOf(entry, index), entry.actual) }) }}
-            </p>
-            <div v-if="entry.stderr" class="tjr__io">
-              <span class="tjr__label">{{ t('tasks.judge.result.stderr') }}</span>
-              <pre class="tjr__pre">{{ entry.stderr }}</pre>
-            </div>
-          </div>
+          </FoldTransition>
         </li>
       </ol>
       <p v-if="hiddenPoints" class="tjr__margin t-meta-read" data-testid="task-judge-hidden-items">

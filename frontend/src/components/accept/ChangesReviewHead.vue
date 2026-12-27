@@ -25,6 +25,9 @@ import { checkVerdictRank, isFailed, isNoVerdict } from './checkVerdict'
 import BaseButton from '@/components/base/BaseButton.vue'
 import ConfirmDialog from '@/components/base/ConfirmDialog.vue'
 import UserRef from '@/components/common/UserRefLink.vue'
+import FoldChevron from '@/components/motion/FoldChevron.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
+import SwapIcon from '@/components/motion/SwapIcon.vue'
 import { t } from '@/i18n'
 import { memberName } from '@/lib/agentNames'
 import { columnDotStyle } from '@/lib/board'
@@ -336,97 +339,113 @@ const moreActions = computed<MenuAction[]>(() => {
     </p>
     <!-- 后端写在卡上的 note（比如「PR 有新提交，之前看到的版本已过时」）。 -->
     <AcceptNoteLine v-if="note" :text="note.text" :tone="note.tone" />
-    <i18n-t v-if="autoMergeArmedBy && armedLine" scope="global" :keypath="armedLine" tag="p" class="review-head__line">
-      <template #who><UserRef :handle="autoMergeArmedBy" /></template>
-    </i18n-t>
-
-    <div v-if="signals.length" class="review-head__signals">
-      <button
-        v-for="s in signals"
-        :key="s.key"
-        type="button"
-        class="signal"
-        :class="{ 'signal--open': openSignal === s.key, 'signal--static': !s.more }"
-        :aria-expanded="s.more ? openSignal === s.key : undefined"
-        @click="toggleSignal(s)"
+    <Transition name="m-fade">
+      <i18n-t
+        v-if="autoMergeArmedBy && armedLine"
+        scope="global"
+        :keypath="armedLine"
+        tag="p"
+        class="review-head__line"
       >
-        <v-icon v-if="s.icon" size="16" :style="{ color: s.iconColor }">{{ s.icon }}</v-icon>
-        <span v-else class="signal__dot" :style="s.dot" aria-hidden="true" />
-        <span>{{ s.label }}</span>
-        <v-icon v-if="s.more" size="14" class="signal__caret">{{
-          openSignal === s.key ? 'mdi-chevron-up' : 'mdi-chevron-down'
-        }}</v-icon>
-      </button>
-    </div>
-    <!-- 展开的那一个信号的明细。 -->
-    <div v-if="openSignal === 'checks'" class="signal-detail">
-      <div v-for="chk in checkRows" :key="chk.name" class="signal-detail__row">
-        <v-icon
-          size="14"
-          :style="{
-            color: isFailed(chk)
-              ? 'var(--danger)'
-              : chk.status !== 'completed' || isNoVerdict(chk)
-                ? 'var(--faint)'
-                : 'var(--ok)',
-          }"
+        <template #who><UserRef :handle="autoMergeArmedBy" /></template>
+      </i18n-t>
+    </Transition>
+
+    <div v-if="signals.length" class="review-head__signal-block">
+      <div class="review-head__signals">
+        <button
+          v-for="s in signals"
+          :key="s.key"
+          type="button"
+          class="signal"
+          :class="{ 'signal--open': openSignal === s.key, 'signal--static': !s.more, pressable: s.more }"
+          :aria-expanded="s.more ? openSignal === s.key : undefined"
+          @click="toggleSignal(s)"
         >
-          {{
-            isFailed(chk)
-              ? 'mdi-close-circle'
-              : chk.status !== 'completed'
-                ? 'mdi-progress-clock'
-                : isNoVerdict(chk)
-                  ? 'mdi-cancel'
-                  : 'mdi-check-circle'
-          }}
-        </v-icon>
-        <a v-if="chk.url" :href="chk.url" target="_blank" rel="noopener" class="signal-detail__name">{{ chk.name }}</a>
-        <span v-else class="signal-detail__name">{{ chk.name }}</span>
-        <span v-if="chk.status !== 'completed'" class="c-faint">{{ t('work.room.accept.checkRunning') }}</span>
-        <span v-else-if="isNoVerdict(chk)" class="c-faint">{{ t('work.room.accept.checkCancelled') }}</span>
+          <SwapIcon v-if="s.icon" size="16" :icon="s.icon" :style="{ color: s.iconColor }" />
+          <span v-else class="signal__dot" :style="s.dot" aria-hidden="true" />
+          <span>{{ s.label }}</span>
+          <FoldChevron v-if="s.more" size="14" closed="down" :open="openSignal === s.key" class="signal__caret" />
+        </button>
       </div>
-    </div>
-    <div v-else-if="openSignal === 'merge'" class="signal-detail">
-      <div v-for="(r, i) in reasons" :key="i" class="signal-detail__row">
-        <span>{{ r.detail }}</span>
-        <code v-for="chk in r.checks" :key="chk">{{ chk }}</code>
-      </div>
-      <!-- 托管方自己的一句话（I23）：这次采纳会落到哪里、有没有外部检查。 -->
-      <div v-if="forgeDeclaration" class="signal-detail__row c-muted">{{ forgeDeclaration }}</div>
-    </div>
-    <div v-else-if="openSignal === 'comments'" class="signal-detail">
-      <div v-for="r in round" :key="r.id" class="signal-detail__row">
-        <v-icon
-          size="14"
-          :style="{ color: r.outcome === 'handled' ? 'var(--ok)' : r.outcome ? 'var(--warn)' : 'var(--faint)' }"
-        >
-          {{ r.outcome === 'handled' ? 'mdi-check' : r.outcome ? 'mdi-close' : 'mdi-minus' }}
-        </v-icon>
-        <span class="signal-detail__name">{{ r.text }}</span>
-        <span class="c-faint">{{ r.where }}</span>
-      </div>
-    </div>
-    <div v-else-if="openSignal === 'approvals'" class="signal-detail">
-      <div class="signal-detail__row">
-        <span v-if="card.approvals.length">
-          <template v-for="(h, i) in card.approvals" :key="h"
-            >{{ i ? t('work.room.roster.listSeparator') : '' }}<UserRef :handle="h"
-          /></template>
-        </span>
-        <span v-else class="c-muted">{{ t('work.room.review.noApprovals') }}</span>
-        <BaseButton
-          v-if="!card.approvals.includes(myHandle)"
-          kind="secondary"
-          size="sm"
-          :disabled="busy"
-          prepend-icon="mdi-thumb-up-outline"
-          @click="emit('approve')"
-        >
-          {{ t('work.room.accept.approve') }}
-        </BaseButton>
-        <span v-else class="c-muted">{{ t('work.room.accept.youApproved') }}</span>
-      </div>
+      <!-- 展开的那一个信号的明细。换看另一个信号时，这一份收回去、那一份长出来。 -->
+      <FoldTransition :open="openSignal === 'checks'">
+        <div class="signal-detail">
+          <div v-for="chk in checkRows" :key="chk.name" class="signal-detail__row">
+            <SwapIcon
+              size="14"
+              :icon="
+                isFailed(chk)
+                  ? 'mdi-close-circle'
+                  : chk.status !== 'completed'
+                    ? 'mdi-progress-clock'
+                    : isNoVerdict(chk)
+                      ? 'mdi-cancel'
+                      : 'mdi-check-circle'
+              "
+              :style="{
+                color: isFailed(chk)
+                  ? 'var(--danger)'
+                  : chk.status !== 'completed' || isNoVerdict(chk)
+                    ? 'var(--faint)'
+                    : 'var(--ok)',
+              }"
+            />
+            <a v-if="chk.url" :href="chk.url" target="_blank" rel="noopener" class="signal-detail__name">{{
+              chk.name
+            }}</a>
+            <span v-else class="signal-detail__name">{{ chk.name }}</span>
+            <span v-if="chk.status !== 'completed'" class="c-faint">{{ t('work.room.accept.checkRunning') }}</span>
+            <span v-else-if="isNoVerdict(chk)" class="c-faint">{{ t('work.room.accept.checkCancelled') }}</span>
+          </div>
+        </div>
+      </FoldTransition>
+      <FoldTransition :open="openSignal === 'merge'">
+        <div class="signal-detail">
+          <div v-for="(r, i) in reasons" :key="i" class="signal-detail__row">
+            <span>{{ r.detail }}</span>
+            <code v-for="chk in r.checks" :key="chk">{{ chk }}</code>
+          </div>
+          <!-- 托管方自己的一句话（I23）：这次采纳会落到哪里、有没有外部检查。 -->
+          <div v-if="forgeDeclaration" class="signal-detail__row c-muted">{{ forgeDeclaration }}</div>
+        </div>
+      </FoldTransition>
+      <FoldTransition :open="openSignal === 'comments'">
+        <div class="signal-detail">
+          <div v-for="r in round" :key="r.id" class="signal-detail__row">
+            <SwapIcon
+              size="14"
+              :icon="r.outcome === 'handled' ? 'mdi-check' : r.outcome ? 'mdi-close' : 'mdi-minus'"
+              :style="{ color: r.outcome === 'handled' ? 'var(--ok)' : r.outcome ? 'var(--warn)' : 'var(--faint)' }"
+            />
+            <span class="signal-detail__name">{{ r.text }}</span>
+            <span class="c-faint">{{ r.where }}</span>
+          </div>
+        </div>
+      </FoldTransition>
+      <FoldTransition :open="openSignal === 'approvals'">
+        <div class="signal-detail">
+          <div class="signal-detail__row">
+            <span v-if="card.approvals.length">
+              <template v-for="(h, i) in card.approvals" :key="h"
+                >{{ i ? t('work.room.roster.listSeparator') : '' }}<UserRef :handle="h"
+              /></template>
+            </span>
+            <span v-else class="c-muted">{{ t('work.room.review.noApprovals') }}</span>
+            <BaseButton
+              v-if="!card.approvals.includes(myHandle)"
+              kind="secondary"
+              size="sm"
+              :disabled="busy"
+              prepend-icon="mdi-thumb-up-outline"
+              @click="emit('approve')"
+            >
+              {{ t('work.room.accept.approve') }}
+            </BaseButton>
+            <span v-else class="c-muted">{{ t('work.room.accept.youApproved') }}</span>
+          </div>
+        </div>
+      </FoldTransition>
     </div>
 
     <!-- 审阅重点：交付的人请你确认的那几件事，一行一条（后端限三条）。 -->
@@ -576,7 +595,9 @@ const moreActions = computed<MenuAction[]>(() => {
   font-size: 13px;
   line-height: var(--lh-13);
   cursor: pointer;
-  transition: background-color var(--dur-quick) var(--ease-standard);
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    transform var(--dur-quick) var(--ease-out);
 }
 .signal:hover:not(.signal--static),
 .signal--open {
@@ -599,6 +620,8 @@ const moreActions = computed<MenuAction[]>(() => {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  /* 和信号那一排的间距写在折叠的内容里：收拢时一起收，不在最后一刻跳 8px。 */
+  margin-top: 8px;
   padding: 8px 12px;
   border-radius: var(--radius-md);
   background: var(--fill);
