@@ -187,33 +187,35 @@ useScreenHeader(() =>
         @upgrade-message="props.toTask($event as string)"
         @open-process="processTurn = $event"
       />
-      <template v-if="processTurn">
-        <div class="thread-pane__process-head">
-          <!-- 图标在字前面：`icon` 是纯图标按钮的写法，给了它 BaseButton 就不画插槽里的
+      <Transition name="m-reveal">
+        <div v-if="processTurn" class="thread-pane__process">
+          <div class="thread-pane__process-head">
+            <!-- 图标在字前面：`icon` 是纯图标按钮的写法，给了它 BaseButton 就不画插槽里的
                字，这一颗会变成一颗没有名字的箭头。 -->
-          <BaseButton
-            kind="ghost"
-            size="sm"
-            prepend-icon="mdi-arrow-left"
-            data-testid="thread-process-back"
-            @click="processTurn = null"
-            >{{ t('work.room.thread.backToThread') }}</BaseButton
-          >
-          <span class="t-meta">{{ t('work.room.thread.process') }}</span>
+            <BaseButton
+              kind="ghost"
+              size="sm"
+              prepend-icon="mdi-arrow-left"
+              data-testid="thread-process-back"
+              @click="processTurn = null"
+              >{{ t('work.room.thread.backToThread') }}</BaseButton
+            >
+            <span class="t-meta">{{ t('work.room.thread.process') }}</span>
+          </div>
+          <PanelSiteHost
+            class="thread-pane__chat"
+            :topic-id="threadId"
+            :project-id="room.project_id"
+            active
+            :member-names="memberNames"
+            :agent-name="store.agentName"
+            :only-turn="processTurn"
+            @open-file="emit('open-file', $event)"
+            @open-topic="emit('open-topic', $event)"
+            @mention-click="emit('mention-click', $event)"
+          />
         </div>
-        <PanelSiteHost
-          class="thread-pane__chat"
-          :topic-id="threadId"
-          :project-id="room.project_id"
-          active
-          :member-names="memberNames"
-          :agent-name="store.agentName"
-          :only-turn="processTurn"
-          @open-file="emit('open-file', $event)"
-          @open-topic="emit('open-topic', $event)"
-          @mention-click="emit('mention-click', $event)"
-        />
-      </template>
+      </Transition>
     </template>
   </section>
 </template>
@@ -233,6 +235,12 @@ useScreenHeader(() =>
 }
 .thread-pane__chat {
   flex: 1;
+  min-height: 0;
+}
+.thread-pane__process {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
   min-height: 0;
 }
 .thread-pane__process-head {

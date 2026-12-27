@@ -194,7 +194,7 @@ function onMenuToggle(open: boolean) {
           :parts="state.parts"
         />
       </span>
-      <TopicRailLight v-if="light" :light="light" />
+      <Transition name="m-fade"><TopicRailLight v-if="light" :light="light" /></Transition>
     </button>
     <!-- hover 浮出的操作入口：一颗 ⋯，覆盖在行尾，不占布局宽度。整页形态（手机）
          没有它：那里长按一行，父级升起同一份操作。 -->

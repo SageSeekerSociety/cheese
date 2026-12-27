@@ -31,6 +31,8 @@ import MailDraftCard from './MailDraftCard.vue'
 import PersonSaid from './PersonSaid.vue'
 import WorkCard from './WorkCard.vue'
 
+import FoldChevron from '@/components/motion/FoldChevron.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import RollingNumber from '@/components/motion/RollingNumber.vue'
 import { t } from '@/i18n'
 
@@ -227,9 +229,9 @@ const repeatsText = computed(() => {
 /** 这次改了哪些文件：收成一行，点开才列出来（和 Claude Code 一样），不必去别处看。 */
 const filesOpen = ref(false)
 const changes = computed(() => (props.notice.mode === 'turn-summary' ? props.notice.changes : null))
-const shownFiles = computed(() => (filesOpen.value ? changes.value?.files : null) ?? [])
+const shownFiles = computed(() => changes.value?.files ?? [])
 /** 点开之后「另 N 个文件」里的 N：后端就没有发过来的那几个。 */
-const hiddenFiles = computed(() => (changes.value && filesOpen.value ? changes.value.filesOmitted : 0))
+const hiddenFiles = computed(() => changes.value?.filesOmitted ?? 0)
 
 // 同类事件又来了一次：不加新行，这一行的计数滚一格、整行亮一下，说「又一次」。
 const repeats = computed(() => (props.notice.mode === 'fold' ? props.notice.count : 0))
@@ -302,9 +304,9 @@ const ACTION_META: Record<string, { btn: string }> = {
       @click="repeatsOpen = !repeatsOpen"
     >
       <span v-html="renderPlain(repeatsText)" />
-      <v-icon size="14" aria-hidden="true">{{ repeatsOpen ? 'mdi-chevron-down' : 'mdi-chevron-right' }}</v-icon>
+      <FoldChevron :open="repeatsOpen" :size="14" />
     </button>
-    <template v-if="repeatsOpen">
+    <FoldTransition :open="repeatsOpen">
       <RoomNotice
         v-for="row in notice.rows"
         :key="row.block.id"
@@ -323,7 +325,7 @@ const ACTION_META: Record<string, { btn: string }> = {
         @open-card="emit('open-card', $event)"
         @jump="emit('jump', $event)"
       />
-    </template>
+    </FoldTransition>
   </div>
   <div v-else-if="happening" class="room-happening im-event" :title="time || undefined">
     <span v-html="renderPlain(noticeText(block))" />
@@ -359,7 +361,7 @@ const ACTION_META: Record<string, { btn: string }> = {
         <NavLink v-if="environmentAt" :to="environmentAt" class="sys-btn" data-testid="notice-environment">
           {{ t('work.room.notice.goEnvironment') }}
         </NavLink>
-        <button v-if="showRetry" type="button" class="sys-btn" :disabled="retrying" @click="emit('retry')">
+        <button v-if="showRetry" type="button" class="sys-btn pressable" :disabled="retrying" @click="emit('retry')">
           {{ t('work.room.retry.action') }}
         </button>
         <NavLink v-if="agentSettingsAt" :to="agentSettingsAt" class="sys-btn" data-testid="notice-agent-settings">
@@ -373,10 +375,12 @@ const ACTION_META: Record<string, { btn: string }> = {
           @click="detailOpen = !detailOpen"
         >
           {{ t('work.room.notice.showDetail') }}
-          <v-icon class="sys-chev" :class="{ 'sys-chev--open': detailOpen }" size="14">mdi-chevron-right</v-icon>
+          <FoldChevron class="sys-chev" :open="detailOpen" :size="14" />
         </button>
       </div>
-      <pre v-if="detailOpen && forAgentDetail" class="sys-detail">{{ forAgentDetail }}</pre>
+      <FoldTransition :open="detailOpen && !!forAgentDetail">
+        <pre class="sys-detail">{{ forAgentDetail }}</pre>
+      </FoldTransition>
     </div>
     <WorkCard
       v-else-if="createdDoc"
@@ -413,7 +417,7 @@ const ACTION_META: Record<string, { btn: string }> = {
              它一个字的落点都没有 —— 摆出来就是一句点不动的假按钮。其余几档
              （正在清理 / 正在恢复 / 需要管理员处理）说的是状态，照常画。 -->
         <span v-if="notice.incident.statusKind !== 'retryable'" class="sys-who">{{ notice.incident.status }}</span>
-        <button v-if="showRetry" type="button" class="sys-btn" :disabled="retrying" @click="emit('retry')">
+        <button v-if="showRetry" type="button" class="sys-btn pressable" :disabled="retrying" @click="emit('retry')">
           {{ t('work.room.retry.action') }}
         </button>
       </div>
@@ -442,7 +446,7 @@ const ACTION_META: Record<string, { btn: string }> = {
             :aria-label="t('work.room.notice.changedFiles')"
             @click="filesOpen = !filesOpen"
           >
-            <v-icon class="sys-chev" :class="{ 'sys-chev--open': filesOpen }" size="14">mdi-chevron-right</v-icon>
+            <FoldChevron class="sys-chev" :open="filesOpen" :size="14" />
           </button>
           <template v-if="notice.changes">
             {{ t('work.room.notice.filesChanged', { n: notice.changes.filesTotal }) }}
@@ -455,7 +459,7 @@ const ACTION_META: Record<string, { btn: string }> = {
           <button
             v-if="notice.changes"
             type="button"
-            class="sys-btn sys-btn--inline"
+            class="sys-btn sys-btn--inline pressable"
             @click="emit('open-resource', 'changes', notice.turnId ?? undefined)"
           >
             {{ t('work.room.notice.viewChanges') }}
@@ -463,16 +467,18 @@ const ACTION_META: Record<string, { btn: string }> = {
         </span>
       </div>
       <!-- 竖排，每个文件带自己的增删：路径一列，+n 和 −n 紧挨着各自对齐。 -->
-      <ul v-if="shownFiles.length" class="sys-files" :aria-label="t('work.room.notice.changedFiles')">
-        <li v-for="file in shownFiles" :key="file.path">
-          <span class="sys-files__path" :title="file.path">{{ file.path }}</span>
-          <span class="sys-files__added">+{{ file.added }}</span>
-          <span class="sys-files__removed">−{{ file.removed }}</span>
-        </li>
-      </ul>
-      <div v-if="hiddenFiles > 0" class="sys-files-rest">
-        {{ t('work.room.notice.moreFiles', { n: hiddenFiles }) }}
-      </div>
+      <FoldTransition :open="filesOpen && !!shownFiles.length">
+        <ul class="sys-files" :aria-label="t('work.room.notice.changedFiles')">
+          <li v-for="file in shownFiles" :key="file.path">
+            <span class="sys-files__path" :title="file.path">{{ file.path }}</span>
+            <span class="sys-files__added">+{{ file.added }}</span>
+            <span class="sys-files__removed">−{{ file.removed }}</span>
+          </li>
+        </ul>
+        <div v-if="hiddenFiles > 0" class="sys-files-rest">
+          {{ t('work.room.notice.moreFiles', { n: hiddenFiles }) }}
+        </div>
+      </FoldTransition>
     </div>
     <DocEditLine
       v-else-if="docLine"
@@ -492,7 +498,7 @@ const ACTION_META: Record<string, { btn: string }> = {
           <button
             v-if="ACTION_META[notice.resource]?.btn"
             type="button"
-            class="sys-btn sys-btn--inline"
+            class="sys-btn sys-btn--inline pressable"
             @click="
               splitTask
                 ? emit('open-card', splitTask)
@@ -550,7 +556,13 @@ const ACTION_META: Record<string, { btn: string }> = {
         <NavLink v-if="environmentAt" :to="environmentAt" class="sys-btn" data-testid="notice-environment" @click.stop>
           {{ t('work.room.notice.goEnvironment') }}
         </NavLink>
-        <button v-if="showRetry" type="button" class="sys-btn" :disabled="retrying" @click.prevent.stop="emit('retry')">
+        <button
+          v-if="showRetry"
+          type="button"
+          class="sys-btn pressable"
+          :disabled="retrying"
+          @click.prevent.stop="emit('retry')"
+        >
           {{ t('work.room.retry.action') }}
         </button>
         <NavLink
@@ -593,27 +605,29 @@ const ACTION_META: Record<string, { btn: string }> = {
         @click="repeatsOpen = !repeatsOpen"
       >
         <span class="sys-text" v-html="renderPlain(repeatsText)" />
-        <v-icon class="sys-chev" size="14">{{ repeatsOpen ? 'mdi-chevron-down' : 'mdi-chevron-right' }}</v-icon>
+        <FoldChevron class="sys-chev" :open="repeatsOpen" :size="14" />
       </button>
-      <div v-if="repeatsOpen" class="sys-repeats__list">
-        <RoomNotice
-          v-for="row in notice.rows"
-          :key="row.block.id"
-          :block="row.block"
-          :notice="row.notice!"
-          :run="row.run"
-          :agent="agent"
-          :time="''"
-          :agent-name="agentName"
-          :refs="refs"
-          :avatar-of="avatarOf"
-          :project-id="projectId"
-          inline
-          @open-resource="(...a) => emit('open-resource', ...a)"
-          @open-card="emit('open-card', $event)"
-          @jump="emit('jump', $event)"
-        />
-      </div>
+      <FoldTransition :open="repeatsOpen">
+        <div class="sys-repeats__list">
+          <RoomNotice
+            v-for="row in notice.rows"
+            :key="row.block.id"
+            :block="row.block"
+            :notice="row.notice!"
+            :run="row.run"
+            :agent="agent"
+            :time="''"
+            :agent-name="agentName"
+            :refs="refs"
+            :avatar-of="avatarOf"
+            :project-id="projectId"
+            inline
+            @open-resource="(...a) => emit('open-resource', ...a)"
+            @open-card="emit('open-card', $event)"
+            @jump="emit('jump', $event)"
+          />
+        </div>
+      </FoldTransition>
     </div>
   </component>
 </template>
@@ -691,10 +705,9 @@ details.sys-row > summary::-webkit-details-marker,
   flex: none;
   margin-left: -4px;
   color: var(--faint);
-  transition: transform var(--dur-base) var(--ease-standard);
+  transition: transform var(--dur-base) var(--ease-move);
 }
-details[open] > summary > .sys-chev,
-.sys-chev--open {
+details[open] > summary > .sys-chev {
   transform: rotate(90deg);
 }
 .sys-files-toggle,
@@ -770,7 +783,8 @@ details[open]::details-content {
   cursor: pointer;
   transition:
     background-color var(--dur-quick) var(--ease-standard),
-    border-color var(--dur-quick) var(--ease-standard);
+    border-color var(--dur-quick) var(--ease-standard),
+    transform var(--dur-quick) var(--ease-out);
 }
 .sys-btn:hover:not(:disabled) {
   background: var(--fill);

@@ -5,7 +5,7 @@
 // 「其他话题」组头、「已归档」组头。它们原来是同一段模板在六个地方各抄一遍，抄的
 // 代价是「99+」这件事有六个写法。所以这里只有一条规则：给数字画数字，给 dot 画点，
 // 自己不算任何东西。
-import { countLabel } from '@/lib/topicTree'
+import CountText from '@/components/common/CountText.vue'
 
 defineProps<{
   /** 要显示的数字；`dot` 为真时忽略。 */
@@ -18,7 +18,7 @@ defineProps<{
 
 <template>
   <span class="unread-badge" :class="{ 'unread-badge--dot': dot }" :title="title">
-    <template v-if="!dot">{{ countLabel(count ?? 0) }}</template>
+    <CountText v-if="!dot" :value="count ?? 0" />
   </span>
 </template>
 

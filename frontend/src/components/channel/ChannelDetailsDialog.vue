@@ -15,6 +15,8 @@ import { notifyChoices, notifyLevelName } from '@/commands/notifyChoices'
 import BaseButton from '@/components/base/BaseButton.vue'
 import AdaptiveDialog from '@/components/common/AdaptiveDialog.vue'
 import AdaptiveMenu from '@/components/common/AdaptiveMenu.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
+import SlidingMark from '@/components/motion/SlidingMark.vue'
 import TopicDefaultEnvironment from '@/components/TopicDefaultEnvironment.vue'
 import TopicRoster from '@/components/TopicRoster.vue'
 import TopicUsageSummary from '@/components/TopicUsageSummary.vue'
@@ -151,6 +153,7 @@ const canMakePublic = computed(
       >
         {{ t(`work.channelDetails.tabs.${name}`) }}
       </button>
+      <SlidingMark />
     </div>
 
     <div v-if="tab === 'about'" class="details__box" role="tabpanel">
@@ -273,32 +276,37 @@ const canMakePublic = computed(
             <v-radio value="everyone" :label="t('work.channelDetails.speakersEveryone')" />
             <v-radio value="some" :label="t('work.channelDetails.speakersSome')" />
           </v-radio-group>
-          <v-chip-group
-            v-if="speakers"
-            :model-value="speakers"
-            multiple
-            filter
-            class="details__chips"
-            :aria-label="t('work.channelDetails.speakersSome')"
-            @update:model-value="pick"
+          <FoldTransition :open="!!speakers">
+            <v-chip-group
+              :model-value="speakers ?? []"
+              multiple
+              filter
+              class="details__chips"
+              :aria-label="t('work.channelDetails.speakersSome')"
+              @update:model-value="pick"
+            >
+              <v-chip v-for="r in roles" :key="r.key" :value="r.key" variant="outlined" size="small">{{
+                r.name
+              }}</v-chip>
+            </v-chip-group></FoldTransition
           >
-            <v-chip v-for="r in roles" :key="r.key" :value="r.key" variant="outlined" size="small">{{ r.name }}</v-chip>
-          </v-chip-group>
         </div>
       </div>
-      <div v-if="canManage && !archived && speakers" class="details__row">
-        <div class="details__what">
-          <span class="details__label">{{ t('work.channelDetails.threadsOpen') }}</span>
+      <FoldTransition :open="canManage && !archived && !!speakers">
+        <div class="details__row">
+          <div class="details__what">
+            <span class="details__label">{{ t('work.channelDetails.threadsOpen') }}</span>
+          </div>
+          <v-switch
+            density="compact"
+            color="primary"
+            hide-details
+            :model-value="threadsOpen"
+            :aria-label="t('work.channelDetails.threadsOpen')"
+            @update:model-value="emit('speakers', speakers, Boolean($event))"
+          />
         </div>
-        <v-switch
-          density="compact"
-          color="primary"
-          hide-details
-          :model-value="threadsOpen"
-          :aria-label="t('work.channelDetails.threadsOpen')"
-          @update:model-value="emit('speakers', speakers, Boolean($event))"
-        />
-      </div>
+      </FoldTransition>
       <div class="details__row">
         <div class="details__what">
           <span class="details__label">{{ t('work.channelDetails.environment') }}</span>
@@ -382,6 +390,7 @@ const canMakePublic = computed(
 
 <style scoped>
 .details__tabs {
+  position: relative;
   display: flex;
   gap: 20px;
   margin-bottom: 16px;
@@ -400,7 +409,6 @@ const canMakePublic = computed(
 .details__tab[aria-selected='true'] {
   font-weight: 600;
   color: var(--ink);
-  border-bottom-color: var(--ink);
 }
 .details__box {
   display: flex;
@@ -414,7 +422,9 @@ const canMakePublic = computed(
   gap: 12px;
   padding: 12px 14px;
 }
-.details__row + .details__row {
+.details__row + .details__row,
+.details__row + .m-fold .details__row,
+.m-fold + .details__row {
   border-top: 1px solid var(--line);
 }
 .details__what {

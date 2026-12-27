@@ -782,12 +782,13 @@ onBeforeUnmount(
   background: var(--raised);
   border: 1px solid var(--line);
   border-radius: var(--radius-pill);
-  box-shadow: var(--shadow-2);
   transform: translateY(-160%);
   transition: transform var(--dur-quick) var(--ease-out);
 }
 .skip-link:focus,
 .skip-link:focus-visible {
+  /* 投影只在露出来时画：平时它藏在窗口上缘外面，投影会漏进顶栏左角。 */
+  box-shadow: var(--shadow-2);
   transform: none;
 }
 

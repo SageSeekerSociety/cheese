@@ -16,6 +16,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import BaseButton from '@/components/base/BaseButton.vue'
 import ChannelOverviewPins from '@/components/channel/ChannelOverviewPins.vue'
 import MarkdownView from '@/components/common/MarkdownView.vue'
+import { animateHeight } from '@/components/motion/tokenAnimation'
 import TaskStateFacts from '@/components/task/TaskStateFacts.vue'
 import TaskStateMark from '@/components/task/TaskStateMark.vue'
 import { t } from '@/i18n'
@@ -216,6 +217,12 @@ watch(
   () => props.topic.id,
   () => (overviewOpen.value = false)
 )
+async function toggleOverview() {
+  const from = overviewBody.value?.offsetHeight ?? 0
+  overviewOpen.value = !overviewOpen.value
+  await nextTick()
+  animateHeight(overviewBody.value, from)
+}
 function onOverviewClick(event: MouseEvent) {
   const chip = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-handle]')
   if (chip?.dataset.handle) emit('mention-click', chip.dataset.handle)
@@ -295,7 +302,7 @@ async function save() {
           v-if="overviewClipped || overviewOpen"
           type="button"
           class="co-link co-more t-meta"
-          @click="overviewOpen = !overviewOpen"
+          @click="toggleOverview"
         >
           {{ overviewOpen ? t('work.channel.overview.collapse') : t('work.channel.overview.expand') }}
         </button>

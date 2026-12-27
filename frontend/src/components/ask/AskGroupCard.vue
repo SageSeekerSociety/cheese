@@ -230,9 +230,9 @@ function reopen() {
       </button>
     </div>
 
-    <!-- 一题一屏 -->
-    <template v-if="answering">
-      <div class="ask-group__slab">
+    <!-- 一题一屏。换题、去确认、提交后，这一块换一份内容；底下那排按钮不跟着换，焦点还在上面。 -->
+    <Transition name="m-swap" mode="out-in">
+      <div v-if="answering" :key="at" class="ask-group__slab">
         <p class="ask-group__step">{{ label(questions[at]!, at) }}</p>
         <p class="ask-group__question">{{ questions[at]!.content }}</p>
         <p v-if="askMultiSelect(questions[at]!)" class="ask-group__hint">{{ t('ask.group.multiHint') }}</p>
@@ -270,21 +270,8 @@ function reopen() {
         </ul>
       </div>
 
-      <div class="ask-group__bar">
-        <BaseButton kind="secondary" size="sm" :disabled="at === 0" @click="at -= 1">{{
-          t('ask.group.previous')
-        }}</BaseButton>
-        <span class="ask-group__spacer" />
-        <BaseButton v-if="at < total - 1" kind="primary" size="sm" @click="at += 1">{{
-          t('ask.group.next')
-        }}</BaseButton>
-        <BaseButton v-else kind="primary" size="sm" @click="reviewing = true">{{ t('ask.group.submit') }}</BaseButton>
-      </div>
-    </template>
-
-    <!-- 确认屏 / 已提交：按题列出答案，读得清 -->
-    <template v-else>
-      <div class="ask-group__review">
+      <!-- 确认屏 / 已提交：按题列出答案，读得清 -->
+      <div v-else :key="showingAnswers ? 'answers' : 'review'" class="ask-group__review">
         <h4>
           {{
             showingAnswers
@@ -324,7 +311,16 @@ function reopen() {
         </div>
         <p v-if="failure" class="ask-group__failure">{{ failure }}</p>
       </div>
-    </template>
+    </Transition>
+
+    <div v-if="answering" class="ask-group__bar">
+      <BaseButton kind="secondary" size="sm" :disabled="at === 0" @click="at -= 1">{{
+        t('ask.group.previous')
+      }}</BaseButton>
+      <span class="ask-group__spacer" />
+      <BaseButton v-if="at < total - 1" kind="primary" size="sm" @click="at += 1">{{ t('ask.group.next') }}</BaseButton>
+      <BaseButton v-else kind="primary" size="sm" @click="reviewing = true">{{ t('ask.group.submit') }}</BaseButton>
+    </div>
   </section>
 </template>
 
@@ -384,7 +380,9 @@ function reopen() {
   border-radius: var(--radius-sm);
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color var(--dur-quick) var(--ease-standard);
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    color var(--dur-quick) var(--ease-standard);
 }
 .ask-group__tab:hover:not(:disabled) {
   background: var(--fill);
