@@ -118,16 +118,18 @@ const empty = computed(() => !props.card.content.trim())
     <p v-else-if="empty" class="canvas-card__empty">{{ t('work.room.doc.canvas.emptyCard') }}</p>
     <MarkdownView v-else class="canvas-card__body" :source="card.content" />
 
-    <button
-      v-if="editable && selected && !editing"
-      type="button"
-      class="canvas-card__remove nodrag"
-      :aria-label="t('work.room.doc.canvas.removeCard')"
-      :title="t('work.room.doc.canvas.removeCard')"
-      @click.stop="emit('remove')"
-    >
-      <i class="mdi mdi-close" aria-hidden="true" />
-    </button>
+    <Transition name="m-fade">
+      <button
+        v-if="editable && selected && !editing"
+        type="button"
+        class="canvas-card__remove nodrag pressable pressable--icon"
+        :aria-label="t('work.room.doc.canvas.removeCard')"
+        :title="t('work.room.doc.canvas.removeCard')"
+        @click.stop="emit('remove')"
+      >
+        <i class="mdi mdi-close" aria-hidden="true" />
+      </button>
+    </Transition>
   </div>
 </template>
 

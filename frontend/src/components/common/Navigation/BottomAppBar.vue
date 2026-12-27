@@ -23,10 +23,12 @@
         <v-icon v-if="item.icon">{{ item.icon }}</v-icon>
         <!-- 件数角标：和桌面侧栏的件数同一颗（common.scss 的 .side-nav__count）。
              画给眼睛的，读屏从上面的 aria-label 里听到件数。 -->
-        <span v-if="item.badge" class="bottom-tabs__badge" aria-hidden="true">{{
-          item.badge > 99 ? '99+' : item.badge
-        }}</span>
-        <span v-else-if="item.dot" class="bottom-tabs__dot" aria-hidden="true" />
+        <Transition name="m-fade">
+          <span v-if="item.badge" class="bottom-tabs__badge" aria-hidden="true">
+            <CountText :value="item.badge" />
+          </span>
+          <span v-else-if="item.dot" class="bottom-tabs__dot" aria-hidden="true" />
+        </Transition>
       </span>
       <span class="bottom-tabs__label">{{ item.title }}</span>
     </v-btn>
@@ -40,6 +42,7 @@ import { useNavigation } from '@/composables/useNavigation'
 
 import { NavItem } from './types'
 
+import CountText from '@/components/common/CountText.vue'
 import { t } from '@/i18n'
 
 const navBarProps = withDefaults(defineProps<{ items: NavItem[] }>(), {

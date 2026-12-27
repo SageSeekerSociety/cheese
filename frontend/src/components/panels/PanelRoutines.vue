@@ -113,54 +113,56 @@ const emit = defineEmits<{
     </div>
 
     <div class="routine-panel__body">
-      <RoutineCompose
-        v-if="formOpen"
-        :model-value="formOpen"
-        :routine="editing"
-        :default-room="defaultRoom"
-        :room-name="roomName"
-        :agent-name="agentName"
-        :templates="templates"
-        :saving="saving"
-        :error="formError"
-        @update:model-value="(open) => emit('form-open-change', open)"
-        @save="(p) => emit('submit', p)"
-        @update-template="(p) => emit('update-template', p)"
-        @delete-template="(tpl) => emit('delete-template', tpl)"
-      />
-      <RoutineRecords
-        v-else-if="records"
-        :title="records.title"
-        :runs="records.runs"
-        :total="records.total"
-        :credits-this-month="records.creditsThisMonth"
-        :page="records.page"
-        :pages="records.pages"
-        :failed-only="records.failedOnly"
-        :loading="records.loading"
-        @back="emit('records-back')"
-        @page="(p) => emit('records-page', p)"
-        @failed-only="(v) => emit('records-failed-only', v)"
-        @open-file="(path) => emit('open-file', path)"
-      />
-      <RoutineBoard
-        v-else
-        :routines="routines"
-        :runs="runs"
-        :open-id="openId"
-        :busy="busy"
-        :loading="loading"
-        :error="error"
-        :link-rooms="false"
-        @pause="(r) => emit('pause', r)"
-        @resume="(r) => emit('resume', r)"
-        @run-now="(r) => emit('run-now', r)"
-        @edit="(r) => emit('edit', r)"
-        @delete="(r) => emit('delete', r)"
-        @toggle-runs="(r) => emit('toggle-runs', r)"
-        @open-records="(r) => emit('open-records', r)"
-        @open-file="(path) => emit('open-file', path)"
-      />
+      <Transition name="m-swap" leave-active-class="d-none">
+        <RoutineCompose
+          v-if="formOpen"
+          :model-value="formOpen"
+          :routine="editing"
+          :default-room="defaultRoom"
+          :room-name="roomName"
+          :agent-name="agentName"
+          :templates="templates"
+          :saving="saving"
+          :error="formError"
+          @update:model-value="(open) => emit('form-open-change', open)"
+          @save="(p) => emit('submit', p)"
+          @update-template="(p) => emit('update-template', p)"
+          @delete-template="(tpl) => emit('delete-template', tpl)"
+        />
+        <RoutineRecords
+          v-else-if="records"
+          :title="records.title"
+          :runs="records.runs"
+          :total="records.total"
+          :credits-this-month="records.creditsThisMonth"
+          :page="records.page"
+          :pages="records.pages"
+          :failed-only="records.failedOnly"
+          :loading="records.loading"
+          @back="emit('records-back')"
+          @page="(p) => emit('records-page', p)"
+          @failed-only="(v) => emit('records-failed-only', v)"
+          @open-file="(path) => emit('open-file', path)"
+        />
+        <RoutineBoard
+          v-else
+          :routines="routines"
+          :runs="runs"
+          :open-id="openId"
+          :busy="busy"
+          :loading="loading"
+          :error="error"
+          :link-rooms="false"
+          @pause="(r) => emit('pause', r)"
+          @resume="(r) => emit('resume', r)"
+          @run-now="(r) => emit('run-now', r)"
+          @edit="(r) => emit('edit', r)"
+          @delete="(r) => emit('delete', r)"
+          @toggle-runs="(r) => emit('toggle-runs', r)"
+          @open-records="(r) => emit('open-records', r)"
+          @open-file="(path) => emit('open-file', path)"
+        />
+      </Transition>
     </div>
   </div>
 </template>

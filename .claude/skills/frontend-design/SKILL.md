@@ -104,7 +104,7 @@ grep -rhoE "(transition|animation)[^;]*?[0-9.]+m?s" src/ --include=*.vue --inclu
 ```
 
 **判据**：新写的动效用 `style.css` 里的 token（§9.3）：时长 `--dur-press` 100 / `--dur-quick` 150 /
-`--dur-base` 220 / `--dur-slow` 320，曲线进场 `--ease-out`、离场 `--ease-in`、原地变化 `--ease-standard`。
+`--dur-base` 220 / `--dur-slow` 320，曲线进场 `--ease-out`、离场 `--ease-in`、原地变化 `--ease-standard`、换位置 `--ease-move`。同一种变化用 §9.3 表里那一件现成的零件。
 命中字面量时长或裸 `ease` 的，改动涉及到就折成 token；`linear` 只给真匀速的。
 
 ### 2.5 没人碰也在动的

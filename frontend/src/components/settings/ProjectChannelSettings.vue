@@ -223,10 +223,20 @@ function actions(c: ChannelEntry): MenuAction[] {
 <template>
   <div class="channels">
     <div class="channels__filters" role="group" :aria-label="t('work.projectSettings.channels.filterLabel')">
-      <button type="button" class="channels__filter t-meta" :aria-pressed="!showArchived" @click="showArchived = false">
+      <button
+        type="button"
+        class="channels__filter t-meta pressable"
+        :aria-pressed="!showArchived"
+        @click="showArchived = false"
+      >
         {{ t('work.projectSettings.channels.activeCount', { count: counts.active }) }}
       </button>
-      <button type="button" class="channels__filter t-meta" :aria-pressed="showArchived" @click="showArchived = true">
+      <button
+        type="button"
+        class="channels__filter t-meta pressable"
+        :aria-pressed="showArchived"
+        @click="showArchived = true"
+      >
         {{ t('work.projectSettings.channels.archivedCount', { count: counts.archived }) }}
       </button>
     </div>
@@ -388,9 +398,6 @@ function actions(c: ChannelEntry): MenuAction[] {
   background: none;
   border: 1px solid var(--line-2);
   border-radius: var(--radius-pill);
-  transition:
-    background-color var(--dur-quick) var(--ease-standard),
-    color var(--dur-quick) var(--ease-standard);
 }
 .channels__filter:hover {
   background: var(--fill);

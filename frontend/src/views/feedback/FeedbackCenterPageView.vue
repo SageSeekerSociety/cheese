@@ -16,6 +16,8 @@ import FeedbackErrorBanner from '@/components/feedback/FeedbackErrorBanner.vue'
 import { kindLabel, statusLabel } from '@/components/feedback/feedbackLabels'
 import FeedbackList from '@/components/feedback/FeedbackList.vue'
 import FeedbackPageShell from '@/components/feedback/FeedbackPageShell.vue'
+import FoldChevron from '@/components/motion/FoldChevron.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 import { statusesForTab } from '@/lib/feedbackMeta'
 
@@ -350,21 +352,23 @@ function clearFilters() {
           aria-controls="reward-rules"
           @click="showRules = !showRules"
         >
-          {{ t('usage.rewards.rules') }}<v-icon :icon="showRules ? 'mdi-chevron-up' : 'mdi-chevron-down'" size="16" />
+          {{ t('usage.rewards.rules') }}<FoldChevron :open="showRules" closed="down" size="16" />
         </button>
       </div>
-      <div v-if="showRules" id="reward-rules" class="fb-rewards__rules">
-        <p>{{ t('usage.rewards.betaRule', { n: beta?.credits ?? 500 }) }}</p>
-        <p>{{ t('usage.rewards.feedbackRule', { n: beta?.feedback_credits ?? 100 }) }}</p>
-        <NavLink
-          :to="
-            personalTeamHandle
-              ? { name: 'TeamsDetailCredits', params: { handle: personalTeamHandle } }
-              : { name: 'SignIn' }
-          "
-          >{{ t('usage.rewards.claimLink') }}</NavLink
-        >
-      </div>
+      <FoldTransition :open="showRules">
+        <div id="reward-rules" class="fb-rewards__rules">
+          <p>{{ t('usage.rewards.betaRule', { n: beta?.credits ?? 500 }) }}</p>
+          <p>{{ t('usage.rewards.feedbackRule', { n: beta?.feedback_credits ?? 100 }) }}</p>
+          <NavLink
+            :to="
+              personalTeamHandle
+                ? { name: 'TeamsDetailCredits', params: { handle: personalTeamHandle } }
+                : { name: 'SignIn' }
+            "
+            >{{ t('usage.rewards.claimLink') }}</NavLink
+          >
+        </div>
+      </FoldTransition>
     </section>
 
     <div class="fb-center-columns" :class="{ 'fb-center-columns--summary': rewards || rewardsError }">
@@ -473,9 +477,11 @@ function clearFilters() {
 
           <!-- 「清除筛选」只在真有筛选时出现：常驻的话它是一颗平时没有任何作用的按钮，
            而这一排里已经有五组控件了。 -->
-          <button v-if="hasFilters" type="button" class="fb-clear" @click="clearFilters">
-            {{ t('feedback.center.filter.clear') }}
-          </button>
+          <Transition name="m-fade">
+            <button v-if="hasFilters" type="button" class="fb-clear" @click="clearFilters">
+              {{ t('feedback.center.filter.clear') }}
+            </button>
+          </Transition>
         </div>
 
         <!-- 「热门」凭什么这么排，是这一页唯一一处读者猜不出来的规则：它看着像按支持数
@@ -500,7 +506,7 @@ function clearFilters() {
          渲染，于是从卡片上点「支持」失败（已办完的条目回 412）时页面上什么都不动：
          按钮按得下去、数字不变、一句话也没有 —— 和「这个按钮坏了」长得一模一样。
          列表为空时下面那块画同一句话（并且带重试），这里不重复画。 -->
-        <FeedbackErrorBanner v-if="error && items.length" :message="error" @dismiss="emit('dismiss-error')" />
+        <FeedbackErrorBanner :message="items.length ? error || '' : ''" @dismiss="emit('dismiss-error')" />
 
         <!-- 列表：一张面 + 头发丝分隔的行（`FeedbackList`）。骨架行数由它自己定（§9.4），
          这一页的「一行」是一条 60 来像素的反馈行，不是 132px 的卡。 -->
@@ -769,8 +775,9 @@ function clearFilters() {
   border-radius: var(--radius-sm);
   cursor: pointer;
   transition:
-    background-color 0.12s ease,
-    color 0.12s ease;
+    background-color var(--dur-quick) var(--ease-standard),
+    border-color var(--dur-quick) var(--ease-standard),
+    color var(--dur-quick) var(--ease-standard);
 }
 .fb-pill:hover {
   color: var(--text);
@@ -842,6 +849,9 @@ function clearFilters() {
   border: 0;
   border-radius: var(--radius-sm);
   cursor: pointer;
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    color var(--dur-quick) var(--ease-standard);
 }
 .fb-clear:hover {
   color: var(--ink);

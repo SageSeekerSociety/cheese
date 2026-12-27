@@ -16,7 +16,9 @@ the writes — the draft routes, the document routes — with
   as the answer left them), as the person, through the same checks a write of
   theirs goes through. It gets every change of the answer to the same target,
   in order, since 芝士 may have written one field several times: undoing it
-  goes back to before the first.
+  goes back to before the first. What it returns may carry ``changes``: other
+  answers' changes whose card the write altered, as they show now (a memory
+  card of an earlier answer that can be undone again, or no longer can).
 """
 
 from __future__ import annotations
@@ -91,6 +93,17 @@ async def of_work(db: AsyncSession, work: str) -> list[AssistantChange]:
     return list(rows.scalars())
 
 
+async def read_again(db: AsyncSession, rows: Sequence[AssistantChange]) -> None:
+    """Load these changes again as they stand now, over what was read of
+    them earlier in this transaction: a kind's ``apply`` that took a lock
+    reads what was committed before it got it."""
+    await db.execute(
+        select(AssistantChange)
+        .where(AssistantChange.id.in_([row.id for row in rows]))
+        .execution_options(populate_existing=True)
+    )
+
+
 async def undone_of(db: AsyncSession, user_id: int, ids: list[int]) -> dict[int, list]:
     """What is undone now of these changes of the person's: a kept answer
     carries its changes as they were told, before anything was undone."""
@@ -148,4 +161,5 @@ async def undo(
         r.undone = [p for p in kind.parts(r.payload) if p in now]
         touched.append(r)
     await db.commit()
-    return {**said, "changes": [view(r) for r in touched]}
+    others = said.pop("changes", [])
+    return {**said, "changes": [*(view(r) for r in touched), *others]}

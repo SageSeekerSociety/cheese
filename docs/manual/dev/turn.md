@@ -125,7 +125,7 @@ steps:
 
 执行环境按 `(对话, 队友)` 记在 `agent_environments` 上（`agent.environment`），不跟会话行，所以换骨架开出的新会话行还是同一个环境。它是两种之一：某种规格的沙箱（`{"kind": "sandbox", "spec": ...}`），或者指定一台团队设备、不进沙箱（`{"kind": "self_hosted", "device_id": ...}`）。规格之间是平级的：`standard` 和 `vm` 是平台的机器，`team_devices` 是项目所在团队接入的设备。沙箱从不点名机器，放在哪台由规格定（`machine/environments.py` 的 `device_for_spec`，平台的规格交给 `HostPool.place`）；指定整台设备只有设备所在团队的管理员能选，AI 队友不能。
 
-一位队友第一次要手时（`machine/session_work._attempt`），平台按 任务的默认 → 房间的默认（`topics.default_environment`）→ 项目的默认 → 标准沙箱 取一份写成它自己的（`environments.environment_of`），之后默认再改也不动它。工作目录是执行环境的：一个环境在它那台机器上开一份工作目录和执行器状态（`environments.resource_id`，`device_home_dir`）。选择和对话默认一样的几位队友接在对话指向的同一个环境上，看得见彼此没推送的改动；选择是自己的队友在一个只属于自己的环境里。
+一位队友第一次要手时（`machine/session_work._attempt`），平台按 任务的默认 → 房间的默认（`topics.default_environment`）→ 项目的默认 → 标准沙箱 取一份写成它自己的（`agent/environment.environment_of`），之后默认再改也不动它。工作目录是执行环境的：一个环境在它那台机器上开一份工作目录和执行器状态（`environments.resource_id`，`device_home_dir`）。选择和对话默认一样的几位队友接在对话指向的同一个环境上，看得见彼此没推送的改动；选择是自己的队友在一个只属于自己的环境里。
 
 换一位队友的环境（`PUT /topics/{id}/sessions/{session}/environment`，人从成员名册改，或芝士用 `cheese_session(action=environment)` 改自己的）只搬这一位：`switch_environment` 让它在离开的那台上做一次尽力而为的 checkpoint（`session_work.checkpoint`，等价 `cheese sync --all`，最多等 `PUSH_WAIT_S`）。checkpoint 推送失败本身不阻止换环境；推不上去的提交随源目录删除而丢失，任务目录里没提交的改动由 checkpoint 另存、新环境打开任务目录时放回（见 [tasks.md](tasks.md)）。使用 OCI 镜像的标准云端 sandbox 还会停止执行器、保存根目录 upper；保存失败时保留源 home 并使换环境请求报错，超限则记录状态并继续，规则见[根目录快照](../../remote-execution.md#根目录快照)。checkpoint 前那台上的执行器若还是旧版本，先按新版本重新拉起再做，否则修过的 `cheese sync` 在那台上还是旧的行为。离开平台机器上的沙箱时，它在宿主机上的位置还给池子；离开虚拟机沙箱时那台虚拟机随即删掉。改房间或任务的默认（`PUT /topics/{id}/environment-default`）不搬任何人。
 
@@ -184,7 +184,7 @@ AI 发起的点名有熔断：同一频道一小时最多叫起 `AGENT_MENTIONS_
 
 房间自己没有「在跑」「卡住了」这种状态。有的是成员在做什么，而人和 AI 队友一样有：人在这个房间的输入框里打字，是 `typing`；队友在这个房间里有一轮在跑，是 `working`。两者都是某一位成员在某一个房间里的事，自动产生，过了就没（`agent/realtime/activity.py`，只在 broker 里，不落库）。
 
-- **房间的 socket**：一位成员开始或停下时发一帧 `activity`（`member`、`kind`、`active`、`since`；打字另带 `expires_in`）；连上时有人在忙，先发一帧 `activity_snapshot`。浏览器在输入框内容变了时至多每三秒发一次 `{"type": "typing"}`，清空时发 `{"type": "typing", "active": false}`；是谁由这条 socket 的凭据定，不看帧上写了什么。打字五秒没有新的一下就算停了，这个人的消息落进房间也算停了。
+- **房间的 socket**：一位成员开始或停下时发一帧 `activity`（`member`、`kind`、`active`、`since`；打字另带 `expires_in`）；连上时有人在忙，先发一帧 `activity_snapshot`。浏览器在输入框内容变了时至多每三秒发一次 `{"type": "typing"}`，清空时发 `{"type": "typing", "active": false}`；是谁由这条 socket 的凭据定，不看帧上写了什么。打字五秒没有新的一下就算停了，这个人的消息落进房间也算停了。草稿此刻会交给某位 AI 队友时（`chat-addressing` 的回答），这一帧另带 `agent`（那位队友）和 `place`（草稿所在的那段对话：房间，或房间里的任务、支线），刚变成交给某一位时不等三秒立刻发一次；后端据此在消息发出之前把那位队友在那段对话里的会话启动好（`agent/prewarm.py` 的 `addressed`），每个座位至多每分钟一次，会话机内存不够时不启动。
 - **干活从哪来**：broker 从轮次帧上认出「这一轮是哪位队友的」（`turn_started` 上的 `agent`），这位队友在这个房间里的第一轮开始时报 `working`，最后一轮结束时报停。同一位队友在别的房间里干活，这个房间听不到。
 - **界面**：和 Slack 一样贴在输入框正下方一行小字：「Alice 正在输入…」「Alice 和 Bob 正在输入…」「多人正在输入…」；队友是「Cedar 正在工作… · 此刻那一步 · 用了多久」。现场顶上是同一个组件，只说在干活的队友。
 - **侧栏**：`GET /topics` 每一行带 `activity`（和快照同一份条目），侧栏随列表一起刷新，画在干活的队友的小头像。打字不画：列表隔一阵才读一次，打字几秒就过去了。

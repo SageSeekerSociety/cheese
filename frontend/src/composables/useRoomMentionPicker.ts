@@ -257,13 +257,38 @@ export function useRoomMentionPicker(deps: MentionPickerDeps) {
     // 它还是那两个 token。不在这个频道里的队友不占这一格：跟着频道外的人一起
     // 排在后面（见下）。
     const agents = named.filter((i) => i.agent && !i.outsideTopic)
-    // 频道里的人在前，没加入的人跟在后面（和 Slack 一样）：在这里说话的多半是在找
+    // 频道里的人在前，没加入的跟在后面（和 Slack 一样）：在这里说话的多半是在找
     // 频道里的人。后面那一组挂一个分组标题——候选行长得都一样，只靠先后顺序看不
-    // 出谁不在频道里。
+    // 出谁不在频道里。组里和频道里一样 AI 队友在前、人在后。
+    //
+    // 组里每一行的副标题说发出去之后会怎样，因为三种结果不一样：队友发送时入座
+    // （后端 `own_calls.seat_if_named`）；人在公开频道里照样收到通知，在私密频道里
+    // 收不到、也看不到这条（`TopicMemberService.reached`）。人发完之后发的人还会被
+    // 问要不要把他加进来（`MentionOutsidePrompt`）。
+    //
+    // 这几句只说「发送」这一下：改一条已经发出的消息不让谁入座，也不按这里的规矩通知
+    // 频道外的人。改消息的那个框不给 `topic`（`MessageEditor`），那里副标题照旧写 handle。
     const outsideGroup = t('work.room.mention.outsideGroup')
+    const room = deps.topic()
+    const privateChannel = !!room?.members_only
+    const outcome = (i: MentionItem) =>
+      i.agent
+        ? t('work.room.mention.outsideJoins')
+        : privateChannel
+          ? t('work.room.mention.outsideCantSee')
+          : t('work.room.mention.outsideNotified')
+    const outside = named.filter((i) => i.outsideTopic)
     const rest = [
       ...named.filter((i) => !i.agent && !i.outsideTopic),
-      ...named.filter((i) => i.outsideTopic).map((i) => ({ ...i, group: outsideGroup })),
+      ...[...outside.filter((i) => i.agent), ...outside.filter((i) => !i.agent)].map((i) => ({
+        ...i,
+        group: outsideGroup,
+        sub: !room
+          ? i.sub
+          : i.originalName && i.originalName !== i.label
+            ? `${i.originalName} · ${outcome(i)}`
+            : outcome(i),
+      })),
     ]
     // 没打字：资料库是一行入口。打了字：文件和人、话题一起被搜出来。
     const files = ql ? libraryItems(ql) : []

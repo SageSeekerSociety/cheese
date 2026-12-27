@@ -49,14 +49,14 @@ okcheese.com 这个部署配的是 `DOCS_ORIGIN=https://docs.okcheese.com`：文
 
 流程和机制光靠文字读不快，所以页面里可以放一组组件。它们都写成页面里的一段 fence，由 `build.mjs` 在构建时展开成静态 HTML：
 
-- **`demo-panel`**：用户文档的演示。一块简化过的产品界面（只画相关的那一块，其余画成灰条），演一个动作，最多四拍。`parts:` 列出界面上的各块（`msg` 消息、`thread` 支线摘要、`composer` 输入框、`head` 页头、`card` 验收条或验收卡、`checklist` 这一轮的清单、`strip` 页头下的提示条、`tabs` 右侧页签、`doc` 文档、`files` 改动的文件、`notice` 输入框位置的提示、`line` 一行说明（`value:` 接在界面字样后面的数据）、`bars` 灰条、`field` 对话框里的一个输入项、`buttons` 对话框底部的按钮、`row` 列表里的一行：名字、下面一行灰字、右侧的状态和按钮），每块用 `at:` / `until:` 说第几拍出现、第几拍消失，`press:` 说按哪个按钮进入第几拍。构建写进 HTML 的是最后一拍，也就是结果；`src/panel-window.mjs` 在它第一次进入视野时倒回第一拍、播一遍、停在结果上，播完给一个「重播」。没有进度条，只有一行图注（`caption:`）。按钮、状态、占位字这些界面字样由构建对照 `frontend/src/i18n/messages/zh-CN/` 检查（`{name}` 之类的占位能匹配任意文字），对不上就构建失败。
+- **`demo-panel`**：用户文档的演示。一块简化过的产品界面（只画相关的那一块，其余画成灰条），演一个动作，最多四拍。`parts:` 列出界面上的各块（`msg` 消息、`thread` 讨论串摘要、`composer` 输入框、`head` 页头、`card` 验收条或验收卡、`checklist` 这一轮的清单、`strip` 页头下的提示条、`tabs` 右侧页签、`doc` 文档、`files` 改动的文件、`notice` 输入框位置的提示、`line` 一行说明（`value:` 接在界面字样后面的数据）、`bars` 灰条、`field` 对话框里的一个输入项、`buttons` 对话框底部的按钮、`row` 列表里的一行：名字、下面一行灰字、右侧的状态和按钮），每块用 `at:` / `until:` 说第几拍出现、第几拍消失，`press:` 说按哪个按钮进入第几拍。构建写进 HTML 的是最后一拍，也就是结果；`src/panel-window.mjs` 在它第一次进入视野时倒回第一拍、播一遍、停在结果上，播完给一个「重播」。没有进度条，只有一行图注（`caption:`）。按钮、状态、占位字这些界面字样由构建对照 `frontend/src/i18n/messages/zh-CN/` 检查（`{name}` 之类的占位能匹配任意文字），对不上就构建失败。
 - **`:::walk`**：一列编号步骤加一个带 `walk: true` 的 `demo-panel`。画面第 0 帧是第 1 步之前的屏幕，第 n 帧是第 n 步之后的屏幕，帧数必须等于步数，最多七步，不能有图注。宽屏时步骤在左、画面在右并停在视野里，窄于 1100px 时画面排在步骤下面。`src/walk-window.mjs` 让步骤当控制器：进入视野时从第 0 帧走一遍、停在最后一步，点某一步就切到那一步之后的屏幕。没有脚本或要求减少动态效果时停在最后一帧（减少动态时点步骤仍能切换，只是不动）。画面窗口的高度跟着当前这一帧的内容走：换帧时从上一帧的高度平滑过渡到这一帧的高度，不按最高那一帧留白；单独的 `demo-panel` 播放时也一样。
 - **`demo-steps` / `demo-timeline`**：把过程一步步放出来，带上一页 / 下一步 / 播放 / 拖动进度条。每一步可以带一个数字（字符数、token 数），下面有一根按数字画的进度柱；某一步可以设成闸门，播到那里停下等人点继续。`demo-timeline` 只是多一层「这是一条时间线」的样式，数据形状完全一样。
 - **`demo-context`**：一个上下文窗口怎么被填满，仿 Claude Code 文档的「Explore the context window」。顶上一根横条就是整个窗口，下面按时间列出装进来的每一样，标明它属于哪一类、房间里谁看得见（对话 / 现场 / 看不见）。`before:` 排在数据集前面，`then:` 排在后面；`cat: sub` 的行在分身自己的窗口里、不占横条，`cat: compact` 那一行只留下 `keeps:` 列出的几类，再加上摘要。
 - **`demo-sim`**：拖参数看结论。参数是滑块、开关或下拉；判定规则和读数写在 fence 里，由 `src/demo-model.mjs` 里那个很小的表达式语言求值（数字、`&&` `||` `!`、比较和四则，没有 `eval`）。要跟着代码里的真实数字动的模拟，用 `data:` 绑定构建时算出来的数据集。
 - **`demo-ci`**：勾几行改动路径，看 `Required CI` 会要求哪些套件跑、哪些必须跳过，右边每一行说清是谁命中哪条 pattern。左栏有预设场景（只改文档 / 改前端 / 改部署脚本……），也可以自己敲一条路径进去。
 - **`demo-flow`**：把一次请求或一次交接按参与方分列，一步一支箭头，切换路线（正常 / 被拦 / 过期）看它停在哪一步。`resident:` 列出「不在这张图里、也不跟着变」的常驻那一层，画成底下那条带子。
-- **`demo-memory`**：拖上限看后果：索引几行、每行多少字节、新写的一行多少字符、一条正文多少字，右边立刻说这一版是注入时截断、拒收成 `.rejected.md`，还是接口回 422。
+- **`demo-memory`**：拖上限看后果：一个作用域几条记忆、索引每行多少字节，新写的一条名字、一句话描述、正文各多长、是不是 communication，右边立刻说索引注入时截断到几条、这一条是收下还是拒收（422）。
 - **`demo-arch`**：把一次经过拆成一张站点图——包从哪个口进、每一站收到什么又交出什么、哪一站把它拦下。`kind:` 选画哪张图（`llm` 一次模型调用、`machines` 一次工具调用），`entries:` × `scenes:` 是读者能换的两组按钮，`blocks:` 声明这个 fence 认为哪些组合会被拦下——图里不再拦了，构建就失败，文案和画面对不上也是。站点和每一站的字段写在 `src/arch.mjs`；地图在 `src/arch-view.mjs`，是纯函数：构建时预渲染成 HTML，浏览器里 `src/arch-window.mjs` 调同一批函数重画，两侧不会说两套话。图里的路径、端口、状态码、上限由 `gen/arch_facts.py` 从代码里读出来，`build.mjs` 比对。窄屏和无脚本时换成一份逐站的清单。
 
 ### 用产品里的真组件演 {#demos-embed}
@@ -112,7 +112,7 @@ okcheese.com 这个部署配的是 `DOCS_ORIGIN=https://docs.okcheese.com`：文
 
 fence 的正文是 YAML 的一个很小的子集：顶格的 `key: value`；`key:` 后面留空就跟一列 `- key: value`；条目下再缩进一层写 `key: value`。`- ` 条目里的 `key: value` 一律是这条自己的字段。看不懂的行会让构建带着「哪一页、第几行」失败，不会静默出一个空组件。规则的 `text` 里 `{key}` 会换成那个参数的值；`out` 和 `derived` 是表达式，同时给构建和浏览器用，所以组件在脚本加载前后不会说两套话。
 
-`source: <构建源名>` 让 fence 只说明它要展示什么（`expect:` 列出套件名、`limits:` 列出常数名），数据由 `build.mjs` 从代码里读出来交给它：名字对不上、常数被改名或删掉、某条路径一条 pattern 都命不中，构建就失败。比这更硬的一层是**对照真代码跑**：CI 那页的选择结果会和真跑一遍 `.github/scripts/required-ci.py` 的 `select()` 逐套件比，记忆那页的截断与拒收会和 `files.py` 的 `fit_index` / `limit_breach` 逐样本比（页面里的 `src/ci-scope.mjs`、`src/memory-limits.mjs` 是这两段代码的移植），差一条就让构建失败。
+`source: <构建源名>` 让 fence 只说明它要展示什么（`expect:` 列出套件名、`limits:` 列出常数名），数据由 `build.mjs` 从代码里读出来交给它：名字对不上、常数被改名或删掉、某条路径一条 pattern 都命不中，构建就失败。比这更硬的一层是**对照真代码跑**：CI 那页的选择结果会和真跑一遍 `.github/scripts/required-ci.py` 的 `select()` 逐套件比，记忆那页的截断与拒收会和 `index.py` 的 `render_index`、`files.py` 的 `breach` 逐样本比（页面里的 `src/ci-scope.mjs`、`src/memory-limits.mjs` 是这两段代码的移植），差一条就让构建失败。
 
 `demo-arch` 还有一份 DOM 测试：`docs/site/test/demo-arch.test.mjs` 用 happy-dom（借 `frontend/node_modules` 里那一份，不引新依赖）挂载构建产物，真点「下一站」、真换场景，断言包停在哪一站、检视面板说哪一句、哪一站被画成拦下——构建时那份 HTML 和浏览器里那份是同一批字符串，哪边坏了它就红。跑法见文件头。 `demo-panel` 和 `:::walk` 的在 `docs/site/test/demo-panel.test.mjs`：不播放时停在结果、播放时从动作之前开始、停在结果上、点步骤切到那一帧，以及构建拒绝产品里没有的界面字样和超过四拍的演示。
 
@@ -158,10 +158,10 @@ fence 的正文是 YAML 的一个很小的子集：顶格的 `key: value`；`key
 | [环境](/environment) | 频道的环境 | 一个 `demo-panel` | 同上 |
 | [自有设备](/devices) | 批准一台命令行接入的设备 | 一个 `demo-panel` | 同上 |
 | [额度](/quota) | 额度用完时频道里的提示 | 一个 `demo-panel` | 同上 |
-| [频道](/rooms) | 支线那一行的状态 | 一个 `demo-panel` | 同上 |
+| [频道](/rooms) | 讨论串那一行的状态 | 一个 `demo-panel` | 同上 |
 | [AI 队友](/agents) | 直接发送和交给芝士 | 一个 `demo-panel` | 同上 |
 | [任务](/tasks) | 任务卡跟着任务更新 | 一个 `demo-panel` | 同上 |
-| [待办与通知](/inbox) | 「等你处理」里的几种事 | 一个 `demo-panel` | 同上 |
+| [待办与通知](/inbox) | 「待你处理」里的几种事 | 一个 `demo-panel` | 同上 |
 | [账号与登录](/account) | 在桌面端经浏览器登录 | 一个 `:::walk` | 同上 |
 | [验收与采纳](/accept) | 分几次交付时的「采纳」 | 一个 `demo-panel` | 同上 |
 | [提示词注入与上下文管理](/dev/context) | 一轮里上下文窗口怎么被填满，各占多少、谁看得见 | `demo-context` | `gen/prompt.py` 真跑任务会话的清单，按行首的 `## ` 切块，字符数 ÷ 1.6 折成 token |
@@ -173,7 +173,7 @@ fence 的正文是 YAML 的一个很小的子集：顶格的 `key: value`；`key
 | [CI 设计](/dev/ci) | 改到哪些路径就跑哪些套件，谁被跳过 | `demo-ci` | `.github/scripts/required-ci-paths.json`，加 `required-ci.yml` 里的套件→工作流；结果和真跑一遍 `required-ci.py` 对过 |
 | [频道预览](/dev/preview) | 凭证、cookie、房间访问权三步怎么换，谁在哪一步被挡 | `demo-flow` | `backend/app/api/preview_host.py` 与 `domain/site/hosting.py` 里的 TTL、cookie 属性和每个请求的检查 |
 | [部署拓扑](/dev/topology) | 滚动发版时正在跑的轮怎么交接，常驻那层为什么不断 | `demo-flow` | `backend/app/core/ownership.py`、`main.py` 的交接顺序、`handover_timeout_s` |
-| [记忆](/dev/memory#limits) | 三个上限分别在哪一步拦住什么 | `demo-memory` | `domain/memory/files.py` 的常数，`gen/memory_limits.py` 读出来，和 `fit_index` / `limit_breach` 对过 |
+| [记忆](/dev/memory#limits) | 注入预算截断什么、单条上限拒收什么 | `demo-memory` | `domain/memory/files.py` 的常数，`gen/memory_limits.py` 读出来，和 `render_index` / `breach` 对过 |
 | [记忆](/dev/memory) | 一轮里记忆怎么流转 | `demo-steps` + `embed: memory` | 这一页各节；画面是剧本 `scenes/memory.json` |
 | [设备与机器接入](/dev/machines) | 一台机器怎么接进来、出错时怎么办 | `demo-steps` + `embed: machines` | 这一页各节；画面是剧本 `scenes/machines.json` |
 | [计费流程](/dev/billing) | 两道刹车各在什么时候拦 | `demo-sim` | 这一页「额度 = 花费 ÷ 每额度价格」的折算 |

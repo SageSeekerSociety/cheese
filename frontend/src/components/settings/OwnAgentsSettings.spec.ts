@@ -8,7 +8,7 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 
 import TeamAgentPicker from './TeamAgentPicker.vue'
 
-import { setLocale } from '@/i18n'
+import { setLocale, t } from '@/i18n'
 
 const state: OwnAgentsSettings = {
   can_manage: true,
@@ -148,4 +148,20 @@ it('explains unavailable platform sandboxes and cannot create without any enviro
 it('does not offer creation to a reader without project configuration permission', () => {
   mount(false)
   expect(screen.queryByRole('button', { name: 'Add AI teammate' })).toBeNull()
+})
+
+it('says which computer a subscription needs on, without choosing that computer to run on', async () => {
+  const view = render(TeamAgentPicker, {
+    props: { state: { ...state, standard_sandbox_available: true }, error: '', saving: false },
+    global: { plugins: [createVuetify({ components, directives })] },
+  })
+  const needsLaptop = t('account.modelConnections.needsOnline', { computer: 'Laptop' })
+  await choose(0, 'Lab Max')
+  expect(screen.getByText(needsLaptop)).toBeTruthy()
+
+  await fireEvent.click(screen.getByRole('button', { name: 'Add AI teammate' }))
+  expect(view.emitted().add).toEqual([['subscription', 'sonnet', null]])
+
+  await choose(0, 'Research API')
+  expect(screen.queryByText(needsLaptop)).toBeNull()
 })

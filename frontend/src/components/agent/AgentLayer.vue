@@ -131,10 +131,10 @@ onBeforeUnmount(() => {
 
 .al__outline--glide {
   transition:
-    left var(--dur-base) var(--ease-standard),
-    top var(--dur-base) var(--ease-standard),
-    width var(--dur-base) var(--ease-standard),
-    height var(--dur-base) var(--ease-standard);
+    left var(--dur-base) var(--ease-move),
+    top var(--dur-base) var(--ease-move),
+    width var(--dur-base) var(--ease-move),
+    height var(--dur-base) var(--ease-move);
 }
 
 .al__sel {
@@ -156,7 +156,7 @@ onBeforeUnmount(() => {
   left: 0;
   display: flex;
   align-items: flex-start;
-  transition: transform var(--dur-slow) var(--ease-standard);
+  transition: transform var(--dur-slow) var(--ease-move);
 }
 
 /* While typing the caret is measured every frame and sits at the end of the words, as a text

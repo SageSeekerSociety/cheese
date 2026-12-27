@@ -10,12 +10,7 @@
       <NavLink to="signup" class="account-link">{{ t('account.signIn.createAccount') }}</NavLink>
     </AccountHeading>
 
-    <v-alert v-if="errorMessage" type="error" variant="tonal" density="comfortable" class="mb-6">
-      {{ errorMessage }}
-    </v-alert>
-    <v-alert v-else-if="notice" type="success" variant="tonal" density="comfortable" class="mb-6">
-      {{ notice }}
-    </v-alert>
+    <FoldAlert :text="errorMessage || notice" :type="errorMessage ? 'error' : 'success'" class="mb-6" />
 
     <!-- Whichever way this browser last used goes first; with no history, the
          one-click ways lead and the password form follows. Rendered in that
@@ -111,6 +106,7 @@ import LegalLinks from '@/components/account/LegalLinks.vue'
 import PasswordField from '@/components/account/PasswordField.vue'
 import BaseButton from '@/components/base/BaseButton.vue'
 import NavLink from '@/components/common/NavLink.vue'
+import FoldAlert from '@/components/motion/FoldAlert.vue'
 import { t } from '@/i18n'
 import { toTypedSchema } from '@/lib/zodTypedSchema'
 

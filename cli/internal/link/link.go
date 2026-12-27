@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"github.com/SageSeekerSociety/cheese/cli/internal/runtimepath"
 )
 
 // Version is the wire-protocol version this build speaks. Both ends announce it
@@ -39,6 +41,18 @@ type Msg struct {
 	// Streams: this connector opens the byte streams the server asks for
 	// with stream.open and relays them with credit (host/stream.go).
 	Streams bool `json:"streams,omitempty"`
+	// Python: this connector runs an exec named `cheese-python` on the Python
+	// it placed, by path (host.platformPython), and refuses it where it placed
+	// none.
+	Python bool `json:"python,omitempty"`
+	// Runs: this connector answers an execution.run, a program whose standard
+	// output comes back whole as execution.data frames, as an execution.call's
+	// answer does, with no cap on its size (host/executor.go).
+	Runs bool `json:"runs,omitempty"`
+	// NoPython, in `hello`, is why this connector placed no Python of the
+	// platform's (runtimepath.Unplaced): it starts no screen then, and the
+	// server tells whoever asks for one this reason instead of sending it.
+	NoPython string `json:"no_python,omitempty"`
 	// Which binary is speaking, sent up in `hello`: Build is the sha256 of this
 	// connector's own executable, Target its `<os>-<arch>`. V cannot carry this
 	// — it moves only for a breaking change, so a build missing a compatibly
@@ -113,6 +127,12 @@ type Conn struct {
 	mu      sync.Mutex
 	conn    *websocket.Conn
 	writeMu sync.Mutex
+
+	// OnRefused, when set before Run, is called with the HTTP status each time
+	// the server answers a dial with a 4xx instead of opening the link, so the
+	// caller can ask why (a revoked credential stops the connector). Run keeps
+	// dialling either way.
+	OnRefused func(status int)
 }
 
 // New builds a Conn dialing url, authenticating with token, announcing itself as
@@ -158,8 +178,11 @@ func (c *Conn) runOnce(ctx context.Context, onMsg func(Msg)) (connected bool) {
 	if c.token != "" {
 		header.Set("Authorization", "Bearer "+c.token)
 	}
-	conn, _, err := websocket.DefaultDialer.DialContext(ctx, c.url, header)
+	conn, resp, err := websocket.DefaultDialer.DialContext(ctx, c.url, header)
 	if err != nil {
+		if resp != nil && resp.StatusCode/100 == 4 && c.OnRefused != nil {
+			c.OnRefused(resp.StatusCode)
+		}
 		return false
 	}
 	defer conn.Close()
@@ -175,7 +198,7 @@ func (c *Conn) runOnce(ctx context.Context, onMsg func(Msg)) (connected bool) {
 		c.mu.Unlock()
 	}()
 
-	_ = c.Send(Msg{T: "hello", V: Version, Build: c.build, Target: c.target, Executor: true, Profiles: true, Machine: true, Streams: true})
+	_ = c.Send(Hello(c.build, c.target, runtimepath.Unplaced()))
 	// Say it heartbeats immediately, not at the first tick. The backend starts
 	// its silence clock only after a heartbeat has been heard
 	// (`DeviceHub.silence_allowed`), so until the first one a machine that went

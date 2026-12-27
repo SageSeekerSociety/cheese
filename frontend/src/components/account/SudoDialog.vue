@@ -11,9 +11,7 @@
       <h2 :id="titleId" class="sudo__title">{{ t('account.sudo.title') }}</h2>
       <p class="sudo__lede">{{ lede }}</p>
 
-      <v-alert v-if="errorMessage" type="error" density="comfortable" class="sudo__error">
-        {{ errorMessage }}
-      </v-alert>
+      <FoldAlert :text="errorMessage" class="sudo__error" />
 
       <div v-if="methods === null" class="sudo__loading">
         <v-progress-linear indeterminate color="primary" height="2" />
@@ -22,8 +20,8 @@
       <BaseEmptyState v-else-if="!available.length" size="inline" align="center" :title="t('account.sudo.noMethod')" />
 
       <template v-else>
-        <transition name="sudo-method" mode="out-in" @after-enter="focusFirst">
-          <div :key="method" ref="panel">
+        <transition name="m-swap" mode="out-in" appear @after-enter="focusFirst">
+          <div :key="step" ref="panel">
             <BaseButton
               v-if="method === 'passkey'"
               kind="primary"
@@ -98,10 +96,14 @@
                   {{ t('account.sudo.submit') }}
                 </BaseButton>
                 <p class="sudo__resend">
-                  <span v-if="resendWait > 0">{{ t('account.verifyEmail.resendIn', { seconds: resendWait }) }}</span>
-                  <button v-else type="button" class="sudo__link" :disabled="sending" @click="sendEmailCode">
-                    {{ t('account.verifyEmail.resend') }}
-                  </button>
+                  <span v-if="resendWait > 0" class="t-num">{{
+                    t('account.verifyEmail.resendIn', { seconds: resendWait })
+                  }}</span>
+                  <Transition v-else name="m-fade" appear>
+                    <button type="button" class="sudo__link" :disabled="sending" @click="sendEmailCode">
+                      {{ t('account.verifyEmail.resend') }}
+                    </button>
+                  </Transition>
                 </p>
               </v-form>
             </template>
@@ -124,21 +126,23 @@
           </div>
         </transition>
 
-        <div v-if="method === primary && alternatives.length" class="sudo__others">
-          <p class="sudo__others-label">{{ t('account.sudo.otherMethods') }}</p>
-          <button
-            v-for="other in alternatives"
-            :key="other"
-            type="button"
-            class="sudo__row"
-            :disabled="loading"
-            @click="switchTo(other)"
-          >
-            <v-icon :icon="METHODS[other].icon" size="20" class="sudo__row-icon" />
-            <span class="sudo__row-label">{{ t(METHODS[other].label) }}</span>
-            <v-icon icon="mdi-chevron-right" size="20" class="sudo__row-chevron" />
-          </button>
-        </div>
+        <Transition v-if="method === primary && alternatives.length" name="m-fade" appear>
+          <div class="sudo__others">
+            <p class="sudo__others-label">{{ t('account.sudo.otherMethods') }}</p>
+            <button
+              v-for="other in alternatives"
+              :key="other"
+              type="button"
+              class="sudo__row"
+              :disabled="loading"
+              @click="switchTo(other)"
+            >
+              <v-icon :icon="METHODS[other].icon" size="20" class="sudo__row-icon" />
+              <span class="sudo__row-label">{{ t(METHODS[other].label) }}</span>
+              <v-icon icon="mdi-chevron-right" size="20" class="sudo__row-chevron" />
+            </button>
+          </div>
+        </Transition>
       </template>
 
       <div class="sudo__actions">
@@ -181,6 +185,7 @@ import AccountField from '@/components/account/AccountField.vue'
 import PasswordField from '@/components/account/PasswordField.vue'
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
+import FoldAlert from '@/components/motion/FoldAlert.vue'
 import { t } from '@/i18n'
 
 type Method = SudoMethod
@@ -269,6 +274,9 @@ watch(
   },
   { immediate: true }
 )
+
+// 发出验证码后，同一种方式里「发送」换成填码的那一步，也是一次换内容。
+const step = computed(() => (method.value === 'email_code' && codeSentTo.value ? 'email_code:sent' : method.value))
 
 function switchTo(next: Method) {
   method.value = next
@@ -463,24 +471,5 @@ function verifyPasskey() {
   display: flex;
   align-items: center;
   margin: 8px -8px -8px;
-}
-
-.sudo-method-enter-active {
-  transition:
-    opacity var(--dur-base) var(--ease-out),
-    transform var(--dur-base) var(--ease-out);
-}
-
-.sudo-method-leave-active {
-  transition: opacity var(--dur-quick) var(--ease-in);
-}
-
-.sudo-method-enter-from {
-  opacity: 0;
-  transform: translateY(4px);
-}
-
-.sudo-method-leave-to {
-  opacity: 0;
 }
 </style>

@@ -29,6 +29,7 @@ dayjs.extend(relativeTime)
 // Load our stylesheet, and bridge the logged-in product account -> a cheesex
 // identity so our views have a handle (= username) when embedded here.
 import './style.css'
+import '@/styles/motion.css'
 
 import { createApp, createSSRApp, watch } from 'vue'
 

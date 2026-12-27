@@ -1,6 +1,6 @@
-// 新手引导：两问的回答变成第一个项目。第二问默认领一道新手题（按身份推荐），也可以
-// 自己写第一件事。项目在点按钮时才建，建好后进它的「综合」，第一句请求已经写在输入框里
-// （带 @项目里的默认队友，直接回车队友不会接）。称呼用账号上的昵称，不再问。
+// 新手引导：第一问记下身份，第二问介绍「新手题」空间里的四道题、按身份标一道推荐，
+// 点「去新手题空间」就进那个空间，人自己挑题去领；这一步不建项目。跳过引导的人进一个以
+// 名字命名的项目。称呼用账号上的昵称，不再问。
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
@@ -10,13 +10,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n, { setLocale } from '@/i18n'
 
 const finishOnboarding = vi.fn()
-const uploadAttachment = vi.fn()
-vi.mock('@/api', () => ({
-  finishOnboarding: (a: unknown) => finishOnboarding(a),
-  uploadAttachment: (...a: unknown[]) => uploadAttachment(...a),
+vi.mock('@/api', () => ({ finishOnboarding: (a: unknown) => finishOnboarding(a) }))
+const spacesChanged = vi.fn()
+vi.mock('@/api/spacesChanged', () => ({
+  changesSpaces: (write: Promise<unknown>) => write.then((r) => (spacesChanged(), r)),
 }))
-const saveComposerDraft = vi.fn()
-vi.mock('@/lib/composerDrafts', () => ({ saveComposerDraft: (...a: unknown[]) => saveComposerDraft(...a) }))
 vi.mock('@/query/projects', () => ({ refreshProjects: vi.fn().mockResolvedValue(undefined) }))
 const replace = vi.fn()
 const back = vi.fn()
@@ -53,7 +51,7 @@ beforeEach(() => {
   setLocale('zh-CN')
   vi.clearAllMocks()
   account.user = { id: 1, username: 'lin', nickname: '林小满', onboarded_at: null, work_role: null, organization: null }
-  finishOnboarding.mockResolvedValue({ project_id: 'p1', root_topic_id: 'general', teammate: '芝士' })
+  finishOnboarding.mockResolvedValue({ project_id: null, root_topic_id: null, space_id: 7, teammate: null })
   history.state = {}
 })
 
@@ -62,104 +60,49 @@ async function next(view: ReturnType<typeof mount>) {
 }
 
 describe('新手引导', () => {
-  it('turns the answers into the project and opens its 综合 with the first request written', async () => {
+  it('sends the person to the starters space without making a project', async () => {
     const view = mount()
     await fireEvent.click(view.getByRole('button', { name: /上课、做课程项目/ }))
     await next(view)
-    await fireEvent.click(view.getByRole('button', { name: '自己写第一件事' }))
-    await fireEvent.click(view.getByRole('button', { name: /写课程报告或论文初稿/ }))
+    expect(view.getByRole('heading', { name: '去新手题空间领一道题' })).toBeTruthy()
     expect(finishOnboarding).not.toHaveBeenCalled()
 
-    await fireEvent.click(view.getByRole('button', { name: '建好项目' }))
+    await fireEvent.click(view.getByRole('button', { name: '去新手题空间' }))
     await vi.waitFor(() => expect(replace).toHaveBeenCalled())
-
-    const sent = finishOnboarding.mock.calls[0][0]
-    expect(sent).toMatchObject({
-      project_name: '课程报告',
-      intent: '写课程报告或论文初稿',
-      work_role: 'student',
-    })
-    const [room, draft] = saveComposerDraft.mock.calls[0]
-    expect(room).toBe('general')
-    expect(draft.draft.startsWith('@芝士 ')).toBe(true)
-    expect(draft.draft).toContain('先给我看提纲')
-    expect(replace).toHaveBeenCalledWith({ name: 'workspace-topic', params: { projectId: 'p1', topicId: 'general' } })
+    expect(finishOnboarding.mock.calls[0][0]).toEqual({ work_role: 'student', organization: '', to_starters: true })
+    expect(replace).toHaveBeenCalledWith({ name: 'SpacesDetail', params: { spaceId: '7' } })
+    // 首页侧栏要重读空间：这个空间刚加进来。
+    expect(spacesChanged).toHaveBeenCalled()
     expect(account.user.onboarded_at).toBeTruthy()
   })
 
-  it('suggests first tasks for the role picked', async () => {
-    const view = mount()
-    await fireEvent.click(view.getByRole('button', { name: /教课、带学生/ }))
-    await next(view)
-    await fireEvent.click(view.getByRole('button', { name: '自己写第一件事' }))
-    expect(view.getByRole('button', { name: /出一道作业题/ })).toBeTruthy()
-    expect(view.queryByRole('button', { name: /写课程报告或论文初稿/ })).toBeNull()
-  })
-
-  // 第一句请求里说「附件里的」，而人没有附上任何东西：芝士会去找一份不存在的材料。
-  it('writes a first request that does not speak of attachments nobody added', async () => {
-    const view = mount()
-    await fireEvent.click(view.getByRole('button', { name: /上课、做课程项目/ }))
-    await next(view)
-    await fireEvent.click(view.getByRole('button', { name: '自己写第一件事' }))
-    await fireEvent.click(view.getByRole('button', { name: /整理复习资料/ }))
-    await fireEvent.click(view.getByRole('button', { name: '建好项目' }))
-    await vi.waitFor(() => expect(saveComposerDraft).toHaveBeenCalled())
-    const [, draft] = saveComposerDraft.mock.calls[0]
-    expect(draft.atts).toEqual([])
-    expect(draft.draft).not.toContain('附件')
-  })
-
-  it('offers a starter task for the role picked and takes it in one step', async () => {
-    finishOnboarding.mockResolvedValue({ project_id: 'p1', root_topic_id: 'general', teammate: '小芝' })
-    const view = mount()
-    await fireEvent.click(view.getByRole('button', { name: /教课、带学生/ }))
-    await next(view)
-    expect(view.getByRole('button', { name: /把学期总结做成汇报 PPT/ }).getAttribute('aria-pressed')).toBe('true')
-
-    await fireEvent.click(view.getByRole('button', { name: '领这道题' }))
-    await vi.waitFor(() => expect(replace).toHaveBeenCalled())
-    expect(finishOnboarding.mock.calls[0][0]).toMatchObject({ starter: 'slides', work_role: 'teacher' })
-    const [room, draft] = saveComposerDraft.mock.calls[0]
-    expect(room).toBe('general')
-    // 点名的是建好的项目里实际的默认队友，不是写死的芝士。
-    expect(draft.draft.startsWith('@小芝 ')).toBe(true)
-    expect(draft.draft).toContain('三行计划')
-  })
-
-  it('suggests the worked-problem starter to a high-school student, and another can be picked', async () => {
+  it('introduces all four starters and marks the one for the role picked, first', async () => {
     const view = mount()
     await fireEvent.click(view.getByRole('button', { name: /上高中/ }))
     await next(view)
-    expect(view.getByRole('button', { name: /做一页互动讲题/ }).getAttribute('aria-pressed')).toBe('true')
-
-    await fireEvent.click(view.getByRole('button', { name: /做一个活动主页/ }))
-    await fireEvent.click(view.getByRole('button', { name: '领这道题' }))
-    await vi.waitFor(() => expect(finishOnboarding).toHaveBeenCalled())
-    expect(finishOnboarding.mock.calls[0][0]).toMatchObject({ starter: 'web', work_role: 'highschool' })
+    const items = view.getAllByRole('listitem').map((li) => li.textContent ?? '')
+    expect(items).toHaveLength(4)
+    expect(items[0]).toContain('做一页互动讲题')
+    expect(items[0]).toContain('推荐')
+    expect(items[3]).toContain('自己写第一件事')
+    expect(items.filter((text) => text.includes('推荐'))).toHaveLength(1)
   })
 
-  it('writing your own first task makes no starter claim, and you can go back to the starters', async () => {
+  it('recommends the slides starter to a teacher', async () => {
     const view = mount()
-    await fireEvent.click(view.getByRole('button', { name: /上课、做课程项目/ }))
+    await fireEvent.click(view.getByRole('button', { name: /教课、带学生/ }))
     await next(view)
-    await fireEvent.click(view.getByRole('button', { name: '自己写第一件事' }))
-    await fireEvent.click(view.getByRole('button', { name: '领一道新手题' }))
-    expect(view.getByRole('button', { name: '领这道题' })).toBeTruthy()
-    await fireEvent.click(view.getByRole('button', { name: '自己写第一件事' }))
-    await fireEvent.click(view.getByRole('button', { name: /写课程报告或论文初稿/ }))
-    await fireEvent.click(view.getByRole('button', { name: '建好项目' }))
-    await vi.waitFor(() => expect(finishOnboarding).toHaveBeenCalled())
-    expect(finishOnboarding.mock.calls[0][0].starter).toBeUndefined()
+    expect(view.getAllByRole('listitem')[0].textContent).toContain('把学期总结做成汇报 PPT')
   })
 
-  it('skipping the guide still makes a project and opens it, with nothing written for the person', async () => {
+  it('skipping the guide still makes a project and opens it', async () => {
+    finishOnboarding.mockResolvedValue({ project_id: 'p1', root_topic_id: 'general', space_id: 7, teammate: '芝士' })
     const view = mount()
     await fireEvent.click(view.getByRole('button', { name: '跳过引导' }))
     await vi.waitFor(() => expect(replace).toHaveBeenCalled())
     expect(finishOnboarding.mock.calls[0][0]).toMatchObject({ project_name: '林小满的项目', intent: '' })
     expect(finishOnboarding.mock.calls[0][0].work_role).toBeUndefined()
-    expect(saveComposerDraft).not.toHaveBeenCalled()
+    expect(replace).toHaveBeenCalledWith({ name: 'workspace-topic', params: { projectId: 'p1', topicId: 'general' } })
   })
 
   it('opened again from the help menu, keeps the earlier answers and offers no skipping', async () => {

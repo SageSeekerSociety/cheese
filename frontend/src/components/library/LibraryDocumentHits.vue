@@ -81,6 +81,7 @@ function roomName(hit: DocumentHit): string {
   color: var(--text);
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 .doc-hit--room {
   cursor: default;

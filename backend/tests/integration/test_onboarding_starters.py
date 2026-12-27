@@ -1,10 +1,18 @@
-"""Taking a new-user starter from the guide: the project is the 题目's, its
-tasks run on the starter model, and the platform's credits go out once per
-account."""
+"""The new-user starters: finishing the guide makes the person a member of the
+「新手题」 board, they take a starter there like any 题目, the project's tasks
+run on the starter model, it opens with its first request, and the platform's
+credits go out once per account."""
 
 import uuid
 
-from app.domain.onboarding.starters import STARTER_CREDITS, STARTER_MODEL
+from app.domain.onboarding.starters import (
+    FIRST_REQUEST,
+    STARTER_CREDITS,
+    STARTER_MODEL,
+    STARTERS,
+)
+
+_NAMES = {spec.key: spec.name for spec in STARTERS}
 
 
 def _headers(token: str) -> dict:
@@ -20,20 +28,40 @@ def _token(api_client, person) -> str:
     return resp.json()["data"]["accessToken"]
 
 
-def _take(api_client, token, starter: str, role: str = "student") -> dict:
+def _to_starters(api_client, token, role: str = "student") -> dict:
+    """Finish the guide the way its 「去新手题空间」 button does."""
     resp = api_client.post(
         "/users/me/onboarding",
-        json={
-            "project_id": str(uuid.uuid4()),
-            "project_name": "不用这个名字",
-            "intent": "",
-            "work_role": role,
-            "starter": starter,
-        },
+        json={"work_role": role, "to_starters": True},
         headers=_headers(token),
     )
     assert resp.status_code == 200, resp.text
     return resp.json()["data"]
+
+
+def _board_tasks(api_client, token, space_id: int) -> dict[str, int]:
+    resp = api_client.get(
+        f"/tasks?space={space_id}&pageSize=50", headers=_headers(token)
+    )
+    assert resp.status_code == 200, resp.text
+    return {t["name"]: t["id"] for t in resp.json()["data"]["tasks"]}
+
+
+def _take(api_client, token, starter: str, role: str = "student") -> dict:
+    """Go to the board from the guide and take this starter on its page."""
+    space_id = _to_starters(api_client, token, role)["space_id"]
+    task_id = _board_tasks(api_client, token, space_id)[_NAMES[starter]]
+    resp = api_client.post(
+        f"/tasks/{task_id}/participations/user", json={}, headers=_headers(token)
+    )
+    assert resp.status_code == 200, resp.text
+    project = resp.json()["data"]["project"]
+    return {
+        "project_id": project["id"],
+        "root_topic_id": project["root_topic_id"],
+        "first_request": project["first_request"],
+        "space_id": space_id,
+    }
 
 
 def _grants(api_client, token, project_id: str) -> list[tuple[int, float]]:
@@ -63,8 +91,9 @@ def test_taking_a_starter_runs_its_tasks_on_the_starter_model(api_client, user_c
     done = _take(api_client, token, "web")
 
     assert done["root_topic_id"]
-    # The first request is written to whoever the project's default teammate is.
-    assert done["teammate"] == "芝士"
+    # The 综合 opens with the first request, written to whoever the project's
+    # default teammate is.
+    assert done["first_request"] == {"teammate": "芝士", "text": FIRST_REQUEST}
     project = _project(api_client, token, done["project_id"])
     assert project["external_task_id"]
     # The pack's model is what its credits do the work on: the teammate's
@@ -118,18 +147,59 @@ def test_every_account_gets_its_own_starter_credits(api_client, user_client):
     assert len(_grants(api_client, token_two, b["project_id"])) == 1
 
 
-def test_an_unknown_starter_is_refused(api_client, user_client):
+def test_finishing_the_guide_puts_the_board_in_the_sidebar_with_four_starters(
+    api_client, user_client
+):
     person = user_client.create_user()
+    token = _token(api_client, person)
+    done = _to_starters(api_client, token)
+
+    # No project is made: the person picks one on the board.
+    assert done["project_id"] is None and done["teammate"] is None
+    projects = api_client.get("/projects", headers=_headers(token)).json()["data"]
+    assert projects["data"] == []
+    assert set(_board_tasks(api_client, token, done["space_id"])) == set(
+        _NAMES.values()
+    )
+    me = api_client.get("/users/me", headers=_headers(token)).json()["data"]["user"]
+    assert me["onboarded_at"]
+
+
+def test_writing_your_own_first_task_is_the_fourth_starter(api_client, user_client):
+    person = user_client.create_user()
+    token = _token(api_client, person)
+    done = _take(api_client, token, "own")
+    assert done["first_request"] == {"teammate": "芝士", "text": "我想先做成这件事："}
+    project = _project(api_client, token, done["project_id"])
+    assert _grants(api_client, token, done["project_id"]) == [
+        (project["external_task_id"], float(STARTER_CREDITS))
+    ]
+
+
+def test_a_task_off_the_board_opens_with_no_first_request(
+    api_client, user_client, db_session, _portal
+):
+    from app.domain.onboarding.starters import first_request
+
+    assert _portal.call(first_request, db_session, 999_999_999) is None
+
+
+def test_making_a_project_from_the_guide_still_joins_the_board(api_client, user_client):
+    person = user_client.create_user()
+    token = _token(api_client, person)
     resp = api_client.post(
         "/users/me/onboarding",
         json={
             "project_id": str(uuid.uuid4()),
-            "project_name": "x",
-            "starter": "essay",
+            "project_name": "林小满的项目",
+            "intent": "",
         },
-        headers=_headers(_token(api_client, person)),
+        headers=_headers(token),
     )
-    assert resp.status_code == 400
+    assert resp.status_code == 200, resp.text
+    done = resp.json()["data"]
+    assert done["project_id"] and done["teammate"] == "芝士"
+    assert _board_tasks(api_client, token, done["space_id"])
 
 
 def test_a_high_school_student_takes_the_lesson_starter(api_client, user_client):

@@ -144,7 +144,7 @@ async def get_own_agents(
         {
             "can_manage": can_manage,
             "agents": await listing(
-                db, project_id, actor.user_id, device_hub.is_online, project.settings
+                db, project_id, device_hub.is_online, project.settings
             ),
             "my_connections": choices,
             "standard_sandbox_available": standard_sandbox_available,

@@ -81,6 +81,13 @@ export function checkSandbox(deviceId: string): Promise<import('../types/deviceS
   )
 }
 
+/** 这台电脑上次答的能不能给会话沙箱，不再问它：批准页等它连上、答过之后读。 */
+export function readSandbox(deviceId: string): Promise<import('../types/deviceSandbox').DeviceSandbox | null> {
+  return connectorRequest<import('../types/deviceSandbox').DeviceSandbox | null>(
+    `/my/devices/${encodeURIComponent(deviceId)}/sandbox`
+  )
+}
+
 export function listAccessibleDevices(): Promise<{ devices: import('../cx_types').MyDevice[] }> {
   return connectorRequest<{ devices: import('../cx_types').MyDevice[] }>('/my/team-devices')
 }

@@ -27,6 +27,8 @@ import PreviewPickToggle from './PreviewPickToggle.vue'
 import PreviewRegionPick from './PreviewRegionPick.vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
+import SlidingMark from '@/components/motion/SlidingMark.vue'
 import { t } from '@/i18n'
 import { fileIcon, fileLabel, readerText } from '@/lib/fileKind'
 import { MCP_APP_MIME, MCP_APP_SANDBOX } from '@/lib/mcpAppBridge'
@@ -192,6 +194,10 @@ const stepLine = computed(() => {
   if (tone.value === 'slow') return t('work.room.preview.loadingSlow', { doing, waited: waitedText })
   return t('work.room.preview.loadingStuck', { waited: waitedText, agent: props.agentName })
 })
+
+/** 这一行收起的途中还写着它最后说的那句。 */
+const lastStepLine = ref('')
+watch(stepLine, (now) => now && (lastStepLine.value = now), { immediate: true, flush: 'sync' })
 
 /** 读屏听到的那一句。可见那一行的秒数每两秒变一次；同一行挂着 `role="status"` 的话，
  *  读屏会把整句重念一遍又一遍，念到读者去关掉屏幕阅读器。所以播报的是**阶段变化那一刻**
@@ -548,6 +554,7 @@ watch(
         role="group"
         :aria-label="t('work.room.preview.viewportGroup')"
       >
+        <SlidingMark kind="pill" class="preview-viewport__mark" />
         <button
           v-for="mode in VIEWPORTS"
           :key="mode.key"
@@ -567,9 +574,9 @@ watch(
       </div>
       <PreviewPickToggle v-if="pickTarget && !showSource" :on="pickOn" @toggle="emit('toggle-pick')" />
     </div>
-    <div v-if="step" class="px-3 py-2 text-caption">
-      {{ stepLine }}
-    </div>
+    <FoldTransition :open="!!step">
+      <div class="px-3 py-2 text-caption">{{ lastStepLine }}</div>
+    </FoldTransition>
     <!-- 播报单独一条：跟着秒数变的那一行不挂 `role="status"`（理由见 `stepAnnouncement`）。 -->
     <p v-if="step" class="visually-hidden" role="status" aria-live="polite" data-testid="preview-step-live">
       {{ stepAnnouncement }}
@@ -580,15 +587,17 @@ watch(
          另有两条链上没有、但同样挡住了读者的：这一份读不出来（`previewReadError`），
          以及跟不过新实例之后那句「刷新以打开当前实例」——后者链上是「等」（应用还在、
          新的一帧没就绪），没有哪一段算「断」。这两条也各有「重试」这一条出路。 -->
-    <div v-if="!sleepKind && (broken || previewReadError || handoff)" role="alert" class="px-3 py-2 text-error">
-      {{ broken ? t(broken.reason, broken.params ?? {}) : previewReadError ?? handoff }}
-      <span v-if="displayedFrame">{{ t('work.room.preview.retainedPage') }}</span>
-      <!-- 断网那条不给「重试」：这会儿按下去只会再失败一次，网络回来这一格自己会重取
+    <Transition name="m-reveal">
+      <div v-if="!sleepKind && (broken || previewReadError || handoff)" role="alert" class="px-3 py-2 text-error">
+        {{ broken ? t(broken.reason, broken.params ?? {}) : previewReadError ?? handoff }}
+        <span v-if="displayedFrame">{{ t('work.room.preview.retainedPage') }}</span>
+        <!-- 断网那条不给「重试」：这会儿按下去只会再失败一次，网络回来这一格自己会重取
            （`PanelPreviewView` 听着 `online`）。别的断法照旧给，它们按一下真有用。 -->
-      <BaseButton v-if="online" kind="secondary" size="sm" @click="emit('refresh')">{{
-        t('work.room.preview.retryTarget')
-      }}</BaseButton>
-    </div>
+        <BaseButton v-if="online" kind="secondary" size="sm" @click="emit('refresh')">{{
+          t('work.room.preview.retryTarget')
+        }}</BaseButton>
+      </div>
+    </Transition>
     <!-- Authorization still POSTs only to named sandboxed content-domain frames. -->
     <!-- 网页源码在这里沿用原来那一条读法：折行。生成的 HTML 常常整页就一两行，
          横着滚等于看不见。代码文件那一档（`PreviewDocStage`）默认横滚另给开关，
@@ -657,30 +666,34 @@ watch(
         <!-- 冷启动那一段的骨架：先在屏幕上占出页面大概的样子（标题、几行正文），等它
              到了再换成真的。原来这里是一片白，加上顶上那行秒数，读者还是在盯着空框。
              只在**真没有内容可看**时摆：换一页时上一帧还在（那是另一件事，不能盖）。 -->
-        <div
-          v-if="step && !displayedFrame && !sleepKind"
-          class="preview-skeleton"
-          data-testid="preview-skeleton"
-          aria-hidden="true"
-        >
-          <div class="preview-skeleton__bar preview-skeleton__bar--title" />
-          <div v-for="i in 4" :key="i" class="preview-skeleton__bar" :style="{ width: `${92 - i * 7}%` }" />
-          <div class="preview-skeleton__block" />
-        </div>
-        <PreviewAppSleep
-          v-if="sleepKind"
-          :kind="sleepKind"
-          :snapshot-html="appSnapshot?.html ?? null"
-          :snapshot-age="appSnapshot?.age ?? ''"
-          :snapshot-where="appSnapshot?.where ?? ''"
-          :too-large="snapshotTooLarge"
-          :bare="!appSnapshot && !displayedFrame"
-          :steps="wakeSteps ?? null"
-          :wake-error="wakeError ?? ''"
-          :picking="pickOn"
-          :agent-name="agentName"
-          @wake="emit('wake')"
-        />
+        <Transition name="m-fade">
+          <div
+            v-if="step && !displayedFrame && !sleepKind"
+            class="preview-skeleton"
+            data-testid="preview-skeleton"
+            aria-hidden="true"
+          >
+            <div class="preview-skeleton__bar preview-skeleton__bar--title" />
+            <div v-for="i in 4" :key="i" class="preview-skeleton__bar" :style="{ width: `${92 - i * 7}%` }" />
+            <div class="preview-skeleton__block" />
+          </div>
+        </Transition>
+        <Transition name="m-fade">
+          <PreviewAppSleep
+            v-if="sleepKind"
+            :kind="sleepKind"
+            :snapshot-html="appSnapshot?.html ?? null"
+            :snapshot-age="appSnapshot?.age ?? ''"
+            :snapshot-where="appSnapshot?.where ?? ''"
+            :too-large="snapshotTooLarge"
+            :bare="!appSnapshot && !displayedFrame"
+            :steps="wakeSteps ?? null"
+            :wake-error="wakeError ?? ''"
+            :picking="pickOn"
+            :agent-name="agentName"
+            @wake="emit('wake')"
+          />
+        </Transition>
         <PreviewRegionPick
           v-if="pickTarget === 'region' && pickOn"
           :scale="scale"
@@ -718,6 +731,7 @@ watch(
   min-width: 0;
 }
 .preview-viewport {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -726,7 +740,11 @@ watch(
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
 }
+.preview-viewport__mark {
+  background: var(--accent-wash);
+}
 button.preview-viewport__btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -735,6 +753,9 @@ button.preview-viewport__btn {
   padding: 0;
   color: var(--muted);
   border-radius: var(--radius-sm);
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    color var(--dur-quick) var(--ease-standard);
 }
 button.preview-viewport__btn:hover {
   color: var(--text);
@@ -742,7 +763,7 @@ button.preview-viewport__btn:hover {
 }
 button.preview-viewport__btn.preview-viewport__btn--active {
   color: var(--accent-ink);
-  background: var(--accent-wash);
+  background: transparent;
 }
 .preview-frame {
   flex: 1 1 auto;

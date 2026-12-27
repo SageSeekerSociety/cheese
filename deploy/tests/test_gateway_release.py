@@ -37,7 +37,9 @@ env = os.environ
 def service(container):
     return container[: -len("-id")] if container.endswith("-id") else container
 
-if args[:2] == ["network", "inspect"] and env.get("NO_NETWORK"):
+if args[:2] == ["network", "inspect"] and "cheese_default" in args:
+    out = "172.18.0.0/16 172.18.0.1"
+elif args[:2] == ["network", "inspect"] and env.get("NO_NETWORK"):
     code = 1
 elif args[:2] == ["image", "inspect"]:
     out = "a" * 40

@@ -19,6 +19,11 @@
   height: 56px;
   pointer-events: none;
   background: linear-gradient(to bottom, transparent, var(--surface));
+  transition: opacity var(--dur-base) var(--ease-standard);
+}
+
+.fold-fade--open {
+  opacity: 0;
 }
 
 .fold-toggle {
@@ -37,7 +42,8 @@
   gap: 3px;
   transition:
     background-color var(--dur-quick) var(--ease-standard),
-    border-color var(--dur-quick) var(--ease-standard);
+    border-color var(--dur-quick) var(--ease-standard),
+    transform var(--dur-quick) var(--ease-out);
 }
 
 .fold-toggle:hover {

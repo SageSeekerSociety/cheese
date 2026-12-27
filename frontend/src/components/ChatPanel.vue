@@ -319,6 +319,7 @@ const {
   awaitingReply,
   agentFaces,
   activityLines,
+  noteAddressing,
   prShortId,
   prState,
   composerHint,
@@ -660,20 +661,23 @@ useComposerShortcut({
           >
             <template #timeline-start><slot name="timeline-start" /></template>
             <template #timeline-end>
-              <EphemeralNotice
-                v-if="unaskedNotice && agentSeat"
-                :agent="{ handle: agentSeat.handle, label: agentName }"
-              >
-                {{ t('work.room.ephemeral.unasked') }}
-                <template #actions>
-                  <BaseButton kind="primary" size="sm" @click="askAbout(unaskedNotice)">
-                    {{ t('work.room.ephemeral.handTo', { name: agentName }) }}
-                  </BaseButton>
-                  <BaseButton kind="secondary" size="sm" @click="unaskedAfter = null">
-                    {{ t('work.room.ephemeral.dismiss') }}
-                  </BaseButton>
-                </template>
-              </EphemeralNotice>
+              <Transition name="m-fold">
+                <div v-if="unaskedNotice && agentSeat" class="m-fold">
+                  <div class="m-fold__inner">
+                    <EphemeralNotice :agent="{ handle: agentSeat.handle, label: agentName }">
+                      {{ t('work.room.ephemeral.unasked') }}
+                      <template #actions>
+                        <BaseButton kind="primary" size="sm" @click="askAbout(unaskedNotice)">
+                          {{ t('work.room.ephemeral.handTo', { name: agentName }) }}
+                        </BaseButton>
+                        <BaseButton kind="secondary" size="sm" @click="unaskedAfter = null">
+                          {{ t('work.room.ephemeral.dismiss') }}
+                        </BaseButton>
+                      </template>
+                    </EphemeralNotice>
+                  </div>
+                </div>
+              </Transition>
               <slot name="timeline-end" />
             </template>
           </ChatTimeline>
@@ -764,6 +768,7 @@ useComposerShortcut({
           :reply-to="replyTarget?.id ?? null"
           :place-state="placeState ?? null"
           @send="onComposerSend"
+          @addressing="noteAddressing"
           @clear-reply="clearReply"
           @clear-quote="clearDraftQuote"
           @files="(files) => void addFiles(files)"
@@ -778,6 +783,7 @@ useComposerShortcut({
             <MentionOutsidePrompt
               docked
               :names="mentionOutside.names(outsidePrompt.handles)"
+              :count="outsidePrompt.handles.length"
               :members-only="outsidePrompt.members_only"
               :may-add="outsidePrompt.may_add"
               :adding="outsideAdding"

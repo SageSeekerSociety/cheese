@@ -252,6 +252,11 @@ class Layout:
                 else ""
             )
             + os.environ["PATH"],
+            # The Python the machine's connector placed and names, which the
+            # executor's service starts with (`runtime.py`) and a command the
+            # platform runs there reads (`place.PLATFORM_PYTHON`): the
+            # platform's own, given to the reference as the CLI on PATH is.
+            "CHEESE_PYTHON": sys.executable,
             "HOOK_LOG": str(self.hook_log),
             "EQ_MACHINE": "1",
         }
@@ -755,7 +760,9 @@ def relaunched(binary, layout, port):
 def local(binary, layout, port):
     """A member's own Claude Code on their own machine (#2991): the session
     and the executor on one machine, so the session starts where the executor
-    holds the project, in no namespace and with no forwarded view."""
+    holds the project, in no namespace and with no forwarded view: its
+    session holds that machine whole (`whole_machine`), or it would be kept to
+    its own seat there (`client.prepare`)."""
     room = Room(binary, layout, port)
     launch = room.prepare(
         {
@@ -764,6 +771,7 @@ def local(binary, layout, port):
             "url": room.relay.url,
             "mcp_servers": [],
             "local": True,
+            "whole_machine": True,
         }
     )
     assert launch["workspace"] == str(layout.project), launch
@@ -783,6 +791,7 @@ def local_relaunched(binary, layout, port):
         "setup_env": {},
         "mcp_servers": [],
         "local": True,
+        "whole_machine": True,
     }
     launch = room.prepare(placeholder)
     assert launch["cwd"] != client.DEFERRED_WORKSPACE, launch
@@ -822,6 +831,7 @@ def local_apart(binary, layout, port):
             "setup_env": {},
             "mcp_servers": [],
             "local": True,
+            "whole_machine": True,
             "apart": True,
         }
     )

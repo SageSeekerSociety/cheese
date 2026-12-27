@@ -2,8 +2,10 @@
 
 The rule, stated without the code: whatever a session's harness journaled in a
 turn — its thinking, a tool's whole output however long, the records of a
-subagent it started — can be read back from the conversation afterwards,
-unchanged except that credentials are taken out. And the record only grows:
+subagent it started — is kept as written, credentials included, and can be
+read back from the conversation afterwards, unchanged except that whoever
+reads it gets the credentials taken out; only the seat's own resume reads it
+as written. And the record only grows:
 reading the journal again, from a fresh mirror or after the records were moved
 to the bucket, adds nothing twice, and what was there stays as it was.
 
@@ -14,6 +16,7 @@ here, and reads back through the route a viewer uses.
 
 import base64
 import functools
+import gzip
 import hashlib
 import json
 import uuid
@@ -32,10 +35,13 @@ from app.domain.agent.harness.codex import journal as codex_journal
 from app.domain.agent.harness.codex import subscription as codex
 from app.domain.agent.harness.driven.reporting import Reading, Whose
 from app.domain.session_record import service
+from app.domain.session_record.archive import INDEX_PREFIX
 from tests.integration.conftest import session_auth_headers
 from tests.integration.test_same_handle_note_and_timed_delivery import _project, _room
 
 SECRET = "ghp_" + "Zx81kQ3mN5pR7tV9wY2aB4cD6eF8gH0jK1lM"
+#: A model provider's key, in a shape `scrub_secrets` knows by its value alone.
+KEY = "sk-" + "test0000notarealkey0000"
 THINKING = "The failing test reads the config twice; check the loader before the cache."
 #: A credential a tool was handed as a field of its own, not inside a string.
 FIELD_SECRET = "correct horse, " + "battery staple"
@@ -46,6 +52,7 @@ OUTPUT = (
     "HEAD OF THE OUTPUT\n"
     f"export GITHUB_TOKEN={SECRET}\n"
     "binary \x00 byte\n"
+    f"ANTHROPIC_API_KEY {KEY}\n"
     + "".join(f"line {n:05d} of the build log\n" for n in range(2500))
     + "LAST LINE OF THE OUTPUT\n"
 )
@@ -663,7 +670,7 @@ def test_a_turn_keeps_its_thinking_whole_output_and_subagent_scrubbed(
     # Apart from the credentials, and the NUL PostgreSQL cannot store, the
     # records are the ones the harness wrote.
     assert [item["record"] for item in kept] == [
-        _as_stored(record) for record in written
+        _as_shown(record) for record in written
     ]
 
     # Moved to the bucket, the record reads back the same.
@@ -747,7 +754,7 @@ def test_a_record_nested_deep_is_kept_and_read_back(client, tmp_path):
     session = _Session(client, tmp_path, CLAUDE_CODE, _room_for(client))
     work = str(uuid.uuid4())
     records = _claude_records(work)
-    expected = [_as_stored(r) for r in records]
+    expected = [_as_shown(r) for r in records]
     deep: dict = {"leaf": "bottom"}
     for _ in range(1200):
         deep = {"child": deep}
@@ -878,14 +885,162 @@ def test_who_may_not_read_the_room_may_not_read_its_record(client, tmp_path):
     assert record.status_code == site.status_code, record.text
 
 
-def _as_stored(value):
-    """What a record should read back as: both credentials masked, NUL replaced."""
+def _as_shown(value):
+    """What a record should read back as: every credential masked, NUL replaced."""
     if isinstance(value, str):
         if value == FIELD_SECRET:
             return "***"
-        return value.replace(SECRET, "***").replace("\x00", "�")
+        return value.replace(SECRET, "***").replace(KEY, "***").replace("\x00", "�")
     if isinstance(value, dict):
-        return {k: _as_stored(v) for k, v in value.items()}
+        return {k: _as_shown(v) for k, v in value.items()}
     if isinstance(value, list):
-        return [_as_stored(v) for v in value]
+        return [_as_shown(v) for v in value]
     return value
+
+
+def _as_written(value):
+    """What a record is kept as: as the runner wrote it, NUL replaced."""
+    if isinstance(value, str):
+        return value.replace("\x00", "�")
+    if isinstance(value, dict):
+        return {k: _as_written(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_as_written(v) for v in value]
+    return value
+
+
+def _credentials_in(text: str) -> list[str]:
+    """Which of the test's credentials ``text`` still holds, by name: a failing
+    assertion names the credential without printing it."""
+    held = {"SECRET": SECRET, "KEY": KEY, "FIELD_SECRET": FIELD_SECRET}
+    return [name for name, value in held.items() if value in text]
+
+
+def test_a_record_is_kept_as_written_and_every_reader_but_its_resume_reads_it_scrubbed(
+    client, tmp_path, bucket
+):
+    """The platform keeps what the runner wrote, credentials and all (NUL,
+    which JSONB cannot hold, is the one change). Everyone who reads it — the
+    room's raw view, one record, the channel view, 现场, a search, the
+    platform reading for itself — gets the credentials taken out; only the
+    seat's own resume reads it as written."""
+    from app.domain.agent import session_restore
+
+    session = _Session(client, tmp_path, CLAUDE_CODE, _room_for(client))
+    work = str(uuid.uuid4())
+    written = _claude_records(work)
+    session.write(written)
+    session.drain()
+    room = session.ref.topic_id
+    conversation = session.ref.conversation_id
+
+    async def stored() -> list[dict]:
+        async with client.test_request_factory() as db:
+            rows = await db.execute(
+                text(
+                    "SELECT records FROM session_records "
+                    "WHERE conversation_id = :c ORDER BY first_at, first_sequence"
+                ),
+                {"c": conversation},
+            )
+            return [entry["record"] for (run,) in rows for entry in run]
+
+    kept = client.portal.call(stored)
+    assert kept == [_as_written(record) for record in written]
+    assert _credentials_in(json.dumps(kept)) == ["SECRET", "KEY", "FIELD_SECRET"]
+    assert "\x00" not in json.dumps(kept, ensure_ascii=False)
+
+    # The room's raw view, page by page.
+    shown = session.read(turn_id=work)
+    assert [item["record"] for item in shown] == [_as_shown(r) for r in written]
+    # One record by its cursor.
+    output = shown[3]
+    cursor = service.encode_cursor(
+        (
+            datetime.fromisoformat(output["at"]),
+            output["harness"],
+            output["agent_handle"],
+            output["sequence"],
+        )
+    )
+    one = client.get(f"/topics/{room}/session-records/{cursor}")
+    assert one.status_code == 200, one.text
+    assert _credentials_in(one.text) == []
+    assert one.json()["data"]["record"] == _as_shown(written[3])
+    # The channel view and the transcript rows.
+    for params in ({"channel": True, "limit": 500}, {"lines": True, "limit": 500}):
+        r = client.get(f"/topics/{room}/session-records", params=params)
+        assert r.status_code == 200, r.text
+        assert "HEAD OF THE OUTPUT" in r.text
+        assert _credentials_in(r.text) == []
+    # 现场.
+    site = client.get(f"/topics/{room}/transcript", params={"limit": 200})
+    assert site.status_code == 200, site.text
+    assert _credentials_in(site.text) == []
+    # A search finds what the reader is shown, never what was taken out.
+    for probe in (SECRET, KEY):
+        found = client.get(f"/topics/{room}/session-records", params={"q": probe})
+        assert found.status_code == 200, found.text
+        assert found.json()["data"]["items"] == []
+    # What was put in their place is shown, so it is found.
+    masked = client.get(
+        f"/topics/{room}/session-records", params={"q": "***", "limit": 500}
+    )
+    assert masked.status_code == 200, masked.text
+    assert [item["record"] for item in masked.json()["data"]["items"]] == [
+        _as_shown(r) for r in written if _credentials_in(json.dumps(r))
+    ]
+
+    async def platform_read() -> list[dict]:
+        async with client.test_request_factory() as db:
+            page = await service.read(db, conversation, limit=500, reader=None)
+            return [item["record"] for item in page.items]
+
+    async def resumed() -> list[dict]:
+        async with client.test_request_factory() as db:
+            items = await session_restore._records(
+                db, bucket, conversation, session.ref.agent_handle, "s1"
+            )
+            return [item["record"] for item in items]
+
+    # Sealed into the bucket, the object holds the record as written, and
+    # every reader reads it the same as from the row.
+    for sealed in (False, True):
+        if sealed:
+            assert _seal(client, bucket) >= 1
+            objects = b"".join(
+                gzip.decompress(body)
+                for key, body in bucket.objects.items()
+                if not key.startswith(INDEX_PREFIX)
+            )
+            assert _credentials_in(objects.decode()) == [
+                "SECRET",
+                "KEY",
+                "FIELD_SECRET",
+            ]
+            assert session.read(turn_id=work) == shown
+        assert client.portal.call(platform_read) == [_as_shown(r) for r in written]
+        assert client.portal.call(resumed) == [_as_written(r) for r in written]
+
+
+def test_the_stall_summary_names_an_open_call_without_its_credentials(client, tmp_path):
+    """A call left unanswered is named to the room by its tool's name; a
+    credential in that name is not handed on with it."""
+    from app.domain.session_record.tail import tails
+
+    session = _Session(client, tmp_path, CLAUDE_CODE, _room_for(client))
+    work = str(uuid.uuid4())
+    call = _claude_records(work)[2]
+    call["message"]["content"][0]["name"] = f"vault lookup {KEY}"
+    session.write([call])
+    session.drain()
+
+    async def read() -> list:
+        async with client.test_request_factory() as db:
+            return await tails(db, session.ref.conversation_id)
+
+    (tail,) = client.portal.call(read)
+    assert tail.open_call is not None
+    assert tail.open_call.call_id == "toolu_bash"
+    assert _credentials_in(tail.open_call.tool) == []
+    assert tail.open_call.tool.startswith("vault lookup ")

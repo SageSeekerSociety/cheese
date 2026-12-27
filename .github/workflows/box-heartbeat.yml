@@ -34,12 +34,6 @@ jobs:
     steps:
       - run: echo "dev box (192.168.16.5) alive — $(hostname) $(date -Iseconds)"
 
-  prod-box:
-    runs-on: [self-hosted, cheese-prod]
-    timeout-minutes: 5
-    steps:
-      - run: echo "prod box (192.168.16.8) alive — $(hostname) $(date -Iseconds)"
-
   # The cheese-ci pool had NO liveness probe at all, even though every heavy job
   # (test, migration-heads, e2e) moved onto it — a silently dead pool leaves
   # those jobs queued, and `timeout-minutes` does not bound queueing (it bounds

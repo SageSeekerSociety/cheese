@@ -260,60 +260,46 @@ def test_at_the_limit_a_teammate_stops_proposing_but_a_person_does_not(client):
 def test_saving_a_proposal_removes_the_team_memories_it_absorbed(client):
     project = _project(client)
     room = _room(client, project)
-    rule = "---\nname: weekly-order\ndescription: 周报先写坏消息\ntype: feedback\n---\n"
-    rule += "周报先写坏消息"
-    kept = "---\nname: style\ndescription: 回答要短\ntype: feedback\n---\n回答要短"
-    for path, content in (("weekly-order.md", rule), ("style.md", kept)):
+    for name, description in (
+        ("weekly-order", "周报先写坏消息"),
+        ("style", "回答要短"),
+    ):
         wrote = client.put(
             "/memory/files",
             json={
                 "project_id": project,
                 "scope": "team",
-                "path": path,
-                "content": content,
+                "name": name,
+                "type": "feedback",
+                "description": description,
+                "body": description,
             },
             headers=PERSON,
         )
         assert wrote.status_code == 200, wrote.text
-    index = "- [周报顺序](weekly-order.md) — 周报先写坏消息\n"
-    index += "- [风格](style.md) — 回答要短\n"
-    client.put(
-        "/memory/files",
-        json={
-            "project_id": project,
-            "scope": "team",
-            "path": "MEMORY.md",
-            "content": index,
-        },
-        headers=PERSON,
-    )
+
+    def team() -> tuple[set[str], str]:
+        listed = client.get(
+            f"/memory/files?project_id={project}&scope=team", headers=PERSON
+        ).json()["data"]
+        return {f["name"] for f in listed["data"]}, listed["index"]
 
     skill = client.post(
         f"/topics/{room}/skills",
-        json=_proposal(absorbs=["team/weekly-order.md"]),
+        json=_proposal(absorbs=["weekly-order"]),
     ).json()["data"]
-    team = {
-        f["path"]: f["content"]
-        for f in client.get(
-            f"/memory/files?project_id={project}&scope=team", headers=PERSON
-        ).json()["data"]["data"]
-    }
-    assert "weekly-order.md" in team, "a proposal removed memories before it was saved"
-    # The person deciding sees which memory goes by its title, not its file.
+    names, _ = team()
+    assert "weekly-order" in names, "a proposal removed memories before it was saved"
+    # The person deciding sees which memory goes by its one-line description.
     assert skill["proposal"]["absorbs"] == [
-        {"path": "team/weekly-order.md", "title": "周报顺序"}
+        {"name": "weekly-order", "title": "周报先写坏消息"}
     ]
 
     client.post(f"/skills/{skill['id']}/confirm", headers=PERSON)
-    team = {
-        f["path"]: f["content"]
-        for f in client.get(
-            f"/memory/files?project_id={project}&scope=team", headers=PERSON
-        ).json()["data"]["data"]
-    }
-    assert "weekly-order.md" not in team
-    assert "weekly-order.md" not in team["MEMORY.md"]
-    assert "style.md" in team and "style.md" in team["MEMORY.md"]
+    names, index = team()
+    assert "weekly-order" not in names
+    assert "weekly-order" not in index
+    assert "style" in names and "`style`" in index
 
 
 def test_a_proposal_cannot_absorb_someones_private_memory(client):

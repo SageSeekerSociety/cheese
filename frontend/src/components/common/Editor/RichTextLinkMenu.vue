@@ -43,7 +43,7 @@ function removeLink() {
       <button
         v-bind="menu"
         type="button"
-        class="rt-tb"
+        class="rt-tb pressable"
         :aria-label="label('link')"
         :title="label('link')"
         :aria-pressed="state.link"

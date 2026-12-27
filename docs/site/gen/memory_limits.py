@@ -1,96 +1,128 @@
 """The memory limits page's numbers, worked out by the code that enforces them.
 
-`backend/app/domain/memory/files.py` is pure — no IO, no app imports — so this
-imports it by path and calls the real `fit_index` / `limit_breach`. The page
-then re-computes the same answers in the browser (src/memory-limits.mjs) from
-the constants below; build.mjs compares the two and fails if a sample differs,
-so a change to the limits cannot leave the page describing the old ones.
+Two pieces of `backend/app/domain/memory/` are asked for real: `files.breach`
+(the single-entry limits every write goes through) and `index.render_index`
+(the injection budget of the index a session opens with). The page then
+re-computes the same answers in the browser (src/memory-limits.mjs) from the
+constants below; build.mjs compares the two and fails if a sample differs, so a
+change to the limits cannot leave the page describing the old ones.
 
-Samples are indexed by whole numbers a reader can drag: how many lines the
-index has, how many bytes each one takes, how long the line being written is,
-how long a memory's body is. The synthetic index is ASCII, so a byte is a
-character there and the browser can build the same text.
+Samples are indexed by whole numbers a reader can drag: how many memories a
+scope holds and how many bytes each index line takes; how long a new memory's
+name, description and body are, and whether it is a `communication` one. Every
+synthetic index line has the same length (fixed-width names, ASCII
+descriptions), so the browser only needs the count and the line's byte cost.
+
+`index.py` names `sqlalchemy.orm.Mapped` in a typing protocol and nothing else
+from SQLAlchemy; the docs build machine has no backend dependencies, so when
+SQLAlchemy is missing a stand-in that only supports `Mapped[...]` takes its
+place for that one import.
 """
 
 import importlib.util
 import json
 import sys
+import types
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-PATH = ROOT / "backend" / "app" / "domain" / "memory" / "files.py"
-spec = importlib.util.spec_from_file_location("cheese_memory_files", PATH)
-files = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = files
-spec.loader.exec_module(files)
+sys.path.insert(0, str(ROOT / "backend"))
 
-#: The prefix every synthetic index line starts with (ASCII, so `len` is bytes
-#: and characters at once). src/memory-limits.mjs builds lines the same way.
-LINE_PREFIX = "- [x](a.md) - "
+if importlib.util.find_spec("sqlalchemy") is None:
+    # Type-only import in index.py (see the module docstring).
+    class _Mapped:
+        def __class_getitem__(cls, _item):
+            return cls
 
+    _sa = types.ModuleType("sqlalchemy")
+    _orm = types.ModuleType("sqlalchemy.orm")
+    _orm.Mapped = _Mapped
+    _sa.orm = _orm
+    sys.modules["sqlalchemy"] = _sa
+    sys.modules["sqlalchemy.orm"] = _orm
 
-def index_text(lines: int, line_bytes: int) -> str:
-    line = LINE_PREFIX + "x" * max(line_bytes - len(LINE_PREFIX), 0)
-    return "".join(f"{line}\n" for _ in range(lines))
+from app.domain.memory import files  # noqa: E402
+from app.domain.memory.index import line_of, render_index  # noqa: E402
 
+CONSTANTS = (
+    "NAME_MAX",
+    "NAME_WIDTH",
+    "DESCRIPTION_MAX",
+    "BODY_MAX",
+    "TALK_BODY_MAX",
+    "INDEX_MAX_LINES",
+    "INDEX_MAX_BYTES",
+)
 
-def index_case(lines: int, line_bytes: int) -> dict:
-    text = index_text(lines, line_bytes)
-    kept, warning = files.fit_index(text)
-    kept_lines = [line for line in kept.splitlines()]
-    return {
-        "lines": lines,
-        "lineBytes": line_bytes,
-        "keptLines": len(kept_lines),
-        "keptBytes": len(kept.encode()),
-        "truncated": warning is not None,
-        "oldLines": text.count("\n"),
-        "oldBytes": len(text.encode()),
-    }
-
-
-def line_case(chars: int, already_in_index: bool) -> dict:
-    """One index line being written, new or already there.
-
-    A line already in the index does not block this write — the check is about
-    what this version adds (`files.limit_breach`).
-    """
-    line = f"- [x](a.md) - {'x' * max(chars - len(LINE_PREFIX), 0)}"
-    previous = f"{line}\n" if already_in_index else ""
-    content = previous if already_in_index else f"{line}\n"
-    return {
-        "chars": chars,
-        "alreadyInIndex": already_in_index,
-        "rejected": files.limit_breach(files.INDEX_NAME, content, previous) is not None,
-    }
+#: Every synthetic memory is `m-0001`, `m-0002`, … of this type in team.
+TYPE = files.MemoryType.feedback
+SCOPE = files.MemoryFileScope.team
+START = datetime(2026, 1, 1, tzinfo=UTC)
 
 
-def body_case(chars: int) -> dict:
-    body = "正" * chars
-    content = (
-        "---\nname: a-thing\ndescription: 一句话\ntype: project\n---\n\n" f"{body}\n"
+def row(n: int, line_bytes: int, overhead: int) -> types.SimpleNamespace:
+    return types.SimpleNamespace(
+        name=f"m-{n:04d}",
+        memory_type=TYPE,
+        description="x" * max(line_bytes - overhead, 0),
+        updated_at=START + timedelta(minutes=n),
     )
-    return {"chars": chars, "rejected": files.limit_breach("a-thing.md", content, None) is not None}
+
+
+#: Bytes of one synthetic line with an empty description: the least a line costs.
+LINE_OVERHEAD = len(line_of(row(0, 0, 0)).encode())
+
+
+def index_case(rows: int, line_bytes: int) -> dict:
+    text = render_index([row(n, line_bytes, LINE_OVERHEAD) for n in range(rows)], SCOPE)
+    kept = sum(1 for line in text.splitlines() if line.startswith("- `"))
+    return {
+        "rows": rows,
+        "lineBytes": line_bytes,
+        "keptLines": kept,
+        "keptBytes": len(text.encode()),
+        "truncated": kept < rows,
+    }
+
+
+def entry_case(name: int, description: int, body: int, talk: bool, new: bool) -> dict:
+    """One memory being written, sized in characters: which limit refuses it."""
+    memory = files.Memory(
+        name="a" * name,
+        type=files.MemoryType.communication if talk else files.MemoryType.project,
+        description="述" * description,
+        body="正" * body,
+    )
+    reason = files.breach(memory, files.MemoryFileScope.private, new=new)
+    return {
+        "name": name,
+        "description": description,
+        "body": body,
+        "talk": talk,
+        "new": new,
+        "refused": reason is not None,
+    }
 
 
 json.dump(
     {
-        "constants": {
-            name: getattr(files, name)
-            for name in ("INDEX_MAX_LINES", "INDEX_MAX_BYTES", "INDEX_LINE_MAX", "BODY_MAX", "PATH_MAX", "INDEX_NAME")
-        },
-        "linePrefix": LINE_PREFIX,
+        "constants": {name: getattr(files, name) for name in CONSTANTS},
+        "lineOverhead": LINE_OVERHEAD,
+        "scope": SCOPE.value,
         "indexCases": [
-            index_case(lines, line_bytes)
-            for lines in (0, 50, 199, 200, 201, 400)
-            for line_bytes in (len(LINE_PREFIX), 60, 128, 256, 400)
+            index_case(rows, line_bytes)
+            for rows in (0, 50, 199, 200, 201, 400)
+            for line_bytes in (LINE_OVERHEAD, 60, 128, 256, 400)
         ],
-        "lineCases": [
-            line_case(chars, old)
-            for chars in (0, 100, 150, 151, 300, 800)
-            for old in (False, True)
+        "entryCases": [
+            entry_case(name, description, body, talk, new)
+            for name in (8, 64, 65, 200, 201)
+            for description in (1, 120, 121)
+            for body in (1, 300, 301, 1000, 1001)
+            for talk in (False, True)
+            for new in (False, True)
         ],
-        "bodyCases": [body_case(chars) for chars in (0, 999, 1000, 1001, 2000)],
     },
     sys.stdout,
     ensure_ascii=False,

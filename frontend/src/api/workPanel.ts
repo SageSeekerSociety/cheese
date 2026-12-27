@@ -58,14 +58,21 @@ export async function sessionRecordImageUrl(topicId: string, digest: string): Pr
   return URL.createObjectURL(await response.blob())
 }
 
+export interface GitDiff {
+  diff: string
+  /** Where the changes were read from: `live` only when the task's environment answered;
+   *  `committed` when they came off the forge, asked for or because no environment holds the copy. */
+  source: FileSource
+}
+
 export function getGitDiff(
   projectId: string,
   topicId?: string | null,
   taskId?: string | null,
   source: FileSource = 'committed'
-): Promise<{ diff: string }> {
+): Promise<GitDiff> {
   const t = `?${new URLSearchParams({ source, ...(topicId ? { topic: topicId } : {}), ...(taskId ? { task: taskId } : {}) })}`
-  return request<{ diff: string }>(`/projects/${encodeURIComponent(projectId)}/git/diff${t}`)
+  return request<GitDiff>(`/projects/${encodeURIComponent(projectId)}/git/diff${t}`)
 }
 
 // 工作面板 asks this while its tabs are CLOSED: which of them have anything to
@@ -88,6 +95,39 @@ export function listFiles(
   return request<ListPayload<WorkspaceFile> & { source: FileSource; dirs?: string[] }>(
     `/projects/${encodeURIComponent(projectId)}/files${t}`
   )
+}
+
+/** One line of a task's file that holds the searched text. */
+export interface FileSearchLine {
+  line: number
+  /** The line, or a window of a long one around its first match. */
+  text: string
+  /** Where each match is in `text`: `[start, end)`, as string indices. */
+  columns: [number, number][]
+  /** The window leaves out the start or the end of the line. */
+  cut_before: boolean
+  cut_after: boolean
+}
+
+export interface FileSearchResult {
+  files: { path: string; matches: FileSearchLine[] }[]
+  /** Some matches were left out: too many, or the search ran too long. */
+  truncated: boolean
+}
+
+/** The longest text the task's files can be searched for (the backend's bound). */
+export const FILE_SEARCH_MAX = 200
+
+// 编辑器 form's 搜索: the lines of a task's files holding `query` as typed, case
+// ignored, grouped by file. Only a copy on a machine is searched.
+export function searchTaskFiles(
+  projectId: string,
+  taskId: string,
+  query: string,
+  signal?: AbortSignal
+): Promise<FileSearchResult> {
+  const q = new URLSearchParams({ q: query, task: taskId, source: 'live' })
+  return request<FileSearchResult>(`/projects/${encodeURIComponent(projectId)}/files/search?${q}`, { signal })
 }
 
 // <img src=…> URL for a workspace file (binary raw endpoint) — the 文件 panel

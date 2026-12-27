@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 
 import LandingUseCaseScene, { type UseCaseRole } from './LandingUseCaseScene.vue'
 
+import SlidingMark from '@/components/motion/SlidingMark.vue'
 import { t } from '@/i18n'
 import { docsUrl } from '@/lib/docsSite'
 
@@ -90,6 +91,7 @@ function moveTab(event: KeyboardEvent) {
   <section id="use-cases" class="uses" aria-labelledby="use-cases-title">
     <h2 id="use-cases-title" class="uses-title">{{ t('publicSite.useCases.title') }}</h2>
     <div class="uses-tabs" role="tablist" :aria-label="t('publicSite.useCases.tabsLabel')">
+      <SlidingMark class="uses-mark" />
       <button
         v-for="item in roles"
         :id="`use-case-${item.id}`"
@@ -106,7 +108,7 @@ function moveTab(event: KeyboardEvent) {
         {{ item.label }}
       </button>
     </div>
-    <Transition name="use-swap" mode="out-in">
+    <Transition name="m-swap" mode="out-in">
       <div
         id="use-case-panel"
         :key="role.id"
@@ -153,6 +155,7 @@ function moveTab(event: KeyboardEvent) {
 }
 
 .uses-tabs {
+  position: relative;
   display: flex;
   border-bottom: 1px solid var(--line-2);
   flex-wrap: wrap;
@@ -170,9 +173,11 @@ function moveTab(event: KeyboardEvent) {
   background: none;
   border: 0;
   border-bottom: 2px solid transparent;
-  transition:
-    color var(--dur-quick) var(--ease-standard),
-    border-color var(--dur-quick) var(--ease-standard);
+  transition: color var(--dur-quick) var(--ease-standard);
+}
+
+.uses-tabs .uses-mark::after {
+  background: var(--accent);
 }
 
 .uses-tab:hover {
@@ -182,7 +187,6 @@ function moveTab(event: KeyboardEvent) {
 .uses-tab[aria-selected='true'] {
   font-weight: 600;
   color: var(--ink);
-  border-bottom-color: var(--accent);
 }
 
 .use {
@@ -251,25 +255,6 @@ function moveTab(event: KeyboardEvent) {
 
 .use-docs:hover {
   text-decoration: underline;
-}
-
-.use-swap-enter-active {
-  transition:
-    opacity var(--dur-base) var(--ease-out),
-    transform var(--dur-base) var(--ease-out);
-}
-
-.use-swap-leave-active {
-  transition: opacity var(--dur-quick) var(--ease-in);
-}
-
-.use-swap-enter-from {
-  opacity: 0;
-  transform: translateY(8px);
-}
-
-.use-swap-leave-to {
-  opacity: 0;
 }
 
 @media (width <= 900px) {

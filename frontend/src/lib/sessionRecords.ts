@@ -1,5 +1,7 @@
 import type { Block } from '../cx_types'
 
+import { mapProse } from './docSchema/markdown'
+
 export interface RecordPart {
   kind: 'text' | 'thinking' | 'tool' | 'output' | 'image' | 'status'
   text?: string
@@ -86,4 +88,13 @@ export function displayRecord(value: unknown): unknown {
       .filter(([key]) => !(thinking && (key === 'signature' || key === 'encrypted_content' || key === 'data')))
       .map(([key, item]) => [key, displayRecord(item)])
   )
+}
+
+/** The credential scrubber leaves `***` where each value was (`backend/app/core/obs.py`).
+ *  Read as Markdown, two of those open and close bold italic and both disappear, so
+ *  every run of exactly three asterisks outside code is escaped and shows as written.
+ *  A record's own `***bold italic***` shows its asterisks too: nothing in the text
+ *  tells it apart from the scrubber's mark. */
+export function keepScrubMarks(text: string): string {
+  return mapProse(text, (prose) => prose.replace(/(?<![*\\])\*\*\*(?!\*)/g, '\\*\\*\\*'))
 }

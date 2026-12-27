@@ -368,6 +368,14 @@ def case(folder, options):
             (owner / ".local/bin").mkdir(parents=True)
             (owner / ".local/bin/claude").symlink_to(options.claude)
             env["HOME"] = str(owner)
+            # The platform's programs on a machine run on the Python its
+            # connector placed and names (`CHEESE_PYTHON`, `cli/internal/devenv`),
+            # and the launch refuses a machine that names none. The released
+            # connector this case carries the launch through is from before
+            # it named one, so this machine's is named here, as the connector
+            # it updates to names it: what is under test is the launch, through
+            # the released owner and connector's link.
+            env["CHEESE_PYTHON"] = sys.executable
             wire = WireOwner(options.claude, exec_env=env)
             server.state.update(wire=wire, executor_state=target["state"])
             if not options.ssh:

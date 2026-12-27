@@ -53,10 +53,12 @@ function onKeydown(e: KeyboardEvent) {
     <template #append-inner>
       <!-- Present from the start, so a screen reader announces the change. -->
       <span class="password-field__status" role="status">{{ capsLock ? t('account.field.capsLock') : '' }}</span>
-      <span v-if="capsLock" class="password-field__caps" aria-hidden="true" :title="t('account.field.capsLock')">
-        <v-icon icon="mdi-apple-keyboard-caps" size="14" />
-        {{ t('account.field.capsLockShort') }}
-      </span>
+      <Transition name="m-fade">
+        <span v-if="capsLock" class="password-field__caps" aria-hidden="true" :title="t('account.field.capsLock')">
+          <v-icon icon="mdi-apple-keyboard-caps" size="14" />
+          {{ t('account.field.capsLockShort') }}
+        </span>
+      </Transition>
       <BaseButton
         :icon="visible ? 'mdi-eye-off-outline' : 'mdi-eye-outline'"
         size="sm"

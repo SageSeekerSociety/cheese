@@ -221,64 +221,68 @@ const chosen = computed(() => groups.value.find((g) => idOf(g) === props.selecte
         </button>
       </div>
 
-      <aside v-if="selected" class="rr-detail" :aria-label="t('admin.runRecords.detail')">
-        <div class="rr-detail__head">
-          <i class="rr-dot" :class="chosen && isError(chosen) ? 'rr-dot--error' : ''" />
-          <span class="t-title rr-detail__title">{{ chosen ? kindLabel(chosen.kind) : '' }}</span>
-          <button
-            type="button"
-            class="rr-close"
-            :aria-label="t('admin.runRecords.close')"
-            @click="emit('select', null)"
-          >
-            <v-icon size="18">mdi-close</v-icon>
-          </button>
-        </div>
-        <BaseLoadError v-if="detailFailed" @retry="emit('retry')" />
-        <template v-else-if="detail">
-          <p class="rr-detail__line">{{ detail.content }}</p>
-          <dl class="rr-fields">
-            <template v-if="where">
-              <dt>{{ t('admin.runRecords.field.where') }}</dt>
-              <dd class="rr-mono">{{ where }}</dd>
-            </template>
-            <template v-if="chosen">
-              <dt>{{ t('admin.runRecords.field.count') }}</dt>
-              <dd>{{ t('admin.runRecords.field.countValue', { count: chosen.count, projects: chosen.projects }) }}</dd>
-            </template>
-            <template v-if="requestId">
-              <dt>{{ t('admin.runRecords.field.request') }}</dt>
-              <dd class="rr-mono">{{ requestId }}</dd>
-            </template>
-          </dl>
-          <section v-if="stack" class="rr-section">
-            <h3 class="t-eyebrow">{{ t('admin.runRecords.field.stack') }}</h3>
-            <pre class="rr-stack">{{ stack }}</pre>
-          </section>
-          <section v-if="detail.places.length" class="rr-section">
-            <h3 class="t-eyebrow">{{ t('admin.runRecords.field.places') }}</h3>
-            <ul class="rr-places">
-              <li v-for="p in detail.places" :key="`${p.project_id}:${p.conversation_id}`">
-                <a
-                  v-if="p.project_id && p.conversation_id"
-                  class="rr-place"
-                  :href="`/projects/${p.project_id}/topics/${p.conversation_id}`"
-                >
-                  <span>{{ p.project ?? t('admin.runRecords.noProject') }}</span>
-                  <span class="rr-mono rr-place__at">{{ clock(p.at) }}</span>
-                </a>
-                <span v-else class="rr-place">
-                  <span>{{ p.project ?? t('admin.runRecords.noProject') }}</span>
-                  <span class="rr-mono rr-place__at">{{ clock(p.at) }}</span>
-                </span>
-              </li>
-            </ul>
-            <p v-if="detail.more_places" class="t-meta">
-              {{ t('admin.runRecords.morePlaces', { count: detail.more_places }) }}
-            </p>
-          </section>
-        </template>
-      </aside>
+      <Transition v-if="selected" name="m-fade" appear>
+        <aside class="rr-detail" :aria-label="t('admin.runRecords.detail')">
+          <div class="rr-detail__head">
+            <i class="rr-dot" :class="chosen && isError(chosen) ? 'rr-dot--error' : ''" />
+            <span class="t-title rr-detail__title">{{ chosen ? kindLabel(chosen.kind) : '' }}</span>
+            <button
+              type="button"
+              class="rr-close pressable pressable--icon"
+              :aria-label="t('admin.runRecords.close')"
+              @click="emit('select', null)"
+            >
+              <v-icon size="18">mdi-close</v-icon>
+            </button>
+          </div>
+          <BaseLoadError v-if="detailFailed" @retry="emit('retry')" />
+          <template v-else-if="detail">
+            <p class="rr-detail__line">{{ detail.content }}</p>
+            <dl class="rr-fields">
+              <template v-if="where">
+                <dt>{{ t('admin.runRecords.field.where') }}</dt>
+                <dd class="rr-mono">{{ where }}</dd>
+              </template>
+              <template v-if="chosen">
+                <dt>{{ t('admin.runRecords.field.count') }}</dt>
+                <dd>
+                  {{ t('admin.runRecords.field.countValue', { count: chosen.count, projects: chosen.projects }) }}
+                </dd>
+              </template>
+              <template v-if="requestId">
+                <dt>{{ t('admin.runRecords.field.request') }}</dt>
+                <dd class="rr-mono">{{ requestId }}</dd>
+              </template>
+            </dl>
+            <section v-if="stack" class="rr-section">
+              <h3 class="t-eyebrow">{{ t('admin.runRecords.field.stack') }}</h3>
+              <pre class="rr-stack">{{ stack }}</pre>
+            </section>
+            <section v-if="detail.places.length" class="rr-section">
+              <h3 class="t-eyebrow">{{ t('admin.runRecords.field.places') }}</h3>
+              <ul class="rr-places">
+                <li v-for="p in detail.places" :key="`${p.project_id}:${p.conversation_id}`">
+                  <a
+                    v-if="p.project_id && p.conversation_id"
+                    class="rr-place"
+                    :href="`/projects/${p.project_id}/topics/${p.conversation_id}`"
+                  >
+                    <span>{{ p.project ?? t('admin.runRecords.noProject') }}</span>
+                    <span class="rr-mono rr-place__at">{{ clock(p.at) }}</span>
+                  </a>
+                  <span v-else class="rr-place">
+                    <span>{{ p.project ?? t('admin.runRecords.noProject') }}</span>
+                    <span class="rr-mono rr-place__at">{{ clock(p.at) }}</span>
+                  </span>
+                </li>
+              </ul>
+              <p v-if="detail.more_places" class="t-meta">
+                {{ t('admin.runRecords.morePlaces', { count: detail.more_places }) }}
+              </p>
+            </section>
+          </template>
+        </aside>
+      </Transition>
     </div>
   </AdminPage>
 </template>
@@ -309,7 +313,10 @@ const chosen = computed(() => groups.value.find((g) => idOf(g) === props.selecte
   font-size: 13px;
   color: var(--text);
   cursor: pointer;
-  transition: background-color var(--dur-quick) var(--ease-standard);
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    border-color var(--dur-quick) var(--ease-standard),
+    color var(--dur-quick) var(--ease-standard);
 }
 .rr-chip:hover {
   background: var(--fill);

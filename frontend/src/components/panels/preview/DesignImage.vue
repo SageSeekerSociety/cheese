@@ -650,7 +650,7 @@ watch(
       <div class="design-image__inspect" role="group" :aria-label="t('design.inspect')">
         <button
           type="button"
-          class="design-image__inspect-btn"
+          class="design-image__inspect-btn pressable"
           :class="{ 'is-on': inspect.mode.value === 'pick' }"
           :aria-pressed="inspect.mode.value === 'pick'"
           :title="t('design.pickHint')"
@@ -660,7 +660,7 @@ watch(
         </button>
         <button
           type="button"
-          class="design-image__inspect-btn"
+          class="design-image__inspect-btn pressable"
           :class="{ 'is-on': inspect.mode.value === 'measure' }"
           :aria-pressed="inspect.mode.value === 'measure'"
           :title="t('design.measureHint')"
@@ -678,80 +678,97 @@ watch(
         @jump="scrollToRatio"
       />
       <!-- 动图：暂停/播放、前后翻帧。只有能逐帧解出来时才摆。 -->
-      <div v-if="gif.gif.value.available" class="design-image__gifbar" role="group" :aria-label="t('design.gifFrames')">
-        <button type="button" @click="gif.gif.value.paused ? gif.play() : gif.pause()">
-          {{ gif.gif.value.paused ? t('design.gifPlay') : t('design.gifPause') }}
-        </button>
-        <button type="button" @click="gif.step(-1)">{{ t('design.gifPrev') }}</button>
-        <span class="design-image__gifbar-count">
-          {{ t('design.gifAt', { n: gif.gif.value.index + 1, total: gif.gif.value.count }) }}
-        </span>
-        <button type="button" @click="gif.step(1)">{{ t('design.gifNext') }}</button>
-      </div>
-      <!-- 取色/量距离读出来的那个数：浮在左下，别挡住图。 -->
-      <div v-if="inspect.color.value || inspect.measure.value" class="design-image__reading" role="status">
-        <template v-if="inspect.color.value">
-          <span class="design-image__reading-swatch" :style="{ background: inspect.color.value.hex }" />
-          <code>{{ inspect.color.value.hex }}</code>
-          <span class="design-image__reading-where"
-            >x {{ inspect.color.value.at.x }}、y {{ inspect.color.value.at.y }}</span
-          >
-        </template>
-        <template v-else-if="inspect.measure.value">
-          <code>{{ t('design.measured', { length: Math.round(inspect.measure.value.length) }) }}</code>
-          <span class="design-image__reading-where">
-            x {{ Math.round(inspect.measure.value.from.x) }}、y {{ Math.round(inspect.measure.value.from.y) }} → x
-            {{ Math.round(inspect.measure.value.to.x) }}、y {{ Math.round(inspect.measure.value.to.y) }}
+      <Transition name="m-fade">
+        <div
+          v-if="gif.gif.value.available"
+          class="design-image__gifbar"
+          role="group"
+          :aria-label="t('design.gifFrames')"
+        >
+          <button type="button" @click="gif.gif.value.paused ? gif.play() : gif.pause()">
+            {{ gif.gif.value.paused ? t('design.gifPlay') : t('design.gifPause') }}
+          </button>
+          <button type="button" @click="gif.step(-1)">{{ t('design.gifPrev') }}</button>
+          <span class="design-image__gifbar-count">
+            {{ t('design.gifAt', { n: gif.gif.value.index + 1, total: gif.gif.value.count }) }}
           </span>
-        </template>
-      </div>
+          <button type="button" @click="gif.step(1)">{{ t('design.gifNext') }}</button>
+        </div>
+      </Transition>
+      <!-- 取色/量距离读出来的那个数：浮在左下，别挡住图。 -->
+      <Transition name="m-fade">
+        <div v-if="inspect.color.value || inspect.measure.value" class="design-image__reading" role="status">
+          <template v-if="inspect.color.value">
+            <span class="design-image__reading-swatch" :style="{ background: inspect.color.value.hex }" />
+            <code>{{ inspect.color.value.hex }}</code>
+            <span class="design-image__reading-where"
+              >x {{ inspect.color.value.at.x }}、y {{ inspect.color.value.at.y }}</span
+            >
+          </template>
+          <template v-else-if="inspect.measure.value">
+            <code>{{ t('design.measured', { length: Math.round(inspect.measure.value.length) }) }}</code>
+            <span class="design-image__reading-where">
+              x {{ Math.round(inspect.measure.value.from.x) }}、y {{ Math.round(inspect.measure.value.from.y) }} → x
+              {{ Math.round(inspect.measure.value.to.x) }}、y {{ Math.round(inspect.measure.value.to.y) }}
+            </span>
+          </template>
+        </div>
+      </Transition>
     </div>
     <!-- 亮度饱和度两根滑杆：收在「调色」后面，摊开时浮在这一格右上。 -->
-    <div v-if="tonePanel" class="design-image__tone">
-      <label v-for="key in ['brightness', 'saturation'] as const" :key="key" class="design-image__tone-row">
-        <span>{{ t(`design.tone.${key}`) }}</span>
-        <input
-          type="range"
-          :min="key === 'brightness' ? 50 : 0"
-          :max="key === 'brightness' ? 150 : 200"
-          :value="adjust.adjust.value[key]"
-          @input="adjust.change({ [key]: Number(($event.target as HTMLInputElement).value) })"
-        />
-        <span class="design-image__tone-value">{{ adjust.adjust.value[key] }}%</span>
-      </label>
-      <button
-        type="button"
-        class="design-image__tone-reset"
-        @click="adjust.change({ brightness: 100, saturation: 100 })"
-      >
-        {{ t('design.toneReset') }}
-      </button>
-    </div>
+    <Transition name="m-pop">
+      <div v-if="tonePanel" class="design-image__tone">
+        <label v-for="key in ['brightness', 'saturation'] as const" :key="key" class="design-image__tone-row">
+          <span>{{ t(`design.tone.${key}`) }}</span>
+          <input
+            type="range"
+            :min="key === 'brightness' ? 50 : 0"
+            :max="key === 'brightness' ? 150 : 200"
+            :value="adjust.adjust.value[key]"
+            @input="adjust.change({ [key]: Number(($event.target as HTMLInputElement).value) })"
+          />
+          <span class="design-image__tone-value">{{ adjust.adjust.value[key] }}%</span>
+        </label>
+        <button
+          type="button"
+          class="design-image__tone-reset pressable"
+          @click="adjust.change({ brightness: 100, saturation: 100 })"
+        >
+          {{ t('design.toneReset') }}
+        </button>
+      </div>
+    </Transition>
     <!-- 裁剪中，底下一条确定/取消；回车也确定。 -->
-    <div v-if="adjust.cropping.value" class="design-image__cropbar" role="group" :aria-label="t('design.crop')">
-      <span class="design-image__cropbar-hint">{{ t('design.cropHintPanel') }}</span>
-      <button type="button" @click="adjust.finishCrop(false)">{{ t('design.cancel') }}</button>
-      <button type="button" class="is-primary" @click="adjust.finishCrop(true)">{{ t('design.cropApply') }}</button>
-    </div>
+    <Transition name="m-fade">
+      <div v-if="adjust.cropping.value" class="design-image__cropbar" role="group" :aria-label="t('design.crop')">
+        <span class="design-image__cropbar-hint">{{ t('design.cropHintPanel') }}</span>
+        <button type="button" @click="adjust.finishCrop(false)">{{ t('design.cancel') }}</button>
+        <button type="button" class="is-primary" @click="adjust.finishCrop(true)">{{ t('design.cropApply') }}</button>
+      </div>
+    </Transition>
     <!-- 要丢没发出去的标注之前先问一句；参考物的文案是「Discard your annotations?」。 -->
-    <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- the ARIA modal dialog pattern: Escape answers Keep and Tab stays inside, caught as they bubble from its two buttons -->
-    <div
-      v-if="discardPrompt"
-      class="design-image__discard"
-      role="alertdialog"
-      aria-modal="true"
-      :aria-label="t('design.discardAnnotations')"
-      @keydown.esc="answerDiscard(false)"
-      @keydown.tab="trapDiscardFocus"
-    >
-      <div ref="discardCard" class="design-image__discard-card">
-        <p class="design-image__discard-question">{{ t('design.discardAnnotations') }}</p>
-        <div class="design-image__discard-actions">
-          <button ref="discardKeep" type="button" @click="answerDiscard(false)">{{ t('design.discardKeep') }}</button>
-          <button type="button" class="is-danger" @click="answerDiscard(true)">{{ t('design.discardConfirm') }}</button>
+    <Transition name="m-fade">
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- the ARIA modal dialog pattern: Escape answers Keep and Tab stays inside, caught as they bubble from its two buttons -->
+      <div
+        v-if="discardPrompt"
+        class="design-image__discard"
+        role="alertdialog"
+        aria-modal="true"
+        :aria-label="t('design.discardAnnotations')"
+        @keydown.esc="answerDiscard(false)"
+        @keydown.tab="trapDiscardFocus"
+      >
+        <div ref="discardCard" class="design-image__discard-card">
+          <p class="design-image__discard-question">{{ t('design.discardAnnotations') }}</p>
+          <div class="design-image__discard-actions">
+            <button ref="discardKeep" type="button" @click="answerDiscard(false)">{{ t('design.discardKeep') }}</button>
+            <button type="button" class="is-danger" @click="answerDiscard(true)">
+              {{ t('design.discardConfirm') }}
+            </button>
+          </div>
         </div>
       </div>
-    </div>
+    </Transition>
   </section>
 </template>
 

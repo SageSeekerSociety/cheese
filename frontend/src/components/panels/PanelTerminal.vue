@@ -2,8 +2,8 @@
 // One shell's screen: an xterm in the 终端 tab. It draws what it is handed and says what is
 // typed into it; where the bytes come from and go to is the host's (`work/TerminalHost.vue`).
 // Images a program draws show inline, and a web address in the output opens in a new tab.
-// The screen keeps the panel's own surface and type (the approved prototype draws the
-// terminal on `--surface` in the mono face), so it follows the theme like the rest of the panel.
+// The screen is drawn in the mono face on `--terminal-surface`, which follows the theme: the
+// panel's own surface in the light theme, a well darker than the editor beside it in the dark.
 import '@xterm/xterm/css/xterm.css'
 
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -13,8 +13,10 @@ import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal } from '@xterm/xterm'
 
 const props = defineProps<{
-  /** Said in place of the screen (no shell to show: being prepared, gone, refused). */
+  /** Said in place of the screen (no shell here: refused). */
   placeholder?: string | null
+  /** The screen is covered by what the host puts in `cover` (being prepared, reached, gone). */
+  covered?: boolean
   /** Said under what the shell wrote (it has ended). */
   note?: string | null
   /** The panel is on screen: it takes the keyboard. */
@@ -82,10 +84,10 @@ function token(name: string): string {
 
 function theme() {
   return {
-    background: token('--surface'),
+    background: token('--terminal-surface'),
     foreground: token('--text'),
     cursor: token('--ink'),
-    cursorAccent: token('--surface'),
+    cursorAccent: token('--terminal-surface'),
     selectionBackground: token('--accent-wash'),
     // The 16 colours a program asks for, legible on the panel's surface in either theme.
     ...Object.fromEntries(ANSI.map((name) => [name, token(`--terminal-ansi-${kebab(name)}`)])),
@@ -164,8 +166,9 @@ defineExpose({
 
 <template>
   <div class="term">
-    <div ref="host" class="term__screen" :class="{ 'term__screen--off': !!placeholder }" />
-    <div v-if="placeholder" class="term__ph">{{ placeholder }}</div>
+    <div ref="host" class="term__screen" :class="{ 'term__screen--off': !!placeholder || props.covered }" />
+    <div v-if="props.covered" class="term__ph"><slot name="cover" /></div>
+    <div v-else-if="placeholder" class="term__ph">{{ placeholder }}</div>
     <div v-else-if="note" class="term__note">{{ note }}</div>
   </div>
 </template>
@@ -177,7 +180,7 @@ defineExpose({
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background: var(--surface);
+  background: var(--terminal-surface);
 }
 .term__screen {
   flex: 1;
@@ -194,7 +197,7 @@ defineExpose({
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding-top: 40px;
+  padding: 40px 16px 0;
   color: var(--muted);
   font-size: 13px;
   text-align: center;

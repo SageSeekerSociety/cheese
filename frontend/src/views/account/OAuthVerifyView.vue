@@ -7,9 +7,7 @@
   <div>
     <AccountHeading :title="t('account.oauth.verify.title')" :lede="t('account.oauth.verify.lede', { email })" />
 
-    <v-alert v-if="error" type="error" variant="tonal" density="comfortable" class="mb-6">
-      {{ error }}
-    </v-alert>
+    <FoldAlert :text="error" class="mb-6" />
 
     <v-form ref="formRef" @submit.prevent="submit">
       <AccountField :label="t('account.field.password')" input-id="oauth-verify-password">
@@ -45,6 +43,7 @@ import AccountHeading from '@/components/account/AccountHeading.vue'
 import PasswordField from '@/components/account/PasswordField.vue'
 import BaseButton from '@/components/base/BaseButton.vue'
 import NavLink from '@/components/common/NavLink.vue'
+import FoldAlert from '@/components/motion/FoldAlert.vue'
 import { t } from '@/i18n'
 
 defineProps<{

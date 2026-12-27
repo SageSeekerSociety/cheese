@@ -15,6 +15,7 @@ import { computed, ref } from 'vue'
 import NavLink from '../common/NavLink.vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import FoldChevron from '@/components/motion/FoldChevron.vue'
 import { t } from '@/i18n'
 import { creditsLabel, routineFileName, routineRunLabel, routineRunTime } from '@/lib/routine'
 
@@ -106,7 +107,7 @@ function doJump() {
 
     <button
       type="button"
-      class="records__filter"
+      class="records__filter pressable"
       :class="{ 'records__filter--on': failedOnly }"
       :aria-pressed="failedOnly ? 'true' : 'false'"
       @click="emit('failed-only', !failedOnly)"
@@ -114,53 +115,59 @@ function doJump() {
       {{ t('routines.records.missedOnly') }}
     </button>
 
-    <div v-if="loading && !runs.length" class="records__loading" role="status" :aria-label="t('routines.loading')">
-      <v-progress-circular indeterminate size="24" color="primary" />
-    </div>
-    <p v-else-if="!runs.length" class="t-meta c-faint records__none">
-      {{ failedOnly ? t('routines.records.noneMissed') : t('routines.neverRun') }}
-    </p>
-    <ul v-else class="records__list">
-      <li v-for="run in runs" :key="run.id" class="records__row">
-        <span class="t-meta c-faint">{{ routineRunTime(run.scheduled_for || run.created_at) }}</span>
-        <span class="records__what">
-          <span class="t-body records__status">{{ routineRunLabel(run.status) }}</span>
-          <span v-if="run.credits != null" class="t-meta c-faint records__spend" data-testid="routine-run-spend">
-            {{ creditsLabel(run.credits) }}
-          </span>
-          <template v-if="missed(run)">
-            <button
-              type="button"
-              class="records__why"
-              :aria-expanded="whyOpen.has(run.id) ? 'true' : 'false'"
-              @click="toggleWhy(run)"
-            >
-              {{ t('routines.records.reason') }}
-              <span class="records__caret" aria-hidden="true">{{ whyOpen.has(run.id) ? '▾' : '▸' }}</span>
-            </button>
-            <span v-if="whyOpen.has(run.id)" class="t-meta c-danger">{{ run.error || t('routines.noReason') }}</span>
-          </template>
-          <template v-else-if="run.outputs.length">
-            <NavLink v-if="roomTo" :to="roomTo" class="records__file">
-              {{ run.outputs.map(routineFileName).join(t('routines.listSeparator')) }}
-            </NavLink>
-            <template v-else>
+    <Transition name="m-reveal">
+      <div v-if="loading && !runs.length" class="records__loading" role="status" :aria-label="t('routines.loading')">
+        <v-progress-circular indeterminate size="24" color="primary" />
+      </div>
+      <p v-else-if="!runs.length" class="t-meta c-faint records__none">
+        {{ failedOnly ? t('routines.records.noneMissed') : t('routines.neverRun') }}
+      </p>
+      <ul v-else class="records__list">
+        <li v-for="run in runs" :key="run.id" class="records__row">
+          <span class="t-meta c-faint">{{ routineRunTime(run.scheduled_for || run.created_at) }}</span>
+          <span class="records__what">
+            <span class="t-body records__status">{{ routineRunLabel(run.status) }}</span>
+            <span v-if="run.credits != null" class="t-meta c-faint records__spend" data-testid="routine-run-spend">
+              {{ creditsLabel(run.credits) }}
+            </span>
+            <template v-if="missed(run)">
               <button
-                v-for="path in run.outputs"
-                :key="path"
                 type="button"
-                class="records__file"
-                :title="path"
-                @click="emit('open-file', path)"
+                class="records__why"
+                :aria-expanded="whyOpen.has(run.id) ? 'true' : 'false'"
+                @click="toggleWhy(run)"
               >
-                {{ routineFileName(path) }}
+                {{ t('routines.records.reason') }}
+                <FoldChevron :open="whyOpen.has(run.id)" :size="14" />
               </button>
+              <Transition name="m-fade">
+                <span v-if="whyOpen.has(run.id)" class="t-meta c-danger">{{
+                  run.error || t('routines.noReason')
+                }}</span>
+              </Transition>
             </template>
-          </template>
-          <span v-else-if="run.summary" class="t-meta c-muted">{{ run.summary }}</span>
-        </span>
-      </li>
-    </ul>
+            <template v-else-if="run.outputs.length">
+              <NavLink v-if="roomTo" :to="roomTo" class="records__file">
+                {{ run.outputs.map(routineFileName).join(t('routines.listSeparator')) }}
+              </NavLink>
+              <template v-else>
+                <button
+                  v-for="path in run.outputs"
+                  :key="path"
+                  type="button"
+                  class="records__file"
+                  :title="path"
+                  @click="emit('open-file', path)"
+                >
+                  {{ routineFileName(path) }}
+                </button>
+              </template>
+            </template>
+            <span v-else-if="run.summary" class="t-meta c-muted">{{ run.summary }}</span>
+          </span>
+        </li>
+      </ul>
+    </Transition>
 
     <div class="records__pager">
       <BaseButton kind="ghost" size="sm" :disabled="page <= 1" @click="emit('page', page - 1)">
@@ -210,9 +217,6 @@ function doJump() {
   font: inherit;
   color: var(--muted);
   cursor: pointer;
-  transition:
-    color var(--dur-quick) var(--ease-standard),
-    border-color var(--dur-quick) var(--ease-standard);
 }
 .records__filter--on {
   border-color: var(--accent);
@@ -267,12 +271,10 @@ function doJump() {
   font: inherit;
   color: var(--muted);
   cursor: pointer;
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 .records__why:hover {
   color: var(--ink);
-}
-.records__caret {
-  font-size: 12px;
 }
 .records__file {
   padding: 0;

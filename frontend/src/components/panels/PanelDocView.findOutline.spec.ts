@@ -114,7 +114,7 @@ describe('文档内查找', () => {
     expect(view.container.querySelector('.doc-find__count')?.textContent?.trim()).toBe('1/3')
 
     await fireEvent.keyDown(input, { key: 'Escape' })
-    expect(view.container.querySelector('.doc-find')).toBeNull()
+    await waitFor(() => expect(view.container.querySelector('.doc-find')).toBeNull())
   })
 
   it('查不到时说明没有结果', async () => {

@@ -59,7 +59,10 @@
   font-size: 13px;
   line-height: var(--lh-13);
   white-space: nowrap;
-  transition: border-color var(--dur-quick) var(--ease-standard);
+  transition:
+    border-color var(--dur-quick) var(--ease-standard),
+    color var(--dur-quick) var(--ease-standard),
+    transform var(--dur-quick) var(--ease-out);
 }
 
 .an-toggle:hover {

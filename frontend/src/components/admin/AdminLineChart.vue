@@ -287,136 +287,138 @@ const tooltipLeft = computed(() => {
     </p>
 
     <template v-else>
-      <div class="alc__stage">
-        <svg
-          class="alc__plot"
-          :width="canvasW"
-          :height="VIEW_H"
-          :viewBox="`0 0 ${canvasW} ${VIEW_H}`"
-          aria-hidden="true"
-        >
-          <line
-            v-for="(tick, i) in yTicks"
-            :key="`grid-${i}`"
-            class="alc__grid"
-            :x1="padLeft"
-            :x2="canvasW - PAD_RIGHT"
-            :y1="y(tick)"
-            :y2="y(tick)"
-          />
-          <line
-            class="alc__baseline"
-            :x1="padLeft"
-            :x2="canvasW - PAD_RIGHT"
-            :y1="PAD_TOP + PLOT_H"
-            :y2="PAD_TOP + PLOT_H"
-          />
-          <path
-            v-for="s in series"
-            :key="s.name"
-            class="alc__line"
-            :d="path(s)"
-            :style="{ stroke: SERIES_COLOR[s.style] }"
-            :stroke-dasharray="DASH[s.style]"
-          />
-          <!-- 标记：实线系列是实心圆，虚线系列是空心圆（§7.5，判据见 `hollow`）。空心那
-               一种用卡片的底色填，而不是 `fill: none` —— 后者会让线从洞里穿过去，看起来
-               还是实心的。点数 > 45 不画（见 `POINTS_LIMIT`）。 -->
-          <template v-for="s in series" :key="`pt-${s.name}`">
-            <template v-if="s.values.length <= POINTS_LIMIT">
-              <template v-for="(v, i) in s.values" :key="i">
-                <circle
-                  v-if="v !== null"
-                  class="alc__point"
-                  :cx="x(i)"
-                  :cy="y(v)"
-                  r="2"
-                  :stroke-width="hollow(s) ? 2 : 0"
-                  :style="{
-                    fill: hollow(s) ? 'var(--surface)' : SERIES_COLOR[s.style],
-                    stroke: SERIES_COLOR[s.style],
-                  }"
-                />
-              </template>
-            </template>
-          </template>
-          <line
-            v-if="hover !== null"
-            class="alc__hover"
-            :x1="x(hover)"
-            :x2="x(hover)"
-            :y1="PAD_TOP"
-            :y2="PAD_TOP + PLOT_H"
-          />
-          <text
-            v-for="tick in xTicks"
-            :key="`x-${tick.i}`"
-            class="alc__ink"
-            :x="x(tick.i)"
-            :y="VIEW_H - 4"
-            :text-anchor="tick.anchor"
-          >
-            {{ xLabels[tick.i] }}
-          </text>
-          <!-- 末点直标（主系列）：不开 tooltip 也有结论。 -->
-          <text
-            v-for="(label, i) in endLabels"
-            :key="`end-${i}`"
-            class="alc__endlabel"
-            :x="label.x"
-            :y="label.y"
-            text-anchor="end"
-          >
-            {{ label.text }}
-          </text>
-          <text
-            v-for="(tick, i) in yTicks"
-            :key="`y-${i}`"
-            class="alc__ink"
-            :x="padLeft - 4"
-            :y="y(tick) + 4"
-            text-anchor="end"
-          >
-            {{ fmtNum(tick) }}
-          </text>
-          <!-- 整块绘图区是一张点击面，放在最后（在最上层才收得到指针）。它同时管 hover
-               竖线：竖线本身是 1px、收不到指针，只能由这一层算。 -->
-          <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/mouse-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- a pointer layer inside an aria-hidden chart: the numbers it reads out are in the data table below, but choosing a day here has no keyboard counterpart yet -->
-          <rect
-            class="alc__hit"
-            x="0"
-            y="0"
+      <Transition name="m-fade" appear>
+        <div class="alc__stage">
+          <svg
+            class="alc__plot"
             :width="canvasW"
             :height="VIEW_H"
-            fill="none"
-            pointer-events="all"
-            @mousemove="onMove"
-            @mouseleave="onLeave"
-            @click="onClick"
-          />
-        </svg>
+            :viewBox="`0 0 ${canvasW} ${VIEW_H}`"
+            aria-hidden="true"
+          >
+            <line
+              v-for="(tick, i) in yTicks"
+              :key="`grid-${i}`"
+              class="alc__grid"
+              :x1="padLeft"
+              :x2="canvasW - PAD_RIGHT"
+              :y1="y(tick)"
+              :y2="y(tick)"
+            />
+            <line
+              class="alc__baseline"
+              :x1="padLeft"
+              :x2="canvasW - PAD_RIGHT"
+              :y1="PAD_TOP + PLOT_H"
+              :y2="PAD_TOP + PLOT_H"
+            />
+            <path
+              v-for="s in series"
+              :key="s.name"
+              class="alc__line"
+              :d="path(s)"
+              :style="{ stroke: SERIES_COLOR[s.style] }"
+              :stroke-dasharray="DASH[s.style]"
+            />
+            <!-- 标记：实线系列是实心圆，虚线系列是空心圆（§7.5，判据见 `hollow`）。空心那
+                 一种用卡片的底色填，而不是 `fill: none` —— 后者会让线从洞里穿过去，看起来
+                 还是实心的。点数 > 45 不画（见 `POINTS_LIMIT`）。 -->
+            <template v-for="s in series" :key="`pt-${s.name}`">
+              <template v-if="s.values.length <= POINTS_LIMIT">
+                <template v-for="(v, i) in s.values" :key="i">
+                  <circle
+                    v-if="v !== null"
+                    class="alc__point"
+                    :cx="x(i)"
+                    :cy="y(v)"
+                    r="2"
+                    :stroke-width="hollow(s) ? 2 : 0"
+                    :style="{
+                      fill: hollow(s) ? 'var(--surface)' : SERIES_COLOR[s.style],
+                      stroke: SERIES_COLOR[s.style],
+                    }"
+                  />
+                </template>
+              </template>
+            </template>
+            <line
+              v-if="hover !== null"
+              class="alc__hover"
+              :x1="x(hover)"
+              :x2="x(hover)"
+              :y1="PAD_TOP"
+              :y2="PAD_TOP + PLOT_H"
+            />
+            <text
+              v-for="tick in xTicks"
+              :key="`x-${tick.i}`"
+              class="alc__ink"
+              :x="x(tick.i)"
+              :y="VIEW_H - 4"
+              :text-anchor="tick.anchor"
+            >
+              {{ xLabels[tick.i] }}
+            </text>
+            <!-- 末点直标（主系列）：不开 tooltip 也有结论。 -->
+            <text
+              v-for="(label, i) in endLabels"
+              :key="`end-${i}`"
+              class="alc__endlabel"
+              :x="label.x"
+              :y="label.y"
+              text-anchor="end"
+            >
+              {{ label.text }}
+            </text>
+            <text
+              v-for="(tick, i) in yTicks"
+              :key="`y-${i}`"
+              class="alc__ink"
+              :x="padLeft - 4"
+              :y="y(tick) + 4"
+              text-anchor="end"
+            >
+              {{ fmtNum(tick) }}
+            </text>
+            <!-- 整块绘图区是一张点击面，放在最后（在最上层才收得到指针）。它同时管 hover
+                 竖线：竖线本身是 1px、收不到指针，只能由这一层算。 -->
+            <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/mouse-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- a pointer layer inside an aria-hidden chart: the numbers it reads out are in the data table below, but choosing a day here has no keyboard counterpart yet -->
+            <rect
+              class="alc__hit"
+              x="0"
+              y="0"
+              :width="canvasW"
+              :height="VIEW_H"
+              fill="none"
+              pointer-events="all"
+              @mousemove="onMove"
+              @mouseleave="onLeave"
+              @click="onClick"
+            />
+          </svg>
 
-        <!-- hover 读数：日期 + 各系列当天的值。`pointer-events: none` —— 它跟着指针
-             的数据走，自己绝不收指针（否则会挡住 hit 层、闪烁）。出现/消失不做过渡。 -->
-        <div v-if="hover !== null" class="alc__tooltip" :style="{ left: `${tooltipLeft}px` }">
-          <span class="alc__tip-date t-eyebrow-read">{{ xLabels[hover] }}</span>
-          <span v-for="s in series" :key="s.name" class="alc__tip-row">
-            <svg class="alc__swatch" width="16" height="4" viewBox="0 0 16 4" aria-hidden="true">
-              <line
-                x1="0"
-                y1="2"
-                x2="16"
-                y2="2"
-                stroke-width="2"
-                :style="{ stroke: SERIES_COLOR[s.style] }"
-                :stroke-dasharray="DASH[s.style]"
-              />
-            </svg>
-            <span class="alc__tip-name">{{ s.name }}</span>
-            <span class="alc__tip-val t-dense t-num">{{ shown(s.values[hover]) }}</span>
-          </span>
+          <!-- hover 读数：日期 + 各系列当天的值。`pointer-events: none` —— 它跟着指针
+               的数据走，自己绝不收指针（否则会挡住 hit 层、闪烁）。出现/消失不做过渡。 -->
+          <div v-if="hover !== null" class="alc__tooltip" :style="{ left: `${tooltipLeft}px` }">
+            <span class="alc__tip-date t-eyebrow-read">{{ xLabels[hover] }}</span>
+            <span v-for="s in series" :key="s.name" class="alc__tip-row">
+              <svg class="alc__swatch" width="16" height="4" viewBox="0 0 16 4" aria-hidden="true">
+                <line
+                  x1="0"
+                  y1="2"
+                  x2="16"
+                  y2="2"
+                  stroke-width="2"
+                  :style="{ stroke: SERIES_COLOR[s.style] }"
+                  :stroke-dasharray="DASH[s.style]"
+                />
+              </svg>
+              <span class="alc__tip-name">{{ s.name }}</span>
+              <span class="alc__tip-val t-dense t-num">{{ shown(s.values[hover]) }}</span>
+            </span>
+          </div>
         </div>
-      </div>
+      </Transition>
 
       <details class="alc__data">
         <summary class="alc__toggle">{{ t('feedback.chart.dataTable') }}</summary>

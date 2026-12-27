@@ -252,3 +252,100 @@ def test_device_lists_do_not_include_model_or_project_work_summaries(client):
         [row] = response.json()["devices"]
         assert row["device_id"] == device["device_id"]
         assert not {"logins", "claude_code", "in_use"} & row.keys()
+
+
+def _said(client, device_id, key, **params):
+    """The machine answered that it cannot give a session a sandbox, and why."""
+    from app.domain.device import sandbox
+
+    async def record():
+        async with client.test_factory() as db:
+            await sql_device_service(db).record_sandbox_check(
+                device_id,
+                isolates=False,
+                reason=sandbox.kept({"key": key, "params": params}),
+            )
+            await db.commit()
+
+    asyncio.run(record())
+
+
+APPARMOR_FIX = (
+    'sudo "$(command -v cheesehost)" --profile team-12 sandbox allow --user alice'
+)
+
+
+def test_team_admins_read_why_a_machine_cannot_isolate_and_the_command_that_fixes_it(
+    client,
+):
+    """The devices page and the approval page show a team's administrators why
+    a machine cannot give a session a sandbox, with the command to run on it,
+    filled in with the account and profile the machine reported. A member who
+    does not manage the team's machines is shown neither."""
+    headers, (team, _, _, _) = setup_team(client)
+    device, _ = enroll(client, headers["enroller"], team)
+    did = device["device_id"]
+
+    def listed(who):
+        rows = client.get(f"/connector/teams/{team}/devices", headers=headers[who])
+        return rows.json()["devices"][0]
+
+    assert listed("admin")["sandbox"] is None
+    unanswered = client.get(
+        f"/connector/my/devices/{did}/sandbox", headers=headers["admin"]
+    )
+    assert unanswered.status_code == 200, unanswered.text
+    assert unanswered.json() is None
+
+    _said(client, did, "sandboxAppArmor", user="alice", profile="team-12")
+    shown = listed("admin")["sandbox"]
+    assert shown["isolates"] is False
+    assert shown["reason"]["key"] == "sandboxAppArmor"
+    assert shown["command"] == APPARMOR_FIX
+    read = client.get(f"/connector/my/devices/{did}/sandbox", headers=headers["admin"])
+    assert read.json()["command"] == APPARMOR_FIX
+
+    assert "sandbox" not in listed("member")
+    refused = client.get(
+        f"/connector/my/devices/{did}/sandbox", headers=headers["member"]
+    )
+    assert refused.status_code == 403
+
+
+def test_a_machine_with_no_command_to_run_gets_none(client):
+    """Windows has no sandbox mode and nothing to run that adds one."""
+    headers, (team, _, _, _) = setup_team(client)
+    device, _ = enroll(client, headers["enroller"], team)
+    _said(client, device["device_id"], "sandboxNoneOnWindows", system="win32")
+    shown = client.get(
+        f"/connector/my/devices/{device['device_id']}/sandbox",
+        headers=headers["admin"],
+    ).json()
+    assert shown["isolates"] is False
+    assert shown["command"] is None
+
+
+def test_the_connector_reads_its_own_answer_in_english(client):
+    """`cheesehost link connect` reads, with the machine's own credential, what
+    the machine answered: the reason in English and the command that fixes it."""
+    headers, (team, _, _, _) = setup_team(client)
+    device, code = enroll(client, headers["enroller"], team)
+    token = client.post(
+        "/connector/auth/device/poll", json={"device_code": code}
+    ).json()["token"]
+    machine = {"Authorization": f"Bearer {token}"}
+
+    assert client.get("/connector/device/sandbox", headers=machine).json() is None
+    _said(
+        client, device["device_id"], "sandboxAppArmor", user="alice", profile="team-12"
+    )
+    answer = client.get("/connector/device/sandbox", headers=machine).json()
+    assert answer["isolates"] is False
+    assert answer["reason"].startswith(
+        "The system's AppArmor policy blocks sandbox mode."
+    )
+    assert answer["command"] == APPARMOR_FIX
+    stranger = client.get(
+        "/connector/device/sandbox", headers={"Authorization": "Bearer nobody"}
+    )
+    assert stranger.status_code == 401

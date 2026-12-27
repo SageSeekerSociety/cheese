@@ -366,7 +366,7 @@ def test_a_write_back_says_what_does_not_read_like_state():
 def test_a_read_says_what_the_document_points_at_that_is_not_there():
     """A reference that names nothing is said when the document is read, not
     only when it was written: whoever reads it next is about to write it."""
-    warning = "`<#9f8e>` 指不到这个项目里的任何频道、任务或支线。"
+    warning = "`<#9f8e>` 指不到这个项目里的任何频道、任务或讨论串。"
     host = _doc_host(envelope={"warnings": [warning]})
 
     said = run("cheese_doc", {"action": "get"}, host)
@@ -588,7 +588,7 @@ def test_an_agent_changes_only_its_own_sessions_environment():
 
 
 def test_a_session_that_keeps_nothing_is_told_moving_does_not_change_it():
-    """A 支线's session, or an unstarted task's, that moves is told that its
+    """A 讨论串's session, or an unstarted task's, that moves is told that its
     work is still not kept and that a task is how to change the project, so it
     does not move again looking for a push."""
     assert "创建一个任务" in _moved(True)[1]
@@ -763,32 +763,32 @@ def test_a_docs_read_returns_the_page_itself():
 # --- what a 芝士 answering someone looks up ---------------------------------
 
 
-def test_a_memory_is_read_by_its_name_and_the_index_is_not_one():
+def test_a_memory_is_read_by_its_name():
+    """The document 芝士 reads one team memory by its name, however the name
+    is spelled (with the scope in front or a `.md` behind it), and hears that
+    a name nobody wrote is not there."""
     files = {
         "data": [
-            {"path": "index.md", "content": "- [deploy](deploy.md)"},
-            {"path": "deploy.md", "content": "部署走 CI。"},
+            {
+                "name": "deploy-through-ci",
+                "type": "project",
+                "description": "部署走 CI",
+                "body": "合并后由 CI 部署，不手动上机。",
+            },
         ],
-        "total": 2,
+        "total": 1,
+        "index": "- `deploy-through-ci` (project) — 部署走 CI\n",
     }
     host = Host({("GET", "/memory/files"): files})
 
-    assert (
-        run("cheese_memory", {"action": "project", "name": "deploy.md"}, host)
-        == "部署走 CI。"
-    )
-    assert (
-        run("cheese_memory", {"action": "project", "name": "team/deploy.md"}, host)
-        == "部署走 CI。"
-    )
-    assert (
-        run("cheese_memory", {"action": "project", "name": "index.md"}, host)
-        == "没有这一条记忆。"
-    )
-    assert (
-        run("cheese_memory", {"action": "project", "name": "gone.md"}, host)
-        == "没有这一条记忆。"
-    )
+    def read(name):
+        return cheese.run_platform_tool(
+            "cheese_memory", {"action": "project", "name": name}, host, delegated=True
+        )
+
+    for spelled in ("deploy-through-ci", "team/deploy-through-ci.md"):
+        assert "合并后由 CI 部署" in read(spelled), spelled
+    assert read("gone") == "没有这一条记忆。"
 
 
 def test_an_attachment_is_read_as_text_up_to_a_limit():

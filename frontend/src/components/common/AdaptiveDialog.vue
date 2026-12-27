@@ -9,7 +9,7 @@
 // 手机上那一页自带页头：左边 ✕ 关上，中间标题，右边主操作（给了 primary-icon 就画
 // 图标，否则画字）。页头钉住、正文自己滚，所以键盘弹起来时「保存」不会被压到键盘
 // 底下；整页高度和外壳一样扣掉键盘（--app-height − --keyboard-inset）。打开时从底下
-// 升上来（--dur-base），减弱动效时直接出现。
+// 升上来（--dur-slow / --ease-move），减弱动效时直接出现。
 //
 // 桌面上是标题、正文、底部一行「取消 + 主操作」。主操作按钮是这一组里唯一的琥珀。
 //
@@ -251,7 +251,7 @@ function primary() {
 <style>
 /* 整页从底下升上来。v-dialog 把内容传送到 body 下，这几条写不进 scoped。 */
 .adaptive-dialog__page-content.adaptive-dialog-page-enter-active {
-  transition: transform var(--dur-base) var(--ease-standard);
+  transition: transform var(--dur-slow) var(--ease-move);
 }
 .adaptive-dialog__page-content.adaptive-dialog-page-leave-active {
   transition: transform var(--dur-quick) var(--ease-in);

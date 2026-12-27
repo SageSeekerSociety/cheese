@@ -118,3 +118,9 @@ func dropFromUserPath(dir string) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
 	_ = cmd.Run()
 }
+
+// detach keeps cmd windowless and out of the console group of the process
+// that started it; stopping the connector ends only the connector's own pid.
+func detach(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow | 0x00000200}
+}

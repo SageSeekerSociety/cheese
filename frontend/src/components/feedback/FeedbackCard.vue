@@ -8,6 +8,8 @@ import { kindLabel } from './feedbackLabels'
 import FeedbackStatusChip from './FeedbackStatusChip.vue'
 
 import NavLink from '@/components/common/NavLink.vue'
+import RollingNumber from '@/components/motion/RollingNumber.vue'
+import SwapIcon from '@/components/motion/SwapIcon.vue'
 import { t } from '@/i18n'
 import { isClosed } from '@/lib/feedbackMeta'
 import { relTime } from '@/lib/relTime'
@@ -153,9 +155,11 @@ const to = computed(() => ({ name: 'FeedbackDetail', params: { id: props.item.id
         "
         @click="emit('support', item.id)"
       >
-        <v-icon size="16" start>{{ item.supported ? 'mdi-thumb-up' : 'mdi-thumb-up-outline' }}</v-icon>
+        <SwapIcon size="16" class="fb-card__thumb" :icon="item.supported ? 'mdi-thumb-up' : 'mdi-thumb-up-outline'" />
         <!-- 数字一直在，包括 0：「还没有人支持」本身就是这一栏要读的信息。 -->
-        <span class="fb-card__count t-num" :class="{ 'c-muted': !item.supported }">{{ item.supports }}</span>
+        <span class="fb-card__count t-num" :class="{ 'c-muted': !item.supported }"
+          ><RollingNumber :value="item.supports"
+        /></span>
       </v-btn>
     </div>
   </div>
@@ -171,7 +175,7 @@ const to = computed(() => ({ name: 'FeedbackDetail', params: { id: props.item.id
   padding: 12px 16px;
   /* hover 只换底色，不位移：列表一屏十几行，每行抬 2px 会看成整列在跳
      （docs/design-system.md §9.1）。 */
-  transition: background-color 0.12s ease;
+  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 .fb-card + .fb-card {
   border-top: 1px solid var(--line);
@@ -248,6 +252,10 @@ const to = computed(() => ({ name: 'FeedbackDetail', params: { id: props.item.id
 .fb-card__status {
   flex: none;
   margin-left: auto;
+}
+/* 和 Vuetify 给按钮里前置图标的那一份边距相同（.v-icon--start）。 */
+.fb-card__thumb {
+  margin-inline: calc(var(--v-btn-height) / -9) calc(var(--v-btn-height) / 4.5);
 }
 .fb-card__support-btn {
   flex: none;

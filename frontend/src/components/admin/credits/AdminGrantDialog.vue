@@ -5,6 +5,8 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import AdaptiveDialog from '@/components/common/AdaptiveDialog.vue'
+import FoldAlert from '@/components/motion/FoldAlert.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { endOfDayIso } from '@/lib/adminCredits'
 
 // 给一个团队发额度：数量、到期时间（不过期或某一天）、原因（只有管理员看得到）。
@@ -95,16 +97,17 @@ function submit() {
         <v-radio value="never" :label="t('credits.grantDialog.never')" />
         <v-radio value="date" :label="t('credits.grantDialog.onDate')" />
       </v-radio-group>
-      <v-text-field
-        v-if="expiry === 'date'"
-        v-model="date"
-        type="date"
-        variant="outlined"
-        density="comfortable"
-        :label="t('credits.grantDialog.date')"
-        hide-details
-        class="agd__date"
-      />
+      <FoldTransition :open="expiry === 'date'">
+        <v-text-field
+          v-model="date"
+          type="date"
+          variant="outlined"
+          density="comfortable"
+          :label="t('credits.grantDialog.date')"
+          hide-details
+          class="agd__date"
+        />
+      </FoldTransition>
     </fieldset>
 
     <v-textarea
@@ -120,9 +123,7 @@ function submit() {
       class="agd__reason"
     />
 
-    <v-alert v-if="error" type="error" density="compact" variant="tonal" class="mt-3" role="alert">
-      {{ error }}
-    </v-alert>
+    <FoldAlert :text="error" density="compact" class="mt-3" />
   </AdaptiveDialog>
 </template>
 

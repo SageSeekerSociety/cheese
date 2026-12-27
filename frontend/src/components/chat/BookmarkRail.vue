@@ -10,6 +10,8 @@ import { useEventListener } from '@vueuse/core'
 
 import BaseButton from '@/components/base/BaseButton.vue'
 import AdaptiveMenu from '@/components/common/AdaptiveMenu.vue'
+import RollingNumber from '@/components/motion/RollingNumber.vue'
+import SwapIcon from '@/components/motion/SwapIcon.vue'
 import { t } from '@/i18n'
 import { replySnippet } from '@/lib/blockDisplay'
 import { inReadingOrder } from '@/lib/chapters'
@@ -141,68 +143,70 @@ function actions(chapter: ChapterRow): MenuAction[] {
   >
     <button
       type="button"
-      class="bm-rail__toggle"
+      class="bm-rail__toggle pressable"
       :aria-expanded="open"
       :title="open ? t('work.channel.chapters.collapse') : t('work.channel.chapters.expand')"
       :aria-label="open ? t('work.channel.chapters.collapse') : t('work.channel.chapters.expand')"
       @click="open = !open"
     >
-      <v-icon size="15">{{ open ? 'mdi-bookmark' : 'mdi-bookmark-outline' }}</v-icon>
-      <span v-if="!open" class="bm-rail__count" aria-hidden="true">{{ ordered.length }}</span>
+      <SwapIcon :icon="open ? 'mdi-bookmark' : 'mdi-bookmark-outline'" :size="15" />
+      <span v-if="!open" class="bm-rail__count" aria-hidden="true"><RollingNumber :value="ordered.length" /></span>
     </button>
-    <div v-show="open" class="bm-rail__panel">
-      <p class="bm-rail__title">{{ t('work.channel.chapters.title', { count: ordered.length }) }}</p>
-      <ul class="bm-rail__list">
-        <li v-for="(chapter, i) in ordered" :key="chapter.block.id" class="bm-rail__row">
-          <template v-if="editingId === chapter.block.id">
-            <input
-              ref="inputRef"
-              v-model="draft"
-              class="bm-rail__input t-body"
-              type="text"
-              autocomplete="off"
-              maxlength="80"
-              :aria-label="t('work.channel.chapters.renameHint')"
-              @keydown.enter.prevent="saveRename"
-              @keydown.esc.prevent="cancelRename"
-              @blur="cancelRename"
-            />
-          </template>
-          <template v-else>
-            <button
-              type="button"
-              class="bm-rail__jump"
-              :class="{ 'bm-rail__jump--here': chapter.block.id === activeId }"
-              :aria-current="chapter.block.id === activeId ? 'true' : undefined"
-              :aria-label="titleOf(chapter)"
-              @click="jumpTo(chapter.block.id)"
-            >
-              <span class="bm-rail__no" aria-hidden="true">{{ i + 1 }}</span>
-              <span class="bm-rail__name">{{ titleOf(chapter) }}</span>
-            </button>
-            <AdaptiveMenu
-              v-if="canChapter"
-              :model-value="menuForId === chapter.block.id"
-              :actions="actions(chapter)"
-              :title="t('work.channel.chapters.menu')"
-              @update:model-value="
-                (v: boolean) => (menuForId = v ? chapter.block.id : menuForId === chapter.block.id ? null : menuForId)
-              "
-            >
-              <template #activator="{ props: menuProps }">
-                <BaseButton
-                  v-bind="menuProps"
-                  icon="mdi-dots-horizontal"
-                  size="sm"
-                  class="tap-target bm-rail__more"
-                  :aria-label="t('work.channel.chapters.menu', { name: titleOf(chapter) })"
-                />
-              </template>
-            </AdaptiveMenu>
-          </template>
-        </li>
-      </ul>
-    </div>
+    <Transition name="m-pop">
+      <div v-show="open" class="bm-rail__panel">
+        <p class="bm-rail__title">{{ t('work.channel.chapters.title', { count: ordered.length }) }}</p>
+        <ul class="bm-rail__list">
+          <li v-for="(chapter, i) in ordered" :key="chapter.block.id" class="bm-rail__row">
+            <template v-if="editingId === chapter.block.id">
+              <input
+                ref="inputRef"
+                v-model="draft"
+                class="bm-rail__input t-body"
+                type="text"
+                autocomplete="off"
+                maxlength="80"
+                :aria-label="t('work.channel.chapters.renameHint')"
+                @keydown.enter.prevent="saveRename"
+                @keydown.esc.prevent="cancelRename"
+                @blur="cancelRename"
+              />
+            </template>
+            <template v-else>
+              <button
+                type="button"
+                class="bm-rail__jump"
+                :class="{ 'bm-rail__jump--here': chapter.block.id === activeId }"
+                :aria-current="chapter.block.id === activeId ? 'true' : undefined"
+                :aria-label="titleOf(chapter)"
+                @click="jumpTo(chapter.block.id)"
+              >
+                <span class="bm-rail__no" aria-hidden="true">{{ i + 1 }}</span>
+                <span class="bm-rail__name">{{ titleOf(chapter) }}</span>
+              </button>
+              <AdaptiveMenu
+                v-if="canChapter"
+                :model-value="menuForId === chapter.block.id"
+                :actions="actions(chapter)"
+                :title="t('work.channel.chapters.menu')"
+                @update:model-value="
+                  (v: boolean) => (menuForId = v ? chapter.block.id : menuForId === chapter.block.id ? null : menuForId)
+                "
+              >
+                <template #activator="{ props: menuProps }">
+                  <BaseButton
+                    v-bind="menuProps"
+                    icon="mdi-dots-horizontal"
+                    size="sm"
+                    class="tap-target bm-rail__more"
+                    :aria-label="t('work.channel.chapters.menu', { name: titleOf(chapter) })"
+                  />
+                </template>
+              </AdaptiveMenu>
+            </template>
+          </li>
+        </ul>
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -228,6 +232,9 @@ function actions(chapter: ChapterRow): MenuAction[] {
   background: var(--raised);
   color: var(--muted);
   cursor: pointer;
+  transition:
+    color var(--dur-quick) var(--ease-standard),
+    transform var(--dur-quick) var(--ease-out);
 }
 .bm-rail--open .bm-rail__toggle {
   color: var(--ink);
@@ -246,6 +253,8 @@ function actions(chapter: ChapterRow): MenuAction[] {
   border-radius: var(--radius-lg);
   background: var(--raised);
   box-shadow: var(--shadow-1);
+  /* 从左边那枚书签长出来。 */
+  transform-origin: top left;
 }
 .bm-rail__title {
   margin: 0 4px 6px;
@@ -278,6 +287,7 @@ function actions(chapter: ChapterRow): MenuAction[] {
   background: none;
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 .bm-rail__jump:hover {
   background: var(--fill);

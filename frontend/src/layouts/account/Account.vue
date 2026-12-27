@@ -21,7 +21,7 @@
         <div class="account-column">
           <v-defaults-provider :defaults="defaults">
             <router-view v-slot="{ Component }">
-              <transition name="account-page" mode="out-in">
+              <transition name="m-swap" mode="out-in">
                 <component :is="Component" />
               </transition>
             </router-view>
@@ -275,27 +275,6 @@ const defaults = {
 .account-column :deep(.account-otp) {
   padding: 0;
   margin-bottom: 8px;
-}
-
-/* ---- Moving between pages: the old one leaves quickly, the new one settles in ---- */
-
-.account-page-enter-active {
-  transition:
-    opacity var(--dur-base) var(--ease-out),
-    transform var(--dur-base) var(--ease-out);
-}
-
-.account-page-leave-active {
-  transition: opacity var(--dur-quick) var(--ease-in);
-}
-
-.account-page-enter-from {
-  opacity: 0;
-  transform: translateY(4px);
-}
-
-.account-page-leave-to {
-  opacity: 0;
 }
 
 /* ---- Phone and narrow tablet: the scene is a band above the form ---- */

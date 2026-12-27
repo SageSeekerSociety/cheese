@@ -8,12 +8,13 @@ import type { CardPhase } from '@/lib/topicState'
 import type { ChapterRow } from '@/types/chapters'
 import type { SubmitPreviewQuestion } from '../../lib/previewQuestion'
 
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
 
 import { getAvatarUrl } from '@/utils/materials'
 
+import { dismissFailureRow, getFailureDismissals } from '@/api/failureDismissals'
 import { attachmentRawUrl, downloadFile } from '@/api/roomFiles'
 import BaseButton from '@/components/base/BaseButton.vue'
 import ChatPanel from '@/components/ChatPanel.vue'
@@ -25,6 +26,7 @@ import TopicAcceptCard from '@/components/TopicAcceptCard.vue'
 import { t } from '@/i18n'
 import { artifactName } from '@/lib/blockDisplay'
 import { taskLine } from '@/lib/channelTasks'
+import { forgetLegacyDismissed, legacyDismissedFailures } from '@/lib/dismissedFailures'
 import { topicTitle } from '@/lib/topicState'
 import { myHandle } from '@/me'
 import { queryClient } from '@/query/client'
@@ -76,6 +78,8 @@ const props = defineProps<{
   acceptElsewhere?: boolean
   /** 手机上：采纳那一条只放「审阅」，决定在「改动」页底部。 */
   acceptReviewButton?: boolean
+  /** 任务页的编辑器那一种：采纳那一条上「审阅」一颗摆在「退回 / 采纳」前面。 */
+  acceptReviewAlongside?: boolean
   /** 正在就地采纳的那件任务（主线上交付那几颗按钮）。 */
   adoptingTask?: string | null
   // 换过 AI 队友之后 +1，对话栏据此重拉名册（它显示的 AI 名字来自那份名册）。
@@ -233,6 +237,47 @@ const submitQuestion: SubmitPreviewQuestion = (request) => chatRef.value?.submit
 const router = useRouter()
 const agentLines = ref<MemberActivityLine[]>([])
 const agentFailureLines = ref<AgentFailureLine[]>([])
+// 点过 × 的那几次失败不再画：按「这个人 + 那条失败记录」存在服务器上，换设备也一样。
+// 同一位之后再失败是新的一条，照常出现；队友再开口时红行自己没掉的老规矩不变。
+const dismissedFailures = ref<Set<string>>(new Set())
+// 这段对话的关闭记录读回来了没有（读失败也算读过）。只在真有红行时才去读：绝大多数
+// 打开的对话没有红行，不必每进一次都多一条请求。读回来之前红行先不画，免得关过的
+// 那条闪一下。
+const dismissalsReadFor = ref<string | null>(null)
+const shownFailureLines = computed(() =>
+  dismissalsReadFor.value === conversationId.value
+    ? agentFailureLines.value.filter((line) => !dismissedFailures.value.has(line.id))
+    : []
+)
+watch(conversationId, () => {
+  dismissedFailures.value = new Set()
+  dismissalsReadFor.value = null
+})
+watch(
+  () => (agentFailureLines.value.length > 0 ? conversationId.value : null),
+  async (id) => {
+    if (!id || dismissalsReadFor.value === id) return
+    try {
+      const { block_ids } = await getFailureDismissals(id)
+      if (conversationId.value === id) dismissedFailures.value = new Set([...dismissedFailures.value, ...block_ids])
+    } catch {
+      // 读不到：红行照常画，人可以再点一次 ×。
+    }
+    if (conversationId.value === id) dismissalsReadFor.value = id
+  },
+  { immediate: true }
+)
+async function dismissAgentFailure(failureId: string) {
+  const id = conversationId.value
+  // 先收起，再记到服务器；没记上的这一次会话里仍然收着，刷新后会再出现一次。
+  dismissedFailures.value = new Set([...dismissedFailures.value, failureId])
+  try {
+    await dismissFailureRow(id, failureId)
+    return true
+  } catch {
+    return false
+  }
+}
 // 「重新登录」：回到项目设置里那位队友的卡片，卡片上写原因和怎么做。
 function reloginTeammate(handle: string) {
   void router.push({
@@ -241,6 +286,20 @@ function reloginTeammate(handle: string) {
     query: { focus: handle, why: 'login_expired' },
   })
 }
+// 第一版只记在本机：本机记着关过的失败出现在这里时，搬到服务器上，再从本机删掉。
+watch(
+  agentFailureLines,
+  async (lines) => {
+    const legacy = new Set(legacyDismissedFailures(myHandle()))
+    if (!legacy.size) return
+    const moved: string[] = []
+    for (const line of lines) {
+      if (legacy.has(line.id) && (await dismissAgentFailure(line.id))) moved.push(line.id)
+    }
+    forgetLegacyDismissed(myHandle(), moved)
+  },
+  { immediate: true }
+)
 function onActivity(lines: MemberActivityLine[]) {
   agentLines.value = lines
   emit('activity', lines)
@@ -259,7 +318,12 @@ defineExpose({
 <template>
   <div class="chat-col">
     <!-- 进频道或支线页就能看到：每位 AI 此刻在干什么（和输入框上方那一行同一份数据）。 -->
-    <AgentNowStrip :lines="agentLines" :failures="agentFailureLines" @relogin="reloginTeammate" />
+    <AgentNowStrip
+      :lines="agentLines"
+      :failures="shownFailureLines"
+      @relogin="reloginTeammate"
+      @dismiss="dismissAgentFailure"
+    />
     <ChatPanel
       ref="chatRef"
       :topic="topic"
@@ -317,6 +381,7 @@ defineExpose({
           :task-id="taskId ?? undefined"
           :topic-status="topic.status"
           :review-button="acceptReviewButton"
+          :review-alongside="acceptReviewAlongside"
           @phase="emit('phase', $event)"
           @review="emit('review')"
           @rejecting="rejecting = $event"

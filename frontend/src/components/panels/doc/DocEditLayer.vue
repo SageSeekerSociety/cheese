@@ -202,7 +202,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="root" class="doc-edit-layer">
-    <Transition name="doc-edit-layer">
+    <Transition name="m-pop">
       <div
         v-if="place && anchor"
         ref="card"
@@ -211,54 +211,57 @@ onBeforeUnmount(() => {
       >
         <div class="doc-edit-layer__clip" :style="{ height: height ? `${height}px` : undefined }">
           <div ref="inner" class="doc-edit-layer__inner">
-            <DocReviewCard
-              v-if="anchor.kind === 'review' && review.current.value"
-              :index="review.live.value.indexOf(review.current.value)"
-              :total="review.live.value.length"
-              :busy="review.busy.value"
-              :editable="editable"
-              @restore="review.restore(review.current.value.index)"
-            />
-            <DocSuggestionCard
-              v-else-if="anchor.kind === 'suggestion' && suggestions.active.value"
-              :author-name="activeSuggestionAuthor.name"
-              :author-handle="suggestions.active.value.author || null"
-              :author-agent="activeSuggestionAuthor.agent"
-              :author-avatar="activeSuggestionAuthor.avatar"
-              :index="suggestions.index.value"
-              :total="suggestions.list.value.length"
-              :reason="suggestionReasons[suggestions.active.value.id] ?? null"
-              :editable="editable"
-              @accept="suggestions.decide(suggestions.active.value.id, true)"
-              @reject="suggestions.decide(suggestions.active.value.id, false)"
-            />
-            <DocAgentBox
-              v-else-if="rewrite.phase.value === 'asking'"
-              :agent-name="agentName"
-              scope="selection"
-              :context="rewrite.context.value"
-              @run="rewrite.run"
-              @say="rewrite.say"
-              @cancel="rewrite.close"
-            />
-            <DocAgentResult
-              v-else
-              :agent-name="agentName"
-              :phase="rewrite.phase.value"
-              :kind="rewrite.kind.value"
-              :answer="rewrite.answer.value"
-              :stopped="rewrite.stopped.value"
-              :changed="rewrite.edits.value.length"
-              :busy="rewrite.busy.value"
-              commentable
-              :mention-names="mentionNames"
-              @stop="rewrite.stop"
-              @undo="rewrite.undo"
-              @redo="rewrite.redo"
-              @say="rewrite.say"
-              @comment="toComment"
-              @close="rewrite.close"
-            />
+            <!-- The next step fades in while the card grows to its height (above). -->
+            <Transition name="m-reveal">
+              <DocReviewCard
+                v-if="anchor.kind === 'review' && review.current.value"
+                :index="review.live.value.indexOf(review.current.value)"
+                :total="review.live.value.length"
+                :busy="review.busy.value"
+                :editable="editable"
+                @restore="review.restore(review.current.value.index)"
+              />
+              <DocSuggestionCard
+                v-else-if="anchor.kind === 'suggestion' && suggestions.active.value"
+                :author-name="activeSuggestionAuthor.name"
+                :author-handle="suggestions.active.value.author || null"
+                :author-agent="activeSuggestionAuthor.agent"
+                :author-avatar="activeSuggestionAuthor.avatar"
+                :index="suggestions.index.value"
+                :total="suggestions.list.value.length"
+                :reason="suggestionReasons[suggestions.active.value.id] ?? null"
+                :editable="editable"
+                @accept="suggestions.decide(suggestions.active.value.id, true)"
+                @reject="suggestions.decide(suggestions.active.value.id, false)"
+              />
+              <DocAgentBox
+                v-else-if="rewrite.phase.value === 'asking'"
+                :agent-name="agentName"
+                scope="selection"
+                :context="rewrite.context.value"
+                @run="rewrite.run"
+                @say="rewrite.say"
+                @cancel="rewrite.close"
+              />
+              <DocAgentResult
+                v-else
+                :agent-name="agentName"
+                :phase="rewrite.phase.value"
+                :kind="rewrite.kind.value"
+                :answer="rewrite.answer.value"
+                :stopped="rewrite.stopped.value"
+                :changed="rewrite.edits.value.length"
+                :busy="rewrite.busy.value"
+                commentable
+                :mention-names="mentionNames"
+                @stop="rewrite.stop"
+                @undo="rewrite.undo"
+                @redo="rewrite.redo"
+                @say="rewrite.say"
+                @comment="toComment"
+                @close="rewrite.close"
+              />
+            </Transition>
           </div>
         </div>
       </div>
@@ -276,6 +279,7 @@ onBeforeUnmount(() => {
 .doc-edit-layer__card {
   position: absolute;
   max-width: 100%;
+  transform-origin: top left;
 }
 /* 剪掉长到一半的部分，但给投影留出地方：剪的那层四边各多出 24px，再用负的外边距收回来。 */
 .doc-edit-layer__clip {
@@ -288,25 +292,8 @@ onBeforeUnmount(() => {
 .doc-edit-layer__inner {
   pointer-events: auto;
 }
-.doc-edit-layer-enter-active {
-  transition:
-    opacity var(--dur-base) var(--ease-out),
-    transform var(--dur-base) var(--ease-out);
-}
-.doc-edit-layer-leave-active {
-  transition: opacity var(--dur-quick) var(--ease-in);
-}
-.doc-edit-layer-enter-from {
-  opacity: 0;
-  transform: translateY(-4px) scale(0.98);
-}
-.doc-edit-layer-leave-to {
-  opacity: 0;
-}
 @media (prefers-reduced-motion: reduce) {
-  .doc-edit-layer__clip,
-  .doc-edit-layer-enter-active,
-  .doc-edit-layer-leave-active {
+  .doc-edit-layer__clip {
     transition: none;
   }
 }

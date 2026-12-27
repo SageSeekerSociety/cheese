@@ -7,20 +7,30 @@ doc is the map around it.
 
 ## Environments
 
-There are **three** independent deployments. They are separate machines with
-separate data — don't conflate them.
+One deployment serves the public origins: the one on the dev box. Its backend
+answers `okcheese.com` (`FRONTEND_URL`) and, as aliases, `okcheese.cn` and
+`cheese.ruc.edu.cn` (`FRONTEND_ALIASES`; one deployment, several origins, since
+#4818), so all three reach the same database and the same uploads. The RUC
+deployment's accounts, spaces and tasks were brought into it with
+`deploy/merge-deployment.sh` ([`deploy/README-merge-deployment.md`](../deploy/README-merge-deployment.md)).
+etrip is a separate deployment with its own machine and data.
 
 | Env | Public | App host | DB | Stack | Deploys via |
 |---|---|---|---|---|---|
-| **dev / test** | `okcheese.com` (mainland entry `okcheese.cn`) | `cheese-dev-env1-app` (192.168.16.5, ghg private net) | `cheese-dev-env1-postgresql` (192.168.16.7) | Docker Compose (`deploy/deploy-docker.sh`) | **auto on merge to `main`** |
-| **prod (RUC)** | `cheese.ruc.edu.cn` | `cheese-prod-app` (192.168.16.8, ghg private net) | `cheese-prod-postgresql` (192.168.16.10) | Docker Compose (`deploy/deploy-docker.sh`) | **published GitHub Release → approval** |
+| **dev** | `okcheese.com`; aliases `okcheese.cn`, `cheese.ruc.edu.cn` | `cheese-dev-env1-app` (192.168.16.5, ghg private net) | `cheese-dev-env1-postgresql` (192.168.16.7) | Docker Compose (`deploy/deploy-docker.sh`) | **auto on merge to `main`** |
 | **etrip** | `ruc-etrip.cn` | `etrip` (8.217.1.152, Aliyun HK) | in-container `cheese_prod_postgres` (paradedb) + `cheesex-pg` | Docker Compose (`/opt/cheese-deploy`) | **published GitHub Release → approval** |
 
 Notes:
-- dev and prod are on ghg's private `192.168.16.0/24` (no public inbound). etrip
-  is a public Aliyun box.
-- prod's uploaded files (PDF 赛题) live on the app box's local disk
-  (`STORAGE_TYPE=local`, `backend/uploads/`), **not** object storage.
+- dev is on ghg's private `192.168.16.0/24` (no public inbound). etrip is a
+  public Aliyun box.
+- dev's uploaded files (avatars, attachments, PDF 赛题) live on the app box's
+  local disk (`STORAGE_TYPE=local`, `/home/nictheboy/shared/uploads`), **not**
+  object storage; its project files are in the files bucket
+  (`FILES_STORE=bucket`). See [`deploy/README-backup.md`](../deploy/README-backup.md).
+- The old RUC hosts, `cheese-prod-app` (192.168.16.8) and
+  `cheese-prod-postgresql` (192.168.16.10), serve none of these origins, and no
+  workflow deploys to or runs on them. Their database backups still arrive in R2
+  `prod-db/`, and `deploy/r2-check.py` checks that prefix's freshness.
 
 ## Shipping
 
@@ -36,13 +46,13 @@ private on GHCR; boxes pull with their existing GHCR auth.
 
 ### The runtime: Docker (deploy by sha)
 
-dev and prod (RUC) run the app as **Docker containers** (`deploy/deploy-docker.sh`
+dev runs the app as **Docker containers** (`deploy/deploy-docker.sh`
 + `deploy/compose/docker-compose.base.yml`): pull the per-commit `backend` +
 `frontend` images, migrate, bring the app tier up, health-check, auto-rollback.
 The frontend image bundles nginx (SPA + `/api` reverse-proxy). DB/Redis are
 **external** ghg hosts (the app only holds `DATABASE_URL`/`REDIS_URL`); uploads
 bind-mount a host dir outside the containers (`/home/nictheboy/shared/uploads`
-on prod — the 赛题 PDFs).
+— the 赛题 PDFs among them).
 
 The boxes ran bare-metal releases before this, and two traces of that are still
 load-bearing rather than historical. `~/cheese-backend-py` is still a SYMLINK
@@ -85,7 +95,7 @@ grants), so a config change no longer drops every device link and tunnel. The ex
 `/connector/agent` and live-terminal paths go to the owner's loopback port;
 other API paths continue through the active backend switch. Updating the owner
 itself is a separate release operation because it closes the connections it
-owns. Dispatch **Release device connection owner** with a tested ref and target;
+owns. Dispatch **Release device connection owner** with a tested ref;
 that workflow runs `deploy/release-device-connection.sh`, which pulls and
 force-recreates only `device-connection`, then waits for its health check. It
 waits for the owner to atomically enter draining after all device calls finish,
@@ -140,7 +150,7 @@ a change to the compose file's `device-connection` block (its pool, or an
 the image — `app/core/config.py`, or anything else the backend carries — does:
 when the owner is started, which on an ordinary deploy happens only if the
 deploy finds it absent or behind the schema, or otherwise through a release. So
-on a box whose server still has the default 100 (prod, etrip), **a release that
+on a box whose server still has the default 100 (etrip), **a release that
 raises the backend pool goes out owner-first**: until the owner is released it
 holds the pool its running image was built with, and a backend rollout beside it
 can ask the server for more connections than it has — the 2026-09-16 failure.
@@ -293,7 +303,7 @@ its session inside its own image rather than signing in, because sign-in
 failures are counted per handle and handles are readable by any signed-in user,
 so a password sign-in would let anyone hold releases back. Nothing about it is
 stored on the box. A rollback does not smoke-test the release it returns to,
-and a box without app-router slots (prod, etrip) skips the test and logs that
+and a box without app-router slots (etrip) skips the test and logs that
 it did.
 
 The containers therefore alternate between `cheese-backend-1` and
@@ -407,24 +417,25 @@ beside its realtime process (`backend/app/serve.py`,
   83 ms with 20, against 55 ms with none: reads no longer queue in front of the
   realtime process. Above 10 clients one account meets its own request-rate
   limit (about 22 a second), so the limit of the pool itself was not reached.
-- Production runs without it, and turning it on there takes two steps, not
-  dev's one. `API_POOL_WORKERS` in the environment of the step in
-  `deploy-prod.yml` that runs `deploy-docker.sh` layers
-  `docker-compose.api-pool.yml` and starts the pool, but nothing sends it a
-  read: app-router's `backend_pool_active` upstream is what does that, and prod
-  has no app-router (`ACTIVE_BACKEND_DIR` unset there; its release is the
-  in-place recreate of one backend). Install the standing data plane first
+- On a box without app-router (`ACTIVE_BACKEND_DIR` unset, where a release is
+  the in-place recreate of one backend) turning it on takes two steps, not
+  dev's one. `API_POOL_WORKERS` in the environment of the step that runs
+  `deploy-docker.sh` layers `docker-compose.api-pool.yml` and starts the pool,
+  but nothing sends it a read: app-router's `backend_pool_active` upstream is
+  what does that. Install the standing data plane first
   (`deploy/llm-tunnel/up.sh`, then `ACTIVE_BACKEND_DIR` in the box's
   `deploy.env`). A release then runs the two slots, so check that the
   database's `max_connections` covers both slots' pools during a rollout (the
-  arithmetic above; prod's server is still the default 100, so it may not),
-  and that the pool ports (18091 and 18092) are free on that host.
+  arithmetic above; a server left at the default 100 may not), and that the
+  pool ports (18091 and 18092) are free on that host.
 
 ### dev — continuous deploy
 
 Merge to `main` → `deploy-dev.yml` runs on the **self-hosted runner on the dev
 box** (label `cheese-dev`), gated on `build.yml`'s images, then
-`deploy/deploy-docker.sh`. No human step.
+`deploy/deploy-docker.sh`. No human step. This is the deployment behind
+`okcheese.com`, `okcheese.cn` and `cheese.ruc.edu.cn`, so a merge reaches all
+three.
 
 ### Rolling dev back to a named commit
 
@@ -464,18 +475,6 @@ docker inspect "$(bash deploy/app-container.sh backend)" --format '{{.Config.Ima
 A rollback is an ordinary release of that commit's own script, so naming one
 from before the two slots per service behaves as
 [the runtime section](#the-runtime-docker-deploy-by-sha) describes.
-
-### prod (RUC) — release-gated
-
-Publishing a GitHub Release (or a manual `workflow_dispatch`) → `deploy-prod.yml`:
-gate on the release commit's CI, then **a human approval** (auto-opened issue,
-same mechanism as etrip), then the **self-hosted runner on the prod box** (label
-`cheese-prod`) runs `deploy/deploy-docker.sh`. prod never auto-deploys, and it
-deploys **releases, not main commits** — its current release is **v0.16.4** (whose
-images are under the pre-rename `cheese-backend-py/*` path, set via the compose's
-`BACKEND_IMAGE`/`FRONTEND_IMAGE` overrides; future releases build under `cheese/*`
-and need no override). main is fusion — a different line — so main commits
-correctly do not reach prod. `workflow_dispatch` has a `dry_run` input.
 
 ### etrip — release-gated
 
@@ -593,12 +592,15 @@ heartbeat, backup checks) — its single slot used to serialize every heavy job
   runs that shard-coverage check itself, one hop fewer. They run seconds of work and used to wait 3-20
   min (#4101) in the shared hosted queue. The boxes have python3, git and curl but no
   gh, jq or node on PATH (JS actions use the runner's bundled node), so those
-  jobs' `run:` steps must not call them. deploy-prod's x86 run of `test.yml`
-  keeps its own `Backend coverage complete` job, on hosted machines. #2257 did this on 09-30 and
+  jobs' `run:` steps must not call them. #2257 did this on 09-30 and
   #2439 reverted it because two slots on one box shared the `ci` user's
   pre-commit cache ("database is locked"); these jobs never run
   `uvx pre-commit` (`guards` does, and stays hosted). Anything someone adds to them
-  that writes under `~/.cache` must point its cache at `$RUNNER_TEMP`.
+  that writes under `~/.cache` must point its cache at `$RUNNER_TEMP`. The
+  boxes download from GitHub's artifact storage slowly (about 30 KB/s on
+  2026-11-30), so these jobs download only small artifacts: `CI required`
+  reads each backend partition's verified case list (`backend-cases-*`), not
+  its full results.
 - **Memory**: 8G per box, shared by its two runner slots, plus 4G of swap
   (`/swapfile`, in `/etc/fstab`, applied by `runner-swap.yml`). Without the swap
   two jobs that together want more than 8G did not slow down — the kernel killed
@@ -775,7 +777,7 @@ it prints hostname and disk per machine.
 
 ## Logs — reading a container that no longer exists
 
-The dev/prod containers log to **journald**, not to a json-file. The difference
+The app containers on dev log to **journald**, not to a json-file. The difference
 only matters after a deploy, and then it matters completely: a json-file lives
 in the container's own directory, so `docker compose down` deletes it. Turns die
 *during* deploys, so the failures most worth reading were the ones whose
@@ -842,9 +844,8 @@ Changing backend env (e.g. enabling an OAuth provider):
 
 1. Edit the env file — dev: `/home/nictheboy/cheese-backend-py/backend/.env`
    (the compose `env_file` default; `BACKEND_ENV_FILE` overrides). **Back it up
-   first** (`cp .env .env.bak-$(date +%Y%m%d-%H%M%S)`). prod (RUC) reads the
-   same default path on `cheese-prod-app` unless its `~/ops/deploy.env` sets
-   `BACKEND_ENV_FILE`; etrip reads `/opt/cheese-deploy/.env.prod`. A variable
+   first** (`cp .env .env.bak-$(date +%Y%m%d-%H%M%S)`); etrip reads
+   `/opt/cheese-deploy/.env.prod`. A variable
    the backend refuses to boot without on a deployment — `JWT_SECRET`,
    `DATA_ENCRYPTION_KEY`, `PLATFORM_ADMIN_HANDLES`,
    `ALIYUN_GREEN_ACCESS_KEY_ID` and `ALIYUN_GREEN_ACCESS_KEY_SECRET`
@@ -885,12 +886,13 @@ recreate-not-restart rule (`deploy/gateway/README.md`).
 
 ## Backups
 
-dev 和 prod 使用 `db-backup.sh`，etrip 使用独立脚本；恢复步骤见
+dev 的部署同时服务 `okcheese.com`、`okcheese.cn` 和 `cheese.ruc.edu.cn`，所以它的备份就是这三个地址的数据的备份。
+dev 使用 `db-backup.sh`，etrip 使用独立脚本；恢复步骤见
 [`deploy/README-backup.md`](../deploy/README-backup.md)。
 
-- **数据库**：dev 每小时 `pg_dump -Fc` 并校验本地备份；默认距上次 R2 上传成功至少 6 小时才再次上传。prod／etrip 保持每次备份上传。
-  桶为 `cheese-db-backups`，前缀分别为 `db/`（dev）、`prod-db/`（prod）、`etrip/`。
-- **Uploads** (prod, local disk): hourly additive mirror to R2 `prod-uploads/`.
+- **数据库**：dev 每小时 `pg_dump -Fc` 并校验本地备份；默认距上次 R2 上传成功至少 6 小时才再次上传。etrip 每次备份上传。
+  桶为 `cheese-db-backups`，dev 的前缀是 `db/`，etrip 的是 `etrip/`。`prod-db/` 收的是旧 RUC 数据库主机的备份，那台主机不服务任何线上地址。
+- **Uploads** (dev, local disk `/home/nictheboy/shared/uploads`): hourly additive mirror to R2 `dev-uploads/`. `prod-uploads/` holds the old RUC app box's uploads mirror.
 - **Session records** (what each session's runner journaled,
   `session_records`): the last few minutes sit in the table and go out with the
   DB dump; older runs are gzip objects under `session-records/` in the private
@@ -910,14 +912,14 @@ dev 和 prod 使用 `db-backup.sh`，etrip 使用独立脚本；恢复步骤见
   nothing reads or writes either.
 - **Monitoring** (code-enforced tripwires): `backup-freshness.yml` (daily, fails
   if last backup > 26h), `box-uptime.yml` (twice hourly at :25/:50, fails when
-  the last **two** heartbeats both failed to complete — dev box, prod box, or
-  the cheese-ci pool; one queued heartbeat is ordinary contention, not an
+  the last **two** heartbeats both failed to complete — dev box or the cheese-ci
+  pool; one queued heartbeat is ordinary contention, not an
   outage, so it does not alert),
   `backup-restore-test.yml` (weekly, restores the newest dump into a throwaway
   postgres and fails if it doesn't come back).
 
 dev 发布流水线从同一发布提交安装备份脚本到 `~/ops/`，先备份旧脚本，再原子替换。
-systemd 小时 timer、`backup.env` 和 `r2.env` 保持原值；prod／etrip 没有此安装步骤。
+systemd 小时 timer、`backup.env` 和 `r2.env` 保持原值；etrip 没有此安装步骤。
 安装和异地上传间隔设置见 `deploy/README-backup.md`。
 
 ## Database encoding — always create with an explicit `ENCODING 'UTF8'`
@@ -937,8 +939,9 @@ CREATE DATABASE <name> OWNER cheese ENCODING 'UTF8' TEMPLATE template0
 initdb -D "$PGDATA" --encoding=UTF8 --locale=C          # cluster level
 ```
 
-Status: **dev was rebuilt as UTF8 on 2026-08-16; production
-(`192.168.16.10`) is still `SQL_ASCII`** and is scheduled for the same rebuild.
+Status: **dev, the deployment behind every public origin, was rebuilt as UTF8
+on 2026-08-16.** The old RUC database host (`192.168.16.10`), which serves none
+of them, was last recorded as `SQL_ASCII`.
 The procedure, its failure modes, and what must not be edited in the script:
 [`deploy/README-utf8-cutover.md`](../deploy/README-utf8-cutover.md). Application
 code carries a stopgap for the meantime — `_json_dumps_utf8` in
@@ -1370,7 +1373,7 @@ answers 200 within milliseconds.
 
 ## Access
 
-- **ghg private net (dev/prod boxes)**: reachable via the OpenVPN split-tunnel
+- **ghg private net (the dev box and the old RUC hosts)**: reachable via the OpenVPN split-tunnel
   into ghg. Credentials are not in this repo.
 - **etrip**: SSH target (`ssh etrip`); GitHub Actions reaches it over Tailscale.
 - Self-hosted runners pull outbound, so no public inbound is needed on the boxes.

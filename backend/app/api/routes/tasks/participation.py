@@ -36,7 +36,9 @@ from app.core.errors import (
     NotFoundError,
 )
 from app.db.session import get_db
+from app.domain.agent_instance.services import AgentInstanceService
 from app.domain.notification.preferences import local_time
+from app.domain.onboarding.starters import first_request
 from app.domain.space.repositories import (
     SpaceRepository,
     SpaceUserRankRepository,
@@ -117,6 +119,14 @@ async def _participation_response(
             acting_user_id=auth_user.user_id,
             agreed_mentors=agreed_mentors,
         )
+    first = None
+    if project is not None:
+        request = await first_request(db, task.id)
+        if request is not None:
+            # A new-user starter opens with its first request in the 综合's
+            # composer, written to the teammate who will take it.
+            teammate = await AgentInstanceService(db).for_project(project)
+            first = {"teammate": teammate.display_name, "text": request}
     return ok(
         {
             "participant": _membership_to_api_model(membership),
@@ -127,6 +137,8 @@ async def _participation_response(
                 "name": project.name,
                 "root_topic_id": str(project.root_topic_id),
                 "team_id": project.team_id,
+                # What the project's composer opens with; None for most 题目.
+                "first_request": first,
             },
         }
     )

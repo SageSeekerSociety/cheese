@@ -27,8 +27,7 @@
 
 码本身、以及拼这份 `meta` 的 `notice()`，住在第 1 层的
 `app/domain/notice_meta.py`：要用这套码的模块遍布每一层，它们不该为了几个字符串
-向上够到第 5 层。这里只留要说给人听的那几句 —— 它们要 block 的行键和记忆树的路径，
-本来就待在这一层。
+向上够到第 5 层。这里只留要说给人听的那几句。
 
 契约本身（字段名、码的语义）是前后端两张卡共用的，改它要回到父话题改，不能单方面
 动。
@@ -37,12 +36,6 @@
 from __future__ import annotations
 
 from app.core.sentences import say
-from app.domain.block.models import AGENT_NOTICE_META_KEY
-from app.domain.memory.files import (
-    conflict_path,
-    prompt_path,
-    rejected_path,
-)
 from app.domain.notice_meta import (
     EVENT_DELIVERY_CHECKING,
     EVENT_DELIVERY_FALLBACK,
@@ -102,155 +95,32 @@ def delivery_fallback_notice() -> tuple[str, dict]:
     )
 
 
+#: 运行记录里一次记忆改动的 diff 最多带多少行；多出来的说一句还有几行。
+MEMORY_DIFF_LINES = 200
+
+#: 一次记忆改动的三种说法：新建、改写、删掉。
+_MEMORY_SAID = {
+    "created": "memoryNoteCreated",
+    "updated": "memoryNoteUpdated",
+    "deleted": "memoryNoteDeleted",
+}
+
+
 def memory_changed_notice(
-    *,
-    where: str,
-    summary: str,
-    diff: str,
-    refused: dict[str, str],
-    rejected: dict[str, str] | None = None,
-    unindexed: tuple[str, ...] = (),
+    *, op: str, private: bool, name: str, diff: str
 ) -> tuple[str, dict]:
-    """记忆树的一次改动：一行说改了哪一棵、改了几条，diff 收进 `detail`。
-
-    `where` 是那棵树的名字（「项目共享」/「你的私人」）。`refused` 非空是说会话里
-    写的那几版被平台这一份盖回来了（路径 → 会话那一版的正文，空串是它把这条删
-    了）—— 它得重读再写，否则下一轮写的还是它刚才那一版。这句话只说进那棵树自己
-    的房间：同一句带 diff 的话说进总览，就是把一个人的偏好广播给了整个项目。
-
-    **被盖回去这件事必须进 `agent_notice`**（`AGENT_NOTICE_META_KEY`）。那条灰字
-    事件是给人看的，agent 一个字的 prompt 都读不到它：写记忆的 agent 在会话机上，
-    它看到的世界就是那棵树，而它刚才写的那一版已经不在了。不说，它会以为写成功
-    了、下一轮再写一遍同一版，而每一轮都会被盖回去。这一句落在哪间房由调用方
-    定（`queries._say_memory_change`）：写它的 agent 所在的那一间，不一定是这
-    棵树的房间。
-    """
-    rejected = rejected or {}
-    line = (
-        say("memoryChanged", where=where, summary=summary)
-        if summary
-        else say("memoryChangedBare", where=where)
-    )
-    if refused:
-        line = say("wideJoin", first=line, second=say("memoryRefused"))
-    if rejected:
-        line = say(
-            "wideJoin",
-            first=line,
-            second=say("memoryRejected", count=len(rejected)),
-        )
-    meta = notice(
+    """agent 用 `cheese_memory` 改了一条记忆：一行说改了哪一条，diff 收进
+    `detail`。``op`` 是 created / updated / deleted；``private`` 是这一条在一个人
+    的私人记忆里（说成「你的私人」：这条记录只落在本人的私聊里）。"""
+    lines = diff.splitlines(keepends=True)
+    if len(lines) > MEMORY_DIFF_LINES:
+        rest = len(lines) - MEMORY_DIFF_LINES
+        diff = "".join(lines[:MEMORY_DIFF_LINES]) + f"... (+{rest})\n"
+    where = say("memoryScopePrivate") if private else say("memoryScopeTeam")
+    return say(_MEMORY_SAID[op], where=where, name=name), notice(
         EVENT_MEMORY_CHANGED,
         severity=SEVERITY_INFO,
         who=WHO_PLATFORM,
         detail=diff or None,
         detail_label=say("labelChanges"),
-    )
-    for_agent = []
-    if refused:
-        for_agent.append(memory_conflict_notice(where=where, refused=refused))
-    if rejected:
-        for_agent.append(
-            memory_rejected_notice(where=where, reasons=rejected, unindexed=unindexed)
-        )
-    if for_agent:
-        meta[AGENT_NOTICE_META_KEY] = "\n\n".join(for_agent)
-    return line, meta
-
-
-def memory_handed_back_notice(kept: dict[str, str]) -> str:
-    """说给一个人私聊里的 agent 的那句：他的会话上次在别的房间写进他 private 记
-    忆的几版，没有收进去（平台那一份也动过、或者超了单条上限、或者是没处理完的
-    旁路副本），原文附在这里。那棵树已经离开了那个座位，没有旁路文件可读
-    （`queries._say_handed_back`）。"""
-    copies = "\n\n".join(
-        f"- `{prompt_path(path)}` 你那一版：\n```\n{body}\n```"
-        for path, body in sorted(kept.items())
-    )
-    return (
-        "这个人的 private 记忆里有几版是他的会话在别处写下、平台没有收进去的"
-        "（平台那一份也动过，或者超了单条上限，或者是还没处理完的旁路副本）。"
-        "原文都在下面；要留下哪一条，先读现在的那一份再写：\n\n" + copies
-    )
-
-
-def memory_rejected_notice(
-    *, where: str, reasons: dict[str, str], unindexed: tuple[str, ...] = ()
-) -> str:
-    """说给 agent 的那句：哪几条平台没有收下、为什么、它写的那一版在哪。
-
-    原因有好几种（超长、类型不对、多人的地方里已有的记录只读，`files.policy_breach`），
-    所以每一条带它自己的原因。会话机把写下的那一版留在旁边（`runner.sync_memory`）；
-    被拒的是一次删除时没有副本。
-
-    `unindexed` 是其中这一轮新加的索引行也被拿掉的那几条：只对它们说「把那一行
-    加回去」。别的被拒的文件索引没动过，叫它加回去只会多出一行重复的。
-    """
-    lines = "\n".join(
-        f"- `{prompt_path(path)}`（你写的那一版在 "
-        f"`{prompt_path(rejected_path(path))}`，删除没有副本）：{reason}"
-        for path, reason in sorted(reasons.items())
-    )
-    text = (
-        f"{where}记忆里有几处改动平台没有收下，记忆里还是原来那一版：\n"
-        f"{lines}\n"
-        "按原因改好再写；原因说这里不该记的，就不要再写。"
-    )
-    if unindexed:
-        names = "、".join(f"`{prompt_path(path)}`" for path in sorted(unindexed))
-        text += (
-            f"你这次在 `MEMORY.md` 里为 {names} 新加的那一行也没有留下，"
-            "重新写入之后再把它加回去。"
-        )
-    return text
-
-
-def memory_dropped_notice(dropped: dict[str, str]) -> str:
-    """说给 agent 的那句：哪几处写入平台没有保存、为什么。
-
-    这些写入不留副本（`MemoryChange.dropped`）：写在了平台不收的地方（根目录、
-    子目录、这一轮没铺下的人的目录、私聊里的 team），或者是多人的地方不收的那一类。
-    只说路径和原因，不带正文：这句话进的是这间房下一轮的输入，在场的人读得到。
-    """
-    lines = "\n".join(
-        f"- `{prompt_path(path)}`：{reason}" for path, reason in sorted(dropped.items())
-    )
-    return (
-        "你上一轮写进记忆的这几处，平台没有保存：\n"
-        f"{lines}\n"
-        "按原因判断：该记的写到对的地方；原因说这里不该记的，就不要再写。"
-    )
-
-
-def memory_conflict_notice(*, where: str, refused: dict[str, str]) -> str:
-    """说给 agent 的那句：哪几条被平台版盖了、去哪儿找它刚写的那一版。
-
-    点名到条是为了让它下一步就能动手：一句「有改动被盖了」它得先猜是哪一条，而
-    猜错的那一次是把别的记忆又覆盖一遍。路径按它那一侧的说法写全
-    （`files.prompt_path`）：写成 `team/a.md`，它手里的文件工具把这次 Read 发给
-    工作机，那里没有记忆树，读回来是「文件不存在」。
-
-    正文为空的那几条（`memory.tree.REMOVED`：它把这条删了，平台那一份也动过）
-    没有副本：`runner._keep_refused` 不落空文件，所以不能指一个旁路文件给它。
-    """
-    lines = []
-    for path in sorted(refused):
-        if refused[path]:
-            lines.append(
-                f"- `{prompt_path(path)}`（你写的那一版在 "
-                f"`{prompt_path(conflict_path(path))}`）"
-            )
-        else:
-            lines.append(
-                f"- `{prompt_path(path)}`（你那一版是删掉它，平台这一版留着，没有副本）"
-            )
-    body = "\n".join(lines)
-    return (
-        f"{where}记忆里有几条被平台的版本盖回去了——平台这一份也动过它们，"
-        "按规矩平台赢。下面每一条都是你刚才动的、现在不是你以为的那一版了：\n"
-        f"{body}\n"
-        "**重读它们，把你要写的东西重新写进去。**上面给了副本的，从旁边那个 "
-        "`.conflict.md` 里取回你要写的内容，别整个文件照抄回去；上面说没有副本的"
-        "那几条，读一下平台这一版再决定还删不删。这几条你手里的副本已经旧了，"
-        "照旧的写只会再被盖一次。"
     )

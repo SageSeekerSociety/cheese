@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"syscall"
 	"time"
 )
@@ -73,3 +74,8 @@ func lockEnrollment(path string) (func(), error) {
 	}
 	return func() { file.Close() }, nil
 }
+
+// detach puts cmd in a session of its own, so the service manager stopping
+// the connector it was started from does not take it down too: launchd ends
+// a job's whole process group when the job is unloaded.
+func detach(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }

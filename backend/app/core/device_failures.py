@@ -64,6 +64,13 @@ class DeviceCallError(RuntimeError):
         self.failure_code = failure_code
 
 
+#: The ``failure_code`` of a ``DeviceNotReady`` for a machine whose connector
+#: has not said it runs the platform's Python yet (`device_contract.still_updating`):
+#: it is being told to update. It travels across the connection owner with the
+#: rest of the failure, and the room and a page say it in the reader's language
+#: from it (`platform_failure_catalog`, `errors`).
+CONNECTOR_UPDATING_CODE = "connector_updating"
+
 #: The ``failure_code`` of a ``DeviceCallError`` the connector raised itself
 #: because it could not reach the executor it was asked to call — its state
 #: directory or socket is gone, as when the executor stopped for sitting idle,

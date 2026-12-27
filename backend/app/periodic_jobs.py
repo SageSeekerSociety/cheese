@@ -112,10 +112,12 @@ PERIODIC_JOB_NAMES = (
     "memory history retention",
     "platform model roles refresh",
     "model spend cap alert",
+    "gateway route audit",
     "relay balance check",
     "credit warnings",
     "ci activity sweep",  # forge_bound: GitHub Actions run/job reads
-    "learning analysis nightly",
+    "learning analysis recent",
+    "learning class aggregates",
     "learning practice queue",
 )
 

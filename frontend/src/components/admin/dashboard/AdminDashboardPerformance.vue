@@ -7,6 +7,8 @@ import { useI18n } from 'vue-i18n'
 import AdminKpiCard from '@/components/admin/AdminKpiCard.vue'
 import AdminNoteTip from '@/components/admin/AdminNoteTip.vue'
 import AdminSparkline from '@/components/admin/AdminSparkline.vue'
+import FoldChevron from '@/components/motion/FoldChevron.vue'
+import FoldRow from '@/components/motion/FoldRow.vue'
 import { num } from '@/lib/adminStats'
 import { fmtMs, fmtNum, fmtSI } from '@/lib/usageFormat'
 
@@ -247,11 +249,7 @@ const lagText = computed(() => {
                 :aria-label="`${row.method} ${row.route}`"
                 @click="toggleRoute(`${row.method} ${row.route}`)"
               >
-                <span
-                  class="mdi"
-                  :class="expandedRoute === `${row.method} ${row.route}` ? 'mdi-chevron-down' : 'mdi-chevron-right'"
-                  aria-hidden="true"
-                />
+                <FoldChevron size="14" :open="expandedRoute === `${row.method} ${row.route}`" />
               </button>
               <span class="ad__perf-method">{{ row.method }}</span>
               <span class="ad__perf-path num-leaf">{{ row.route }}</span>
@@ -275,12 +273,10 @@ const lagText = computed(() => {
             <td class="t-num ad__perf-num">{{ ms(row.p99) }}</td>
             <td class="t-num ad__perf-num">{{ row.error_count ? fmtNum(row.error_count) : '—' }}</td>
           </tr>
-          <tr v-if="expandedRoute === `${row.method} ${row.route}`" class="ad__perf-detail">
-            <td colspan="6">
-              <p class="ad__perf-sparknote t-meta-read">{{ t('feedback.dashboard.perf.sparkTitle') }}</p>
-              <AdminSparkline :values="row.spark" :height="32" />
-            </td>
-          </tr>
+          <FoldRow :open="expandedRoute === `${row.method} ${row.route}`" :colspan="6" class="ad__perf-detail">
+            <p class="ad__perf-sparknote t-meta-read">{{ t('feedback.dashboard.perf.sparkTitle') }}</p>
+            <AdminSparkline :values="row.spark" :height="32" />
+          </FoldRow>
         </template>
         <tr v-if="filteredPerfRoutes.length === 0">
           <td colspan="6" class="ad__perf-empty t-meta-read">
@@ -522,7 +518,7 @@ const lagText = computed(() => {
   border-top-right-radius: var(--radius-sm);
   border-bottom-right-radius: var(--radius-sm);
   border-bottom-left-radius: var(--radius-sm);
-  transition: color 0.12s ease;
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 
 .ad__perf-toggle:hover:not(:disabled) {
@@ -539,14 +535,9 @@ const lagText = computed(() => {
   cursor: default;
 }
 
-.ad__perf-toggle .mdi {
-  font-size: 14px;
-  line-height: 1;
-}
-
 /* 展开行：底色换一档标出「它属于上面那一行」。 */
 
-.ad__perf-detail td {
+.ad__perf-detail {
   padding: 8px 16px 12px;
   background: var(--fill);
   text-align: left;

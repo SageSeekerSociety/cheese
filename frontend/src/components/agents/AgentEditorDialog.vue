@@ -11,6 +11,8 @@ import { modelChoiceProps } from '../../lib/modelChoices'
 import { displayNameError, EFFORT_LEVELS, effortLabel, handleError } from '../../lib/projectAgents'
 import AdaptiveDialog from '../common/AdaptiveDialog.vue'
 import SegmentedControl from '../common/SegmentedControl.vue'
+import FoldChevron from '../motion/FoldChevron.vue'
+import FoldTransition from '../motion/FoldTransition.vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -267,11 +269,11 @@ async function submit() {
       :aria-expanded="advancedOpen"
       @click="advancedOpen = !advancedOpen"
     >
-      <v-icon size="16">{{ advancedOpen ? 'mdi-chevron-down' : 'mdi-chevron-right' }}</v-icon>
+      <FoldChevron :open="advancedOpen" />
       {{ t('work.projectSettings.agents.editor.advanced') }}
     </button>
-    <v-expand-transition>
-      <div v-if="advancedOpen" class="advanced">
+    <FoldTransition :open="advancedOpen">
+      <div class="advanced">
         <template v-if="!connectionModel">
           <v-select
             v-model="draft.task_model"
@@ -330,7 +332,7 @@ async function submit() {
           {{ t('work.projectSettings.agents.editor.handleReadonly', { handle: agent?.handle }) }}
         </div>
       </div>
-    </v-expand-transition>
+    </FoldTransition>
     <p v-if="!isNew" class="t-meta c-muted mt-4 mb-0">{{ t('work.projectSettings.agents.editor.editHint') }}</p>
   </AdaptiveDialog>
 </template>
@@ -347,6 +349,7 @@ async function submit() {
   background: transparent;
   border: 0;
   cursor: pointer;
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 .advanced-toggle:hover {
   color: var(--text);

@@ -16,6 +16,7 @@ import PreviewModeSwitch from './PreviewModeSwitch.vue'
 import PreviewVersionPicker from './PreviewVersionPicker.vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 import { usePreviewNarrow } from '@/lib/previewNarrow'
 
@@ -72,12 +73,14 @@ const version = computed(() => props.versions?.current.value ?? null)
       <v-spacer />
       <slot />
     </div>
-    <RoomFileHistory
-      v-if="showHistory && topicId && fileHistory"
-      :file-history="fileHistory"
-      :project-id="projectId ?? null"
-      @mention-click="emit('mention-click', $event)"
-    />
+    <FoldTransition :open="!!(showHistory && topicId && fileHistory)">
+      <RoomFileHistory
+        v-if="fileHistory"
+        :file-history="fileHistory"
+        :project-id="projectId ?? null"
+        @mention-click="emit('mention-click', $event)"
+      />
+    </FoldTransition>
   </div>
 </template>
 

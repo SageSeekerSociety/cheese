@@ -2,9 +2,9 @@
 
 Three operations, all on `SessionRecord`:
 
-- `append` lands a page of a mirror's journal rows, scrubbed, one row each. A
-  row seen before (same journal position) lands once, so a page read twice
-  after a failure changes nothing.
+- `append` lands a page of a mirror's journal rows, one row each. A row seen
+  before (same journal position) lands once, so a page read twice after a
+  failure changes nothing.
 - `seal` joins rows older than `SEAL_AFTER` into one gzip object per run of a
   turn, so the database holds an index and the last few minutes, not the bulk:
   measured on dev in October 2026, a day of sessions journaled about 0.9 GB.
@@ -15,10 +15,18 @@ An object, once sealed, is never deleted. The database index expires after
 thirty days; self-describing object keys keep the archive readable afterwards.
 
 What is kept is the journal row as the runner wrote it, the platform's
-`cheese` stamp included. The only change is the scrub (`scrubbed`):
-credentials go the way `core.obs.scrub_secrets` takes them out of logs (a
-field named like a credential included), and NUL, the one character JSONB
-cannot hold, becomes U+FFFD.
+`cheese` stamp included, credentials and all. The one change on the way in is
+NUL, the one character JSONB cannot hold, which becomes U+FFFD (`storable`).
+
+Credentials come out on the way out instead (`scrubbed`), the way
+`core.obs.scrub_secrets` takes them out of logs: whoever reads a record —
+the room's members, the agents they ask, the platform counting something —
+does not already hold the keys a session was handed. `read` scrubs every
+record it hands out unless its caller asks for the record as written, which
+only the seat's own resume does (`agent.session_restore`, where the rebuilt
+conversation lands only where `may_land` allows). Records kept before the
+platform stored them as written stay scrubbed: rows and sealed objects never
+change.
 """
 
 from __future__ import annotations
@@ -32,6 +40,7 @@ import json
 import re
 import uuid
 from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
@@ -94,7 +103,7 @@ class Stream(Protocol):
     def harness(self) -> str: ...
 
 
-# --- scrubbing ---------------------------------------------------------------
+# --- keeping ------------------------------------------------------------------
 
 
 #: What JSONB cannot hold. Binary tool output carries it; the journal writes a
@@ -102,16 +111,49 @@ class Stream(Protocol):
 _UNSTORABLE = re.compile("\x00")
 
 
-def _clean(text: str) -> str:
-    return scrub_secrets(_UNSTORABLE.sub("�", text))
+def _storable_text(text: str) -> str:
+    return _UNSTORABLE.sub("\ufffd", text)
+
+
+def storable(value: Any) -> Any:
+    """`value` as it is kept: as written, but for NUL, which JSONB cannot hold
+    and which becomes U+FFFD. The only change made on the way in."""
+    return _walk(value, _storable_text, mask=False)
+
+
+# --- what a reader is shown ---------------------------------------------------
 
 
 def scrubbed(value: Any) -> Any:
-    """`value` with every string scrubbed, the shape untouched.
+    """`value` with every string scrubbed (`core.obs.scrub_secrets`) and every
+    field named for a credential masked (`_masked`), the shape untouched: a
+    record as anyone but the seat's own resume reads it."""
+    return _walk(value, scrub_secrets, mask=True)
+
+
+def _shows(record: dict, needle: str, *, prefilter: bool) -> bool:
+    """Whether ``record``'s JSON holds ``needle`` (casefolded).
+
+    With ``prefilter`` the record is the unscrubbed one, asked only to rule it
+    out before the scrub, which costs about twenty times the JSON (measured:
+    108 ms against 5 ms for one 1.8 MiB sealed body). The scrub only takes
+    text out and puts ``***`` in its place, so a needle without ``*`` missing
+    from the unscrubbed record is missing from the scrubbed one too; a needle
+    with ``*`` is never ruled out here. A record that passes is still matched
+    again after its scrub: a search finds what the reader is shown, never
+    what was taken out."""
+    if prefilter and "*" in needle:
+        return True
+    return needle in json.dumps(record, ensure_ascii=False).casefold()
+
+
+def _walk(value: Any, text: Callable[[str], str], *, mask: bool) -> Any:
+    """A copy of `value` with `text` applied to every string, keys included;
+    with `mask`, a field named for a credential becomes ``***`` whole.
 
     Walked with a stack of its own rather than by recursion: a record nested
     deeper than Python's recursion limit (an MCP result can be) parses, and
-    must not then fail here on every drain.
+    must not then fail here on every drain or read.
     """
     root = [value]
     pending: list[tuple[list | dict, Any]] = [(root, 0)]
@@ -119,7 +161,7 @@ def scrubbed(value: Any) -> Any:
         holder, at = pending.pop()
         item = holder[at]
         if isinstance(item, str):
-            holder[at] = _clean(item)
+            holder[at] = text(item)
         elif isinstance(item, list):
             copy = list(item)
             holder[at] = copy
@@ -127,8 +169,8 @@ def scrubbed(value: Any) -> Any:
         elif isinstance(item, dict):
             copy = {}
             for key, field in item.items():
-                name = _clean(key) if isinstance(key, str) else key
-                masked = _masked(key, field)
+                name = text(key) if isinstance(key, str) else key
+                masked = _masked(key, field) if mask else None
                 if masked is not None:
                     copy[name] = masked
                 else:
@@ -168,12 +210,13 @@ def _names_a_credential(key: str) -> bool:
 
 
 def _entries(rows: list[dict]) -> list[dict]:
-    """Journal rows as stored entries: {"sequence", "at", "record"}, scrubbed."""
+    """Journal rows as stored entries: {"sequence", "at", "record"}, each
+    record `storable`."""
     return [
         {
             "sequence": int(row["sequence"]),
             "at": str(row["at"]),
-            "record": scrubbed(row["record"]),
+            "record": storable(row["record"]),
         }
         for row in rows
         if isinstance(row.get("record"), dict)
@@ -313,7 +356,7 @@ async def note(
     line of its own (`as_block` marks harness "machine" as platform)."""
     when = at or datetime.now(UTC)
     sequence = int(when.timestamp() * 1_000_000)
-    entry = {"sequence": sequence, "at": when.isoformat(), "record": scrubbed(record)}
+    entry = {"sequence": sequence, "at": when.isoformat(), "record": storable(record)}
     db.add(
         SessionRecord(
             conversation_id=conversation_id,
@@ -607,7 +650,8 @@ class RecordOut(BaseModel):
     harness: str
     conversation_id: str | None = None
     cursor: str | None = None
-    #: The record as the harness wrote it, scrubbed.
+    #: The record as the harness wrote it, `scrubbed` unless the read asked
+    #: for it as written.
     record: dict[str, Any]
 
 
@@ -674,12 +718,16 @@ async def read(
     search: str | None = None,
     resident_budget_s: float | None = None,
     reader: str | None,
+    as_written: bool = False,
 ) -> Page:
     """A conversation's records (or one turn's) after `after`, oldest first,
     as `reader` may read them (`privacy.for_reader`): every route that hands a
     record to someone reads it here, so each says who is reading, and `None`
-    is the platform reading for itself. `search` matches what the reader is
-    shown, never what was taken out for them.
+    is the platform reading for itself. Each record is `scrubbed` of
+    credentials unless `as_written`, which only the seat's own resume asks
+    (`agent.session_restore`): every other reader, the platform's own counts
+    included, does not hold the keys the session was handed. `search` matches
+    what the reader is shown, never what was taken out for them.
 
     Runs are read in the order their first record was written, and a run is
     opened (from its row or its object) only while it may hold one of the next
@@ -702,8 +750,17 @@ async def read(
     found: list[dict] = []
     seen: set[Key] = set()
     opened: set[str] = set()
+    # A search matches what the reader is shown, so it scrubs each record it
+    # looks at; any other read scrubs only the page it hands back (below).
+    scrub_now = search is not None and not as_written
+    needle = search.casefold() if search is not None else ""
 
     def collect(entries: list[dict], turn, agent: str, harness: str) -> None:
+        """Take the run's records this page may hold. Run in a thread: a run is
+        up to `SEAL_MAX_BYTES` of records, and a search scrubs each one that
+        may match (`_shows`). Without a search the scrub waits for the page
+        itself: a run opened for a page can hold far more records than the
+        page keeps."""
         for entry in entries:
             # Old runners stamped a queued command with the last execution.
             # Keep that evidence intact, but do not treat it as execution;
@@ -711,30 +768,31 @@ async def read(
             execution = str(turn) if turn and not _queued(entry["record"]) else None
             if turn_id is not None and execution != str(turn_id):
                 continue
-            record = for_reader(entry["record"], reader)
-            if (
-                search is not None
-                and search.casefold()
-                not in json.dumps(record, ensure_ascii=False).casefold()
-            ):
-                continue
             at = datetime.fromisoformat(entry["at"])
-            item = {
-                "sequence": int(entry["sequence"]),
-                "at": at.astimezone(UTC).isoformat(),
-                "turn_id": execution,
-                "agent_handle": agent,
-                "harness": harness,
-                "record": record,
-                "_at": at,
-            }
-            key = _key(item)
+            key = (at, harness, agent, int(entry["sequence"]))
             if key in seen or (after is not None and key <= after):
                 continue
             if before is not None and key >= before:
                 continue
+            record = for_reader(entry["record"], reader)
+            if search is not None and not _shows(record, needle, prefilter=scrub_now):
+                continue
+            if scrub_now:
+                record = scrubbed(record)
+                if not _shows(record, needle, prefilter=False):
+                    continue
             seen.add(key)
-            found.append(item)
+            found.append(
+                {
+                    "sequence": key[3],
+                    "at": at.astimezone(UTC).isoformat(),
+                    "turn_id": execution,
+                    "agent_handle": agent,
+                    "harness": harness,
+                    "record": record,
+                    "_at": at,
+                }
+            )
 
     # The database still holds every record younger than thirty days — a sealed
     # run keeps its row until the retention sweep — so its rows are read first
@@ -803,14 +861,16 @@ async def read(
                 continue
             if row.object_key is not None and body is not None:
                 opened.add(row.object_key)
-                collect(
+                await asyncio.to_thread(
+                    collect,
                     await asyncio.to_thread(unpack, body),
                     row.turn_id,
                     row.agent_handle,
                     row.harness,
                 )
             else:
-                collect(
+                await asyncio.to_thread(
+                    collect,
                     await open_run(row, storage),
                     row.turn_id,
                     row.agent_handle,
@@ -911,7 +971,8 @@ async def read(
                     stopped = True
                     break
                 opened.add(run["object_key"])
-                collect(
+                await asyncio.to_thread(
+                    collect,
                     await asyncio.to_thread(unpack, body),
                     run["turn_id"],
                     run["agent_handle"],
@@ -923,6 +984,12 @@ async def read(
             width = min(width * 2, SEALED_FETCH_PARALLEL)
     found.sort(key=_key, reverse=newest)
     page = found[:limit]
+    if not as_written and not scrub_now:
+        records = await asyncio.to_thread(
+            lambda: [scrubbed(item["record"]) for item in page]
+        )
+        for item, record in zip(page, records, strict=True):
+            item["record"] = record
     cursor = encode_cursor(_key(page[-1])) if len(found) > limit else None
     if newest:
         page.reverse()

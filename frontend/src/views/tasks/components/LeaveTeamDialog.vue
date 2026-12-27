@@ -119,9 +119,8 @@ const selectedTeamIdProxy = computed({
 .team-card {
   position: relative;
   transition:
-    border-color 0.2s ease,
-    background-color 0.2s ease,
-    transform 0.2s ease;
+    border-color var(--dur-quick) var(--ease-standard),
+    background-color var(--dur-quick) var(--ease-standard);
   border: 1px solid rgba(var(--v-border-color), 0.15);
   background-color: rgb(var(--v-theme-surface));
   cursor: pointer;
@@ -131,7 +130,6 @@ const selectedTeamIdProxy = computed({
 .team-card:hover {
   border-color: rgba(var(--v-theme-error), 0.3);
   background-color: rgba(var(--v-theme-error), 0.02);
-  transform: translateY(-1px);
 }
 
 .min-width-0 {

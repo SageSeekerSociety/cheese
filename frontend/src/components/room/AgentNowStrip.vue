@@ -19,7 +19,11 @@ import { STALE_AFTER_MS } from '@/lib/taskState'
 const props = withDefaults(defineProps<{ lines: MemberActivityLine[]; failures?: AgentFailureLine[] }>(), {
   failures: () => [],
 })
-const emit = defineEmits<{ (e: 'relogin', handle: string): void }>()
+const emit = defineEmits<{
+  (e: 'relogin', handle: string): void
+  /** 点了行尾的 ×：收起这一次失败（交的是那条失败记录的 id）。记在哪、怎么滤掉由上层定。 */
+  (e: 'dismiss', failureId: string): void
+}>()
 
 const working = computed(() => props.lines.filter((l) => l.kind !== 'typing'))
 
@@ -84,53 +88,82 @@ function title(line: MemberActivityLine): string {
 </script>
 
 <template>
-  <div v-if="working.length || failures.length" class="agent-now" data-testid="agent-now" role="status">
-    <div
-      v-for="f in failures"
-      :key="`failed-${f.handle}`"
-      class="agent-now__row agent-now__row--failed"
-      data-kind="failed"
-      :data-code="f.code ?? ''"
-      :title="failureTitle(f)"
-    >
-      <span class="agent-now__mark agent-now__mark--failed" aria-hidden="true">
-        <i
-          class="mdi agent-now__glyph"
-          :class="f.code === 'model_error' ? 'mdi-alert-circle' : 'mdi-cloud-off-outline'"
-        />
-      </span>
-      <span class="agent-now__name">{{ f.name }}</span>
-      <span class="agent-now__text agent-now__text--failed">{{ failureText(f) }}</span>
-      <button
-        v-if="needsRelogin(f)"
-        type="button"
-        class="agent-now__action"
-        data-testid="agent-now-relogin"
-        @click="emit('relogin', f.handle)"
-      >
-        {{ t('work.room.activity.failure.relogin') }}
-      </button>
+  <!-- The strip unfolds with its first row and folds away with its last; rows in between come and go the same way. -->
+  <Transition name="m-fold">
+    <div v-if="working.length || failures.length" class="m-fold">
+      <div class="m-fold__inner">
+        <div class="agent-now" data-testid="agent-now" role="status">
+          <TransitionGroup name="m-fold">
+            <div v-for="f in failures" :key="`failed-${f.id}`" class="agent-now__item m-fold">
+              <div class="m-fold__inner">
+                <div
+                  class="agent-now__row agent-now__row--failed"
+                  data-kind="failed"
+                  :data-code="f.code ?? ''"
+                  :title="failureTitle(f)"
+                >
+                  <span class="agent-now__mark agent-now__mark--failed" aria-hidden="true">
+                    <i
+                      class="mdi agent-now__glyph"
+                      :class="f.code === 'model_error' ? 'mdi-alert-circle' : 'mdi-cloud-off-outline'"
+                    />
+                  </span>
+                  <span class="agent-now__name">{{ f.name }}</span>
+                  <span class="agent-now__text agent-now__text--failed">{{ failureText(f) }}</span>
+                  <button
+                    v-if="needsRelogin(f)"
+                    type="button"
+                    class="agent-now__action pressable"
+                    data-testid="agent-now-relogin"
+                    @click="emit('relogin', f.handle)"
+                  >
+                    {{ t('work.room.activity.failure.relogin') }}
+                  </button>
+                  <button
+                    type="button"
+                    class="agent-now__close pressable pressable--icon"
+                    data-testid="agent-now-dismiss"
+                    :aria-label="t('work.room.activity.failure.dismiss')"
+                    :title="t('work.room.activity.failure.dismiss')"
+                    @click.stop="emit('dismiss', f.id)"
+                  >
+                    <i class="mdi mdi-close" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div v-for="line in working" :key="line.handle" class="agent-now__item m-fold">
+              <div class="m-fold__inner">
+                <div
+                  class="agent-now__row"
+                  :class="{ 'agent-now__row--stale': stale(line) }"
+                  :data-kind="line.kind"
+                  :title="title(line)"
+                >
+                  <span class="agent-now__mark" :class="{ 'agent-now__mark--stale': stale(line) }" aria-hidden="true">
+                    <i
+                      class="mdi agent-now__glyph"
+                      :class="
+                        line.kind === 'retrying'
+                          ? 'mdi-alert-circle'
+                          : stale(line)
+                            ? 'mdi-circle-outline'
+                            : 'mdi-timelapse'
+                      "
+                    />
+                    <span v-if="stale(line)" class="agent-now__dot" />
+                  </span>
+                  <span class="agent-now__name">{{ line.name }}</span>
+                  <span class="agent-now__text">{{ sentence(line) }}</span>
+                  <span v-if="since(line)" class="agent-now__meta">{{ since(line) }}</span>
+                </div>
+              </div>
+            </div>
+          </TransitionGroup>
+        </div>
+      </div>
     </div>
-    <div
-      v-for="line in working"
-      :key="line.handle"
-      class="agent-now__row"
-      :class="{ 'agent-now__row--stale': stale(line) }"
-      :data-kind="line.kind"
-      :title="title(line)"
-    >
-      <span class="agent-now__mark" :class="{ 'agent-now__mark--stale': stale(line) }" aria-hidden="true">
-        <i
-          class="mdi agent-now__glyph"
-          :class="line.kind === 'retrying' ? 'mdi-alert-circle' : stale(line) ? 'mdi-circle-outline' : 'mdi-timelapse'"
-        />
-        <span v-if="stale(line)" class="agent-now__dot" />
-      </span>
-      <span class="agent-now__name">{{ line.name }}</span>
-      <span class="agent-now__text">{{ sentence(line) }}</span>
-      <span v-if="since(line)" class="agent-now__meta">{{ since(line) }}</span>
-    </div>
-  </div>
+  </Transition>
 </template>
 
 <style scoped>
@@ -153,8 +186,9 @@ function title(line: MemberActivityLine): string {
   padding: 6px 12px;
   border-bottom: 1px solid var(--line);
   color: var(--text);
+  transition: background-color var(--dur-base) var(--ease-standard);
 }
-.agent-now__row:last-child {
+.agent-now__item:last-child .agent-now__row {
   border-bottom: 0;
 }
 .agent-now__row--stale {
@@ -212,6 +246,33 @@ function title(line: MemberActivityLine): string {
   font: inherit;
   font-size: 12px;
   cursor: pointer;
+}
+.agent-now__close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  /* 手机上手指要点得到：命中区 28px，视觉上仍是一个小 ×，靠负边距不撑高这一行。 */
+  width: 28px;
+  height: 28px;
+  margin: -6px -8px -6px 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--danger-ink);
+  cursor: pointer;
+}
+.agent-now__close:hover {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+.agent-now__close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.agent-now__close .mdi {
+  font-size: 16px;
+  line-height: 1;
 }
 .agent-now__name {
   flex: none;

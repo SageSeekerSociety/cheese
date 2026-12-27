@@ -24,6 +24,7 @@ import AgentSkillsDialog from '@/components/agents/AgentSkillsDialog.vue'
 import BaseButton from '@/components/base/BaseButton.vue'
 import ConfirmDialog from '@/components/base/ConfirmDialog.vue'
 import CheeseAvatar from '@/components/CheeseAvatar.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 import { teammateName } from '@/lib/agentNames'
 import { effortLabel, typeLabel } from '@/lib/projectAgents'
@@ -289,24 +290,26 @@ async function confirmDeactivate() {
           <span>{{ t('work.projectSettings.agents.rowEffort', { effort: effortLabel(a.configuration.effort) }) }}</span>
         </div>
 
-        <div v-if="loginPanelOpen(a)" class="agent-login mt-3" data-testid="agent-login">
-          <div v-if="loginDone.has(a.id)" class="agent-login__ok t-body">
-            <v-icon size="16" color="success">mdi-check-circle-outline</v-icon>
-            {{ t('work.projectSettings.agents.loginDone') }}
-          </div>
-          <template v-else>
-            <div v-if="loginExpired(a)" class="agent-login__bad t-body">
-              <v-icon size="16" color="error">mdi-cloud-off-outline</v-icon>
-              <strong>{{ t('work.projectSettings.agents.loginExpired') }}</strong>
+        <FoldTransition :open="loginPanelOpen(a)">
+          <div class="agent-login mt-3" data-testid="agent-login">
+            <div v-if="loginDone.has(a.id)" class="agent-login__ok t-body">
+              <v-icon size="16" color="success">mdi-check-circle-outline</v-icon>
+              {{ t('work.projectSettings.agents.loginDone') }}
             </div>
-            <p class="t-body c-muted mt-2 mb-1">{{ t('work.projectSettings.agents.loginWhy') }}</p>
-            <p class="t-body mb-1">{{ t('work.projectSettings.agents.loginHow') }}</p>
-            <pre class="agent-login__cmd">claude /login</pre>
-            <BaseButton size="sm" kind="primary" @click="reloggedIn(a)">{{
-              t('work.projectSettings.agents.loginDoneButton')
-            }}</BaseButton>
-          </template>
-        </div>
+            <template v-else>
+              <div v-if="loginExpired(a)" class="agent-login__bad t-body">
+                <v-icon size="16" color="error">mdi-cloud-off-outline</v-icon>
+                <strong>{{ t('work.projectSettings.agents.loginExpired') }}</strong>
+              </div>
+              <p class="t-body c-muted mt-2 mb-1">{{ t('work.projectSettings.agents.loginWhy') }}</p>
+              <p class="t-body mb-1">{{ t('work.projectSettings.agents.loginHow') }}</p>
+              <pre class="agent-login__cmd">claude /login</pre>
+              <BaseButton size="sm" kind="primary" @click="reloggedIn(a)">{{
+                t('work.projectSettings.agents.loginDoneButton')
+              }}</BaseButton>
+            </template>
+          </div>
+        </FoldTransition>
       </v-card>
     </div>
 
@@ -350,7 +353,7 @@ async function confirmDeactivate() {
 
 <style scoped>
 .agent-card--pulse {
-  animation: agent-card-pulse 1.6s ease-out 1;
+  animation: agent-card-pulse 1.6s var(--ease-out) 1;
 }
 @keyframes agent-card-pulse {
   0% {

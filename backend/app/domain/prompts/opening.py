@@ -26,18 +26,14 @@ from app.domain.prompts.notices import NoticeType, platform_prompt
 from app.domain.prompts.text import piece
 
 
-class IndexSectionLike(Protocol):
-    label: str
-    prefix: str
-    text: str
-
-
 class MemoryIndexLike(Protocol):
-    @property
-    def sections(self) -> Sequence[IndexSectionLike]: ...
+    """开场注入的项目共享记忆（`memory.files_store.MemoryIndex`）。"""
 
     @property
-    def warnings(self) -> Sequence[str]: ...
+    def team(self) -> str: ...
+
+    @property
+    def notes(self) -> Sequence[str]: ...
 
     def is_empty(self) -> bool: ...
 
@@ -515,11 +511,7 @@ def build_session_opening(
     elif doc is not None:
         sections["doc"] = piece("opening/doc_empty")
     if keeps_memory and memory is not None and not memory.is_empty():
-        index_text = "\n\n".join(
-            f"### {section.label}（`{section.prefix}/`）\n{section.text}"
-            for section in memory.sections
-        )
-        sections["memory"] = memory_block(index_text, list(memory.warnings))
+        sections["memory"] = memory_block(memory.team, memory.notes)
     if environment:
         # 会话开场，不是本轮：机器多大不会变；上次的清单是给「不在场的那一轮」看
         # 的，会话活着的时候它自己的历史就是答案。

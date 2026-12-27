@@ -162,11 +162,11 @@ function addNote() {
       </template>
     </div>
     <div class="qdet__bar">
-      <button v-if="next" type="button" class="qdet__primary" @click="emit('triage', next)">
+      <button v-if="next" type="button" class="qdet__primary pressable" @click="emit('triage', next)">
         {{ advanceLabel }}
       </button>
       <span class="qdet__bar-spacer" />
-      <button type="button" class="qdet__submit" :disabled="!noteDraft.trim()" @click="addNote">
+      <button type="button" class="qdet__submit pressable" :disabled="!noteDraft.trim()" @click="addNote">
         {{ t('feedback.queueDetail.submitNote') }}
       </button>
     </div>
@@ -256,7 +256,6 @@ function addNote() {
   border-top-right-radius: var(--radius-md);
   border-bottom-right-radius: var(--radius-md);
   border-bottom-left-radius: var(--radius-md);
-  transition: background-color 0.12s ease;
 }
 
 .qdet__primary:hover {
@@ -281,7 +280,6 @@ function addNote() {
   border-top-right-radius: var(--radius-md);
   border-bottom-right-radius: var(--radius-md);
   border-bottom-left-radius: var(--radius-md);
-  transition: background-color 0.12s ease;
 }
 
 .qdet__submit:hover:not(:disabled) {

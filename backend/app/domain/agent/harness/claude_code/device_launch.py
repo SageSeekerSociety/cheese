@@ -30,13 +30,21 @@ from app.domain.agent.harness.claude_code.remote_execution import (
     launch as executor_launch,
 )
 from app.domain.agent.harness.claude_code.remote_execution import release
-from app.domain.agent.harness.claude_code.runner import LAUNCH, RETIRED_ENV
+from app.domain.agent.harness.claude_code.restore import Restore
+from app.domain.agent.harness.claude_code.runner import (
+    LAUNCH,
+    RESTORE_SHA256_ENV,
+    RESTORE_SIZE_ENV,
+    RESTORE_URL_ENV,
+    RETIRED_ENV,
+)
 from app.domain.agent.harness.claude_code.session_launch import session_settings
 from app.domain.agent.launch import ExecutorLaunch, MachineLaunch, MachinePlace
 from app.domain.agent.place import (
     CLAUDE_KEYCHAIN_DIR,
     CLAUDE_LOGIN_DIR,
     CLAUDE_LOGINS_DIR,
+    LOGINS_DIR,
     OWN_LOGIN_ID,
     OWN_MODEL,
     OWN_MODEL_AUTH,
@@ -44,6 +52,7 @@ from app.domain.agent.place import (
     OWN_MODEL_KEY,
     ROOT_PLACEHOLDER,
     SEATS_DIR,
+    WORK_DIR,
     seat_name,
 )
 from app.domain.device.login_kind import FIRST_LOGIN
@@ -207,6 +216,7 @@ def launch_holes(
     ca_pem: str = "",
     resume_session_id: str | None = None,
     retired_session_id: str | None = None,
+    restore: Restore | None = None,
     project_id: str | None = None,
     launch_name: str = "",
     seat: str = "",
@@ -242,9 +252,9 @@ def launch_holes(
     the execution target and the config the client derives from it, and the
     system prompt, which differs per teammate. Two seats of one room writing
     one path is what put a room's second teammate's turn on the first one's
-    credential. Each seat has its own Claude config and skills. Only the
-    transcript directory is shared with the room, so resume, transfer and the
-    release's busy scan can still find each conversation.
+    credential. Each seat has its own Claude config and skills. The room's
+    seats share the transcript directory used by the runner to resume and
+    by ``release.stage`` to check for active sessions.
 
     ``system_prompt`` (the platform's assembled system prompt) is embedded in the
     script itself — written to the seat's ``cheese-system-prompt.md`` on the
@@ -311,16 +321,16 @@ export BUN_OPTIONS="\\"--preload=$WEBFETCH_PRELOAD\\"${{BUN_OPTIONS:+ $BUN_OPTIO
     # the platform skills are the same for every project and room on the
     # machine, so a per-session cache would only refetch them per new room.
     #
-    # Fetched with python3 (already required below) rather than curl, which
-    # not every machine has. A fetch that still fails starts the session
-    # without the skills and says so loudly in the launch log — the same
+    # Fetched with the platform's Python (already required below) rather than
+    # curl, which not every machine has. A fetch that still fails starts the
+    # session without the skills and says so loudly in the launch log — the same
     # policy as the pinned claude download above: a machine that cannot reach
     # the platform for a moment must not become one where nothing starts.
     # A screen with no CHEESE_API (a probe, a fixture) has no platform to ask.
     skill_digest = publish_session_skill_bundle(project_id)
     skill_setup = f"""{prune}
 _cache="$REAL_HOME/.cheese/skill-bundles"
-python3 - "$CLAUDE_CONFIG_DIR" "$_cache" "{skill_digest}" <<'CHEESE_SKILLS'
+"$CHEESE_PYTHON" - "$CLAUDE_CONFIG_DIR" "$_cache" "{skill_digest}" <<'CHEESE_SKILLS'
 import gzip, hashlib, json, os, sys, time, urllib.request
 config, cache, want = sys.argv[1], sys.argv[2], sys.argv[3]
 bundle = os.path.join(cache, want + ".json.gz")
@@ -426,7 +436,7 @@ printf '%s' "$CHEESE_EXECUTION_TARGET" \\
 EXECUTOR_CLIENT="$SEAT/remote-execution/client.py"
 EXECUTOR_TARGET="$SEAT/remote-target.json"
 export CHEESE_EXECUTION_CONFIG="$SEAT/remote-session/execution.json"
-CLAUDE="python3 \\"$EXECUTOR_CLIENT\\" bootstrap \\"$EXECUTOR_TARGET\\" $CLAUDE"
+CLAUDE="\\"\\$CHEESE_PYTHON\\" \\"$EXECUTOR_CLIENT\\" bootstrap \\"$EXECUTOR_TARGET\\" $CLAUDE"
 """
         execution_setup += (
             'mkdir -p "$SEAT/remote-session"\n'
@@ -448,30 +458,35 @@ ROOM_CONFIG_DIR="$HOME/.claude"
 SEAT="{seat_home}"
 export CLAUDE_CONFIG_DIR="$SEAT/.claude"
 # The session is kept to its own seat of this room
-# (`remote_execution/namespace._keep_only`): a seat's memory tree holds the
-# private memory of the person its turn answers. To its own room of the
+# (`remote_execution/namespace._keep_only`): a seat's session holds what its
+# turns were told about the people they answered. To its own room of the
 # machine, the platform half of the launch says (`CHEESE_HOMES_ROOT`).
 export CHEESE_SEATS_ROOT="$(dirname "$SEAT")"
 mkdir -p "$ROOM_CONFIG_DIR/projects" "$CLAUDE_CONFIG_DIR"
-# Conversation transcripts belong to the room for resume and transfer, while
-# settings, skills and generated instructions belong to this seat.
-if [ ! -e "$CLAUDE_CONFIG_DIR/projects" ]; then
+# Each seat keeps its own conversation transcripts, in its own config
+# directory, where its namespace keeps it (`client._seat_only`): a raw
+# transcript holds what the session was given as it was sent, a person's
+# private input among it, and the seats of a room work for different people.
+# The room's directory holds what was written before seats kept their own;
+# the runner moves a conversation it takes up again from there into the
+# seat's (`runner.adopt_room_transcripts`). A seat set up when the room's directory
+# was shared has a link to it in place of its own, which goes.
+export CHEESE_ROOM_TRANSCRIPTS="$ROOM_CONFIG_DIR/projects"
+if [ -L "$CLAUDE_CONFIG_DIR/projects" ]; then
   case "$(uname -s)" in
-    # Git Bash's `ln -s` copies where Windows withholds symlinks, and a copy
-    # would keep this seat's transcripts from the room: a junction is the link
-    # every account may make.
-    MINGW*|MSYS*|CYGWIN*) cmd //c mklink /J \\
-      "$(cygpath -w "$CLAUDE_CONFIG_DIR/projects")" \\
-      "$(cygpath -w "$ROOM_CONFIG_DIR/projects")" >/dev/null ;;
-    *) ln -s "$ROOM_CONFIG_DIR/projects" "$CLAUDE_CONFIG_DIR/projects" ;;
+    # A junction: `rmdir` removes the link and leaves what it names.
+    MINGW*|MSYS*|CYGWIN*) cmd //c rmdir \\
+      "$(cygpath -w "$CLAUDE_CONFIG_DIR/projects")" >/dev/null ;;
+    *) rm -f "$CLAUDE_CONFIG_DIR/projects" ;;
   esac
 fi
+mkdir -p "$CLAUDE_CONFIG_DIR/projects"
 export DISABLE_AUTOUPDATER=1
 # The project's models as subagent definitions (`gateway_usage.model_agents`),
 # written before claude starts: it reads its agents directory once, at start.
 # The seat's directory is the platform's, so every `model-*.md` is ours to
 # replace, and a session with none (a member's own login) is left with none.
-python3 - "$CLAUDE_CONFIG_DIR/agents" <<'CHEESE_MODEL_AGENTS'
+"$CHEESE_PYTHON" - "$CLAUDE_CONFIG_DIR/agents" <<'CHEESE_MODEL_AGENTS'
 import glob, json, os, sys
 agents = sys.argv[1]
 for stale in glob.glob(os.path.join(agents, "model-*.md")):
@@ -533,7 +548,7 @@ if [ ! -x "$_pin" ] && [ -n "${{CHEESE_API:-}}" ]; then
     # download cut off — here, in a room, or by the desktop app fetching it
     # ahead — is continued rather than restarted, checked against the digest
     # the platform names, and one install at a time on the machine.
-    if python3 - "${{CHEESE_API%/}}/connector/claude/{pinned_version}/$_cplat/claude$_cexe" \\
+    if "$CHEESE_PYTHON" - "${{CHEESE_API%/}}/connector/claude/{pinned_version}/$_cplat/claude$_cexe" \\
         "$_pin" "{pinned_version}" <<'CHEESE_EXECUTOR_DOWNLOAD'
 {installer}
 try:
@@ -565,6 +580,9 @@ if [ -z "$CLAUDE_V" ] || [ "$(printf '%s\\n%s\\n' "{pinned_version}" "$CLAUDE_V"
 {pinned_version}, and the platform's pinned build is not at $_pin." >&2
   exit 1
 fi
+# The bootstrap holds the same binary to the exact pin, and is handed this
+# answer instead of starting it a second time to ask (`client.CLAUDE_CHECKED`).
+export CHEESE_CLAUDE_CHECKED="$CLAUDE_V $CLAUDE_BIN"
 CLAUDE="\\"$CLAUDE_BIN\\"{claude_args}"
 # The platform system prompt (written beside the seat's base settings). The path is
 # embedded QUOTED so a home dir with spaces survives the runner's `sh -c`.
@@ -581,18 +599,54 @@ case "$CLAUDE_STATE" in
 esac
 mkdir -p "$CLAUDE_STATE"
 chmod 700 "$CLAUDE_STATE"
-CLAUDE_ARTIFACT="$(python3 - "$CLAUDE_STATE" <<'CLAUDERUNNER'
-import base64, hashlib, os, sys, tempfile
+# Every runner's state on the machine is under one root, and its journal
+# records what its session's tools read, a seat's memory among it: the session
+# is kept to its own (`remote_execution/namespace`).
+CHEESE_RUNNERS_ROOT="$REAL_HOME/{ROOT_PLACEHOLDER}/harness"
+case "$CLAUDE_STATE" in
+  "$CHEESE_RUNNERS_ROOT/"*)
+    export CHEESE_RUNNERS_ROOT CHEESE_RUNNER_STATE="$CLAUDE_STATE" ;;
+esac
+# The runner is unpacked, not run from its archive: Python keeps no compiled
+# modules for a zip, so every start compiled the runner again, about half of
+# its start. Unpacked into a directory named by the archive's digest, it is
+# compiled once per release and machine, and Python keeps that beside it.
+CLAUDE_ARTIFACT="$("$CHEESE_PYTHON" - "$CLAUDE_STATE" <<'CLAUDERUNNER'
+import base64, hashlib, io, shutil, sys, tempfile, zipfile
 from pathlib import Path
 state = Path(sys.argv[1])
 archive = base64.b64decode("{archive}", validate=True)
+with zipfile.ZipFile(io.BytesIO(archive)) as unpacked:
+    members = {{name: unpacked.read(name) for name in unpacked.namelist()}}
 # A new deployment never overwrites the modules a live runner is already using.
-artifact = state / f"runner-{{hashlib.sha256(archive).hexdigest()}}.pyz"
-if not artifact.exists():
-    with tempfile.NamedTemporaryFile(dir=state, delete=False) as output:
-        output.write(archive)
-    os.replace(output.name, artifact)
-print(artifact, end="")
+runner = state / f"runner-{{hashlib.sha256(archive).hexdigest()}}"
+
+
+def intact(folder):
+    # Every module as shipped: a file deleted or changed on the machine is a
+    # runner that would fail, or run something else, halfway through a session.
+    try:
+        return all((folder / n).read_bytes() == b for n, b in members.items())
+    except OSError:
+        return False
+
+
+if not intact(runner):
+    # Unpacked aside and moved into place whole, so a launch beside this one
+    # sees no runner or all of it. A damaged one is left where it is, since a
+    # runner may still be using it, and this launch runs from its own copy.
+    fresh = Path(tempfile.mkdtemp(dir=state, prefix=runner.name + "."))
+    for name, content in members.items():
+        (fresh / name).parent.mkdir(parents=True, exist_ok=True)
+        (fresh / name).write_bytes(content)
+    try:
+        fresh.rename(runner)
+    except OSError:
+        if intact(runner):
+            shutil.rmtree(fresh, ignore_errors=True)
+        else:
+            runner = fresh
+print(runner, end="")
 CLAUDERUNNER
 )"
 # The command reaches the runner in its environment: it is a shell string, and
@@ -600,7 +654,7 @@ CLAUDERUNNER
 export CHEESE_CLAUDE_COMMAND="$CLAUDE"
 # Its own stderr is kept: a runner that fails on the way up takes the pane with
 # it, and this file is then the only record of why.
-CLAUDE_RUNNER="python3 -I -S \\"$CLAUDE_ARTIFACT\\" --state \\"$CLAUDE_STATE\\" \\
+CLAUDE_RUNNER="\\"\\$CHEESE_PYTHON\\" -I -S \\"$CLAUDE_ARTIFACT\\" --state \\"$CLAUDE_STATE\\" \\
   2>>\\"$CLAUDE_STATE/runner.log\\""
 """
         return configure, prepare
@@ -640,6 +694,12 @@ CLAUDE_RUNNER="python3 -I -S \\"$CLAUDE_ARTIFACT\\" --state \\"$CLAUDE_STATE\\" 
         # The conversation the platform no longer continues: the runner does
         # not take it up from its own record either (``runner.start``).
         env[RETIRED_ENV] = retired_session_id
+    if restore is not None:
+        # The offered conversation as the platform rebuilt it, which the
+        # runner lays down before it resumes it (``runner.start``).
+        env[RESTORE_URL_ENV] = restore.url
+        env[RESTORE_SHA256_ENV] = restore.sha256
+        env[RESTORE_SIZE_ENV] = str(restore.size)
     if launch_name:
         # Which start of the runner this is, so a wait on it reads only what
         # this start left in the runner's log (``runner.LAUNCH``).
@@ -670,9 +730,10 @@ cheese_launch_phase credentials_selected
     # What a running session is compared against: the whole launch, written
     # without the two things that are not the platform's. The system prompt is
     # the room's and is rebuilt every turn; a live session keeps the one it
-    # started with. The resume offer and the retired conversation name the
-    # conversation, which a relaunch continues or replaces by its own rule
-    # (``ClaudeCodeDriver.launch``), and the launch name is new on every turn.
+    # started with. The resume offer, the retired conversation and the
+    # restore name the conversation, which a relaunch continues or replaces by
+    # its own rule (``ClaudeCodeDriver.launch``), and the launch name is new on
+    # every turn.
     # The helpers a
     # release puts into a running session are left out too, since changing
     # one is a release and not a relaunch, and so is the installer of the
@@ -687,7 +748,15 @@ cheese_launch_phase credentials_selected
     fixed_env = {
         k: v
         for k, v in env.items()
-        if k not in ("CHEESE_RESUME_SESSION", RETIRED_ENV, LAUNCH)
+        if k
+        not in (
+            "CHEESE_RESUME_SESSION",
+            RETIRED_ENV,
+            LAUNCH,
+            RESTORE_URL_ENV,
+            RESTORE_SHA256_ENV,
+            RESTORE_SIZE_ENV,
+        )
     }
     contract = hashlib.sha256(
         json.dumps(
@@ -714,7 +783,22 @@ cheese_launch_phase credentials_selected
 # room's HOME it finds no keychain and the session is not logged in. The
 # `security` the session finds runs with the machine's HOME, so the session's
 # own HOME stays the room's. An agent's own `security` reaches the owner's
-# keychain the same way, which its owner's machine already lets it do.
+# keychain the same way, which its owner's machine already lets it do. It is
+# the seat's: it names this seat's login, and the room's sandbox, which shares
+# the room's HOME, can neither see nor replace what is in a seat
+# (`confinement.SEATS`), and it goes first on the session's PATH
+# (`SESSION_PATH`). It runs on the machine's own search path (`REAL_PATH`), as
+# this block does, which never holds the room's `$HOME/.cheese`: the room's
+# sandbox can write that, and a `security`, or any other program, put there
+# would run as the machine's owner. The one other `security` it may run is
+# the one the connector put in a moved login (`CLAUDE_KEYCHAIN_DIR`), under
+# the machine's home, where no room's sandbox can write.
+#
+# Unless its session holds the machine whole, the session is kept to its own
+# room, seat and runner state, and of the machine's logins and the checkouts
+# kept there, to its own login and nothing else; of its owner's home, to what
+# it runs on (`client._seat_only`, `remote_execution/namespace._keep_own`). On
+# Linux the bubblewrap cheesehost placed makes its namespace.
 #
 _OWN_LOGIN_CREDENTIALS = f"""\
 unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL
@@ -723,18 +807,27 @@ case "${{{OWN_LOGIN_ID}:?which login this session signs in with}}" in
   *) OWN_LOGIN="$REAL_HOME/{ROOT_PLACEHOLDER}/{CLAUDE_LOGINS_DIR}/${OWN_LOGIN_ID}" ;;
 esac
 export CLAUDE_SECURESTORAGE_CONFIG_DIR="$OWN_LOGIN"
+export CHEESE_LOGINS_ROOT="$REAL_HOME/{ROOT_PLACEHOLDER}/{LOGINS_DIR}"
+export CHEESE_WORKS_ROOT="$REAL_HOME/{ROOT_PLACEHOLDER}/{WORK_DIR}"
+export CHEESE_OWNER_HOME="$REAL_HOME"
 [ -n "${{USER:-}}" ] || export USER="$(id -un)"
+if [ "$(uname -s)" = Linux ]; then
+  export CHEESE_SESSION_BWRAP="$REAL_HOME/{ROOT_PLACEHOLDER}/runtime/bubblewrap/bwrap"
+fi
 if [ "$(uname -s)" = Darwin ] && _security="$(command -v security)"; then
   if [ -x "$OWN_LOGIN/{CLAUDE_KEYCHAIN_DIR}/security" ]; then
     _security="$OWN_LOGIN/{CLAUDE_KEYCHAIN_DIR}/security"
   fi
-  mkdir -p "$HOME/.cheese/keychain"
-  cat > "$HOME/.cheese/keychain/security" <<KEYCHAIN
-#!/bin/sh
-HOME='$REAL_HOME' exec '$_security' "\\$@"
-KEYCHAIN
-  chmod +x "$HOME/.cheese/keychain/security"
-  export PATH="$HOME/.cheese/keychain:$PATH"
+  mkdir -p "$SEAT/keychain"
+  # The wrapper is read as shell, and a machine's paths may hold any
+  # character (`Developer's Tools`): each value is written single-quoted, with
+  # its own quotes as '\\''.
+  _quoted() {{ printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\\\\\''/g")"; }}
+  printf '#!/bin/sh\\nHOME=%s PATH=%s exec %s "$@"\\n' \\
+    "$(_quoted "$REAL_HOME")" "$(_quoted "$REAL_PATH")" "$(_quoted "$_security")" \\
+    > "$SEAT/keychain/security"
+  chmod +x "$SEAT/keychain/security"
+  SESSION_PATH="$SEAT/keychain${{SESSION_PATH:+:$SESSION_PATH}}"
 fi
 if [ -n "${{{OWN_MODEL}:-}}" ]; then export ANTHROPIC_MODEL="${{{OWN_MODEL}}}"; fi
 unset {OWN_MODEL}
@@ -789,6 +882,9 @@ class ClaudeLaunch:
     resume_session_id: str | None = None
     # The conversation the platform no longer continues (``RETIRED_ENV``).
     retired_session_id: str | None = None
+    # The offered conversation as the platform rebuilt it from its record,
+    # laid down before it is resumed (``RESTORE_URL_ENV``).
+    restore: Restore | None = None
     # Names this start of the runner (``runner.LAUNCH``); new on every turn,
     # so it is never part of what a live session is compared against.
     launch_name: str = ""
@@ -806,6 +902,7 @@ class ClaudeLaunch:
             # about the conversation, so every launch offers to continue it.
             resume_session_id=self.resume_session_id,
             retired_session_id=self.retired_session_id,
+            restore=self.restore,
             launch_name=self.launch_name,
         )
 
@@ -816,6 +913,7 @@ def on_machine(
     system_prompt: str,
     resume_session_id: str | None,
     retired_session_id: str | None = None,
+    restore: Restore | None = None,
     launch_name: str = "",
 ) -> MachineLaunch:
     """Claude Code, now that a machine has said where and what this room is.
@@ -830,6 +928,7 @@ def on_machine(
         ca_pem=place.ca_pem,
         resume_session_id=resume_session_id,
         retired_session_id=retired_session_id,
+        restore=restore,
         project_id=place.project_id,
         launch_name=launch_name,
         # Which seat this session is: the agent the place was opened for, in

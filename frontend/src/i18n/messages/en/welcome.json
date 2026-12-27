@@ -19,156 +19,12 @@
     "highschool": "In high school",
     "highschoolHint": "High-school student"
   },
-  "task": {
-    "q": "What would you like to get done first?",
-    "why": "Pick one, or write your own. It becomes your first project.",
-    "own": "Or write your own",
-    "files": "Drop the files you will need here, or click to choose (optional)",
-    "filesNote": "The files go to your AI teammate with your first task.",
-    "ownPlan": "Show me a plan first, and start once I confirm.",
-    "ownPlaceholder": "For example: turn this term's lecture notes into a revision outline"
-  },
-  "tasks": {
-    "student": {
-      "report": {
-        "label": "Write a course report or paper draft",
-        "hint": "Outline first, then the full text",
-        "name": "Course report",
-        "text": "Write a course report for me. Show me the outline first, and write it in full once I confirm. The topic and requirements are: "
-      },
-      "project": {
-        "label": "Build a course project",
-        "hint": "Web page, program, small tool",
-        "name": "Course project",
-        "text": "Build a course project for me and give me a preview I can open when it is done. Show me how you plan to do it first, and start once I confirm. What I need to build is: "
-      },
-      "review": {
-        "label": "Make revision notes",
-        "hint": "Slides and notes into an outline",
-        "name": "Revision notes",
-        "text": "Turn my slides and notes into a revision outline with key points and worked examples. Show me the structure first, and write it in full once I confirm. The course is: "
-      },
-      "group": {
-        "label": "Split up group work",
-        "hint": "Tasks and a schedule",
-        "name": "Group assignment",
-        "text": "Break our group assignment into tasks we can act on, with a suggested split and a schedule. Show me how you would break it down first. The assignment is: "
-      }
-    },
-    "teacher": {
-      "assignment": {
-        "label": "Set an assignment",
-        "hint": "Task, requirements, rubric",
-        "name": "Assignment design",
-        "text": "Design an assignment for me with the task, submission requirements and a grading rubric. Show me the idea first, and write it in full once I confirm. The course and topic are: "
-      },
-      "slides": {
-        "label": "Organise course materials",
-        "hint": "Handouts, outlines, examples",
-        "name": "Course handout",
-        "text": "Turn my material into a handout with key points and worked examples per section. Show me the structure first, and write it in full once I confirm. The lesson is about: "
-      },
-      "feedback": {
-        "label": "Draft feedback on work",
-        "hint": "Feedback against a rubric",
-        "name": "Assignment feedback",
-        "text": "Draft feedback on the submissions against the rubric. Show me how you plan to grade first, and write each one once I confirm. The rubric is: "
-      },
-      "course": {
-        "label": "Catalogue course materials",
-        "hint": "One line per file",
-        "name": "Course materials",
-        "text": "Organise the course materials into a catalogue with one line on each. Show me the categories first, and organise them once I confirm. The course is: "
-      }
-    },
-    "office": {
-      "doc": {
-        "label": "Write a document or notice",
-        "hint": "Summary, proposal, notice",
-        "name": "Work document",
-        "text": "Write a document for me. Show me the outline first, and write it in full once I confirm. What I need is: "
-      },
-      "table": {
-        "label": "Clean up spreadsheet data",
-        "hint": "Totals, checks, charts",
-        "name": "Data cleanup",
-        "text": "Clean up the spreadsheet and sum it up clearly. Tell me how you plan to handle it first, and start once I confirm. What I need is: "
-      },
-      "tool": {
-        "label": "Build a small tool",
-        "hint": "Web page, form, mini app",
-        "name": "Small tool",
-        "text": "Build a small web tool for me and give me a preview I can open when it is done. Show me the page structure first, and start once I confirm. It should: "
-      },
-      "plan": {
-        "label": "Plan a project and split the work",
-        "hint": "Tasks, owners, dates",
-        "name": "Project plan",
-        "text": "Break this into tasks we can act on, with a suggested split of the work and a schedule. Show me how you would break it down first. The work is: "
-      }
-    },
-    "research": {
-      "survey": {
-        "label": "Literature review",
-        "hint": "A survey with sources",
-        "name": "Literature review",
-        "text": "Find the relevant literature, cite your sources, and write it up as a survey. Show me the outline first, and write it in full once I confirm. The research question is: "
-      },
-      "data": {
-        "label": "Analyse data",
-        "hint": "Clean, summarise, plot",
-        "name": "Data analysis",
-        "text": "Analyse the data and give me the statistics and plots. Tell me how you plan to analyse it first, and start once I confirm. What I want to know is: "
-      },
-      "section": {
-        "label": "Write a section of a paper",
-        "hint": "Introduction, method, related work",
-        "name": "Paper writing",
-        "text": "Write a section of my paper. Show me the outline first, and write it in full once I confirm. The section is: "
-      },
-      "reproduce": {
-        "label": "Reproduce some code",
-        "hint": "Get a paper or repo running",
-        "name": "Reproduction",
-        "text": "Reproduce some code for me and tell me the results once it runs. Show me how you plan to do it first, and start once I confirm. What to reproduce: "
-      }
-    },
-    "general": {
-      "tidy": {
-        "label": "Tidy up or rewrite a document",
-        "hint": "Slides, articles, reports, spreadsheets",
-        "name": "Document cleanup",
-        "text": "Tidy up or rewrite my material. Show me how you plan to change it first, and start once I confirm. What I want is: "
-      },
-      "research": {
-        "label": "Research a topic into a report",
-        "hint": "With sources, ready to download",
-        "name": "Research",
-        "text": "Look up the material for me, cite your sources, and write it up as a report. Show me the outline first, and write it in full once I confirm. What I want to understand is: "
-      },
-      "build": {
-        "label": "Build a web page or small tool",
-        "hint": "Open the preview when it is done",
-        "name": "Small tool",
-        "text": "Build a web page for me and give me a preview I can open when it is done. Show me the page structure first, and start once I confirm. What I want to build is: "
-      },
-      "plan": {
-        "label": "Break down a goal and split the work",
-        "hint": "Tasks, owners, dates",
-        "name": "Project plan",
-        "text": "Break my goal into tasks I can act on, with a suggested split of the work and a schedule. Show me how you would break it down first. My goal is: "
-      }
-    }
-  },
   "preview": {
     "title": "Your project",
-    "brief": "Brief",
-    "files": "Files",
     "members": "Members",
     "about": "Knows that",
     "hint": "Each answer adds to this card. The project is made only when you confirm on the last step.",
     "nameFallback": "{name}'s project",
-    "listSep": ", ",
     "aboutSep": ", ",
     "aboutLine": "{name}: {about}"
   },
@@ -176,7 +32,6 @@
   "back": "Back",
   "skipAll": "Skip the guide",
   "exit": "Leave the guide",
-  "finish": "Create project",
   "finishing": "Creating…",
   "failed": "The project was not created: {reason}",
   "tour": {
@@ -232,38 +87,33 @@
     }
   },
   "starter": {
-    "q": "Start with a starter task",
-    "why": "Everything it needs is ready. Your AI teammate walks you through it in about ten minutes, with one preview and one round of changes on the way. What you make is yours, and you can swap in your own content.",
+    "q": "Pick a task in the Starters space",
+    "why": "There is a Starters space with four tasks. The first three come with everything they need, and your AI teammate walks you through one in about ten minutes, with a preview and one round of changes on the way. The fourth is for something of your own. Have a look and take one.",
     "recommended": "Suggested",
     "yields": "You get: {what}",
-    "take": "Take this one",
-    "own": "Write my own first task",
-    "back": "Take a starter task",
-    "request": "The requirements for this starter are in the project brief, and the materials are in the task folder of the library. Start with a three-line plan and a few styles for me to pick from.",
     "web": {
       "label": "Build an event page",
       "hint": "One web page for a campus tech talk: time and place, speakers, schedule, sign-up button",
-      "yields": "a web page you can open and share",
-      "name": "Starter: event page",
-      "brief": "Build a one-page site for a campus tech talk",
-      "files": "Event details"
+      "yields": "a web page you can open and share"
     },
     "slides": {
       "label": "Turn a term report into slides",
       "hint": "Make a teaching team's term report into about 8 consistent slides",
-      "yields": "a .pptx deck",
-      "name": "Starter: report slides",
-      "brief": "Turn a teaching team's term report into slides",
-      "files": "Term report, data table"
+      "yields": "a .pptx deck"
     },
     "lesson": {
       "label": "Make an interactive worked problem",
       "hint": "Explain a projectile-motion problem: step-by-step, a draggable trajectory, three variations",
-      "yields": "an interactive lesson page",
-      "name": "Starter: projectile motion",
-      "brief": "Make an interactive page explaining a projectile-motion problem",
-      "files": "Problem and worked solution"
+      "yields": "an interactive lesson page"
     },
-    "hint": "Nothing is made until you click Take this one; the materials and credits come with the task."
+    "hint": "Go to the Starters space and it stays in your sidebar. A project is made only when you start a task on its page.",
+    "go": "Go to the Starters space",
+    "space": "Starters",
+    "list": "Tasks in the Starters space",
+    "own": {
+      "label": "Write my own first task",
+      "hint": "Skip the ready-made tasks: hand your AI teammate something you want done; it shows you a plan first",
+      "yields": "whatever you decide"
+    }
   }
 }

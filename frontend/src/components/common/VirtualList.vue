@@ -67,6 +67,8 @@ import {
 } from 'vue'
 import { Virtualizer } from 'virtua/vue'
 
+import { pinLeaving } from '@/utils/motion'
+
 import { VIRTUAL_LIST_THRESHOLD } from '@/lib/virtualList'
 
 /** virtua 的组件类型声明的是一段「构造签名」（`new <T>(props) => 实例`），喂给 `h()` 会被
@@ -281,7 +283,11 @@ export default defineComponent({
       if (!virtualized.value) {
         const rows = plainRows()
         return props.transition
-          ? h(TransitionGroup, { key: props.transitionKey, name: props.transition }, { default: () => rows })
+          ? h(
+              TransitionGroup,
+              { key: props.transitionKey, name: props.transition, onBeforeLeave: pinLeaving },
+              { default: () => rows }
+            )
           : rows
       }
       // 走到这儿 `scrollParent` 一定在（`virtualized` 把它算进了条件）。

@@ -3,6 +3,8 @@ import type { StatsDays } from '@/lib/adminStats'
 
 import { useI18n } from 'vue-i18n'
 
+import SlidingMark from '@/components/motion/SlidingMark.vue'
+
 // 统计页页头右边那两样：统计窗口 7/30/90 和更新时间戳。标题由页面交给 `AdminPage`。
 defineProps<{
   /** 这一类的数有「过去 N 天」这个说法吗（性能读进程内存、集成是存量）。 */
@@ -29,6 +31,7 @@ const { t } = useI18n()
                换成那个组件：e2e 是按 `getByRole('button', { name: '30 天' })` 点它的
                （`AdminTabs` 渲染的是 `role="tab"`），换组件就得连 e2e 一起改。 -->
   <div v-if="windowed" class="ad__wintabs" role="group" :aria-label="t('feedback.dashboard.window.switchAria')">
+    <SlidingMark class="ad__winmark" />
     <button
       type="button"
       class="ad__wintab"
@@ -78,6 +81,7 @@ const { t } = useI18n()
    正文版（13.5px）；激活 = 墨色 + 2px 下划线，未激活 = 灰。整页没有框状切换钮。 */
 
 .ad__wintabs {
+  position: relative;
   display: inline-flex;
   flex: 0 0 auto;
   gap: 4px;
@@ -98,26 +102,17 @@ const { t } = useI18n()
   font-weight: 600;
   line-height: var(--lh-12);
   cursor: pointer;
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 
-.ad__wintab::after {
-  position: absolute;
+.ad__wintabs .ad__winmark::after {
   right: 8px;
-  bottom: 0;
   left: 8px;
-  height: 2px;
-  background: var(--ink);
-  opacity: 0;
-  content: '';
 }
 
 .ad__wintab--on {
   color: var(--ink);
   font-weight: 600;
-}
-
-.ad__wintab--on::after {
-  opacity: 1;
 }
 
 @media (hover: hover) and (pointer: fine) {

@@ -140,8 +140,8 @@ const { t } = useI18n()
   border: 1px solid rgba(var(--v-border-color), 0.12);
   background-color: var(--surface);
   transition:
-    border-color 0.2s ease,
-    background-color 0.2s ease;
+    border-color var(--dur-quick) var(--ease-standard),
+    background-color var(--dur-quick) var(--ease-standard);
 }
 
 .privacy-usage-card:hover {

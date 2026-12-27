@@ -8,6 +8,8 @@ import type { FileRow } from '../../lib/changesTree'
 
 import { nextTick, ref, watch } from 'vue'
 
+import FoldChevron from '@/components/motion/FoldChevron.vue'
+import SwapIcon from '@/components/motion/SwapIcon.vue'
 import { t } from '@/i18n'
 
 const props = defineProps<{
@@ -55,12 +57,12 @@ watch(
         :title="row.path"
         @click="emit('toggle-dir', row.path)"
       >
-        <v-icon size="13" class="c-muted">
-          {{ props.collapsedDirs.has(row.path) ? 'mdi-chevron-right' : 'mdi-chevron-down' }}
-        </v-icon>
-        <v-icon size="13" class="me-1 c-muted">
-          {{ props.collapsedDirs.has(row.path) ? 'mdi-folder-outline' : 'mdi-folder-open-outline' }}
-        </v-icon>
+        <FoldChevron size="13" :open="!props.collapsedDirs.has(row.path)" class="c-muted" />
+        <SwapIcon
+          size="13"
+          :icon="props.collapsedDirs.has(row.path) ? 'mdi-folder-outline' : 'mdi-folder-open-outline'"
+          class="me-1 c-muted"
+        />
         <span class="file-item__name">{{ row.name }}</span>
       </button>
       <!-- file row: name, and how much this topic changed in it -->
@@ -109,6 +111,7 @@ watch(
   background: transparent;
   cursor: pointer;
   color: var(--text);
+  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 .file-item--dir .file-item__name {
   font-weight: 500;

@@ -35,6 +35,7 @@ import DocBubble from './DocBubble.vue'
 import DocKeyboardBar from './DocKeyboardBar.vue'
 import DocSlashMenu from './DocSlashMenu.vue'
 
+import SwapIcon from '@/components/motion/SwapIcon.vue'
 import { t } from '@/i18n'
 
 const props = withDefaults(
@@ -81,6 +82,8 @@ const emit = defineEmits<{
 interface CommentCta {
   top: number
   left: number
+  /** 上面放不下，摆在选中的字下面：从上沿长出来。 */
+  below?: boolean
   quote: string
   editor: CoreEditor
   doc: PMNode
@@ -176,7 +179,7 @@ function positionCta() {
     const x = Math.max(left + 4, Math.min((a.left + h.right) / 2 - tw / 2, right - tw - 4))
     const above = Math.min(a.top, h.top) - th - 6
     const y = Math.max(top + 4, Math.min(above >= top + 4 ? above : Math.max(a.bottom, h.bottom) + 6, bottom - th - 4))
-    commentCta.value = { ...cta, left: x - wr.left, top: y - wr.top }
+    commentCta.value = { ...cta, left: x - wr.left, top: y - wr.top, below: y > above }
   } catch {
     commentCta.value = null
   }
@@ -610,12 +613,16 @@ defineExpose({ onHover, onEdited })
 
 <template>
   <!-- 选中文字后的浮条：贴着选区，跟着正文滚。 -->
-  <Transition name="doc-comment-cta">
+  <Transition name="m-pop">
     <div
       v-if="commentCta && !(touch && editable)"
       ref="toolbar"
       class="doc-comment-cta"
-      :style="{ top: `${commentCta.top}px`, left: `${commentCta.left}px` }"
+      :style="{
+        top: `${commentCta.top}px`,
+        left: `${commentCta.left}px`,
+        transformOrigin: commentCta.below ? 'top' : 'bottom',
+      }"
     >
       <DocBubble
         :editor="commentCta.editor"
@@ -654,7 +661,7 @@ defineExpose({ onHover, onEdited })
      clientRect), wrap-relative like the other overlays. Keyboard
      (↑↓/Enter/Esc) is handled in the suggestion plugin; the mouse
      path routes through the same command(). -->
-  <Transition name="doc-menu">
+  <Transition name="m-pop">
     <!-- eslint-disable-next-line vuejs-accessibility/mouse-events-have-key-events -- `hover` is DocSlashMenu's own event, which it also fires when an item takes focus -->
     <DocSlashMenu
       v-if="slashMenu"
@@ -668,41 +675,41 @@ defineExpose({ onHover, onEdited })
   <!-- Code-block hover toolbar: ONE right-anchored flex bar
      ([language ∨][copy]) growing leftward — the two controls can
      no longer overlap however long the language name gets. -->
-  <div v-if="codeCopy" class="doc-codebar" :style="{ top: `${codeCopy.top}px`, left: `${codeCopy.right}px` }">
-    <div v-if="editable" class="doc-codelang">
-      <button type="button" class="doc-codelang__chip" @click="codeLangOpen = !codeLangOpen">
-        {{ currentCodeLang() }}
-        <v-icon size="12">mdi-chevron-down</v-icon>
+  <Transition name="m-fade">
+    <div v-if="codeCopy" class="doc-codebar" :style="{ top: `${codeCopy.top}px`, left: `${codeCopy.right}px` }">
+      <div v-if="editable" class="doc-codelang">
+        <button type="button" class="doc-codelang__chip" @click="codeLangOpen = !codeLangOpen">
+          {{ currentCodeLang() }}
+          <v-icon size="12">mdi-chevron-down</v-icon>
+        </button>
+        <Transition name="m-pop">
+          <div v-if="codeLangOpen" class="doc-menu doc-codelang__menu" role="menu">
+            <button
+              v-for="l in CODE_LANGS"
+              :key="l"
+              type="button"
+              role="menuitemradio"
+              :aria-checked="l === currentCodeLang()"
+              class="doc-menu__item doc-codelang__item"
+              @click="setCodeBlockLang(l)"
+            >
+              {{ l }}
+            </button>
+          </div>
+        </Transition>
+      </div>
+      <button
+        type="button"
+        class="doc-codecopy pressable pressable--icon"
+        :class="{ 'doc-codecopy--done': codeCopy.done }"
+        :title="codeCopy.done ? t('work.room.doc.copied') : t('work.room.doc.copyCode')"
+        @mousedown.prevent
+        @click="copyCodeBlock"
+      >
+        <SwapIcon size="14" :icon="codeCopy.done ? 'mdi-check' : 'mdi-content-copy'" />
       </button>
-      <Transition name="doc-menu">
-        <div v-if="codeLangOpen" class="doc-menu doc-codelang__menu" role="menu">
-          <button
-            v-for="l in CODE_LANGS"
-            :key="l"
-            type="button"
-            role="menuitemradio"
-            :aria-checked="l === currentCodeLang()"
-            class="doc-menu__item doc-codelang__item"
-            @click="setCodeBlockLang(l)"
-          >
-            {{ l }}
-          </button>
-        </div>
-      </Transition>
     </div>
-    <button
-      type="button"
-      class="doc-codecopy"
-      :class="{ 'doc-codecopy--done': codeCopy.done }"
-      :title="codeCopy.done ? t('work.room.doc.copied') : t('work.room.doc.copyCode')"
-      @mousedown.prevent
-      @click="copyCodeBlock"
-    >
-      <v-icon size="14">
-        {{ codeCopy.done ? 'mdi-check' : 'mdi-content-copy' }}
-      </v-icon>
-    </button>
-  </div>
+  </Transition>
   <!-- Real block handles: 拆出子话题、拖动重排、在下方插入一块。
      Only in edit mode. -->
   <DragHandle v-if="editor && editable" :editor="editor" :on-node-change="onDocNodeChange" class="doc-handle">
@@ -735,7 +742,7 @@ defineExpose({ onHover, onEdited })
     </span>
   </DragHandle>
   <Teleport to="body">
-    <Transition name="doc-menu">
+    <Transition name="m-pop">
       <div
         v-if="blockMenu"
         class="doc-menu doc-block-menu"
@@ -768,21 +775,6 @@ defineExpose({ onHover, onEdited })
 </template>
 
 <style scoped>
-.doc-comment-cta-enter-active {
-  transition:
-    opacity var(--dur-base) var(--ease-out),
-    transform var(--dur-base) var(--ease-out);
-}
-.doc-comment-cta-leave-active {
-  transition: opacity var(--dur-quick) var(--ease-in);
-}
-.doc-comment-cta-enter-from {
-  opacity: 0;
-  transform: translateY(4px);
-}
-.doc-comment-cta-leave-to {
-  opacity: 0;
-}
 /* 浮条的外框：只管摆在哪儿，样子在 DocBubble 里。 */
 .doc-comment-cta {
   position: absolute;
@@ -899,6 +891,7 @@ defineExpose({ onHover, onEdited })
   position: absolute;
   top: calc(100% + 4px);
   right: 0;
+  transform-origin: top right;
   min-width: 140px;
   max-height: 260px;
   overflow-y: auto;
@@ -924,7 +917,8 @@ defineExpose({ onHover, onEdited })
   cursor: pointer;
   transition:
     color var(--dur-quick) var(--ease-standard),
-    border-color var(--dur-quick) var(--ease-standard);
+    border-color var(--dur-quick) var(--ease-standard),
+    transform var(--dur-quick) var(--ease-out);
 }
 .doc-codecopy:hover {
   color: var(--ink);

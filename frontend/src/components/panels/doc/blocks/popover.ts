@@ -39,8 +39,8 @@ export function popoverAt(anchor: DOMRect, el: HTMLElement, onClose?: () => void
   const top = below + height > window.innerHeight - 8 ? Math.max(8, anchor.top - height - 4) : below
   el.style.left = `${left + window.scrollX}px`
   el.style.top = `${top + window.scrollY}px`
-  // Opened above its anchor: it comes in from below.
-  if (top < anchor.top) el.style.setProperty('--doc-menu-from', '4px')
+  // It grows out of the anchor: from its bottom edge when it opened above.
+  el.style.transformOrigin = `${anchor.left - left}px ${top < anchor.top ? '100%' : '0'}`
   const away = (e: MouseEvent) => {
     if (!el.contains(e.target as Node)) close()
   }

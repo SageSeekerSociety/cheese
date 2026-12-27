@@ -41,11 +41,28 @@ vi.mock('vuetify-sonner', () => ({
   toast: { success: vi.fn(), error: (...a: unknown[]) => toastError(...a), warning: vi.fn() },
 }))
 
-vi.mock('vue-router', () => ({ useRoute: () => ({ params: { spaceId: '11' } }) }))
+const joinedTasks = vi.fn()
+const taskDetail = vi.fn()
+const push = vi.fn()
+
+vi.mock('vue-router', () => ({
+  useRoute: () => ({ params: { spaceId: '11' } }),
+  useRouter: () => ({ push }),
+}))
+
+vi.mock('@/api/taskBoard', () => ({
+  TaskBoardApi: {
+    joined: (...a: unknown[]) => joinedTasks(...a),
+    detail: (...a: unknown[]) => taskDetail(...a),
+  },
+}))
+
+// 这一页的推送（实时分析）在用例里由 `pushLearningLive` 手动叫：不开真连接。
+vi.mock('@/lib/learningLive', () => import('@/test/fakeLearningLive'))
 
 import MyLearningInsightPage from './MyLearningInsight.vue'
 
-import i18n, { setLocale } from '@/i18n'
+import i18n, { setLocale, t } from '@/i18n'
 
 function insight(overrides: Partial<MyLearningInsight> = {}): MyLearningInsight {
   return {
@@ -78,6 +95,7 @@ function insight(overrides: Partial<MyLearningInsight> = {}): MyLearningInsight 
     frequentQuestions: [
       { knowledgePointId: 1, knowledgePointName: '相关子查询', kind: 'concept', count: 4, example: '怎么引用外层的列' },
     ],
+    realtime: { state: 'live', callsToday: 5, dailyCalls: 2000 },
     sources: { messagesRead: 12, tasks: [{ taskId: 3, name: '第 3 题', messagesRead: 12 }] },
     ...overrides,
   }
@@ -121,6 +139,8 @@ describe('我的学习洞察', () => {
     setLocale('zh-CN')
     vi.stubGlobal('visualViewport', new EventTarget())
     readMyLearningPractice.mockResolvedValue(overview())
+    joinedTasks.mockResolvedValue([])
+    taskDetail.mockResolvedValue({ task: { space: { id: 11 } } })
   })
 
   afterEach(() => {
@@ -241,6 +261,14 @@ describe('我的学习洞察', () => {
     await waitFor(() => expect(readMyLearningInsight).toHaveBeenCalledTimes(2))
   })
 
+  it('今天实时分析到上限：这一页写明「今天实时分析到上限，明早统一更新」', async () => {
+    readMyLearningInsight.mockResolvedValue(
+      insight({ realtime: { state: 'capped', callsToday: 1800, dailyCalls: 2000 } })
+    )
+    mount()
+    await screen.findByText(t('spaces.learningAnalysis.insight.realtime.capped'))
+  })
+
   it('复习提醒：到期的再做一组出的是复习那一组；没到期时说下一次是哪天', async () => {
     readMyLearningInsight.mockResolvedValue(insight())
     readMyLearningPractice.mockResolvedValue(
@@ -285,5 +313,34 @@ describe('我的学习洞察', () => {
     await fireEvent.click(await screen.findByTestId('insight-practice'))
     await waitFor(() => expect(toastError).toHaveBeenCalled())
     expect(screen.queryByTestId('learning-practice')).toBeNull()
+  })
+
+  it('领了这块板上的题时，顶上给一条回作业的路，点了去那道题', async () => {
+    readMyLearningInsight.mockResolvedValue(insight())
+    joinedTasks.mockResolvedValue([
+      {
+        id: 2465,
+        title: 'SQL 聚合函数与分组',
+        intro: null,
+        deadline: null,
+        myDeadline: null,
+        approved: true,
+        ended: false,
+      },
+      { id: 9, title: '别的板的题', intro: null, deadline: null, myDeadline: null, approved: true, ended: false },
+    ])
+    taskDetail.mockImplementation((id: number) =>
+      Promise.resolve({ task: { space: id === 2465 ? { id: 11 } : { id: 12 } } })
+    )
+    mount()
+
+    const back = await screen.findByTestId('insight-back-to-work')
+    expect(back.textContent).toContain('SQL 聚合函数与分组')
+    expect(back.textContent).not.toContain('别的板的题')
+    await fireEvent.click(screen.getByTestId('insight-back-task'))
+    expect(push).toHaveBeenCalledWith({
+      name: 'TasksDetail',
+      params: { spaceId: '11', taskId: '2465' },
+    })
   })
 })

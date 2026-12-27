@@ -144,7 +144,7 @@
       "notAnalysed": "Fewer than 3 people, not analysed",
       "memberCode": "Member {code}",
       "lede": {
-        "overview": "Only the class as a whole, never a person; updated every night. A group of fewer than 3 people is not analysed.",
+        "overview": "Only the class as a whole, never a person; updated within minutes of new messages. A group of fewer than 3 people is not analysed.",
         "points": "A focus point is one many people ask about; a hard point is one where many of the people involved are stuck. Adjust both lines below; they only change how this page sorts.",
         "questions": "AI groups questions that mean the same thing and ranks them by how many people asked. One person asking ten times counts once.",
         "words": "Words from this week's messages, without filler words or pasted problem text. Only words at least 3 people used are listed.",
@@ -175,7 +175,7 @@
         "focusLink": "See misconceptions and teaching advice",
         "focusEmpty": "Not enough analysis yet",
         "updated": "Last updated {time}",
-        "notYet": "No analysis yet; members' new messages are read every night",
+        "notYet": "No analysis yet; new messages are read within a minute or two of being sent",
         "legacyTitle": "Existing messages and queues"
       },
       "points": {
@@ -206,7 +206,6 @@
         "newLine": "{n} new in the last 7 days",
         "misTitle": "Common misconceptions",
         "misPeople": "{n} people",
-        "misHidden": "{n} more misconceptions held by fewer than 3 people are not listed",
         "misEmpty": "No common misconceptions yet",
         "viewExcerpts": "See anonymous conversations",
         "masteryTitle": "Mastery",
@@ -219,10 +218,10 @@
         "levelCount": "{level} {n}",
         "noList": "The {n} people who are stuck are not listed.",
         "adviceTitle": "Teaching advice",
-        "adviceEmpty": "When enough people are stuck, teaching advice is written every night for the points most are stuck on.",
+        "adviceEmpty": "When enough people are stuck, teaching advice is written every hour for the points most are stuck on.",
         "exportPoint": "Export this knowledge point",
         "whoTitle": "Who sees what",
-        "whoBody": "Teachers see only the class as a whole: counts, misconceptions and anonymous excerpts, never who is stuck. Excerpts drop names and student numbers and show only a code fixed per space. A group of fewer than 3 people is not analysed.",
+        "whoBody": "Teachers see only the class as a whole: counts, misconceptions and anonymous excerpts, never who is stuck. Excerpts drop names and student numbers and show only a code fixed per space. A misconception lists only how many people, never who; one held by one or two people is still listed. Other grouped analysis (knowledge points, question clusters, time slots) is not run for fewer than 3 people.",
         "pushButton": "Send practice to the members stuck here",
         "pushHint": "Each member gets a set made from where they are stuck, in their own learning insight. You will not see who received one.",
         "pushed": "Sent to {n} people",
@@ -356,6 +355,10 @@
         "submit": "Export",
         "failed": "Export failed; try again later",
         "fileName": "learning-report"
+      },
+      "realtime": {
+        "live": "Updating live: a minute or two after a member speaks in a task, this page refreshes itself.",
+        "capped": "Today's realtime analysis has reached its limit; it updates again tomorrow morning."
       }
     }
   },
@@ -397,6 +400,24 @@
     "trend": {
       "joined": "Applied/started",
       "succeeded": "Successes"
+    },
+    "learning": {
+      "title": "How members are doing",
+      "subline": "{people} members · {points} knowledge points · {judged} judgments",
+      "offTitle": "No picture of member work yet",
+      "offDesc": "Once a manager turns learning analysis on in Settings › Learning analysis, what members say in tasks is judged by knowledge point and the class picture appears here.",
+      "tooFew": "No knowledge point has enough people yet (each needs {n} so nobody is singled out).",
+      "levels": {
+        "mastered": "Mastered",
+        "shaky": "Shaky",
+        "weak": "Weak"
+      },
+      "fewTitle": "Not enough people yet",
+      "weakHint": "Open one to see who is stuck where",
+      "weakTitle": "The weakest knowledge points",
+      "weakEmpty": "No knowledge point stands out as weak right now.",
+      "weakStuck": "{stuck} / {involved} stuck",
+      "open": "See the full learning analysis"
     }
   },
   "participants": {

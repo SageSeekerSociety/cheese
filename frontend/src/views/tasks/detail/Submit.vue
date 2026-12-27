@@ -117,45 +117,41 @@
                   }}</v-chip>
                 </div>
 
-                <v-fade-transition>
-                  <div>
-                    <template v-if="entry.type === 'TEXT'">
-                      <v-textarea
-                        v-model="submissionContent[index].contentText"
-                        autocomplete="off"
-                        :label="entry.prompt"
-                        :placeholder="t('tasks.submit.enterPlaceholder', { prompt: entry.prompt })"
-                        variant="outlined"
-                        :rules="[(v) => !!v || t('tasks.submit.required')]"
-                        hide-details="auto"
-                        class="submission-input"
-                      ></v-textarea>
-                    </template>
+                <div>
+                  <template v-if="entry.type === 'TEXT'">
+                    <v-textarea
+                      v-model="submissionContent[index].contentText"
+                      autocomplete="off"
+                      :label="entry.prompt"
+                      :placeholder="t('tasks.submit.enterPlaceholder', { prompt: entry.prompt })"
+                      variant="outlined"
+                      :rules="[(v) => !!v || t('tasks.submit.required')]"
+                      hide-details="auto"
+                    ></v-textarea>
+                  </template>
 
-                    <template v-else-if="entry.type === 'FILE'">
-                      <v-file-input
-                        v-model="submissionContent[index].contentAttachment"
-                        :label="entry.prompt"
-                        :placeholder="t('tasks.submit.uploadPlaceholder', { prompt: entry.prompt })"
-                        variant="outlined"
-                        :rules="[(v) => !!v || t('tasks.submit.required')]"
-                        hide-details="auto"
-                        prepend-icon=""
-                        class="submission-input"
-                      >
-                        <template #prepend>
-                          <v-icon color="primary" class="mr-2">mdi-paperclip</v-icon>
-                        </template>
-                        <template #selection="{ fileNames }">
-                          <v-chip color="primary" variant="outlined" label class="mt-1">
-                            <v-icon start>mdi-file</v-icon>
-                            {{ fileNames[0] }}
-                          </v-chip>
-                        </template>
-                      </v-file-input>
-                    </template>
-                  </div>
-                </v-fade-transition>
+                  <template v-else-if="entry.type === 'FILE'">
+                    <v-file-input
+                      v-model="submissionContent[index].contentAttachment"
+                      :label="entry.prompt"
+                      :placeholder="t('tasks.submit.uploadPlaceholder', { prompt: entry.prompt })"
+                      variant="outlined"
+                      :rules="[(v) => !!v || t('tasks.submit.required')]"
+                      hide-details="auto"
+                      prepend-icon=""
+                    >
+                      <template #prepend>
+                        <v-icon color="primary" class="mr-2">mdi-paperclip</v-icon>
+                      </template>
+                      <template #selection="{ fileNames }">
+                        <v-chip color="primary" variant="outlined" label class="mt-1">
+                          <v-icon start>mdi-file</v-icon>
+                          {{ fileNames[0] }}
+                        </v-chip>
+                      </template>
+                    </v-file-input>
+                  </template>
+                </div>
               </div>
             </template>
 
@@ -646,14 +642,6 @@ const submitTask = async () => {
 </script>
 
 <style scoped>
-.submission-input {
-  transition: transform 0.2s ease;
-}
-
-.submission-input:focus-within {
-  transform: translateY(-2px);
-}
-
 .border-bottom {
   border-bottom: 1px solid rgba(var(--v-border-opacity), var(--v-border-opacity-variant));
 }

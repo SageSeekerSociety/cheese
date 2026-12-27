@@ -15,6 +15,7 @@ import { userRefRoute } from '../../../lib/userRef'
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 import UserRef from '@/components/common/UserRef.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 
 // **只吃 props**：清单、下载、恢复都在 `composables/useRoomFileHistory.ts` 里
 // （`components/work/PanelPreviewHost.vue` 调一次，编辑器和预览台共用那一份），这一
@@ -58,65 +59,72 @@ function when(iso: string) {
     <v-alert v-if="props.fileHistory.error.value" type="warning" density="compact" class="my-2">
       {{ props.fileHistory.error.value }}
     </v-alert>
-    <div v-if="props.fileHistory.loading.value && !props.fileHistory.rows.value.length" class="t-meta py-4 text-center">
-      {{ t('work.room.fileHistory.loading') }}
-    </div>
-    <!-- 读失败时上面那条 v-alert 已经说了，这里不再补一句「还没有保存记录」：那会把
+    <Transition name="m-reveal">
+      <div
+        v-if="props.fileHistory.loading.value && !props.fileHistory.rows.value.length"
+        class="t-meta py-4 text-center"
+      >
+        {{ t('work.room.fileHistory.loading') }}
+      </div>
+      <!-- 读失败时上面那条 v-alert 已经说了，这里不再补一句「还没有保存记录」：那会把
          「没读到」说成「本来就没有」（§3.10）。 -->
-    <BaseEmptyState
-      v-else-if="!props.fileHistory.rows.value.length && !props.fileHistory.error.value"
-      size="inline"
-      align="center"
-      :desc="t('work.room.fileHistory.empty')"
-    />
-    <ol v-else class="rh__list">
-      <li v-for="(row, i) in props.fileHistory.rows.value" :key="row.id" class="rh__row" :data-seq="row.seq">
-        <div class="rh__head">
-          <strong>{{ t('work.room.fileHistory.version', { seq: row.seq }) }}</strong>
-          <v-chip v-if="i === 0" size="x-small" color="primary" variant="tonal">{{
-            t('work.room.fileHistory.current')
-          }}</v-chip>
-          <span class="t-meta">{{ sourceLabel(row.source) }}</span>
-          <span v-if="row.author" class="t-meta">
-            ·
-            <UserRef
-              :handle="row.author"
-              :to="userRefRoute(row.author, props.projectId)"
-              @navigate="emit('mention-click', row.author ?? '')"
-            />
-          </span>
-          <span v-else-if="row.author_kind === 'agent'" class="t-meta">· {{ t('work.room.defaultAgentName') }}</span>
-        </div>
-        <div class="t-meta">{{ when(row.created_at) }}</div>
-        <div v-if="row.note" class="rh__note">{{ row.note }}</div>
-        <div class="rh__actions">
-          <BaseButton kind="ghost" size="sm" prepend-icon="mdi-download" @click="props.fileHistory.download(row)">{{
-            t('work.room.fileHistory.downloadVersion')
-          }}</BaseButton>
-          <BaseButton
-            v-if="i !== 0"
-            kind="ghost"
-            size="sm"
-            prepend-icon="mdi-restore"
-            :loading="props.fileHistory.busy.value === row.id"
-            @click="confirming = row"
-          >
-            {{ t('work.room.fileHistory.restoreVersion') }}
-          </BaseButton>
-        </div>
-        <div v-if="confirming?.id === row.id" class="rh__confirm">
-          {{ t('work.room.fileHistory.restoreConfirm', { seq: row.seq }) }}
-          <div class="mt-1">
-            <BaseButton kind="primary" size="sm" @click="confirmRestore(row)">{{
-              t('work.room.fileHistory.restore')
-            }}</BaseButton>
-            <BaseButton kind="ghost" size="sm" @click="confirming = null">{{
-              t('work.room.fileHistory.cancel')
-            }}</BaseButton>
+      <BaseEmptyState
+        v-else-if="!props.fileHistory.rows.value.length && !props.fileHistory.error.value"
+        size="inline"
+        align="center"
+        :desc="t('work.room.fileHistory.empty')"
+      />
+      <ol v-else class="rh__list">
+        <li v-for="(row, i) in props.fileHistory.rows.value" :key="row.id" class="rh__row" :data-seq="row.seq">
+          <div class="rh__head">
+            <strong>{{ t('work.room.fileHistory.version', { seq: row.seq }) }}</strong>
+            <v-chip v-if="i === 0" size="x-small" color="primary" variant="tonal">{{
+              t('work.room.fileHistory.current')
+            }}</v-chip>
+            <span class="t-meta">{{ sourceLabel(row.source) }}</span>
+            <span v-if="row.author" class="t-meta">
+              ·
+              <UserRef
+                :handle="row.author"
+                :to="userRefRoute(row.author, props.projectId)"
+                @navigate="emit('mention-click', row.author ?? '')"
+              />
+            </span>
+            <span v-else-if="row.author_kind === 'agent'" class="t-meta">· {{ t('work.room.defaultAgentName') }}</span>
           </div>
-        </div>
-      </li>
-    </ol>
+          <div class="t-meta">{{ when(row.created_at) }}</div>
+          <div v-if="row.note" class="rh__note">{{ row.note }}</div>
+          <div class="rh__actions">
+            <BaseButton kind="ghost" size="sm" prepend-icon="mdi-download" @click="props.fileHistory.download(row)">{{
+              t('work.room.fileHistory.downloadVersion')
+            }}</BaseButton>
+            <BaseButton
+              v-if="i !== 0"
+              kind="ghost"
+              size="sm"
+              prepend-icon="mdi-restore"
+              :loading="props.fileHistory.busy.value === row.id"
+              @click="confirming = row"
+            >
+              {{ t('work.room.fileHistory.restoreVersion') }}
+            </BaseButton>
+          </div>
+          <FoldTransition :open="confirming?.id === row.id">
+            <div class="rh__confirm">
+              {{ t('work.room.fileHistory.restoreConfirm', { seq: row.seq }) }}
+              <div class="mt-1">
+                <BaseButton kind="primary" size="sm" @click="confirmRestore(row)">{{
+                  t('work.room.fileHistory.restore')
+                }}</BaseButton>
+                <BaseButton kind="ghost" size="sm" @click="confirming = null">{{
+                  t('work.room.fileHistory.cancel')
+                }}</BaseButton>
+              </div>
+            </div>
+          </FoldTransition>
+        </li>
+      </ol>
+    </Transition>
   </div>
 </template>
 

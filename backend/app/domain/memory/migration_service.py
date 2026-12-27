@@ -2,13 +2,14 @@
 
 规矩在 `migration.py`（纯的），这里只做它做不了的三件事：
 
-1. **读三处来源**：旧表 `memory_entries` 的两个池、项目目标文档里那两节、以及新树现
-   在的样子（`memory_files`）。读到什么决定了报告上有什么。
+1. **读三处来源**：旧表 `memory_entries` 的两个池、项目目标文档里那两节、以及现在
+   已经有的记忆（`memory_files`）。读到什么决定了报告上有什么。
 2. **问一次模型**：去处是模型判的（一条旧记忆该进 team 还是某个人的 private，靠
    读正文），分批问（`MIGRATION_CHUNK`），问完把报告和计划**存下来**——人复核的
    是这一份，所以 apply 重放它，不再问第二次。
-3. **落笔**：`apply` 只写 `memory_files`，一次事务，一条冲突就整次不写（冲突是
-   拒绝，不是合并；`MemoryFileStore.write` 已经把这个规矩实现了）。
+3. **落笔**：`apply` 只经写入边界（`MemoryFileStore.put`）写 `memory_files`，一次
+   事务，一条冲突或一条写不进去就整次不写（冲突是拒绝，不是合并：每一条都带着
+   dry-run 时读到的那一版，写入边界当场再核一次）。
 
 **旧表在这条路上是只读的。** 搬完不删、不改、不标记：删表是另一个迁移，要等搬完
 看一阵（30 天）再决定。所以这里对 `memory_entries` 只有一次 `SELECT`。
@@ -41,9 +42,10 @@ from app.domain.identity.handles import agent_instance_handle
 from app.domain.living_doc.overview import pointed_overview
 from app.domain.membership.ports import ProjectTeam
 from app.domain.membership.roster import roster
-from app.domain.memory.files import MemoryFileScope, prefix_of
+from app.domain.memory.files import Memory, MemoryFileScope, MemoryType
 from app.domain.memory.files_store import (
     MemoryFileConflict,
+    MemoryFileLimit,
     MemoryFileStore,
     private_owners,
 )
@@ -58,6 +60,7 @@ from app.domain.memory.migration import (
     migration_prompt,
     overview_entries,
     sources_digest,
+    where_of,
 )
 from app.domain.memory.models import (
     MemoryEntry,
@@ -103,10 +106,8 @@ class Gathered:
     root_topic_id: uuid.UUID | None
     entries: list[OldEntry]
     owners: list[str]
-    #: 路径（`team/x.md`）→ 正文。
-    existing: dict[str, str]
-    #: `(作用域, 主人, 文件名, 版本)`——包括每个作用域的 `MEMORY.md`。
-    files: list[tuple[MemoryFileScope, str, str, int]]
+    #: 已经有的记忆：位置（`team/x`、`private/alice/y`）→ 那一条和它的版本。
+    existing: dict[str, tuple[Memory, int]]
 
 
 class MemoryMigrationService:
@@ -221,43 +222,32 @@ class MemoryMigrationService:
             | {member.handle for member in members if not member.agent}
             | set(await private_owners(self._session, project_id))
         )
-        files, existing = await self._read_tree(project_id, owners)
         return Gathered(
             project_id=project_id,
             project_name=project.name,
             root_topic_id=project.root_topic_id,
             entries=entries,
             owners=owners,
-            existing=existing,
-            files=files,
+            existing=await self._existing(project_id, owners),
         )
 
-    async def _read_tree(
+    async def _existing(
         self, project_id: uuid.UUID, owners: list[str]
-    ) -> tuple[list[tuple[MemoryFileScope, str, str, int]], dict[str, str]]:
-        """新树现在的样子：每个作用域的文件名和版本，以及它们的正文。"""
+    ) -> dict[str, tuple[Memory, int]]:
+        """现在已经有的记忆：team 的，和名单上每个人的 private，各带版本。"""
         store = MemoryFileStore(self._session)
-        files: list[tuple[MemoryFileScope, str, str, int]] = []
-        existing: dict[str, str] = {}
-        scopes: list[tuple[MemoryFileScope, str | None]] = [
-            (MemoryFileScope.team, None),
+        existing: dict[str, tuple[Memory, int]] = {}
+        scopes: list[tuple[MemoryFileScope, str]] = [
+            (MemoryFileScope.team, ""),
             *[(MemoryFileScope.private, owner) for owner in owners],
         ]
         for scope, owner in scopes:
-            for row in await store.list(project_id, scope, owner):
-                files.append(
-                    (
-                        scope,
-                        owner or "",
-                        row.path,
-                        row.version,
-                    )
-                )
-                existing[f"{prefix_of(scope, owner)}/{row.path}"] = row.content
-        return files, existing
+            for row in await store.list(project_id, scope, owner or None):
+                existing[where_of(scope, owner, row.name)] = (row.memory(), row.version)
+        return existing
 
     async def _already_moved(self, project_id: uuid.UUID) -> set[str]:
-        """搬过的那几条。第二次 dry-run 不能再搬一遍——新树里会长出重名的东西。"""
+        """搬过的那几条。第二次 dry-run 不能再搬一遍——会长出重名的记忆。"""
         rows = await self._session.scalars(
             select(MemoryMigrationPlan.source_ids).where(
                 MemoryMigrationPlan.project_id == project_id,
@@ -272,7 +262,7 @@ class MemoryMigrationService:
     # --- 报告 -----------------------------------------------------------
 
     async def dry_run(self, project_id: uuid.UUID, *, by: str) -> MemoryMigrationPlan:
-        """读旧记忆、问模型、出一份计划。**这一步一个字都不写进新树。**"""
+        """读旧记忆、问模型、出一份计划。**这一步一个字都不写进记忆。**"""
         gathered = await self.gather(project_id)
         if not gathered.entries:
             raise BadRequestError(say("migrationNothingToMove"))
@@ -283,7 +273,6 @@ class MemoryMigrationService:
                 entries=gathered.entries,
                 existing=gathered.existing,
                 owners=gathered.owners,
-                files=gathered.files,
                 raw_decisions=raw,
             )
         except MigrationError as exc:
@@ -310,23 +299,15 @@ class MemoryMigrationService:
                 {
                     "scope": planned.scope.value,
                     "owner": planned.owner,
-                    "path": planned.path,
-                    "content": planned.content,
+                    "name": planned.name,
+                    "type": planned.type.value,
+                    "description": planned.description,
+                    "body": planned.body,
                     "version": planned.version,
                     "sources": list(planned.sources),
                     "is_new": planned.is_new,
                 }
-                for planned in plan.files
-            ],
-            indexes=[
-                {
-                    "scope": index.scope.value,
-                    "owner": index.owner,
-                    "content": index.content,
-                    "version": index.version,
-                    "added_lines": index.added_lines,
-                }
-                for index in plan.indexes
+                for planned in plan.memories
             ],
             suggestions=[
                 {
@@ -358,7 +339,9 @@ class MemoryMigrationService:
                 project_name=gathered.project_name,
                 entries=batch,
                 owners=gathered.owners,
-                existing=gathered.existing,
+                existing={
+                    where: memory for where, (memory, _) in gathered.existing.items()
+                },
             )
             try:
                 answer = await chat.complete(
@@ -427,11 +410,12 @@ class MemoryMigrationService:
     # --- 落笔 -----------------------------------------------------------
 
     async def apply(self, plan_id: uuid.UUID, *, by: str) -> MemoryMigrationPlan:
-        """按已复核的那份计划写进新树。**一次事务，一条写不进去就整次不写。**
+        """按已复核的那份计划写进记忆。**一次事务，一条写不进去就整次不写。**
 
         写之前核两件事：复核人点过头（`approved`），旧记忆还是报告描述的那一份
-        （指纹）。版本那一关在 `MemoryFileStore.write` 里——dry-run 之后有人改过那
-        棵树，写下去就是覆盖别人的改动，那里会拒。
+        （指纹）。版本那一关在写入边界里（`MemoryFileStore.put`）：每一条带着
+        dry-run 时读到的那一版，这期间有人改过它（或者新建的那个名字已经有了），
+        写下去就是覆盖别人的改动，那里会拒。
         """
         row = await self.get_or_404(plan_id)
         if row.status != MemoryMigrationStatus.approved.value:
@@ -455,52 +439,43 @@ class MemoryMigrationService:
         store = MemoryFileStore(self._session)
         written: list[str] = []
         try:
-            # 正文先写、索引后写：半路上断了留下的状态是「文件在、索引里还没有它
-            # 那一行」，而不是「索引指着一个不存在的文件」。
             for item in row.files:
-                await store.write(
-                    project_id=row.project_id,
-                    scope=MemoryFileScope(item["scope"]),
-                    owner_handle=item["owner"] or None,
-                    path=item["path"],
-                    content=item["content"],
-                    updated_by=MIGRATION_AUTHOR,
-                    expected_version=item["version"],
-                    writer=MemoryWriter.migration,
-                )
                 scope = MemoryFileScope(item["scope"])
-                written.append(
-                    f"{prefix_of(scope, item['owner'] or None)}/{item['path']}"
-                )
-            for item in row.indexes:
-                await store.write(
+                await store.put(
                     project_id=row.project_id,
-                    scope=MemoryFileScope(item["scope"]),
+                    scope=scope,
                     owner_handle=item["owner"] or None,
-                    path="MEMORY.md",
-                    content=item["content"],
-                    updated_by=MIGRATION_AUTHOR,
+                    memory=Memory(
+                        name=item["name"],
+                        type=MemoryType(item["type"]),
+                        description=item["description"],
+                        body=item["body"],
+                    ),
                     expected_version=item["version"],
+                    by=MIGRATION_AUTHOR,
                     writer=MemoryWriter.migration,
+                    provenance={
+                        "source_kind": "migration",
+                        "actor_handle": MIGRATION_AUTHOR,
+                        "recorded_at": datetime.now(UTC).isoformat(),
+                        "migration_plan_id": str(row.id),
+                        "legacy_sources": list(item["sources"]),
+                    },
                 )
-        except MemoryFileConflict as exc:
+                written.append(where_of(scope, item["owner"], item["name"]))
+        except (MemoryFileConflict, MemoryFileLimit) as exc:
             row.status = MemoryMigrationStatus.failed.value
-            row.summary = f"复核之后有人改过这棵树（{exc}），整次都没写：重跑 dry-run"
+            row.summary = f"这一条写不进去（{exc}），整次都没写：重跑 dry-run"
             await self._session.flush()
-            # 已经写进去的那几个随事务一起回滚——调用方那一个 session 就是一个
-            # 事务，这里不 commit。
+            # 已经写进去的那几条随事务一起回滚——调用方那一个 session 就是一个
+            # 事务，这里不提交。
             raise ConflictError(row.summary) from exc
         row.status = MemoryMigrationStatus.applied.value
         row.applied_at = datetime.now(UTC)
         row.summary = self._summary_of(row)
         await self._session.flush()
         await self._say_applied(gathered, row, written)
-        logger.info(
-            "memory migration %s applied: %d files, %d indexes",
-            row.id,
-            len(row.files),
-            len(row.indexes),
-        )
+        logger.info("memory migration %s applied: %d memories", row.id, len(row.files))
         return row
 
     def _summary_of(self, row: MemoryMigrationPlan) -> str:
@@ -509,19 +484,10 @@ class MemoryMigrationService:
         teams = sum(
             1 for item in row.files if item["scope"] == MemoryFileScope.team.value
         )
-        team_lines = next(
-            (
-                len([line for line in item["content"].splitlines() if line.strip()])
-                for item in row.indexes
-                if item["scope"] == MemoryFileScope.team.value
-            ),
-            None,
-        )
         return (
-            f"{len(row.source_ids)} 条旧记忆 → {len(row.files)} 个文件"
+            f"{len(row.source_ids)} 条旧记忆 → {len(row.files)} 条记忆"
             f"（team {teams}、private {len(row.files) - teams}），"
             + "、".join(f"{name} {count}" for name, count in sorted(tally.items()))
-            + (f"；team 索引 {team_lines} 行" if team_lines is not None else "")
         )
 
     # --- 房间里那两句话 -------------------------------------------------
@@ -556,7 +522,7 @@ class MemoryMigrationService:
     async def _say_applied(
         self, gathered: Gathered, row: MemoryMigrationPlan, written: list[str]
     ) -> None:
-        """搬完了：说进项目总览，列出动过的文件。"""
+        """搬完了：说进项目总览，列出动过的记忆。"""
         await self._say(
             gathered,
             content=say("memoryMigrationApplied", files=len(written)),
