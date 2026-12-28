@@ -618,6 +618,8 @@ def task_host_comes_up(case, device_id) -> None:
                 return False
             repo = CloudHostRepository(db)
             host = await repo.get(home.host_id)
+            if host.machine_id is None:
+                return False  # Placed, and still being created at the provider.
             case.provider.machines[host.machine_id].update(
                 status="running", aiStatus="disabled"
             )
