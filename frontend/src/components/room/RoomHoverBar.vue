@@ -533,10 +533,24 @@ function onFocusOut(event: FocusEvent) {
 .hover-bar__wide {
   display: contents;
 }
+.hover-bar__more {
+  display: none;
+}
+/* Esc 从浮层回到更多入口后，指针可能已在列外。列变宽也不藏掉当前
+   焦点；离开入口才恢复完整动作，避免把键盘留在不可见按钮上。 */
+.hover-bar__more:focus {
+  display: inline-flex;
+}
+.hover-bar:has(.hover-bar__more:focus) .hover-bar__wide {
+  display: none;
+}
 /* 窄栏放不下整排，只留 ⋯：排上有的它里面都有。 */
 @container chat-timeline (width < 310px) {
   .hover-bar__wide {
     display: none;
+  }
+  .hover-bar__more {
+    display: inline-flex;
   }
 }
 .hover-menu__emojis {
