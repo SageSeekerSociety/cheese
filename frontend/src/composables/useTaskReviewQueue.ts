@@ -8,6 +8,7 @@ import { computed, ref } from 'vue'
 import { usePaging } from '@/utils/paging'
 
 import { axiosErrorMessage } from '@/api/axiosHttp'
+import { ApiError } from '@/api/http'
 import { t } from '@/i18n'
 import { isForbidden, loadFailureReason } from '@/lib/loadFailure'
 import { toast } from '@/lib/toast'
@@ -55,6 +56,10 @@ export function useTaskReviewQueue(fetch: Fetch, send: (taskId: number, body: Re
     try {
       await send(taskId, body)
       drop(taskId)
+    } catch (e) {
+      // 这道题已经被删了：再点也审不了，不留在队列里。
+      if (e instanceof ApiError && e.status === 404) drop(taskId)
+      throw e
     } finally {
       reviewing.value = reviewing.value.filter((id) => id !== taskId)
     }

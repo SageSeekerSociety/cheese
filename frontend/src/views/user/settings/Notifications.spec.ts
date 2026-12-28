@@ -197,6 +197,21 @@ describe('notification settings', () => {
     expect((await pushSwitch(view)).checked).toBe(false)
   })
 
+  it('another change made while the browser is still asking is saved without turning push on', async () => {
+    let answer!: (outcome: string) => void
+    enableMock.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    getMock.mockResolvedValue({ ...defaults(), pushEnabled: false })
+    const view = show()
+    await fireEvent.input(await pushSwitch(view), { target: { checked: true } })
+    await fireEvent.click(await view.findByRole('radio', { name: '即时' }))
+    await waitFor(() => expect(saveMock).toHaveBeenCalledTimes(1))
+    answer('denied')
+    await waitFor(() => expect(view.getAllByRole('alert').length).toBeGreaterThan(0))
+
+    expect(saveMock.mock.calls.map(([prefs]) => [prefs.emailMode, prefs.pushEnabled])).toEqual([['instant', false]])
+    expect((await pushSwitch(view)).checked).toBe(false)
+  })
+
   it('puts a change back when the server refuses it', async () => {
     saveMock.mockRejectedValue(new Error('nope'))
     const view = show()

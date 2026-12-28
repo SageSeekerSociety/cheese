@@ -238,6 +238,10 @@ function pickQuick(path: string) {
         />
         <span v-if="f.waiting.value" role="status">{{ t('work.room.taskFiles.waiting', { n: f.waiting.value }) }}</span>
       </div>
+      <div v-else-if="f.stalled.value" class="task-files__strip task-files__strip--error" role="alert">
+        <span class="task-files__strip-text">{{ t('work.room.taskFiles.stalled', { n: f.waiting.value }) }}</span>
+        <BaseButton kind="ghost" size="sm" @click="f.retryArrange()">{{ t('global.loadError.retry') }}</BaseButton>
+      </div>
       <div v-else-if="f.saveError.value" class="task-files__strip task-files__strip--error" role="alert">
         <span class="task-files__strip-text">{{ f.saveError.value }}</span>
         <BaseButton kind="ghost" size="sm" @click="f.retry()">{{ t('global.loadError.retry') }}</BaseButton>

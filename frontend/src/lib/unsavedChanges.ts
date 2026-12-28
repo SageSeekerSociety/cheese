@@ -13,6 +13,10 @@ import type { Router } from 'vue-router'
 type Dirty = () => boolean
 const pages = new Set<Dirty>()
 
+/** 刚说了放弃，这一跳还没走完：整页换新版本时（pwa.ts）不再由浏览器问第二遍。登记本身不动——
+ *  换一个项目时设置页是同一份组件，之后再改了东西照样要问。 */
+let givenUp = false
+
 const anyDirty = () => [...pages].some((dirty) => dirty())
 
 export function registerUnsaved(dirty: Dirty): () => void {
@@ -21,7 +25,7 @@ export function registerUnsaved(dirty: Dirty): () => void {
 }
 
 function warnBeforeUnload(event: BeforeUnloadEvent) {
-  if (anyDirty()) event.preventDefault()
+  if (!givenUp && anyDirty()) event.preventDefault()
 }
 
 /** `mustLeave`：不能拦的去处（登录过期去登录页）。 */
@@ -31,10 +35,13 @@ export function installUnsavedGuard(
   mustLeave: (name: unknown) => boolean
 ): void {
   router.beforeEach(async (to, from) => {
+    givenUp = false
     if (to.path === from.path || mustLeave(to.name) || !anyDirty()) return
     if (!(await ask())) return false
-    // 说了放弃：整页换新版本时（pwa.ts）不再由浏览器问第二遍。
-    pages.clear()
+    givenUp = true
+  })
+  router.afterEach((_to, _from, failure) => {
+    if (!failure) givenUp = false
   })
   window.addEventListener('beforeunload', warnBeforeUnload)
 }

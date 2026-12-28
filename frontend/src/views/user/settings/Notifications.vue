@@ -19,7 +19,7 @@ import type {
 } from '@/lib/notificationPreferences'
 import type { PushOutcome } from '@/services/webPush'
 
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 
 import { useSaveState } from '@/composables/useSaveState'
 
@@ -33,6 +33,9 @@ import { fromSnapshot } from '@/query/snapshot'
 import { disablePush, enablePush } from '@/services/webPush'
 
 const prefs = ref<NotificationPreferences | null>(null)
+/** 浏览器的权限框还没回答：开关先画成「开」。不写进 `prefs`，不然这时拨别的开关会把它一起存下去。 */
+const askingPush = ref(false)
+const shown = computed(() => (askingPush.value && prefs.value ? { ...prefs.value, pushEnabled: true } : prefs.value))
 const loading = ref(true)
 const failed = ref(false)
 const failingReason = ref<string | null>(null)
@@ -113,12 +116,12 @@ const PUSH_NOT_ENABLED: Record<Exclude<PushOutcome, 'enabled'>, string> = {
 async function turnPushOn() {
   const before = prefs.value
   if (!before) return
-  prefs.value = { ...before, pushEnabled: true }
+  askingPush.value = true
   pending.value = 'pushEnabled'
   const outcome = await enablePush()
   pending.value = null
   if (outcome !== 'enabled') {
-    if (prefs.value) prefs.value = { ...prefs.value, pushEnabled: before.pushEnabled }
+    askingPush.value = false
     const reason = t(PUSH_NOT_ENABLED[outcome])
     await settled()
     await run(async () => {
@@ -127,6 +130,7 @@ async function turnPushOn() {
     return
   }
   await settled()
+  askingPush.value = false
   const current = prefs.value
   if (!current) return
   await persist('pushEnabled', { ...current, pushEnabled: true }, { ...current, pushEnabled: before.pushEnabled })
@@ -157,7 +161,7 @@ async function toggleEvent(category: NotificationEventCategory, channel: Notific
 
 <template>
   <NotificationsView
-    :prefs="prefs"
+    :prefs="shown"
     :loading="loading"
     :failed="failed"
     :failing-reason="failingReason"

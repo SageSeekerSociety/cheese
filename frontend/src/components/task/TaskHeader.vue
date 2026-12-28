@@ -223,7 +223,6 @@ const addable = computed(() =>
   )
 )
 // 选了人就是要加他，不再要人按第二下；加错了，他那一行上有「移除」。
-const adding = ref('')
 const savingPeople = ref(false)
 async function saveCollaborators(handles: string[]) {
   savingPeople.value = true
@@ -231,12 +230,15 @@ async function saveCollaborators(handles: string[]) {
     await props.setCollaborators(handles)
   } finally {
     savingPeople.value = false
-    adding.value = ''
   }
 }
-function addCollaborator() {
-  if (adding.value) void saveCollaborators([...collaborators.value, adding.value])
-}
+const addActions = computed<MenuAction[]>(() =>
+  addable.value.map(({ member_handle: handle }) => ({
+    key: handle,
+    label: nameOf(handle),
+    onSelect: () => void saveCollaborators([...collaborators.value, handle]),
+  }))
+)
 function removeCollaborator(handle: string) {
   void saveCollaborators(collaborators.value.filter((h) => h !== handle))
 }
@@ -557,20 +559,18 @@ function actionTestId(id: string): string | undefined {
                   {{ handle === ME ? t('work.task.leaveCollaboration') : t('work.task.removeCollaborator') }}
                 </button>
               </span>
-              <span v-if="isOwner && isOpen && addable.length" class="task-details__person">
-                <select
-                  v-model="adding"
-                  class="task-details__select t-meta"
-                  :disabled="savingPeople"
-                  :aria-label="t('work.task.addCollaborator')"
-                  @change="addCollaborator"
-                >
-                  <option value="">{{ t('work.task.addCollaborator') }}</option>
-                  <option v-for="m in addable" :key="m.member_handle" :value="m.member_handle">
-                    {{ nameOf(m.member_handle) }}
-                  </option>
-                </select>
-              </span>
+              <AdaptiveMenu
+                v-if="isOwner && isOpen && addable.length"
+                :actions="addActions"
+                :title="t('work.task.addCollaborator')"
+                location="bottom start"
+              >
+                <template #activator="{ props: menuProps }">
+                  <button type="button" class="task-details__retry" :disabled="savingPeople" v-bind="menuProps">
+                    {{ t('work.task.addCollaborator') }}
+                  </button>
+                </template>
+              </AdaptiveMenu>
             </dd>
           </div>
           <div class="task-details__row" data-testid="task-agent">
@@ -1373,13 +1373,6 @@ function actionTestId(id: string): string | undefined {
 }
 .task-notice__close {
   margin-left: auto;
-}
-.task-details__select {
-  padding: 2px 8px;
-  border: 1px solid var(--line-2);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--ink);
 }
 .task-dialog__input {
   width: 100%;

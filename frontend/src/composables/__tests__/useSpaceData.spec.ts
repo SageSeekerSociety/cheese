@@ -266,6 +266,31 @@ describe('分类的增删改', () => {
     expect(listCategories).toHaveBeenCalledTimes(4)
   })
 
+  it('「撤销」放回原来那个空间，哪怕人已经去了另一个', async () => {
+    const topics = [
+      { id: 1, name: '树' },
+      { id: 2, name: '图' },
+    ]
+    state().setSpace(space(SPACE_ID, { classificationTopics: topics }) as never)
+    spaceUpdate.mockImplementation(async (id: number, body: { classificationTopics: number[] }) => ({
+      space: space(id, {
+        classificationTopics: topics.filter((topic) => body.classificationTopics.includes(topic.id)),
+      }),
+    }))
+    const putBack = await data().deleteClassificationTopic(2)
+    await data().archiveCategory(8)
+    const undo = vi.mocked(toast.success).mock.lastCall![1]!.action as { onClick: () => void }
+
+    state().setCurrentSpaceId(99)
+    state().setSpace(space(99) as never)
+    await putBack()
+    undo.onClick()
+
+    expect(spaceUpdate).toHaveBeenLastCalledWith(SPACE_ID, { classificationTopics: [1, 2] })
+    expect(unarchiveCategory).toHaveBeenLastCalledWith(SPACE_ID, 8)
+    expect(state().currentSpace?.id).toBe(99)
+  })
+
   it('写失败往外抛：页面要拿这个错决定弹窗关不关', async () => {
     createCategory.mockRejectedValue(new Error('403'))
 

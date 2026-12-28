@@ -58,6 +58,7 @@ function pickFirst() {
       variant="outlined"
       density="compact"
       hide-details
+      type="search"
       prepend-inner-icon="mdi-magnify"
       :placeholder="t('work.room.changes.searchFiles')"
       :aria-label="t('work.room.changes.searchFiles')"

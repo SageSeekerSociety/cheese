@@ -53,11 +53,11 @@ const confirmAddTopics = async () => {
 
 async function removeTopic(topicId: number) {
   try {
-    await deleteClassificationTopic(topicId)
+    const putBack = await deleteClassificationTopic(topicId)
     toast.success(t('spaces.detail.manageTopics.removed'), {
       action: {
         label: t('spaces.detail.manageTopics.undo'),
-        onClick: () => void addClassificationTopics([topicId]).catch(() => undefined),
+        onClick: () => void putBack().catch(() => undefined),
       },
     })
   } catch {

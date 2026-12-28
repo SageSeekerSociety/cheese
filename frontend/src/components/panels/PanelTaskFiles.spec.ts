@@ -31,6 +31,8 @@ const server = {
   /** How many listings, and file reads, fail before one goes through. */
   listFails: 0,
   readFails: 0,
+  /** The connection is down: changes to the tree get no answer at all. */
+  offline: false,
 }
 let versions = 0
 /** Every save the fake took, in order. */
@@ -94,6 +96,7 @@ vi.mock('@/api', async () => {
     },
     getTaskMachineStatus: async () => ({ machine: server.machine, failed: server.failed }),
     arrangeTaskFile: async (_p: string, _t: string, change: HeldChange) => {
+      if (server.offline) throw new TypeError('Failed to fetch')
       if (server.machine !== 'ready') {
         server.machine = 'preparing'
         throw new actual.ApiError(503, '任务的环境正在准备', 'MachinePreparing')
@@ -138,6 +141,7 @@ beforeEach(() => {
   server.prepares = 0
   server.listFails = 0
   server.readFails = 0
+  server.offline = false
   saves.length = 0
   put('src/queue.c', 'int main(void) { return 0; }\n')
   vi.useFakeTimers({ shouldAdvanceTime: true })
@@ -316,6 +320,22 @@ describe('files created, renamed or deleted from the tree', () => {
     server.machine = 'ready'
     await settle(2500)
     expect(server.files.has('notes.md')).toBe(true)
+  })
+
+  it('one that found no connection when its turn came is made once the connection is back', async () => {
+    mount()
+    await settle()
+    await newFile('notes.md')
+    server.offline = true
+    server.machine = 'ready'
+    await settle(2500)
+    expect(screen.getByText(/1 项文件操作/)).toBeTruthy()
+
+    server.offline = false
+    window.dispatchEvent(new Event('online'))
+    await settle()
+    expect(server.files.has('notes.md')).toBe(true)
+    expect(screen.queryByText(/1 项文件操作/)).toBeNull()
   })
 
   it('one refused says why in the dialog it was asked in, which stays open', async () => {

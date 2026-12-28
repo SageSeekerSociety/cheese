@@ -137,6 +137,9 @@ interface TaskState {
   cells: Set<Cell>
   /** How many tree changes wait for the environment (`heldChanges`). */
   waiting: number
+  /** The first of them got no answer (no network, a server that broke): tried again on 重试 or once
+   *  the connection is back. */
+  stalled: boolean
   /** Stops following the task's environment (`followEnvironment`). */
   unfollow: () => void
 }
@@ -156,6 +159,7 @@ function taskState(tid: string): TaskState {
       touched: new Set<string>(),
       cells: markRaw(new Set<Cell>()),
       waiting: heldChanges(tid).length,
+      stalled: false,
       unfollow: () => {},
     }) as TaskState
     tasks.set(tid, state)
@@ -191,7 +195,11 @@ function followEnvironment(tid: string): () => void {
       if (!tasks.get(tid)?.cells.size) forget(tid)
     })
   })
+  // What a dropped connection kept from going out goes once it is back.
+  const back = () => ready(tid) && void flushHeld(tid)
+  window.addEventListener('online', back)
   return () => {
+    window.removeEventListener('online', back)
     scope.stop()
     taskEnvironment.leave(tid)
   }
@@ -342,6 +350,7 @@ async function makeHeldChanges(tid: string) {
   const task = tasks.get(tid)
   if (!task?.projectId || making.has(tid)) return
   making.add(tid)
+  task.stalled = false
   try {
     for (let change = heldChanges(tid)[0]; change; change = heldChanges(tid)[0]) {
       try {
@@ -350,8 +359,12 @@ async function makeHeldChanges(tid: string) {
         carryHeld(tid, change, done.path)
         for (const cell of task.cells) cell.arranged(change, done.path)
       } catch (e) {
-        // Not there after all, or refused with nobody here to read why: it waits for the next visit.
+        // Not there after all, never answered, or refused with nobody here to read why: it waits.
         if (taskEnvironment.learn(tid, e) || !task.cells.size) return
+        if (!turnedDown(e)) {
+          task.stalled = true
+          return
+        }
         releaseChange(tid)
         for (const cell of task.cells) cell.refused(e instanceof Error ? e.message : t('global.updateFailed'))
       } finally {
@@ -361,6 +374,11 @@ async function makeHeldChanges(tid: string) {
   } finally {
     making.delete(tid)
   }
+}
+
+/** The backend said no to this change; anything else (no network, a server that broke) may pass. */
+function turnedDown(e: unknown): boolean {
+  return e instanceof ApiError && e.status >= 400 && e.status < 500 && ![408, 429].includes(e.status)
 }
 
 /** Text held for a renamed file goes with it; for a deleted one, it is let go. */
@@ -486,6 +504,12 @@ export function useTaskFiles(opts: TaskFilesOptions) {
   const saveError = computed(() => current.value?.error || '')
   /** Tree changes held until the environment is ready. */
   const waiting = computed(() => shared.value?.waiting ?? 0)
+  /** They had their turn and got no answer. */
+  const stalled = computed(() => shared.value?.stalled ?? false)
+  function retryArrange() {
+    const tid = task()
+    if (tid) void makeHeldChanges(tid)
+  }
   const touched = computed(() => shared.value?.touched ?? new Set<string>())
   /** The file shown is the task's committed version: no environment held the copy when it was read. */
   const committedCopy = computed(() => !!file.value?.committed && !held.value)
@@ -724,6 +748,13 @@ export function useTaskFiles(opts: TaskFilesOptions) {
     if (!pid || !tid || opts.readOnly()) return false
     arrangeError.value = ''
     const shared = taskState(tid)
+    // Changes asked for earlier are made first; while they wait, so does this one.
+    if (heldChanges(tid).length && ['ready', 'preparing'].includes(taskEnvironmentState(tid) ?? '')) {
+      holdChange(tid, change)
+      shared.waiting = heldChanges(tid).length
+      if (ready(tid)) void makeHeldChanges(tid)
+      return true
+    }
     try {
       const done = await arrangeTaskFile(pid, tid, change)
       environment.sawReady()
@@ -854,6 +885,8 @@ export function useTaskFiles(opts: TaskFilesOptions) {
     merge,
     touched,
     waiting,
+    stalled,
+    retryArrange,
     arrangeError,
     refusal,
     canEdit,

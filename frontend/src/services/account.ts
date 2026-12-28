@@ -192,7 +192,8 @@ export class AccountService {
     onSessionEvent((event) => {
       if (event.type === 'token') this.adopt(event.token, event.user)
       else if (event.refused && this.loggedIn) void this.sessionOver()
-      else void this.forget()
+      // 冷打开时就被拒的也是登录过期，不是他自己退出的。
+      else void this.forget({ expired: !!event.refused })
     })
     onLocaleChosen((locale) => void this.languageChosen(locale))
   }
@@ -533,8 +534,10 @@ export class AccountService {
     // 反馈那三份同理，而且它们更直接：「我的反馈」和详情装的就是这个人自己那几条。
     resetFeedbackCaches()
     // 写到一半的字也属于这个人。登录过期不是他要走，字先留着，记下是谁的，下次登录再定。
+    // 同一次过期可能走到这里两回（续签那一处广播一次，发起的人自己收尾一次）：第二回已经不知道
+    // 是谁了，第一回记下的照旧算数。
     if (expired && writer !== undefined) storageSetJson(DRAFTS_LEFT_BY, writer)
-    else forgetDrafts()
+    else if (!expired || storageGetJson<number>(DRAFTS_LEFT_BY) === null) forgetDrafts()
     // 语言也有一份算在这个人头上：账号上那条记录把界面定在哪一门，是「这个人」的，会话
     // 没了就该跟着没。留着它，首屏那份迟到的语言包会被一条已经不存在的账号记录拦住，
     // 界面就停在退出前那一门上（见 `i18n/index.ts` 的 `forgetAccountLocaleSettled`）。

@@ -199,6 +199,13 @@ describe('通过被服务端拒绝', () => {
     await fireEvent.click(view.getByRole('button', { name: 'spaces.detail.auditTasks.approve' }))
 
     await waitFor(() => expect(sonner.error).toHaveBeenCalledWith('这位出题人还有更早的题目在等审核，先审核那些'))
+    expect(view.queryByText('后发的题')).not.toBeNull()
+
+    // 又点一次，题目已经被别人删了：它不再留在队列里。
+    mocks.update.mockRejectedValueOnce(new ApiError(404, '题目不存在'))
+    await fireEvent.click(view.getByRole('button', { name: 'spaces.detail.auditTasks.approve' }))
+    await waitFor(() => expect(view.queryByText('后发的题')).toBeNull())
+    expect(sonner.error).toHaveBeenLastCalledWith('题目不存在')
     view.unmount()
   })
 })

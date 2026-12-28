@@ -113,6 +113,7 @@ const readers = computed(() => {
         v-model="query"
         autofocus
         :placeholder="t('work.room.doc.moveDialog.search')"
+        type="search"
         prepend-inner-icon="mdi-magnify"
         variant="outlined"
         density="compact"

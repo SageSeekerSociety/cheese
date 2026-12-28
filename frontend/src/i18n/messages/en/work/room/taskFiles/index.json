@@ -15,6 +15,7 @@
   "openFiles": "Open files",
   "treeWidth": "File tree width",
   "switchFile": "Switch file",
+  "stalled": "{n} file changes not made yet",
   "waiting": "{n} file changes will be made once the environment is ready",
   "up": "Up one level"
 }

@@ -189,6 +189,8 @@ describe('服务端把正在用的登录结束了', () => {
     localStorage.setItem('accessToken', jwtWithExp(Date.now() / 1000 - 60))
     localStorage.setItem('user', JSON.stringify(USER))
     const { default: account } = await import('./account')
+    const kept = await import('@/lib/keptDrafts')
+    kept.writeDraft('note', '理由写到一半')
     refresh.mockResolvedValue(answer(401))
 
     await account.init()
@@ -198,5 +200,9 @@ describe('服务端把正在用的登录结束了', () => {
     expect(localStorage.getItem('accessToken')).toBeNull()
     expect(toast.error).not.toHaveBeenCalled()
     expect(replace).not.toHaveBeenCalled()
+
+    // 上次写到一半的字也留给他：同一个人登录回来还在。
+    await account.login(jwtWithExp(Date.now() / 1000 + 900), USER as never)
+    expect(kept.readDraft('note')).toBe('理由写到一半')
   })
 })

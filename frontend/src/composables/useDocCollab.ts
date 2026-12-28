@@ -116,6 +116,9 @@ function leave(one: Opened) {
   })
 }
 
+/** Thrown by `DocLiveSource.open`: this document will not be opened, however often it is asked. */
+export class DocRefused extends Error {}
+
 /** How the provider words an `authenticationFailed` whose ticket could not be fetched. */
 const NO_TICKET = 'Failed to get token'
 
@@ -135,7 +138,8 @@ function connectToService(ticket: () => Promise<DocTicket>, first: DocTicket): O
         return use.ticket
       } catch (cause) {
         // Not let in any more: what is left behind has nowhere to go.
-        if (leaving.has(one) && cause instanceof ApiError && [403, 404].includes(cause.status)) one.destroy()
+        const refused = cause instanceof DocRefused || (cause instanceof ApiError && [403, 404].includes(cause.status))
+        if (refused && leaving.has(one)) one.destroy()
         throw cause
       }
     },

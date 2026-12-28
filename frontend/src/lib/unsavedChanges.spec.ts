@@ -23,6 +23,7 @@ async function open() {
     history: createMemoryHistory(),
     routes: [
       { path: '/settings', component: Form },
+      { path: '/projects/:id', component: Form },
       { path: '/other', component: Blank },
       { path: '/signin', name: 'SignIn', component: Blank },
     ],
@@ -49,6 +50,16 @@ it('stays when the person keeps the changes, leaves when they give them up', asy
   ask.mockResolvedValueOnce(true)
   await router.push('/other')
   expect(router.currentRoute.value.path).toBe('/other')
+})
+
+it('asks again about the next project, whose settings are the same page', async () => {
+  const router = await open()
+  await router.push('/projects/a')
+  dirty.value = true
+  ask.mockResolvedValue(true)
+  await router.push('/projects/b')
+  await router.push('/other')
+  expect(ask).toHaveBeenCalledTimes(2)
 })
 
 it('does not ask when nothing changed, nor on the way to signing in again', async () => {

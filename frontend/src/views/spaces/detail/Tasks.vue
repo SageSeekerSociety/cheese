@@ -172,8 +172,9 @@ const selectedCategoryIdModel = computed({
   },
 })
 
+// 只读按值比较的那几项，不直接读 `route`：把筛选写进地址会换掉 `route.params`，读它就会白重读一遍。
 const queryOptions = computed<QueryOptions>(() => ({
-  space: Number(route.params.spaceId),
+  space: spaceId.value,
   ...SORTS[sortKey.value],
   keywords: searchQuery.value ? searchQuery.value : undefined,
   topics: selectedTopics.value.length ? [...selectedTopics.value] : undefined,

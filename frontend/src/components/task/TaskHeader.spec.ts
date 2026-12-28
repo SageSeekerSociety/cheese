@@ -381,10 +381,11 @@ describe('任务页头', () => {
     const { container, setCollaborators } = mount({ contributor_handles: ['bob'] })
     await openDetails(container)
     const row = document.querySelector('[data-testid="task-collaborators"]')!
-    const pick = row.querySelector('select')!
+    await fireEvent.click(within(row as HTMLElement).getByRole('button', { name: '添加协作者' }))
     // 能加的只有还不在任务里的人：负责人自己和已经在协作的不在里面。
-    expect([...pick.options].map((o) => o.value).filter(Boolean)).toEqual(['carol'])
-    await fireEvent.update(pick, 'carol')
+    const people = await screen.findAllByRole('menuitem')
+    expect(people).toHaveLength(1)
+    await fireEvent.click(people[0])
     expect(setCollaborators).toHaveBeenCalledWith(['bob', 'carol'])
   })
 
@@ -421,7 +422,7 @@ describe('任务页头', () => {
     const { container, setCollaborators } = mount({ contributor_handles: ['bob', 'carol'] })
     await openDetails(container)
     const row = document.querySelector('[data-testid="task-collaborators"]')!
-    expect(row.querySelector('select')).toBeNull()
+    expect(within(row as HTMLElement).queryByRole('button', { name: '添加协作者' })).toBeNull()
     const buttons = [...row.querySelectorAll('button')]
     expect(buttons).toHaveLength(1)
     await fireEvent.click(buttons[0])

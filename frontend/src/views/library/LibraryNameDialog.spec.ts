@@ -34,4 +34,8 @@ it('Enter in the name field submits the new place and name once', async () => {
   await fireEvent.update(name, '报价2.xlsx')
   await fireEvent.keyDown(name, { key: 'Enter' })
   expect(view.emitted('submit')).toEqual([['合同/报价2.xlsx']])
+  // 还在保存：再按一次不会再交一份。
+  await view.rerender({ loading: true })
+  await fireEvent.keyDown(name, { key: 'Enter' })
+  expect(view.emitted('submit')).toHaveLength(1)
 })
