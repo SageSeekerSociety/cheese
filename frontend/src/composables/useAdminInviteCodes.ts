@@ -5,8 +5,8 @@ import type { AdminInviteCode } from '@/types/invites'
 import { onMounted, ref } from 'vue'
 
 import { createInviteCode, deactivateInviteCode, listInviteCodes } from '@/api/invites'
-import { copyText } from '@/commands/copy'
 import { t } from '@/i18n'
+import { copyText } from '@/lib/copy'
 
 /** 服务端的原话在 `message` 里；取不到才用兜底那句。 */
 function message(e: unknown, fallback: string): string {

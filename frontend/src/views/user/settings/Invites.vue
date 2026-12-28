@@ -15,8 +15,8 @@ import { ensureDefaultAvatarId, isChosenAvatar } from '@/composables/useChosenAv
 import InvitesView from './InvitesView.vue'
 
 import { getMyInvites, inviteSignupLink } from '@/api/invites'
-import { copyLink, copyText } from '@/commands/copy'
 import { t } from '@/i18n'
+import { copyLink, copyText } from '@/lib/copy'
 import { myHandle } from '@/me'
 
 const invites = ref<MyInvites | null>(null)

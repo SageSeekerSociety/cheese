@@ -22,6 +22,9 @@ import { createDialogPlugin } from './plugins/dialog'
 import App from './App.vue'
 import i18n from './i18n'
 
+import { identityChanges } from '@/lib/identity'
+import { inbox } from '@/router/home'
+
 vi.mock('@/api', async (original) => ({
   ...(await original<typeof import('@/api')>()),
   getAppVersion: vi.fn(async () => ({ sha: '', short: '', badge: false })),
@@ -29,6 +32,9 @@ vi.mock('@/api', async (original) => ({
   getFeedbackMeta: vi.fn(async () => ({ is_admin: false, hot_min_items: 5 })),
   listProjects: vi.fn(async () => ({ data: [] })),
 }))
+// 待办页用线上那条路由记录（保活只管外框直接画的那一层，这条记录挂在哪儿算数），换掉的只是内容。
+vi.mock('@/views/InboxView.vue', () => ({ __esModule: true, default: page('InboxView', '待办内容') }))
+vi.mock('@/views/home/HomeSidebar.vue', () => ({ __esModule: true, default: { template: '<nav />' } }))
 vi.mock('@/components/common/VersionBadge.vue', () => ({ default: { template: '<span />' } }))
 // App 一挂上就去取这两个（异步组件），这里的用例比它们取完结束得早，环境拆掉后才到
 // 的那次加载会报错。它们和缓存哪一页无关，换成空壳。
@@ -83,7 +89,7 @@ function mountApp() {
       // 「No match found」里。
       { path: '/', component: page('HomeView', '首页内容') },
       { path: '/spaces', component: page('SpacesView', '空间内容') },
-      { path: '/inbox', component: page('InboxView', '待办内容') },
+      inbox,
     ],
   })
   render(App, {
@@ -140,5 +146,23 @@ describe('装页面的 router-view', () => {
 
     await goTo(router, '/profile', '个人主页内容')
     expect(screen.queryByText('别处的内容')).toBeNull()
+  })
+
+  it('待办页走开再回来还是原来那一个；换了人登录就不再留着', async () => {
+    const router = mountApp()
+    await goTo(router, '/inbox', '待办内容')
+    await goTo(router, '/elsewhere', '别处的内容')
+    await goTo(router, '/inbox', '待办内容')
+    expect(lifecycle.filter((e) => e === 'mount:InboxView')).toHaveLength(1)
+
+    await goTo(router, '/elsewhere', '别处的内容')
+    identityChanges.value += 1
+    await waitFor(() => expect(lifecycle).toContain('unmount:InboxView'))
+
+    // 新登录的人的页面照常保活。
+    await goTo(router, '/inbox', '待办内容')
+    await goTo(router, '/elsewhere', '别处的内容')
+    await goTo(router, '/inbox', '待办内容')
+    expect(lifecycle.filter((e) => e === 'mount:InboxView')).toHaveLength(2)
   })
 })

@@ -96,7 +96,7 @@
     "enterMessage": "Go into the message's buttons",
     "leaveMessage": "Back to the message",
     "focusComposer": "Go to the message box",
-    "inRoom": "Anywhere in a room",
+    "inRoom": "Anywhere in a channel",
     "send": "Send",
     "newline": "New line",
     "summon": "Send and hand to {name}",
@@ -106,5 +106,10 @@
     "markAllRead": "Mark all rooms read",
     "voice": "Voice input: start, press again when done",
     "voiceCancel": "Discard a recording"
+  },
+  "unsaved": {
+    "title": "Discard unsaved changes?",
+    "body": "Leave now and the changes on this page are lost.",
+    "discard": "Discard changes"
   }
 }

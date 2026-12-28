@@ -585,7 +585,7 @@ export interface ProjectInvitation {
   status: 'pending' | 'accepted' | 'declined' | 'revoked'
   created_at: string
   responded_at?: string | null
-  /** 后端不回项目名，界面上要显示得自己从项目列表里配；配不到就退成 id。 */
+  project_name?: string | null
   [key: string]: unknown
 }
 

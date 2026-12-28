@@ -34,8 +34,14 @@ describe('时间线上的说明', () => {
     const url = 'https://github.com/example/repo/pull/4321'
     const { container } = mountTimeline(
       [
-        { status: 'received', by_handle: 'someone', at: '2026-09-20T00:00:00Z', note: null },
-        { status: 'deployed', by_handle: null, at: '2026-09-21T00:00:00Z', note: `已由 PR #4321 修复并上线：${url}` },
+        { status: 'received', by_handle: 'someone', by_name: null, at: '2026-09-20T00:00:00Z', note: null },
+        {
+          status: 'deployed',
+          by_handle: null,
+          by_name: null,
+          at: '2026-09-21T00:00:00Z',
+          note: `已由 PR #4321 修复并上线：${url}`,
+        },
       ],
       'deployed'
     )
@@ -50,8 +56,8 @@ describe('时间线上的说明', () => {
   it('人推的步骤没有说明，不多画一行', () => {
     const { container } = mountTimeline(
       [
-        { status: 'received', by_handle: 'someone', at: '2026-09-20T00:00:00Z', note: null },
-        { status: 'resolved', by_handle: 'admin', at: '2026-09-21T00:00:00Z', note: null },
+        { status: 'received', by_handle: 'someone', by_name: null, at: '2026-09-20T00:00:00Z', note: null },
+        { status: 'resolved', by_handle: 'admin', by_name: null, at: '2026-09-21T00:00:00Z', note: null },
       ],
       'resolved'
     )
@@ -60,7 +66,7 @@ describe('时间线上的说明', () => {
 
   it('不是 http(s) 的东西不会变成链接', () => {
     const { container } = mountTimeline(
-      [{ status: 'deployed', by_handle: null, at: '2026-09-21T00:00:00Z', note: 'javascript:alert(1)' }],
+      [{ status: 'deployed', by_handle: null, by_name: null, at: '2026-09-21T00:00:00Z', note: 'javascript:alert(1)' }],
       'deployed'
     )
     expect(container.querySelector('.fb-step__note a')).toBeNull()
@@ -71,9 +77,9 @@ describe('不修复', () => {
   it('梯子画到「不修复」就停，不再画「已修复」「已上线」', () => {
     const { container } = mountTimeline(
       [
-        { status: 'received', by_handle: 'someone', at: '2026-09-20T00:00:00Z', note: null },
-        { status: 'in_progress', by_handle: 'admin', at: '2026-09-21T00:00:00Z', note: null },
-        { status: 'declined', by_handle: 'admin', at: '2026-09-22T00:00:00Z', note: null },
+        { status: 'received', by_handle: 'someone', by_name: null, at: '2026-09-20T00:00:00Z', note: null },
+        { status: 'in_progress', by_handle: 'admin', by_name: null, at: '2026-09-21T00:00:00Z', note: null },
+        { status: 'declined', by_handle: 'admin', by_name: null, at: '2026-09-22T00:00:00Z', note: null },
       ],
       'declined'
     )
@@ -98,8 +104,8 @@ describe('没有记录的那些档', () => {
   it('一步按到「已上线」时，中间两档不说「未开始」', () => {
     const { container } = mountTimeline(
       [
-        { status: 'received', by_handle: 'someone', at: '2026-09-20T00:00:00Z', note: null },
-        { status: 'deployed', by_handle: 'andy', at: '2026-09-21T00:00:00Z', note: null },
+        { status: 'received', by_handle: 'someone', by_name: null, at: '2026-09-20T00:00:00Z', note: null },
+        { status: 'deployed', by_handle: 'andy', by_name: null, at: '2026-09-21T00:00:00Z', note: null },
       ],
       'deployed'
     )
@@ -111,8 +117,8 @@ describe('没有记录的那些档', () => {
   it('还没走到的档照旧说「未开始」', () => {
     const { container } = mountTimeline(
       [
-        { status: 'received', by_handle: 'someone', at: '2026-09-20T00:00:00Z', note: null },
-        { status: 'in_progress', by_handle: 'andy', at: '2026-09-21T00:00:00Z', note: null },
+        { status: 'received', by_handle: 'someone', by_name: null, at: '2026-09-20T00:00:00Z', note: null },
+        { status: 'in_progress', by_handle: 'andy', by_name: null, at: '2026-09-21T00:00:00Z', note: null },
       ],
       'in_progress'
     )
@@ -132,8 +138,8 @@ describe('档位的三副名字', () => {
   it('停在「处理中」时，后面两档用没走到的名字', () => {
     const { container } = mountTimeline(
       [
-        { status: 'received', by_handle: 'someone', at: '2026-09-20T00:00:00Z', note: null },
-        { status: 'in_progress', by_handle: 'andy', at: '2026-09-21T00:00:00Z', note: null },
+        { status: 'received', by_handle: 'someone', by_name: null, at: '2026-09-20T00:00:00Z', note: null },
+        { status: 'in_progress', by_handle: 'andy', by_name: null, at: '2026-09-21T00:00:00Z', note: null },
       ],
       'in_progress'
     )
@@ -150,8 +156,8 @@ describe('档位的三副名字', () => {
   it('走到「已上线」之后，四格都用走到的名字', () => {
     const { container } = mountTimeline(
       [
-        { status: 'received', by_handle: 'someone', at: '2026-09-20T00:00:00Z', note: null },
-        { status: 'deployed', by_handle: 'andy', at: '2026-09-21T00:00:00Z', note: null },
+        { status: 'received', by_handle: 'someone', by_name: null, at: '2026-09-20T00:00:00Z', note: null },
+        { status: 'deployed', by_handle: 'andy', by_name: null, at: '2026-09-21T00:00:00Z', note: null },
       ],
       'deployed'
     )

@@ -17,6 +17,7 @@ import FoldTransition from '@/components/motion/FoldTransition.vue'
 import SlidingMark from '@/components/motion/SlidingMark.vue'
 import { t } from '@/i18n'
 import { agentNames } from '@/lib/agentNames'
+import { toast } from '@/lib/toast'
 import { EXPECTATION_KINDS, REPRO_KINDS, useFeedbackStore } from '@/stores/feedback'
 import { useWorkspaceStore } from '@/stores/workspace'
 
@@ -139,9 +140,10 @@ function setKind(kind: FeedbackKind) {
   store.touchDraft()
 }
 
-/** 「丢弃草稿」——盘上两份槽位一起抹掉，见 store 里那个同名 action。 */
+/** 「丢弃草稿」——盘上两份槽位一起抹掉，见 store 里那个同名 action。当场丢，给「撤销」。 */
 function discardDraft() {
-  store.discardDraft()
+  const undo = store.discardDraft()
+  toast(t('feedback.submit.draft.discarded'), { action: { label: t('feedback.undo.action'), onClick: undo } })
 }
 
 async function submit() {

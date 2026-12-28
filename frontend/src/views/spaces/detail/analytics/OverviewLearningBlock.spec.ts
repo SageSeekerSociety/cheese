@@ -123,7 +123,7 @@ describe('总览·成员学得怎么样', () => {
   it('没开学情分析（读不到判断）时只画空状态', () => {
     const view = mount(null)
     const block = view.getByTestId('overview-learning')
-    expect(block.textContent).toContain('还没有成员的作答情况')
+    expect(block.textContent).toContain('暂无成员的作答情况')
     expect(view.queryByTestId('overview-learning-bar')).toBeNull()
   })
 })

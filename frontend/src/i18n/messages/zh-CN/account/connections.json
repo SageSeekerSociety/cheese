@@ -1,7 +1,7 @@
 {
   "accountsEmpty": "暂无接入的邮箱或飞书",
   "accountsTitle": "已接入的账号",
-  "actionFailed": "操作失败",
+  "actionFailed": "未能完成，稍后重试",
   "addMail": "接入邮箱",
   "attachment": "{name}（{size} 字节）",
   "attachments": "附件",
@@ -19,8 +19,8 @@
     "invalidLink": "授权链接无效",
     "withDetail": "{sentence}：{detail}",
     "busy": "团队的飞书应用正在被修改，这次授权还留着：稍后刷新这一页就会接着完成",
-    "appChanged": "授权期间团队换了飞书应用，这次授权没有保存，请重新连接",
-    "authorizeAgain": "团队的飞书应用刚被修改，这次授权没有保存，请重新连接"
+    "appChanged": "授权期间团队换了飞书应用，这次授权没有保存，需要重新连接",
+    "authorizeAgain": "团队的飞书应用刚被修改，这次授权没有保存，需要重新连接"
   },
   "form": {
     "address": "邮箱地址",

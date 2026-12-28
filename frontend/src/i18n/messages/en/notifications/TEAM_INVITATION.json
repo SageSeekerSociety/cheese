@@ -1,8 +1,8 @@
 {
   "toast": {
-    "acceptFailed": "Couldn’t accept the invitation. Try again later",
+    "acceptFailed": "Couldn’t accept the invitation",
     "accepted": "Invitation accepted",
-    "declineFailed": "Couldn’t decline the invitation. Try again later",
+    "declineFailed": "Couldn’t decline the invitation",
     "declined": "Invitation declined"
   }
 }

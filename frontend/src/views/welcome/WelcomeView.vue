@@ -3,8 +3,8 @@
 //
 // 两问：主要用知是做什么，然后介绍平台的「新手题」空间。空间里摆着四道题：活动主页
 // 网页、汇报 PPT、高中讲题网页，和「自己写第一件事」（后端
-// `app/domain/onboarding/starters.py`）。这里只介绍、按身份标一道「推荐」，不替人挑：
-// 点「去新手题空间」，人成为空间成员、进到空间里自己看题、在题目页领想做的那道。
+// `app/domain/onboarding/starters.py`）。这里按身份标一道「推荐」，不替人挑：点一道就
+// 打开它，点「去新手题空间」就进空间自己看题。两样都先让人成为空间成员，题在题目页领。
 // 右边是一个缩小的窗口，随回答长出来。称呼用注册时填的昵称，邀请队友和换电脑都在项目
 // 里做，这里不问。交出回答、进空间由页面做（Welcome.vue），这里只画两问。
 import type { OnboardingAnswers, StarterKey, WorkRole } from '@/api'
@@ -20,6 +20,8 @@ import { t } from '@/i18n'
 export interface WelcomeFinish {
   answers: OnboardingAnswers
   skipAll: boolean
+  /** 点的是哪一道新手题；没点（去空间里自己挑）就没有。 */
+  starter?: StarterKey
 }
 
 const props = defineProps<{
@@ -47,7 +49,7 @@ const ROLE_ICONS: Record<WorkRole, string> = {
 }
 
 // 四道新手题（文案在 welcome.starter.<键>）。按交出的东西分题，身份只决定标哪道「推荐」、
-// 排第一；「自己写第一件事」总在最后。
+// 排第一；「自己写第一件事」总在最后。点一道直接打开它。
 const MADE: StarterKey[] = ['web', 'slides', 'lesson']
 const STARTER_ICONS: Record<StarterKey, string> = {
   web: 'mdi-web',
@@ -91,12 +93,13 @@ function pickRole(next: WorkRole) {
   role.value = next
 }
 
-function finish(skipAll = false) {
+function finish(skipAll = false, starter?: StarterKey) {
   emit('finish', {
     answers: skipAll
       ? { project_id: projectId, project_name: fallbackName.value, intent: '' }
       : { work_role: role.value, organization: organization.value, to_starters: true },
     skipAll,
+    starter,
   })
 }
 </script>
@@ -144,18 +147,22 @@ function finish(skipAll = false) {
             <h1 class="t-page-title">{{ t('welcome.starter.q') }}</h1>
             <p class="welcome__why">{{ t('welcome.starter.why') }}</p>
             <ul class="welcome__options welcome__options--stack" :aria-label="t('welcome.starter.list')">
-              <li v-for="key in starterOrder" :key="key" class="welcome__option welcome__option--static">
-                <span class="welcome__icon"><v-icon :icon="STARTER_ICONS[key]" size="20" /></span>
-                <span class="welcome__label">
-                  <span class="t-title">
-                    {{ starterText(key, 'label') }}
-                    <span v-if="key === recommended" class="welcome__tag">{{ t('welcome.starter.recommended') }}</span>
+              <li v-for="key in starterOrder" :key="key">
+                <button type="button" class="welcome__option" :disabled="busy" @click="finish(false, key)">
+                  <span class="welcome__icon"><v-icon :icon="STARTER_ICONS[key]" size="20" /></span>
+                  <span class="welcome__label">
+                    <span class="t-title">
+                      {{ starterText(key, 'label') }}
+                      <span v-if="key === recommended" class="welcome__tag">{{
+                        t('welcome.starter.recommended')
+                      }}</span>
+                    </span>
+                    <span class="welcome__hint">{{ starterText(key, 'hint') }}</span>
+                    <span class="welcome__hint">{{
+                      t('welcome.starter.yields', { what: starterText(key, 'yields') })
+                    }}</span>
                   </span>
-                  <span class="welcome__hint">{{ starterText(key, 'hint') }}</span>
-                  <span class="welcome__hint">{{
-                    t('welcome.starter.yields', { what: starterText(key, 'yields') })
-                  }}</span>
-                </span>
+                </button>
               </li>
             </ul>
           </div>
@@ -359,12 +366,8 @@ function finish(skipAll = false) {
   border-color: var(--ink);
   box-shadow: inset 0 0 0 1px var(--ink);
 }
-/* 第二问的题只介绍、不选：没有按下态，也不像按钮。 */
-.welcome__option--static {
-  cursor: default;
-}
-.welcome__option--static:hover {
-  background: var(--surface);
+.welcome__options--stack .welcome__option {
+  width: 100%;
 }
 .welcome__icon {
   flex: none;

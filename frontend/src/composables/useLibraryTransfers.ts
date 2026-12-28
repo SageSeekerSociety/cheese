@@ -69,20 +69,29 @@ export function useLibraryTransfers(page: {
     if (!list.length) return
     uploading.value = true
     page.error.value = ''
+    // 一份传不上不耽误后面的：都试完，再说哪几份没成、为什么。传的这几份进同一个地方，
+    // 中途换了文件夹也不跟着换。
+    const shelf = page.shelf()
+    const dir = page.dir()
     let done = 0
-    try {
-      for (const file of list) {
-        await uploadLibraryFile(page.shelf(), file, page.dir(), track(file.name))
+    const failed: string[] = []
+    for (const file of list) {
+      try {
+        await uploadLibraryFile(shelf, file, dir, track(file.name))
         done++
+      } catch (e) {
+        // 没连上时 fetch 抛的是 TypeError，里面是浏览器自己那句英文。
+        const unreachable = e instanceof TypeError
+        const said = e instanceof Error && e.message
+        const reason = unreachable ? t('shell.errors.network') : said || t('work.library.uploadFailed')
+        failed.push(t('work.library.uploadFailedFile', { name: file.name, reason }))
       }
-    } catch (e) {
-      page.error.value = e instanceof Error ? e.message : t('work.library.uploadFailed')
-    } finally {
-      uploading.value = false
-      progress.value = null
-      if (done) toast(t('work.library.uploaded', { n: done }))
-      page.reset()
     }
+    uploading.value = false
+    progress.value = null
+    if (done) toast(t('work.library.uploaded', { n: done }))
+    page.reset()
+    if (failed.length) page.error.value = failed.join('\n')
   }
 
   function onPicked(event: Event) {

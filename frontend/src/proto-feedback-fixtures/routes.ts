@@ -340,6 +340,7 @@ export function routes(url: URL, method: string, body: unknown): MockReply {
       {
         id: `n-${item.notes.length + 10}`,
         author_handle: ME,
+        author_name: ME,
         author_avatar_id: avatarOf(ME),
         body: String(payload.body ?? ''),
         created_at: ago(0),

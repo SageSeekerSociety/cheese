@@ -36,6 +36,8 @@ export function finishOnboarding(answers: OnboardingAnswers): Promise<{
   root_topic_id: string | null
   /** 「新手题」空间，人已经是它的成员。 */
   space_id: number
+  /** 四道新手题各是空间里的哪一道题目。 */
+  starters: Record<StarterKey, number>
   teammate: string | null
 }> {
   return request('/users/me/onboarding', { method: 'POST', body: JSON.stringify(answers) })

@@ -1,8 +1,8 @@
 {
   "toast": {
-    "approveFailed": "Couldn’t approve the request. Try again later",
+    "approveFailed": "Couldn’t approve the request",
     "approved": "Request approved",
-    "rejectFailed": "Couldn’t reject the request. Try again later",
+    "rejectFailed": "Couldn’t reject the request",
     "rejected": "Request rejected"
   }
 }

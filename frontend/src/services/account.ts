@@ -17,7 +17,9 @@ import i18n, {
 import { storageGet, storageGetJson, storageRemove, storageSet, storageSetJson } from '@/lib/browserStorage'
 import { clearComposerDrafts } from '@/lib/composerDrafts'
 import { forgetFeedbackDraft } from '@/lib/feedbackDraft'
+import { clearHeldEdits } from '@/lib/heldEdits'
 import { identityChanges } from '@/lib/identity'
+import { clearKeptDrafts } from '@/lib/keptDrafts'
 import { resetRoomLink } from '@/lib/roomLink'
 import { announceSignIn, announceSignOut, onSessionEvent, refreshSession } from '@/lib/session'
 import { forgetWindows } from '@/lib/siteWindow'
@@ -52,6 +54,21 @@ export function isTokenExpired(token: string, now: number = Date.now()): boolean
 
 //: service worker 里那份 API 读缓存的名字（vite.config.ts 的 `cheese-api-get`）。
 const API_CACHE = 'cheese-api-get'
+
+//: 登录过期时，草稿是谁写到一半的（用户 id）。
+const DRAFTS_LEFT_BY = 'cheese.drafts-left-by'
+
+/**
+ * 这个人写到一半的字：聊天输入框、反馈表单、没保存的文件、其余各处（lib/composerDrafts、
+ * feedbackDraft、heldEdits、keptDrafts）。它们的键里都没有用户，不清就等于把上一个人的半句话递给下一个人看。
+ */
+function forgetDrafts(): void {
+  clearComposerDrafts()
+  forgetFeedbackDraft()
+  clearKeptDrafts()
+  clearHeldEdits()
+  storageRemove(DRAFTS_LEFT_BY)
+}
 
 /** localStorage 里存着的上一个人是谁 —— 内存里那份还没恢复时的退路。 */
 function storedUserId(): number | undefined {
@@ -114,12 +131,9 @@ export function dropCachesIfSomeoneElseLogsIn(previous: number | undefined, next
   forgetServerData()
   // 反馈那三份：不按人分，而且其中两份装的就是「按人」的东西。
   resetFeedbackCaches()
-  // 输入框草稿也带着上一个人的话（lib/composerDrafts.ts），而且它的键里只有话题
-  // id——话题是全站共享的，不清就等于把上一个人的半句话递给下一个人看。
-  clearComposerDrafts()
-  // 反馈提交表单那半篇也一样（lib/feedbackDraft.ts）：它里面可能有这个人的原话、
-  // 甚至是他贴进来的一段内部报错。它没有第二个按键让人自己清，只能在这里清。
-  forgetFeedbackDraft()
+  // 登录过期那次把草稿留下了（`sessionOver`）：回来的还是写它的人就接着写，否则抹掉。
+  const writer = storageGetJson<number>(DRAFTS_LEFT_BY)
+  if (writer === null || writer !== next) forgetDrafts()
   // 即发即忘：缓存出问题绝不能挡住登录本身。
   if (typeof caches !== 'undefined') void caches.delete(API_CACHE).catch(() => {})
   return true
@@ -178,7 +192,8 @@ export class AccountService {
     onSessionEvent((event) => {
       if (event.type === 'token') this.adopt(event.token, event.user)
       else if (event.refused && this.loggedIn) void this.sessionOver()
-      else void this.forget()
+      // 冷打开时就被拒的也是登录过期，不是他自己退出的。
+      else void this.forget({ expired: !!event.refused })
     })
     onLocaleChosen((locale) => void this.languageChosen(locale))
   }
@@ -356,7 +371,7 @@ export class AccountService {
         // 立刻收起来），再清会话——退出登录里那几件清理（推送退订、缓存）不该拖着
         // 那一层不放。
         this._restorePhase.value = 'idle'
-        await this.forget()
+        await this.forget({ expired: true })
         return
       }
       if (outcome === 'unreachable') {
@@ -394,7 +409,7 @@ export class AccountService {
     if (outcome === 'rejected') {
       // 这一下服务端明确说没有这个会话了——和冷打开那条路一样，真的登出。
       this._restorePhase.value = 'idle'
-      await this.forget()
+      await this.forget({ expired: true })
       return false
     }
     this._restorePhase.value = outcome === 'ok' ? 'idle' : 'unreachable'
@@ -480,7 +495,7 @@ export class AccountService {
     if (this.endingSession) return
     this.endingSession = true
     toast.error(t('shell.errors.sessionExpired'))
-    await this.forget()
+    await this.forget({ expired: true })
     // 路由表建好之后才拿得到路由（见 `router/account.ts` 顶上那句）。
     const { default: router } = await import('@/router')
     // 已经在登录页上就不用再跳了；别处跳过去时，`carryLoginRedirect` 会把来路挂上
@@ -489,7 +504,8 @@ export class AccountService {
   }
 
   /** 放下这个标签页里的登录态，不通知别人：别的标签页已经退出，或者会话已经失效。 */
-  private async forget() {
+  private async forget({ expired = false } = {}) {
+    const writer = this.user?.id ?? storedUserId()
     // 先退订推送，趁令牌还在：那一行订阅是按 user_id 存的，留着就等于这台浏览器继
     // 续替上一个人收他的推送 —— 和下面两份缓存同一类问题，只是这一个会主动响。
     // 它自己吞掉所有错误，最坏的后果是后端往一个死地址发几次，投递侧按 404/410
@@ -517,10 +533,11 @@ export class AccountService {
     forgetServerData()
     // 反馈那三份同理，而且它们更直接：「我的反馈」和详情装的就是这个人自己那几条。
     resetFeedbackCaches()
-    // 输入框草稿同样：它是 localStorage 里的一句半句话，属于上一个人。
-    clearComposerDrafts()
-    // 反馈提交表单那半篇同理（lib/feedbackDraft.ts）。
-    forgetFeedbackDraft()
+    // 写到一半的字也属于这个人。登录过期不是他要走，字先留着，记下是谁的，下次登录再定。
+    // 同一次过期可能走到这里两回（续签那一处广播一次，发起的人自己收尾一次）：第二回已经不知道
+    // 是谁了，第一回记下的照旧算数。
+    if (expired && writer !== undefined) storageSetJson(DRAFTS_LEFT_BY, writer)
+    else if (!expired || storageGetJson<number>(DRAFTS_LEFT_BY) === null) forgetDrafts()
     // 语言也有一份算在这个人头上：账号上那条记录把界面定在哪一门，是「这个人」的，会话
     // 没了就该跟着没。留着它，首屏那份迟到的语言包会被一条已经不存在的账号记录拦住，
     // 界面就停在退出前那一门上（见 `i18n/index.ts` 的 `forgetAccountLocaleSettled`）。

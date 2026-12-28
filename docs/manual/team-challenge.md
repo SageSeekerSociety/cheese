@@ -18,7 +18,7 @@ slug: team-challenge
 :::walk
 1. 在首页左侧栏的「团队」下点「新建或加入团队」，再点右上角的「创建团队」。
 2. 填写「团队名称」，例如「数据库小组」，点「创建团队」。
-3. 页面进入团队页，显示「还没有项目」。
+3. 页面进入团队页，显示「暂无项目」。
 
 ```demo-panel
 title: 创建团队「数据库小组」
@@ -66,7 +66,7 @@ parts:
     plain: true
     at: 3
   - kind: line
-    text: 还没有项目
+    text: 暂无项目
     at: 3
 ```
 :::
@@ -103,7 +103,7 @@ parts:
     at: 1
     until: 2
   - kind: line
-    text: 请选择一个团队代表参与此题目
+    text: 选择一个团队代表参与此题目
     at: 1
     until: 2
   - kind: task

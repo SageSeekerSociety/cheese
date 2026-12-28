@@ -124,7 +124,7 @@ describe('the team profile', () => {
     await fireEvent.update(screen.getByLabelText('团队名称'), '芝士社')
     await save()
     await screen.findByText('这个名称已被占用，换一个试试')
-    expect(screen.queryByText('保存失败，请稍后重试')).toBeNull()
+    expect(screen.queryByText('保存失败，稍后重试')).toBeNull()
 
     await fireEvent.update(screen.getByLabelText('团队名称'), '芝士社二号')
     await waitFor(() => expect(screen.queryByText('这个名称已被占用，换一个试试')).toBeNull())

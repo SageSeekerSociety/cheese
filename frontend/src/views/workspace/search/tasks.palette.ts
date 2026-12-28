@@ -3,8 +3,9 @@ import type { ContentKind } from './projectSearch'
 
 import { contentSource, searchRoomTitle } from './projectSearch'
 
-import { copyLink, linkOf } from '@/commands/copy'
+import { linkOf } from '@/commands/pageLink'
 import { taskActions } from '@/commands/taskActions'
+import { copyLink } from '@/lib/copy'
 import { mayIn } from '@/lib/projectPermissions'
 import { taskTitle } from '@/lib/topicState'
 import { myHandle } from '@/me'

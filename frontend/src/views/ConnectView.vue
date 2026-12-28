@@ -8,6 +8,7 @@ import { useRoute } from 'vue-router'
 
 import { authToken, checkSandbox, connectDevice, deviceProposedName, listMyTeams, readSandbox } from '../api'
 import { t } from '../i18n'
+import { recentEnrollTeam } from '../lib/enrollTeam'
 
 import ConnectViewView from './ConnectViewView.vue'
 
@@ -35,7 +36,9 @@ onMounted(async () => {
     teams.value = (await listMyTeams()).filter(
       (team) => team.personal || team.role === 'OWNER' || team.role === 'ADMIN'
     )
-    teamId.value = teams.value.find((team) => team.personal)?.id ?? null
+    const from = recentEnrollTeam()
+    const pick = teams.value.find((team) => team.id === from) ?? teams.value.find((team) => team.personal)
+    teamId.value = (pick ?? teams.value[0])?.id ?? null
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : t('project.connect.failed')
   }

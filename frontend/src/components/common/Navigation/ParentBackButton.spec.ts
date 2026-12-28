@@ -13,7 +13,7 @@ import { topBarBack } from '../topBarBack'
 import ParentBackButton from './ParentBackButton.vue'
 
 import { setLocale } from '@/i18n'
-import HomeRoutes from '@/router/home'
+import HomeRoutes, { inbox } from '@/router/home'
 import { legacyProjectRedirects } from '@/router/legacyProjectPaths'
 import SpacesRoutes from '@/router/spaces'
 import TeamsRoutes from '@/router/teams'
@@ -60,7 +60,7 @@ function makeRouter() {
     history: createMemoryHistory(),
     routes: [
       ...legacyProjectRedirects,
-      ...[HomeRoutes, SpacesRoutes, TeamsRoutes, UserRoutes, workspaceRoutes].map(withoutViews),
+      ...[HomeRoutes, inbox, SpacesRoutes, TeamsRoutes, UserRoutes, workspaceRoutes].map(withoutViews),
     ],
   })
 }
@@ -71,7 +71,7 @@ function webRouter() {
     history: createWebHistory(),
     routes: [
       ...legacyProjectRedirects,
-      ...[HomeRoutes, SpacesRoutes, TeamsRoutes, UserRoutes, workspaceRoutes].map(withoutViews),
+      ...[HomeRoutes, inbox, SpacesRoutes, TeamsRoutes, UserRoutes, workspaceRoutes].map(withoutViews),
     ],
   })
 }

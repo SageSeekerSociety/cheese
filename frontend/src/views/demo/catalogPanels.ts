@@ -469,7 +469,7 @@ export const PANEL_ENTRIES: CatalogEntry[] = [
         name: '还没有规则',
         note: '空的时候告诉人两条路：点「新建」，或者在频道里让芝士起草。',
         props: { routines: [] },
-        expect: '还没有例行事务',
+        expect: '暂无例行事务',
       },
     ],
   },

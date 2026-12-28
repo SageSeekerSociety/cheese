@@ -1,9 +1,9 @@
 // 命令面板里的「成员」：当前项目的名册，人和 AI 队友都在。`@` 只看这一类。
 import type { PaletteSource } from '@/commands/palette/sources'
 
-import { copyText } from '@/commands/copy'
 import { t } from '@/i18n'
 import { memberName, memberOriginalName } from '@/lib/agentNames'
+import { copyText } from '@/lib/copy'
 import { agentDmKey } from '@/lib/dm'
 import { myHandle } from '@/me'
 import { useWorkspaceStore } from '@/stores/workspace'

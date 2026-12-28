@@ -63,7 +63,7 @@ describe('边缘的错误页不是应用的答复', () => {
     serve([page(530), page(530), page(530)])
     await expect(listProjects()).rejects.toMatchObject({
       status: 530,
-      message: '服务暂时不可达，请稍后重试（HTTP 530）',
+      message: '暂时连不上服务，稍后重试（HTTP 530）',
     })
     expect(calls).toHaveLength(3)
   })
@@ -73,7 +73,7 @@ describe('边缘的错误页不是应用的答复', () => {
     const err: unknown = await listProjects().catch((e: unknown) => e)
     expect(err).toBeInstanceOf(ApiError)
     expect(err).not.toBeInstanceOf(SyntaxError)
-    expect(err).toMatchObject({ status: 200, message: '服务暂时不可达，请稍后重试（HTTP 200）' })
+    expect(err).toMatchObject({ status: 200, message: '暂时连不上服务，稍后重试（HTTP 200）' })
     // 一页 HTML 和 530 一样是这一秒的事，所以也重试。
     expect(calls).toHaveLength(3)
   })
@@ -82,7 +82,7 @@ describe('边缘的错误页不是应用的答复', () => {
     serve([page(200, 'application/json')])
     await expect(listProjects()).rejects.toMatchObject({
       status: 200,
-      message: '服务暂时不可达，请稍后重试（HTTP 200）',
+      message: '暂时连不上服务，稍后重试（HTTP 200）',
     })
   })
 
@@ -108,7 +108,7 @@ describe('边缘的错误页不是应用的答复', () => {
     serve([page(502)])
     await expect(markRead(1)).rejects.toMatchObject({
       status: 502,
-      message: '服务暂时不可达，无法确认操作是否完成，请刷新查看后再重试（HTTP 502）',
+      message: '暂时连不上服务，无法确认是否已完成，刷新查看后再重试（HTTP 502）',
     })
     expect(calls).toEqual(['POST'])
   })

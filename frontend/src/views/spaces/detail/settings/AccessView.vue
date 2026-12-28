@@ -10,6 +10,8 @@ import type { SpaceOpenRequest } from '@/types'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+
 import BaseButton from '@/components/base/BaseButton.vue'
 import FoldTransition from '@/components/motion/FoldTransition.vue'
 
@@ -41,13 +43,13 @@ const rejected = computed(() => (props.openRequest?.status === 'REJECTED' ? prop
 const mode = ref<AccessMode>('members')
 const scopeText = ref('')
 
-// 表单跟着这块板走：有待审的申请时填申请里的范围，否则填现在生效的范围。
+/** 表单跟着这块板走：有待审的申请时是申请里的范围，否则是现在生效的范围。 */
+const shown = computed(() => pending.value?.scope ?? props.openScope)
 watch(
-  () => [props.openScope, props.openRequest] as const,
-  ([scope, request]) => {
-    const shown = request?.status === 'PENDING' ? request.scope : scope
-    mode.value = shown ? 'open' : 'members'
-    scopeText.value = (shown ?? []).join('\n')
+  shown,
+  (value) => {
+    mode.value = value ? 'open' : 'members'
+    scopeText.value = (value ?? []).join('\n')
   },
   { immediate: true, deep: true }
 )
@@ -57,6 +59,10 @@ const scope = computed(() =>
     .split(/[\s,，;；]+/)
     .map((s) => s.trim())
     .filter(Boolean)
+)
+
+useUnsavedChanges(() =>
+  mode.value === 'open' ? !shown.value || scope.value.join() !== shown.value.join() : shown.value !== null
 )
 
 const scopeError = computed(() =>

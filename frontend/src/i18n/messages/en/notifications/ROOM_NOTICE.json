@@ -2,7 +2,7 @@
   "body": "In \"{topicTitle}\"",
   "outcome": {
     "accepted": "accepted",
-    "archived": "closed with the room",
+    "archived": "Archived with the channel",
     "rejected": "returned",
     "voided": "voided"
   },

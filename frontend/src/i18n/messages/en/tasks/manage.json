@@ -1,6 +1,6 @@
 {
-  "deleteConfirm": "Delete this challenge? This cannot be undone.",
-  "deleteConfirmTitle": "Confirm deletion",
+  "deleteConfirm": "This cannot be undone.",
+  "deleteConfirmTitle": "Delete the task “{name}”?",
   "deleteFailed": "Couldn't delete",
   "deleted": "Challenge deleted"
 }

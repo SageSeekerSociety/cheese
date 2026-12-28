@@ -62,6 +62,7 @@
             size="sm"
             icon="mdi-close"
             :aria-label="t('global.cancel')"
+            :disabled="answering === `request-${request.id}`"
             @click="emit('cancelRequest', request.id)"
           />
         </template>
@@ -133,6 +134,7 @@
               icon="mdi-check"
               :title="t('teams.pending.accept')"
               class="mr-4"
+              :disabled="answering === `invitation-${invitation.id}`"
               @click="emit('acceptInvitation', invitation.id)"
             />
             <BaseButton
@@ -140,6 +142,7 @@
               size="sm"
               icon="mdi-close"
               :title="t('teams.pending.decline')"
+              :disabled="answering === `invitation-${invitation.id}`"
               @click="emit('declineInvitation', invitation.id)"
             />
           </div>

@@ -33,7 +33,8 @@ defineOptions({ name: 'AdminCreditsPageView' })
 
 const props = defineProps<{
   requests?: CreditRequest[]
-  requestsBusy?: boolean
+  /** 正在处理的那一条方案或充值申请。 */
+  actingRequest?: string | null
   requestsError?: string | null
   plans: Plan[] | null
   plansLoading: boolean
@@ -118,7 +119,7 @@ const kindOptions = computed(() => [
       <AdminCreditRequests
         :requests="requests ?? []"
         :plans="plans ?? []"
-        :busy="requestsBusy ?? false"
+        :acting="actingRequest ?? null"
         :error="requestsError ?? null"
         @handle="(id, approve, confirmed, plan) => emit('handle-request', id, approve, confirmed, plan)"
         @retry="emit('retry-requests')"

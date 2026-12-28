@@ -492,6 +492,7 @@ const quickOffered = computed(() => {
       </div>
       <MessageEditor
         v-else-if="editing"
+        :message-id="block.id"
         :text="block.content"
         :saving="!!saving"
         :refs="refs"

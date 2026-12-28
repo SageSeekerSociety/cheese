@@ -13,13 +13,13 @@ import {
 } from '@/composables/useInvitePrompt'
 
 import { getMyInvites } from '@/api/invites'
-import { copyLink } from '@/commands/copy'
+import { copyLink } from '@/lib/copy'
 
 vi.mock('@/api/invites', async (actual) => ({
   ...(await actual<typeof import('@/api/invites')>()),
   getMyInvites: vi.fn(),
 }))
-vi.mock('@/commands/copy', () => ({ copyLink: vi.fn().mockResolvedValue(true) }))
+vi.mock('@/lib/copy', () => ({ copyLink: vi.fn().mockResolvedValue(true) }))
 vi.mock('@/me', () => ({ myHandle: () => 'linxiao' }))
 
 const mine = (unlocked: boolean): MyInvites => ({

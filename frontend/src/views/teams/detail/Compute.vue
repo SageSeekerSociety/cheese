@@ -2,7 +2,7 @@
 import type { MyDevice } from '@/types/devices'
 import type { DeviceSandbox } from '@/types/deviceSandbox'
 
-import { computed, inject, onMounted, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import ComputeView from './ComputeView.vue'
 
@@ -10,6 +10,7 @@ import { checkSandbox, listTeamDevices, renameMyDevice, unbindMyDevice } from '@
 import { t } from '@/i18n'
 import { teamDataInjectionKey } from '@/keys'
 import { desktopBridge, deviceFlow, requestConnecting } from '@/lib/desktop'
+import { rememberEnrollTeam } from '@/lib/enrollTeam'
 import { isForbidden, loadFailureReason } from '@/lib/loadFailure'
 import { useDialog } from '@/plugins/dialog'
 import { keys } from '@/query/keys'
@@ -88,6 +89,29 @@ async function load(fresh = false) {
     if (seq === loadSeq && teamId.value === id) loading.value = false
   }
 }
+
+// 「接入设备」开着时，人多半在别的终端里跑命令：隔几秒悄悄重读一次，批准了的设备自己出现。
+// 读不到就等下一次，不动屏幕上的列表。
+const adding = ref(false)
+const WATCH_EVERY_MS = 5000
+let watchTimer: number | undefined
+async function readQuietly() {
+  const id = teamId.value
+  if (!id || loading.value || document.hidden) return
+  const seq = loadSeq
+  const result = await listTeamDevices(id).catch(() => null)
+  if (!result || seq !== loadSeq || teamId.value !== id) return
+  devices.value = result.devices
+  canManage.value = result.can_manage
+}
+watch([adding, teamId], ([open, id]) => {
+  window.clearInterval(watchTimer)
+  if (!open || !id) return
+  rememberEnrollTeam(id)
+  watchTimer = window.setInterval(() => void readQuietly(), WATCH_EVERY_MS)
+})
+onBeforeUnmount(() => window.clearInterval(watchTimer))
+
 async function rename(device: MyDevice, name: string) {
   if (!name.trim() || name.trim() === device.name) return
   // A message left from an earlier action must not stand for this attempt: the dialog closes only on a clean finish.
@@ -133,6 +157,7 @@ watch(
 <template>
   <ComputeView
     v-model:error="error"
+    v-model:adding="adding"
     :devices="devices"
     :personal="!!team?.personal"
     :can-manage="canManage"

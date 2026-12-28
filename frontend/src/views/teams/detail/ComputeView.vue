@@ -8,6 +8,7 @@ import { pinLeaving } from '@/utils/motion'
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 import BaseLoadError from '@/components/base/BaseLoadError.vue'
+import CommandBlock from '@/components/CommandBlock.vue'
 import AdaptiveDialog from '@/components/common/AdaptiveDialog.vue'
 import DeviceSandboxCallout from '@/components/DeviceSandboxCallout.vue'
 import FoldTransition from '@/components/motion/FoldTransition.vue'
@@ -40,7 +41,8 @@ const emit = defineEmits<{
   connect: []
 }>()
 const error = defineModel<string | null>('error', { required: true })
-const adding = ref(false)
+/** 「接入设备」那一块开没开；开着时容器替人盯着新设备。 */
+const adding = defineModel<boolean>('adding', { default: false })
 
 /** 说过不能给会话沙箱的设备说的话；能给的、还没问过的都是 null，这一行什么也不加。 */
 function refusal(device: MyDevice) {
@@ -106,10 +108,10 @@ watch(
             t('teams.compute.downloadDesktop')
           }}</BaseButton>
           <p class="compute-add__note">{{ t('account.devices.os.unix') }}</p>
-          <pre>{{ command }}</pre>
+          <CommandBlock :command="command" />
           <template v-if="windowsCommand">
             <p class="compute-add__note">{{ t('account.devices.os.windows') }}</p>
-            <pre>{{ windowsCommand }}</pre>
+            <CommandBlock :command="windowsCommand" />
           </template>
         </section>
       </div>
@@ -174,13 +176,16 @@ watch(
       @update:model-value="renaming = null"
       @primary="saveRename"
     >
+      <!-- eslint-disable vuejs-accessibility/no-autofocus -- the person opened this dialog to type the name; focus lands in the field they came for -->
       <v-text-field
         v-if="renaming"
         v-model="renameText"
+        autofocus
         autocomplete="off"
         :label="t('account.thisDevice.name')"
         @keydown.enter.prevent="saveRename"
       />
+      <!-- eslint-enable vuejs-accessibility/no-autofocus -->
       <p v-if="error" role="alert" class="compute-rename__error">{{ error }}</p>
     </AdaptiveDialog>
   </div>
@@ -200,16 +205,6 @@ watch(
   font-size: 13px;
   line-height: var(--lh-13);
   color: var(--muted);
-}
-
-.compute-add pre {
-  padding: 12px;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-  background: var(--fill);
-  border-radius: var(--radius-md);
-  font-size: 13px;
-  line-height: var(--lh-13);
 }
 
 .compute-rename__error {

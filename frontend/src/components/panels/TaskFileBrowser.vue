@@ -8,7 +8,7 @@
 import type { FileTreeSource } from '../../composables/useTaskFiles'
 import type { TaskFileTreeState } from '../../composables/useTaskFileTree'
 
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import { taskFileRows } from '../../lib/taskFileTree'
 import ConfirmDialog from '../base/ConfirmDialog.vue'
@@ -67,7 +67,18 @@ const namingTitle = computed(() => {
   if (now.kind === 'rename') return t('project.artifacts.rename')
   return now.kind === 'file' ? t('work.room.taskFiles.newFile') : t('work.room.taskFiles.newFolder')
 })
+// Why a change was refused is said in the dialog that asked for it, and goes with it.
+const removeOpen = ref(false)
+watch([namingOpen, removeOpen], () => {
+  if (f.arrangeError) f.arrangeError.value = ''
+})
 const cleanName = computed(() => nameDraft.value.trim().replace(/^\/+|\/+$/g, ''))
+/** 输入法里的回车是选字，不是交名字。 */
+function onNameEnter(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  void submitName()
+}
 async function submitName() {
   const now = naming.value
   const name = cleanName.value
@@ -91,7 +102,6 @@ async function submitName() {
 defineExpose({ askCreate })
 
 const removing = ref<string | null>(null)
-const removeOpen = ref(false)
 function askRemove(path: string) {
   removing.value = path
   removeOpen.value = true
@@ -145,9 +155,10 @@ async function confirmRemove() {
         density="compact"
         hide-details
         :label="t('work.room.taskFiles.name')"
-        @keydown.enter.prevent="submitName"
+        @keydown.enter="onNameEnter"
       />
       <!-- eslint-enable vuejs-accessibility/no-autofocus -->
+      <p v-if="f.arrangeError?.value" class="t-body c-danger mt-2" role="alert">{{ f.arrangeError.value }}</p>
     </AdaptiveDialog>
     <ConfirmDialog
       v-model="removeOpen"
@@ -156,7 +167,11 @@ async function confirmRemove() {
       danger
       :loading="busy"
       @confirm="confirmRemove"
-    />
+    >
+      <template v-if="f.arrangeError?.value" #default>
+        <p class="t-body c-danger" role="alert">{{ f.arrangeError.value }}</p>
+      </template>
+    </ConfirmDialog>
   </div>
 </template>
 

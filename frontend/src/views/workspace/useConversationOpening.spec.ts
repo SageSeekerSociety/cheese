@@ -41,7 +41,29 @@ function made(id: string): RoomTask {
   return { id, room_id: 'r1', title: '登录验证码', status: 'open' } as RoomTask
 }
 
-beforeEach(() => upgradeMessage.mockReset())
+beforeEach(() => {
+  upgradeMessage.mockReset()
+})
+
+describe('转为任务', () => {
+  it('还没转完又按了一下：只转一次；转完了可以再转', async () => {
+    const { router, opening } = setup()
+    await router.push('/p/p1/c/r1')
+    const tasks: string[] = []
+    let finish = () => {}
+    upgradeMessage.mockImplementation(async (id: string) => {
+      tasks.push(id)
+      await new Promise<void>((resolve) => (finish = resolve))
+      return made(`task-${tasks.length}`)
+    })
+    const first = opening.upgradeInColumn('b1')
+    const second = opening.upgradeInColumn('b1')
+    await second
+    finish()
+    await first
+    expect(tasks).toEqual(['b1'])
+  })
+})
 
 describe('转为任务之后', () => {
   it('从频道主线转：人留在频道里，不去任务页', async () => {

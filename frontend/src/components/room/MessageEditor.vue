@@ -17,9 +17,10 @@ import type { MentionPoolEntry } from '@/composables/useRoomMentionPicker'
 import type { Topic } from '../../cx_types'
 import type { RefNames } from '../../lib/refChip'
 
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 
 import { useComposerText } from '@/composables/useComposerText'
+import { useKeptDraft } from '@/composables/useKeptDraft'
 import { useRoomMentionPicker } from '@/composables/useRoomMentionPicker'
 
 import { expandComposerMentions } from '../../lib/composerMentions'
@@ -28,8 +29,11 @@ import ComposerEditor from './ComposerEditor.vue'
 import MentionMenu from './MentionMenu.vue'
 
 import { t } from '@/i18n'
+import { editDraftKey } from '@/lib/composerDrafts'
 
 const props = defineProps<{
+  /** 改的是哪一条。改到一半切走、去改另一条，这一条的字按它留着。 */
+  messageId: string
   /** 打开时框里放的字：这条消息存着的原文。 */
   text: string
   /** 保存请求还在路上。 */
@@ -47,8 +51,11 @@ const emit = defineEmits<{
   (e: 'cancel'): void
 }>()
 
-const draft = ref(props.text)
-const caret = ref(props.text.length)
+const kept = useKeptDraft(() => editDraftKey(props.messageId))
+const draft = ref(kept.value || props.text)
+// 改回原样就等于没改，不留。存成了由保存的那一方忘掉（`useChatComposer` 的 saveEdit）。
+watch(draft, (text) => (kept.value = text === props.text ? '' : text))
+const caret = ref(draft.value.length)
 const input = ref<InstanceType<typeof ComposerEditor> | null>(null)
 
 const topics = computed(() => (props.topicList ?? []).filter((tp) => tp.kind !== 'root'))
@@ -103,13 +110,18 @@ function onKey(e: KeyboardEvent) {
     e.preventDefault()
     // 菜单开着时那一下是「这次 @ 先不挑了」，收起候选；再按一下才是放弃这次编辑。
     if (mentionMenuVisible.value) picker.close()
-    else emit('cancel')
+    else cancel()
     return
   }
   if (e.key !== 'Enter' || e.shiftKey) return
   e.preventDefault()
   if (picker.pickActive()) return
   save()
+}
+
+function cancel() {
+  kept.value = ''
+  emit('cancel')
 }
 
 function save() {
@@ -140,7 +152,7 @@ function save() {
       @hover="picker.hover"
     />
     <div class="msg-edit__actions">
-      <button type="button" class="msg-edit__btn" @click="emit('cancel')">
+      <button type="button" class="msg-edit__btn" @click="cancel">
         {{ t('work.room.message.cancel') }}
       </button>
       <button type="button" class="msg-edit__btn" :disabled="saving || !draft.trim()" @click="save">

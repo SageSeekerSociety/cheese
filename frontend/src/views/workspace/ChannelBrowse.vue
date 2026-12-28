@@ -9,6 +9,7 @@ import { useRouter } from 'vue-router'
 import ChannelBrowseView from './ChannelBrowseView.vue'
 
 import { listChannels } from '@/api/channels'
+import { archiveTopic, leaveChannel } from '@/commands/topicActions'
 import { myHandle } from '@/me'
 import { keys } from '@/query/keys'
 import { fromSnapshot } from '@/query/snapshot'
@@ -54,28 +55,23 @@ function open(id: string) {
   void router.push({ name: 'workspace-topic', params: { projectId: props.projectId, topicId: id } })
 }
 
-async function setJoined(id: string, joined: boolean) {
+/** 对一行做一件事：做着的时候那一行是忙的。 */
+async function act(id: string, run: (channel: { id: string; project_id: string } & ChannelEntry) => Promise<unknown>) {
+  const channel = channels.value.find((c) => c.id === id)
+  if (!channel) return
   busyId.value = id
   try {
-    if (await store.setJoined(id, joined)) {
-      channels.value = channels.value.map((c) => (c.id === id ? { ...c, joined } : c))
-      void load(true)
-    }
+    await run({ ...channel, project_id: props.projectId })
   } finally {
     busyId.value = null
   }
 }
+const reload = () => void load(true)
 
-async function setArchived(id: string, archived: boolean) {
-  busyId.value = id
-  try {
-    if (archived) await store.archive(id)
-    else await store.unarchive(id)
-    await load(true)
-  } finally {
-    busyId.value = null
-  }
-}
+const join = (id: string) => act(id, async () => (await store.setJoined(id, true)) && reload())
+const leave = (id: string) => act(id, (channel) => leaveChannel(channel, router, reload))
+const archive = (id: string) => act(id, (channel) => archiveTopic(channel, router, reload))
+const unarchive = (id: string) => act(id, async () => (await store.unarchive(id)) && reload())
 
 async function create(channel: { title: string; description: string; membersOnly: boolean }) {
   creating.value = true
@@ -100,10 +96,10 @@ async function create(channel: { title: string; description: string; membersOnly
     :creating="creating"
     :can-create="canCreate"
     @open="open"
-    @join="(id) => setJoined(id, true)"
-    @leave="(id) => setJoined(id, false)"
-    @archive="(id) => setArchived(id, true)"
-    @unarchive="(id) => setArchived(id, false)"
+    @join="join"
+    @leave="leave"
+    @archive="archive"
+    @unarchive="unarchive"
     @create="create"
     @retry="load(true)"
   />

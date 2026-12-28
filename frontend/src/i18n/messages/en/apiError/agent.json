@@ -35,7 +35,7 @@
   "assistantMemoryOff": "The person has turned memory off in their settings; nothing is read, saved or changed.",
   "assistantMemoryOffNoUndo": "Memory is turned off in your settings; turn it on to undo this",
   "assistantNoLongerWaiting": "\"{ref}\" no longer waits on you: it was answered, or taken back.",
-  "assistantNoReviewCard": "This task has no review card yet",
+  "assistantNoReviewCard": "This task has nothing submitted for review yet",
   "assistantNotOpen": "Cheese isn't available yet. Try again later.",
   "assistantNotifyMeLimit": "You can send the person at most {max} notifications an hour. Put what you have to say into one.",
   "assistantPanelIsThePersons": "This is where a person manages their Cheese; Cheese cannot act here for them",

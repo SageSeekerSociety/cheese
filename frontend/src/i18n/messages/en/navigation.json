@@ -104,6 +104,7 @@
     "open": "Search and jump",
     "placeholder": "Search or jump to",
     "empty": "No results",
+    "failed": "Search failed",
     "awaiting": "Waiting on you",
     "archived": "Archived",
     "recent": "Recent",

@@ -174,10 +174,8 @@ class NotificationRepository:
         The same rows ``list_for_user`` lists: the inbox does not show a row that
         has not been finalized, so that row must not be counted either. A count
         computed over rows nobody can be shown leaves the badge lit with an empty
-        inbox under it — and the button that would clear it (mark all read) is
-        drawn only while the list itself holds an unread row, so nothing on the
-        page could put it out. For the same reason it counts only what the feed
-        holds (`_in_feed`).
+        inbox under it, and "mark all read" on the page with nothing to mark. For
+        the same reason it counts only what the feed holds (`_in_feed`).
         """
         stmt = _in_feed(
             self._my_mail(select(func.count(Notification.id)), user_id)

@@ -112,7 +112,11 @@ function confirmDelete() {
         />
       </TransitionGroup>
 
-      <BaseEmptyState v-if="!routines.length && !error" :title="t('routines.empty')" :desc="t('routines.emptyHint')" />
+      <BaseEmptyState
+        v-if="!routines.length && !error"
+        :title="t('routines.empty')"
+        :desc="t(linkRooms ? 'routines.emptyHintProject' : 'routines.emptyHint')"
+      />
     </template>
 
     <!-- Deleting a rule is not reversible (its run history goes too): ask before it happens. -->

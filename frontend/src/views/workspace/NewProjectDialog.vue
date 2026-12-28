@@ -55,6 +55,7 @@
           :disabled="creatingProject"
         />
         <v-select
+          v-if="newProjectTeams.length > 1"
           v-model="newProjectTeamId"
           autocomplete="off"
           :items="newProjectTeams"

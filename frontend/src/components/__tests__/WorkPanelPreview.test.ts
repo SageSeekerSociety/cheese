@@ -57,6 +57,7 @@ vi.mock('../../api', async () => {
     // 应用睡着时去取快照；这里都还没留过。
     getPreviewSnapshot: vi.fn().mockResolvedValue(null),
     putPreviewSnapshot: vi.fn().mockResolvedValue(null),
+    getProjectSite: vi.fn(async () => ({ can_publish: false, source_revision: null, candidates: [], site: null })),
     getPreview: (...a: unknown[]) =>
       getPreview(...a).then(
         (preview: Record<string, unknown> | null) =>
@@ -198,7 +199,7 @@ describe('预览面板：运行中的应用到不了的时候说什么', () => {
 
     // 电脑在、应用没答：卡上请这间房的队友重启应用，链上「应用」那一段说清原因。
     expect(container.querySelector('[data-testid="preview-app-sleep"]')?.getAttribute('data-kind')).toBe('app')
-    expect(container.textContent).toContain('请小 C重启应用')
+    expect(container.textContent).toContain('让小 C重启应用')
     // 链上断的那一段带着原因（悬停、点开都看得到）。
     const reasons = [...container.querySelectorAll('.browser-chain__seg[data-state="down"]')].map((el) =>
       el.getAttribute('title')

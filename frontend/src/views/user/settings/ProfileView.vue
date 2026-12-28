@@ -116,6 +116,8 @@ import type { User } from '@/types/users'
 
 import { computed, ref, watch } from 'vue'
 
+import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+
 import BaseButton from '@/components/base/BaseButton.vue'
 import SaveBar from '@/components/base/SaveBar.vue'
 import NavLink from '@/components/common/NavLink.vue'
@@ -189,6 +191,7 @@ const introError = computed(() =>
 )
 
 const dirty = computed(() => nickname.value !== props.savedNickname || intro.value !== props.savedIntro)
+useUnsavedChanges(() => dirty.value)
 const valid = computed(() => !nicknameError.value && !introError.value)
 
 function revert() {

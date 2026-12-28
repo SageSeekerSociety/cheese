@@ -44,13 +44,14 @@ beforeEach(() => {
   vi.stubGlobal('visualViewport', new EventTarget())
 })
 
-async function open() {
+async function open(query = '') {
   const pinia = createPinia()
   setActivePinia(pinia)
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
       { path: '/', component: blank },
+      { path: '/teams/lab/join', component: blank },
       { path: '/account/signup', name: 'SignUpStart', component: blank },
       { path: '/account/signup/verify-email', component: VerifyEmail },
       { path: '/account/signin', name: 'SignIn', component: blank },
@@ -58,7 +59,7 @@ async function open() {
       { path: '/legal/privacy', name: 'LegalPrivacy', component: blank },
     ],
   })
-  await router.push('/account/signup/verify-email')
+  await router.push(`/account/signup/verify-email${query}`)
   await router.isReady()
   const view = render(
     { template: '<router-view />' },
@@ -124,6 +125,21 @@ describe('verifying the email', () => {
       })
     )
     await waitFor(() => expect(router.currentRoute.value.path).toBe('/'))
+  })
+
+  it('goes on to the page the person was signing up for, and only to one of ours', async () => {
+    vi.mocked(UserAuthApi.register).mockResolvedValue({ user: {}, accessToken: 't' } as never)
+    for (const [asked, landed] of [
+      ['/teams/lab/join', '/teams/lab/join'],
+      ['//evil.example/x', '/'],
+    ]) {
+      await startSignup()
+      const { view, router } = await open(`?redirect=${encodeURIComponent(asked)}`)
+      await fireEvent.update(view.getByLabelText('Password'), 'Secret#123')
+      await typeCode(view.container)
+      await waitFor(() => expect(router.currentRoute.value.path).toBe(landed))
+      cleanup()
+    }
   })
 
   it('survives a refresh without keeping the password, and asks for it again', async () => {

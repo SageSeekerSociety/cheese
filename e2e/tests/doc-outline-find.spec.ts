@@ -74,7 +74,7 @@ test('没有标题的文档，大纲给一句空态', async ({ page }) => {
   await openDoc(page, PLAIN_DOC);
   await page.getByRole('button', { name: '大纲', exact: true }).click();
   await expect(page.locator('.doc-outline')).toBeVisible();
-  await expect(page.getByText('这篇文档还没有标题')).toBeVisible();
+  await expect(page.getByText('暂无标题')).toBeVisible();
 });
 
 test('文档内查找：高亮全部命中、计数、上下跳、Esc 关闭并把焦点还给正文', async ({ page }) => {

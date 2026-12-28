@@ -6,6 +6,8 @@ import type { TemplateDraft } from './templateDraft'
 import { defineAsyncComponent, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+
 import BaseButton from '@/components/base/BaseButton.vue'
 import NavLink from '@/components/common/NavLink.vue'
 
@@ -15,6 +17,7 @@ const props = defineProps<{
   initial: TemplateDraft
   isEditing: boolean
   listRoute: { name: string; params: { spaceId: number } }
+  saving?: boolean
 }>()
 
 const emit = defineEmits<{ submit: [draft: TemplateDraft] }>()
@@ -38,6 +41,8 @@ watch(
     template.value = { ...next }
   }
 )
+
+useUnsavedChanges(() => JSON.stringify(template.value) !== JSON.stringify(props.initial))
 
 function saveTemplate() {
   emit('submit', { ...template.value })
@@ -197,7 +202,9 @@ function saveTemplate() {
 
       <div class="tform__actions">
         <BaseButton kind="ghost" :to="listRoute">{{ t('spaces.detail.templateForm.cancel') }}</BaseButton>
-        <BaseButton kind="primary" type="submit">{{ t('spaces.detail.templateForm.save') }}</BaseButton>
+        <BaseButton kind="primary" type="submit" :loading="saving">{{
+          t('spaces.detail.templateForm.save')
+        }}</BaseButton>
       </div>
     </v-form>
   </div>

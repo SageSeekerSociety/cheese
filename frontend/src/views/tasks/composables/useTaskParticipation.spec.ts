@@ -110,8 +110,42 @@ describe('registration enters its workspace', () => {
       const flow = setup(submitterType)
       if (submitterType === 'TEAM') mocks.handlers['select-team'](42)
       await flow.handleVerifyInfoSubmit({})
-      expect(toasts.error).toHaveBeenCalledWith(said)
+      expect(mocks.emit).toHaveBeenCalledWith('join-state', { busy: false, error: said })
       expect(mocks.push).not.toHaveBeenCalled()
     }
   )
+})
+
+describe('which team takes part', () => {
+  const eligible = { eligible: true }
+  const not = { eligible: false, reasons: [] }
+  const press = (teams: { id: number; eligibility: unknown }[]) => {
+    useTaskParticipation({
+      taskData: ref({
+        id: 7,
+        submitterType: 'TEAM',
+        participationEligibility: { teams: teams.map(({ id, eligibility }) => ({ team: { id }, eligibility })) },
+      }),
+      loadTaskData: vi.fn(),
+    } as unknown as Parameters<typeof useTaskParticipation>[0]).onJoinTaskClicked()
+    return mocks.emit.mock.calls
+  }
+
+  it('goes straight on with the only team that can take part', () => {
+    expect(
+      press([
+        { id: 4, eligibility: not },
+        { id: 5, eligibility: eligible },
+      ])
+    ).toEqual([['select-team', 5]])
+  })
+
+  it.each([
+    ['two teams can', [eligible, eligible]],
+    ['no team can', [not]],
+  ])('asks which one when %s', (_, eligibilities) => {
+    expect(press(eligibilities.map((eligibility, i) => ({ id: i + 1, eligibility })))).toEqual([
+      ['team-selection-dialog-open', true],
+    ])
+  })
 })

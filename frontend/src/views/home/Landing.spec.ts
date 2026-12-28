@@ -17,7 +17,7 @@ import Landing from './Landing.vue'
 import Solutions from './Solutions.vue'
 
 import i18n, { resolveInitialLocale, setLocale } from '@/i18n'
-import HomeRoutes from '@/router/home'
+import HomeRoutes, { inbox } from '@/router/home'
 import AccountService from '@/services/account'
 
 // 这里的人走过新手引导：没项目时落在待办（工作区）上，不进引导。
@@ -73,6 +73,7 @@ async function mount(path = '/') {
     history: createMemoryHistory(),
     routes: [
       { path: '/account/signin', name: 'SignIn', component: { template: '<div>SignIn</div>' } },
+      { path: inbox.path, name: inbox.name, component: { template: '<div>Workspace</div>' } },
       ...HomeRoutes.children!.map((route) => ({
         path: `/${route.path}`,
         name: route.name,

@@ -177,3 +177,22 @@ it('a Windows machine is told why, with no command to copy', async () => {
   expect(view.queryByRole('button', { name: /复制命令/ })).toBeNull()
   expect(view.queryByRole('button', { name: '重新检查' })).toBeNull()
 })
+
+// The command runs in another terminal while this page waits: the machine it enrolls shows up here by itself.
+it('with 接入设备 open, a machine enrolled elsewhere appears without a reload', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  const view = mount()
+  await fireEvent.click(await view.findByRole('button', { name: '接入设备' }))
+  vi.mocked(listTeamDevices).mockResolvedValue({
+    devices: [device, { ...device, device_id: 'new', name: 'New laptop' }],
+    can_manage: true,
+  })
+  await vi.advanceTimersByTimeAsync(6000)
+  await view.findByText('New laptop')
+
+  await fireEvent.click(view.getByRole('button', { name: '接入设备' }))
+  vi.mocked(listTeamDevices).mockClear()
+  await vi.advanceTimersByTimeAsync(30_000)
+  expect(listTeamDevices).not.toHaveBeenCalled()
+  vi.useRealTimers()
+})

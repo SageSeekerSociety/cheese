@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 「芝士」设置页记忆一节的条目：每条一句描述和正文，就地改描述和正文、删除。
- * 只吃 props、只发事件；保存在 `Assistant.vue`。
+ * 保存在 `Assistant.vue`；改的那一格等它回来，成了才收起。
  */
 import type { AssistantMemoryItem } from '@/api'
 
@@ -10,12 +10,19 @@ import { useI18n } from 'vue-i18n'
 
 import { pinLeaving } from '@/utils/motion'
 
-import BaseButton from '@/components/base/BaseButton.vue'
+import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 
-defineProps<{ items: AssistantMemoryItem[]; saving: boolean }>()
+import BaseButton from '@/components/base/BaseButton.vue'
+import ConfirmDialog from '@/components/base/ConfirmDialog.vue'
+
+const props = defineProps<{
+  items: AssistantMemoryItem[]
+  saving: boolean
+  /** 存下改动：回来的那句是失败原因，空串是成功。 */
+  edit: (name: string, description: string, text: string) => Promise<string>
+}>()
 
 const emit = defineEmits<{
-  edit: [name: string, description: string, text: string]
   delete: [name: string]
 }>()
 
@@ -24,15 +31,32 @@ const { t } = useI18n()
 /** 正在改的那条记忆，和改到一半的两格。 */
 const editing = ref<{ name: string; description: string; text: string } | null>(null)
 
-function edit(item: AssistantMemoryItem) {
+/** 没存上时的原因，写在改的那一格里。 */
+const failure = ref('')
+
+function start(item: AssistantMemoryItem) {
+  failure.value = ''
   editing.value = { name: item.name, description: item.description, text: item.text }
 }
 
-function save() {
+useUnsavedChanges(() => {
   const now = editing.value
-  if (!now || !now.description.trim() || !now.text.trim()) return
-  emit('edit', now.name, now.description.trim(), now.text.trim())
-  editing.value = null
+  const kept = props.items.find((item) => item.name === now?.name)
+  return !!now && !!kept && (now.description !== kept.description || now.text !== kept.text)
+})
+
+/** 要删的那一条：删了找不回来，先确认。 */
+const deleting = ref<AssistantMemoryItem | null>(null)
+function confirmDelete() {
+  if (deleting.value) emit('delete', deleting.value.name)
+  deleting.value = null
+}
+
+async function save() {
+  const now = editing.value
+  if (!now || props.saving || !now.description.trim() || !now.text.trim()) return
+  failure.value = await props.edit(now.name, now.description.trim(), now.text.trim())
+  if (!failure.value && editing.value === now) editing.value = null
 }
 </script>
 
@@ -58,6 +82,7 @@ function save() {
           autocomplete="off"
           :aria-label="t('account.assistant.memory.text')"
         />
+        <p v-if="failure" role="alert" class="mem__said c-danger">{{ failure }}</p>
         <div class="mem__actions">
           <BaseButton kind="ghost" size="sm" @click="editing = null">
             {{ t('account.assistant.routines.cancel') }}
@@ -66,6 +91,7 @@ function save() {
             kind="secondary"
             size="sm"
             type="submit"
+            :loading="saving"
             :disabled="saving || !editing.description.trim() || !editing.text.trim()"
           >
             {{ t('account.assistant.memory.save') }}
@@ -78,16 +104,28 @@ function save() {
           <p class="mem__said">{{ item.text }}</p>
         </div>
         <div class="mem__actions">
-          <BaseButton kind="ghost" size="sm" :disabled="saving" @click="edit(item)">
+          <BaseButton kind="ghost" size="sm" :disabled="saving" @click="start(item)">
             {{ t('account.assistant.memory.edit') }}
           </BaseButton>
-          <BaseButton kind="ghost" size="sm" :disabled="saving" @click="emit('delete', item.name)">
+          <BaseButton kind="ghost" size="sm" :disabled="saving" @click="deleting = item">
             {{ t('account.assistant.items.remove') }}
           </BaseButton>
         </div>
       </template>
     </li>
   </TransitionGroup>
+  <ConfirmDialog
+    :model-value="deleting !== null"
+    :title="t('account.assistant.memory.deleteTitle', { title: deleting?.description ?? '' })"
+    :confirm-label="t('account.assistant.items.remove')"
+    :cancel-label="t('account.assistant.routines.cancel')"
+    danger
+    @update:model-value="(open: boolean) => !open && (deleting = null)"
+    @confirm="confirmDelete"
+    @cancel="deleting = null"
+  >
+    {{ t('account.assistant.memory.deleteBody') }}
+  </ConfirmDialog>
 </template>
 
 <style scoped>

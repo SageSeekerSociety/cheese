@@ -14,6 +14,11 @@ import * as directives from 'vuetify/directives'
 import { fireEvent, render, screen } from '@testing-library/vue'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+vi.mock('../api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../api')>()),
+  uploadAttachment: async (_topic: string, file: File) => ({ path: `uploads/${file.name}`, mime: file.type }),
+}))
+
 import ChatPanel from './ChatPanel.vue'
 
 import i18n, { setLocale } from '@/i18n'
@@ -72,10 +77,10 @@ beforeEach(() => {
 })
 
 /** 手机宽度：Vuetify 的断点读的是 window.innerWidth。 */
-function mount(width: number) {
+function mount(width: number, props: Record<string, unknown> = {}) {
   Object.defineProperty(window, 'innerWidth', { value: width, configurable: true })
   const { container } = render(Panel, {
-    props: { topic, showComposer: true },
+    props: { topic, showComposer: true, ...props },
     global: { plugins: [createVuetify({ components, directives }), i18n] },
   })
   return container
@@ -124,5 +129,23 @@ describe('输入区的上传入口', () => {
     await fireEvent.click(c.querySelector('[aria-label="更多操作"]')!)
     await screen.findByRole('menuitem', { name: '上传文件（每个最大 10MB，视频 200MB）' })
     expect(screen.queryByRole('menuitem', { name: '发送照片或视频' })).toBeNull()
+  })
+})
+
+describe('把文件拖到消息上', () => {
+  const dropOnMessages = (c: Element) =>
+    fireEvent.drop(c.querySelector('.composer')?.previousElementSibling ?? c.firstElementChild!, {
+      dataTransfer: { types: ['Files'], files: [new File(['x'], '实验记录.txt', { type: 'text/plain' })] },
+    })
+
+  it('没对准输入框也算给这条消息：文件进了输入框的待发条', async () => {
+    await dropOnMessages(mount(1440))
+    expect(await screen.findByRole('button', { name: '移除 实验记录.txt' })).toBeTruthy()
+  })
+
+  it('这里不能说话时不收', async () => {
+    await dropOnMessages(mount(1440, { topic: { ...topic, id: 't2' }, composerClosed: '频道已归档' }))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(screen.queryByRole('button', { name: '移除 实验记录.txt' })).toBeNull()
   })
 })

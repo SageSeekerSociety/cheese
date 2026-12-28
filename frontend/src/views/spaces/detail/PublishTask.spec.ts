@@ -209,7 +209,8 @@ beforeAll(() => {
 
 afterAll(() => vi.unstubAllGlobals())
 
-async function mount(query = '') {
+/** `until`：等到页面上出现这句话；不给就等表单画出来。 */
+async function mount(query = '', until = '') {
   const router = makeRouter()
   await router.push(`/spaces/${SPACE_ID}/tasks/publish${query}`)
   await router.isReady()
@@ -224,7 +225,7 @@ async function mount(query = '') {
   })
   // 表单是异步组件、空间也要先装 —— 等到它真画出来为止。第一条用例要冷加载
   // `TaskForm` 那一整棵依赖，CI 满载时远超默认的 1 秒（见过 40 秒那次红），所以给足。
-  await waitFor(() => expect(view.container.querySelector('form')).not.toBeNull(), {
+  await waitFor(() => (until ? view.getByText(until) : expect(view.container.querySelector('form')).not.toBeNull()), {
     timeout: 20_000,
   })
   return { ...view, router }
@@ -410,6 +411,53 @@ afterEach(() => {
   cleanup()
   localStorage.clear()
   vi.clearAllMocks()
+})
+
+describe('发题页：没读到', () => {
+  it('草稿没读到：说没读到、给重试，不给一张空表单；重试成功是存着的那份', async () => {
+    await boardAs(MEMBER)
+    readDraft.mockRejectedValueOnce(new ApiError(503, '服务暂时不可用', 'UpstreamUnavailable'))
+    const view = await mount('?draft=61', '无法读取这份草稿')
+    expect(view.container.querySelector('form')).toBeNull()
+
+    await fireEvent.click(view.getByRole('button', { name: '重试' }))
+    await waitFor(() => expect(nameInput(view).value).toBe('存着的那道题'))
+    expect(startDraft).not.toHaveBeenCalled()
+  })
+
+  it('空间没读到：说没读到、给重试', async () => {
+    await boardAs(MEMBER)
+    spaceDetail.mockRejectedValueOnce(new ApiError(503, '服务暂时不可用', 'UpstreamUnavailable'))
+    const view = await mount('', '获取空间信息失败')
+
+    await fireEvent.click(view.getByRole('button', { name: '重试' }))
+    await waitFor(() => expect(view.container.querySelector('form')).not.toBeNull())
+  })
+})
+
+describe('发题页：分类先选好', () => {
+  const two = {
+    categories: [
+      { id: 3, name: '基础题', displayOrder: 1, archivedAt: null },
+      { id: 4, name: '进阶题', displayOrder: 2, archivedAt: null },
+    ],
+  }
+  const picked = (view: ReturnType<typeof render>) =>
+    view.container.querySelector('[data-agent-field="category"]')?.textContent ?? ''
+
+  it('只有一个分类就是它', async () => {
+    await boardAs(MEMBER)
+    expect(picked(await mount())).toContain('基础题')
+  })
+
+  it('有几个时用空间的默认分类；从某个分类的列表过来就用那个', async () => {
+    await boardAs(MEMBER)
+    listCategories.mockImplementation(async () => two)
+    spaceDetail.mockImplementation(async () => ({ space: { ...spaceBody().space, defaultCategoryId: 4 } }))
+    expect(picked(await mount())).toContain('进阶题')
+    cleanup()
+    expect(picked(await mount('?categoryId=3'))).toContain('基础题')
+  })
 })
 
 describe('发题页：发一道', () => {

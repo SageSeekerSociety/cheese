@@ -3,10 +3,13 @@ import type { SpaceApplication } from '@/types'
 
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute, useRouter } from 'vue-router'
 
 import AdminSpacesPageView from './AdminSpacesPageView.vue'
 
+import { axiosErrorMessage } from '@/api/axiosHttp'
 import { SpacesApi } from '@/api/spaces'
+import { toast } from '@/lib/toast'
 
 // 管理后台的「空间申请」（`/admin/spaces`）：待平台管理员过目的开版申请，和把已有空间
 // 设为开放空间的申请（`kind: 'open'`）。
@@ -30,20 +33,27 @@ defineOptions({ name: 'AdminSpacesPage' })
 const PAGE = 50
 
 const { t } = useI18n()
-const status = ref('PENDING')
+const route = useRoute()
+const router = useRouter()
+
+const STATUSES = ['PENDING', 'APPROVED', 'REJECTED']
+/** 看的是哪一堆、第几页，都写在地址里（同反馈队列的栏位）：点进一个空间再返回、刷新，都
+ *  还停在这里。待审核、第一页是默认，不写。 */
+const status = ref(STATUSES.includes(String(route.query.status)) ? String(route.query.status) : 'PENDING')
 const items = ref<SpaceApplication[]>([])
 const loading = ref(false)
 /** 读这一页失败时是**服务端原话**（原话取不到就空串）；`null` 表示没失败。
  *  它说的是「这一页没读到」，所以画在列表自己的位置上（不是页顶横幅）。
  *  失败与否和原话是两件事：原话为空时仍要给出错态，不能落进「暂无申请」那个空态。 */
 const loadError = ref<string | null>(null)
-/** 通过 / 驳回失败。和读失败分开：重试的不是同一件事。 */
+/** 驳回没成时写在框里的原因。通过没成走提示：按的那一行可能离页顶很远。 */
 const writeError = ref('')
-const offset = ref(0)
+const offset = ref((Math.max(1, Math.floor(Number(route.query.page)) || 1) - 1) * PAGE)
 const hasMore = ref(false)
 const selected = ref<SpaceApplication | null>(null)
 const reason = ref('')
-const saving = ref(false)
+/** 正在交审核结果的那个空间的 id。 */
+const savingId = ref<number | null>(null)
 
 async function load() {
   loading.value = true
@@ -67,11 +77,22 @@ function changeStatus(next: string) {
   if (status.value === next) return
   status.value = next
   offset.value = 0
+  syncAddress()
   void load()
+}
+
+function syncAddress() {
+  const query = { ...route.query }
+  delete query.status
+  delete query.page
+  if (status.value !== 'PENDING') query.status = status.value
+  if (offset.value) query.page = String(offset.value / PAGE + 1)
+  void router.replace({ query })
 }
 
 function page(delta: number) {
   offset.value = Math.max(0, offset.value + delta)
+  syncAddress()
   void load()
 }
 
@@ -82,8 +103,8 @@ function reject(item: SpaceApplication) {
 }
 
 async function decide(item: SpaceApplication, approved: boolean) {
-  if (saving.value || (!approved && !reason.value.trim())) return
-  saving.value = true
+  if (savingId.value !== null || (!approved && !reason.value.trim())) return
+  savingId.value = item.id
   writeError.value = ''
   try {
     // 两种申请都按空间审：一个空间同时至多有一件待审的事（新建，或设为开放空间）。
@@ -96,11 +117,15 @@ async function decide(item: SpaceApplication, approved: boolean) {
     selected.value = null
     reason.value = ''
     await load()
-  } catch {
+    // 最后一页审空了，退回前一页，不停在一句「暂无申请」上。
+    if (loadError.value === null && !items.value.length && offset.value) page(-PAGE)
+  } catch (e) {
+    const why = axiosErrorMessage(e, t('spaces.review.actionFailed'))
     // 框里的错误留在框里（驳回时）：关掉框等于把刚写的理由和「为什么退回」一起丢掉。
-    writeError.value = t('spaces.review.actionFailed')
+    if (approved) toast.error(why)
+    else writeError.value = why
   } finally {
-    saving.value = false
+    savingId.value = null
   }
 }
 
@@ -109,7 +134,6 @@ onMounted(load)
 
 <template>
   <AdminSpacesPageView
-    v-model:write-error="writeError"
     v-model:selected="selected"
     v-model:reason="reason"
     :status="status"
@@ -118,7 +142,8 @@ onMounted(load)
     :load-error="loadError"
     :offset="offset"
     :has-more="hasMore"
-    :saving="saving"
+    :saving-id="savingId"
+    :write-error="writeError"
     :page-size="PAGE"
     @refresh="load"
     @retry="load"

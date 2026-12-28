@@ -6,7 +6,9 @@
 import type { Router } from 'vue-router'
 import type { TaskActionTask } from './taskActions'
 
-import { copyLink, linkOf } from './copy'
+import { copyLink } from '../lib/copy'
+
+import { linkOf } from './pageLink'
 
 export function copyTaskLink(router: Router, task: TaskActionTask): void {
   void copyLink(

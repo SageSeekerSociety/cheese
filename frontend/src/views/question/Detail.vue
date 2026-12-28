@@ -49,6 +49,7 @@ import { usePageTitle } from '@/composables/usePageTitle'
 import { useQuestionInvitations } from '@/composables/useQuestionInvitations'
 
 import { AnswersApi } from '@/api/answers'
+import { axiosErrorMessage } from '@/api/axiosHttp'
 import { QuestionApi } from '@/api/questions'
 import { NewAttitudeType } from '@/constants'
 import { questionDataInjectionKey } from '@/keys'
@@ -171,22 +172,36 @@ const submit = async () => {
   }
 }
 
-const attitudeQuestion = async (attitudeType: NewAttitudeType) => {
-  const { attitudes } = await QuestionApi.attitudeQuestion(questionData.value!.id, attitudeType)
-  questionData.value!.attitudes = attitudes
-}
+/** 表态、关注的请求在路上：回来之前再点不重复发。 */
+let reacting = false
 
-const toggleFollowQuestion = async () => {
-  if (questionData.value!.is_follow) {
-    const { follow_count: followCount } = await QuestionApi.unfollowQuestion(questionData.value!.id)
-    questionData.value!.follow_count = followCount
-    questionData.value!.is_follow = false
-  } else {
-    const { follow_count: followCount } = await QuestionApi.followQuestion(questionData.value!.id)
-    questionData.value!.follow_count = followCount
-    questionData.value!.is_follow = true
+async function react(send: (question: Question) => Promise<void>) {
+  const question = questionData.value
+  if (!question || reacting) return
+  reacting = true
+  try {
+    await send(question)
+  } catch (error) {
+    toast.error(axiosErrorMessage(error, t('questions.detail.reactFailed')))
+  } finally {
+    reacting = false
   }
 }
+
+const attitudeQuestion = (attitudeType: NewAttitudeType) =>
+  react(async (question) => {
+    const { attitudes } = await QuestionApi.attitudeQuestion(question.id, attitudeType)
+    question.attitudes = attitudes
+  })
+
+const toggleFollowQuestion = () =>
+  react(async (question) => {
+    const { follow_count: followCount } = question.is_follow
+      ? await QuestionApi.unfollowQuestion(question.id)
+      : await QuestionApi.followQuestion(question.id)
+    question.follow_count = followCount
+    question.is_follow = !question.is_follow
+  })
 
 const openMyAnswer = () => {
   if (questionData.value?.my_answer_id) {

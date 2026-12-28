@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
 }))
 vi.mock('@/api/taskBoard', () => ({ TaskBoardApi: mocks }))
 vi.mock('@/api/attachments', () => ({ AttachmentsApi: { upload: vi.fn(), limits: mocks.limits } }))
-vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.push }) }))
+vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }), useRouter: () => ({ push: mocks.push }) }))
 vi.mock('vuetify-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 const judge = vi.hoisted(() => ({
   codeVersion: vi.fn().mockResolvedValue({ codeVersion: null }),
@@ -25,8 +25,10 @@ vi.mock('@/api/taskJudge', () => ({ TaskJudgeApi: judge }))
 import Submit from './Submit.vue'
 
 import i18n, { setLocale } from '@/i18n'
+import { clearKeptDrafts } from '@/lib/keptDrafts'
 
 beforeEach(() => {
+  clearKeptDrafts()
   setLocale('zh-CN')
   mocks.limits.mockReset()
   mocks.limits.mockResolvedValue({ maxFileBytes: 100 * 1024 * 1024 })
@@ -105,7 +107,9 @@ describe('participant submission', () => {
     await fireEvent.update(view.getByRole('textbox', { name: '成果说明' }), '共同完成的计划')
     await fireEvent.submit(view.container.querySelector('form')!)
     await waitFor(() => expect(mocks.createSubmission).toHaveBeenCalledWith(12, 99, [{ text: '共同完成的计划' }], null))
-    expect(mocks.push).toHaveBeenCalledWith({ name: 'TasksSubmissions', params: { spaceId: 4, taskId: 12 } })
+    expect(mocks.push).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'TasksSubmissions', params: { spaceId: 4, taskId: 12 } })
+    )
     view.unmount()
   })
 
@@ -139,6 +143,87 @@ describe('participant submission', () => {
     await waitFor(() => expect(view.getByText('已达到提交次数上限')).toBeTruthy())
     expect(mocks.listSubmissions).toHaveBeenCalledWith(13, 5, expect.objectContaining({ pageSize: 1 }))
     expect(view.queryByRole('textbox', { name: '成果说明' })).toBeNull()
+    view.unmount()
+  })
+})
+
+describe('an answer being written', () => {
+  const task = () =>
+    ({
+      id: 31,
+      space: { id: 4 },
+      submittable: true,
+      resubmittable: true,
+      submissionSchema: [
+        { type: 'TEXT', prompt: '成果说明' },
+        { type: 'FILE', prompt: '源代码' },
+      ],
+    }) as Task
+  const participationInfo = {
+    hasParticipation: true,
+    identities: [
+      { id: 6, type: 'USER' as const, memberId: 3, canSubmit: true, approved: 'APPROVED' as const, deadline: null },
+    ],
+  }
+  const open = (taskData: Task) =>
+    render(Submit, {
+      props: { taskData, participationInfo },
+      global: {
+        plugins: [createVuetify(), i18n],
+        stubs: {
+          VDialog: { props: ['modelValue'], template: '<div v-if="modelValue" role="dialog"><slot /></div>' },
+          CountdownTimer: true,
+        },
+      },
+    })
+  const words = (view: ReturnType<typeof open>) =>
+    (view.getByRole('textbox', { name: '成果说明' }) as HTMLTextAreaElement).value
+
+  it('is still there after leaving the page and coming back', async () => {
+    const first = open(task())
+    await fireEvent.update(first.getByRole('textbox', { name: '成果说明' }), '写了一半')
+    first.unmount()
+
+    const again = open(task())
+    expect(words(again)).toBe('写了一半')
+    again.unmount()
+  })
+
+  it('stays, with the chosen file, when the task is read again behind it', async () => {
+    const view = open(task())
+    await fireEvent.update(view.getByRole('textbox', { name: '成果说明' }), '写了一半')
+    const file = new File(['x'], 'ease-main.py')
+    await fireEvent.change(view.container.querySelector('input[type=file]')!, { target: { files: [file] } })
+    await waitFor(() => expect(view.container.textContent).toContain('ease-main.py'))
+
+    await view.rerender({ taskData: task(), participationInfo })
+    expect(words(view)).toBe('写了一半')
+    expect(view.container.textContent).toContain('ease-main.py')
+    view.unmount()
+  })
+
+  it('is forgotten once it has been handed in', async () => {
+    const textOnly = () => ({ ...task(), submissionSchema: [{ type: 'TEXT', prompt: '成果说明' }] }) as Task
+    const view = open(textOnly())
+    await fireEvent.update(view.getByRole('textbox', { name: '成果说明' }), '写完了')
+    await fireEvent.submit(view.container.querySelector('form')!)
+    await waitFor(() => expect(mocks.push).toHaveBeenCalled())
+    view.unmount()
+
+    const again = open(textOnly())
+    expect(words(again)).toBe('')
+    again.unmount()
+  })
+
+  it('goes up without an upload window when there is no file to upload', async () => {
+    let finish = () => {}
+    mocks.createSubmission.mockReturnValueOnce(new Promise<object>((resolve) => (finish = () => resolve({}))))
+    const view = open({ ...task(), submissionSchema: [{ type: 'TEXT', prompt: '成果说明' }] } as Task)
+    await fireEvent.update(view.getByRole('textbox', { name: '成果说明' }), '写完了')
+    await fireEvent.submit(view.container.querySelector('form')!)
+    await waitFor(() => expect(mocks.createSubmission).toHaveBeenCalled())
+    expect(view.queryByRole('dialog')).toBeNull()
+    finish()
     view.unmount()
   })
 })
@@ -193,6 +278,19 @@ describe('a task split into stages', () => {
     await fireEvent.click(view.getByRole('button', { name: /需求分析/ }))
     expect(view.getByRole('textbox', { name: '需求文档' })).toBeTruthy()
     expect(view.queryByRole('textbox', { name: '代码说明' })).toBeNull()
+    view.unmount()
+  })
+
+  it('keeps the picked stage when the progress is read again', async () => {
+    const view = staged([
+      { id: 'need', name: '需求分析', description: '', dueAt: null },
+      { id: 'impl', name: '实现', description: '', dueAt: null },
+    ])
+    await fireEvent.click(view.getByRole('button', { name: /需求分析/ }))
+    await view.rerender({
+      progress: { stages: [], mine: { participantId: 8, stages: ['PASSED', 'NOT_SUBMITTED'] }, distribution: null },
+    })
+    expect(view.getByRole('textbox', { name: '需求文档' })).toBeTruthy()
     view.unmount()
   })
 

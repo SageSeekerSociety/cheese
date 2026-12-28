@@ -258,7 +258,7 @@ export const VIEW_SETTINGS_WORKSPACE_ENTRIES_A: CatalogEntry[] = [
           return t('catalog.realNameView.s3.note')
         },
         props: { loaded: true },
-        expect: '还没有填写实名信息',
+        expect: '暂无实名信息',
         expectSelector: 'section.realname__empty',
       },
       {

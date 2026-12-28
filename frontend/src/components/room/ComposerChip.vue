@@ -17,6 +17,8 @@ defineProps<{
   /** 这一枚没成（附件上传失败）：名字改成错误墨色，并多一颗重试。
    *  它不是「带走的东西」，是「还没成的东西」，所以和回复/正常附件区分开。 */
   failed?: boolean
+  /** 没成的原因，接在悬停气泡里的名字后面；服务端没说就没有。 */
+  reason?: string
   /** 重试那颗的读屏标签；给了才画。 */
   retryLabel?: string
   /** 拿掉了、还留着位置的那一枚（芝士面板里关掉的「当前页面」）：名字划掉，
@@ -38,7 +40,10 @@ const emit = defineEmits<{ (e: 'remove'): void; (e: 'retry'): void; (e: 'restore
     <span v-else class="chip__label">{{ label }}</span>
     <!-- 名字在标签边缘就截断了，全名得有地方看。不用 title：系统原生气泡要停约
          一秒才弹，又是屏幕上唯一不跟随主题的东西。 -->
-    <v-tooltip v-if="!$slots.detail" activator="parent" location="top" :text="label" />
+    <v-tooltip v-if="!$slots.detail" activator="parent" location="top">
+      <div>{{ label }}</div>
+      <div v-if="reason">{{ reason }}</div>
+    </v-tooltip>
     <!-- The failed chip's retry: the upload did not go through, the File is
          still in hand, one press sends the same bytes again. -->
     <button

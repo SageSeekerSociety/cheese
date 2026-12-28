@@ -25,6 +25,7 @@ const listMyFeedback = vi.fn()
 const getFeedback = vi.fn()
 const createFeedback = vi.fn()
 const acceptFeedbackProposal = vi.fn()
+const getAppVersion = vi.fn()
 
 vi.mock('@/api', async () => {
   const actual = await vi.importActual<typeof import('@/api')>('@/api')
@@ -35,10 +36,12 @@ vi.mock('@/api', async () => {
     getFeedback: (...a: unknown[]) => getFeedback(...a),
     createFeedback: (...a: unknown[]) => createFeedback(...a),
     acceptFeedbackProposal: (...a: unknown[]) => acceptFeedbackProposal(...a),
+    getAppVersion: (...a: unknown[]) => getAppVersion(...a),
   }
 })
 
 import { forgetFeedbackDraft, loadFeedbackDraft } from '@/lib/feedbackDraft'
+import { identityChanges } from '@/lib/identity'
 import { resetFeedbackCaches, useFeedbackStore } from '@/stores/feedback'
 
 function card(id: string): FeedbackCard {
@@ -71,6 +74,7 @@ beforeEach(() => {
   // 「打了一半的反馈」会被下一个用例的 `openSubmit()` 捞回来，看着像它自己冒出来的。
   localStorage.clear()
   for (const m of [listFeedback, listMyFeedback, getFeedback, createFeedback, acceptFeedbackProposal]) m.mockReset()
+  getAppVersion.mockReset().mockResolvedValue({ sha: '3f2a91c0', short: '3f2a91c', badge: false })
 })
 
 afterEach(() => {
@@ -377,6 +381,78 @@ describe('表单落盘', () => {
     expect(store.draft.title).toBe('我自己那半条')
 
     forgetFeedbackDraft()
+    expect(loadFeedbackDraft()).toBeNull()
+  })
+})
+
+describe('人提的反馈自己带上环境', () => {
+  async function submitted(draft: Partial<FeedbackDraft>) {
+    createFeedback.mockResolvedValue(detail('new'))
+    acceptFeedbackProposal.mockResolvedValue(detail('new'))
+    const store = useFeedbackStore()
+    store.openSubmit({ title: '导出 502', body: '点导出就报错', ...draft })
+    expect(await store.submit()).toBe('new')
+    return (createFeedback.mock.calls[0]?.[0] ?? acceptFeedbackProposal.mock.calls[0]?.[2]) as { environment: string }
+  }
+
+  it('版本和窗口大小，不用人填', async () => {
+    const { environment } = await submitted({})
+
+    expect(environment).toContain('3f2a91c')
+    expect(environment).toContain(`${window.innerWidth}×${window.innerHeight}`)
+  })
+
+  it('版本没问到，照样提得上去', async () => {
+    getAppVersion.mockRejectedValue(new Error('offline'))
+    expect((await submitted({})).environment).toContain(`${window.innerWidth}×${window.innerHeight}`)
+  })
+
+  it('AI 队友提的那条不写成按发送的人的浏览器', async () => {
+    const sent = await submitted({
+      proposal: { topicId: 't', blockId: 'b' },
+      fromAgent: { whatHappened: '', repro: '', evidence: '', environment: 'python 3.13' },
+      attachContext: false,
+    })
+    expect(sent.environment).toBeNull()
+  })
+})
+
+describe('丢弃草稿能撤销', () => {
+  it('撤销把字放回表单，刷新之后也还在', () => {
+    const store = useFeedbackStore()
+    store.openSubmit()
+    store.draft.title = '写了一半'
+    const undo = store.discardDraft()
+    expect(store.draft.title).toBe('')
+    expect(loadFeedbackDraft()).toBeNull()
+
+    undo()
+    expect(store.draft.title).toBe('写了一半')
+    expect(loadFeedbackDraft()?.title).toBe('写了一半')
+  })
+
+  it('丢弃之后又写了别的，撤销不把新写的弄丢', () => {
+    const store = useFeedbackStore()
+    store.openSubmit()
+    store.draft.title = '旧的'
+    const undo = store.discardDraft()
+    store.draft.title = '新的'
+    undo()
+    expect(store.draft.title).toBe('旧的')
+
+    store.draft = { ...store.draft, title: '' }
+    store.openSubmit()
+    expect(store.draft.title).toBe('新的')
+  })
+
+  it('换了人登录，上一个人的草稿撤不回来', () => {
+    const store = useFeedbackStore()
+    store.openSubmit()
+    store.draft.title = '上一个人的'
+    const undo = store.discardDraft()
+    identityChanges.value++
+    undo()
+    expect(store.draft.title).toBe('')
     expect(loadFeedbackDraft()).toBeNull()
   })
 })

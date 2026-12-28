@@ -16,6 +16,7 @@ import type { PreviewLocate, SubmitPreviewQuestion } from '../../lib/previewQues
 import { ref, useId } from 'vue'
 
 import { usePanelPreview } from '../../composables/usePanelPreview'
+import { useSiteOffered } from '../../composables/useSiteOffered'
 import PanelPreview from '../panels/PanelPreview.vue'
 
 const props = withDefaults(
@@ -60,6 +61,9 @@ const emit = defineEmits<{
 // 两边必须是同一个名字——名字没对上，浏览器会开一个新标签页。
 const frameName = `cheese-preview-${useId()}`
 
+// 「发布网站」只在顶栏上有；指定了文件的那一格没有顶栏，不问。
+const siteOffered = useSiteOffered(() => (props.active && !props.path ? props.projectId : null))
+
 // 帧里的 ESC 和圈选要在展示组件里处理（标注条和全屏都是它那一格的状态），所以取数那一层
 // 拿到的是这一只，两边靠上面那两个 defineExpose 的入口接上。
 const panelRef = ref<InstanceType<typeof PanelPreview> | null>(null)
@@ -91,6 +95,7 @@ const preview = usePanelPreview(props, {
     :frame-name="frameName"
     :agent-name="props.agentName"
     :preview="preview"
+    :site-offered="siteOffered"
     @loaded="emit('loaded', $event)"
     @locate="emit('locate', $event)"
     @open-file="emit('open-file', $event)"

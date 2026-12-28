@@ -318,6 +318,20 @@ describe('命令面板', () => {
     expect(router.currentRoute.value.query.block).toBe('b1')
   })
 
+  it('搜消息的请求失败：说没搜成，不说没有结果；重试之后搜到了就列出来', async () => {
+    searchProject.mockRejectedValueOnce(new Error('offline'))
+    await mount()
+    await open()
+    await type('不卡了')
+    const again = await screen.findByRole('button', { name: t('global.loadError.retry') })
+    expect(screen.queryByText(t('navigation.palette.empty'))).toBeNull()
+
+    searchProject.mockResolvedValue(hits({ records: [MESSAGE] }))
+    await fireEvent.click(again)
+    await waitFor(() => expect(options().some((text) => text.includes('重试以后队列就不卡了'))).toBe(true))
+    expect(screen.queryByRole('button', { name: t('global.loadError.retry') })).toBeNull()
+  })
+
   it('搜到一件任务，选中就打开那个任务', async () => {
     searchProject.mockResolvedValue(
       hits({

@@ -7,8 +7,6 @@ const mocks = vi.hoisted(() => ({
   list: vi.fn().mockResolvedValue({ tasks: [], page: { hasMore: false, nextStart: null } }),
   update: vi.fn().mockResolvedValue({}),
 }))
-/** 驳回时那个「填原因」对话框：用例里决定人填了什么。 */
-const promptAnswer = vi.hoisted(() => ({ value: '' }))
 vi.mock('@/api/taskBoard', () => ({ TaskBoardApi: mocks }))
 vi.mock('vuetify-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
@@ -25,10 +23,6 @@ vi.mock('@/components/common/PageHeader.vue', async () => {
     }),
   }
 })
-vi.mock('@/plugins/dialog', () => ({
-  useDialog: () => ({ prompt: () => ({ wait: async () => promptAnswer.value }) }),
-  CancelError: class extends Error {},
-}))
 vi.mock('vue-i18n', async () => {
   const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
   return { ...actual, useI18n: () => ({ t: (key: string) => key }) }
@@ -41,6 +35,17 @@ import AuditTask from './AuditTask.vue'
 import { ApiError } from '@/api/http'
 import { setLocale } from '@/i18n'
 import { useSpaceStore } from '@/stores/space'
+
+// Vuetify 的浮层要量视口，happy-dom 里没有。
+vi.stubGlobal('visualViewport', {
+  width: 1024,
+  height: 768,
+  offsetLeft: 0,
+  offsetTop: 0,
+  scale: 1,
+  addEventListener() {},
+  removeEventListener() {},
+})
 
 describe('审核题目', () => {
   it('loads the waiting tasks once the space is known, even when opened before it', async () => {
@@ -143,13 +148,16 @@ describe('审核题目', () => {
     // 点开这一行，底下才有「通过」「驳回」。
     await fireEvent.click(await view.findByText('待驳回的题'))
 
-    promptAnswer.value = '   '
     await fireEvent.click(view.getByRole('button', { name: 'spaces.detail.auditTasks.reject' }))
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    const dialog = within(await view.findByRole('dialog'))
+    const reason = dialog.getByLabelText('spaces.detail.auditTasks.rejectReason', { selector: 'textarea' })
+    const submit = dialog.getByRole('button', { name: 'spaces.detail.auditTasks.reject' })
+    await fireEvent.update(reason, '   ')
+    await fireEvent.click(submit)
     expect(mocks.update).not.toHaveBeenCalled()
 
-    promptAnswer.value = '题面缺少输入格式'
-    await fireEvent.click(view.getByRole('button', { name: 'spaces.detail.auditTasks.reject' }))
+    await fireEvent.update(reason, '题面缺少输入格式')
+    await fireEvent.click(submit)
     await waitFor(() =>
       expect(mocks.update).toHaveBeenCalledWith(202, { approved: 'DISAPPROVED', rejectReason: '题面缺少输入格式' })
     )
@@ -191,6 +199,13 @@ describe('通过被服务端拒绝', () => {
     await fireEvent.click(view.getByRole('button', { name: 'spaces.detail.auditTasks.approve' }))
 
     await waitFor(() => expect(sonner.error).toHaveBeenCalledWith('这位出题人还有更早的题目在等审核，先审核那些'))
+    expect(view.queryByText('后发的题')).not.toBeNull()
+
+    // 又点一次，题目已经被别人删了：它不再留在队列里。
+    mocks.update.mockRejectedValueOnce(new ApiError(404, '题目不存在'))
+    await fireEvent.click(view.getByRole('button', { name: 'spaces.detail.auditTasks.approve' }))
+    await waitFor(() => expect(view.queryByText('后发的题')).toBeNull())
+    expect(sonner.error).toHaveBeenLastCalledWith('题目不存在')
     view.unmount()
   })
 })

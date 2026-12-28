@@ -33,6 +33,8 @@
     "clear": "Clear all",
     "clearTitle": "Clear all memories?",
     "clearBody": "Cheese forgets these {n}. This cannot be undone.",
+    "deleteTitle": "Delete the memory “{title}”?",
+    "deleteBody": "Cheese forgets it. This cannot be undone.",
     "tidies": {
       "title": "Automatic tidying",
       "summary": "{created} added, {updated} rewritten, {deleted} deleted",

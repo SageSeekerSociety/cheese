@@ -114,11 +114,12 @@ const to = computed(() => ({ name: 'FeedbackDetail', params: { id: props.item.id
       <FeedbackAuthorAvatar
         class="fb-card__avatar"
         :handle="item.author_handle"
+        :name="item.author_name ?? undefined"
         :is-agent="item.author_is_agent"
         :avatar-id="item.author_avatar_id"
         :size="18"
       />
-      <span class="fb-card__byline">{{ item.author_handle }} · {{ relTime(item.created_at) }}</span>
+      <span class="fb-card__byline">{{ item.author_name || item.author_handle }} · {{ relTime(item.created_at) }}</span>
       <span class="fb-card__stat t-num"> <v-icon size="13">mdi-comment-outline</v-icon>{{ item.comments }} </span>
       <!-- 私密 / 安全 / 来源 / 标签。挤不下时**先让这一块省略**，而不是把右边那两颗
            顶出去：状态是这一行里唯一一个每行都必须读到的字段。 -->

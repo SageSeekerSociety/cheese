@@ -395,7 +395,8 @@ function close() {
         {{ sectionLabel }}
       </BaseButton>
       <header class="settings-head">
-        <h1 class="t-page-title">{{ openRole ? roleName(openRole) : sectionLabel }}</h1>
+        <!-- On phones the section's name is already in the overlay's top bar. -->
+        <h1 v-if="openRole || mdAndUp" class="t-page-title">{{ openRole ? roleName(openRole) : sectionLabel }}</h1>
         <AdaptiveMenu v-if="openRole && roleActions.length" :actions="roleActions" :title="roleName(openRole)">
           <template #activator="{ props: menuProps }">
             <BaseButton
@@ -561,6 +562,7 @@ function close() {
             :editable="editsCreditBudget"
             :loading="creditBudget.loading.value"
             :saving="creditBudget.saving.value"
+            :saved="creditBudget.saved.value"
             :error="creditBudget.error.value"
             @save="creditBudget.save"
             @reload="creditBudget.load"
@@ -726,6 +728,9 @@ function close() {
   gap: 16px;
   align-items: center;
   justify-content: space-between;
+}
+.settings-head:empty {
+  display: none;
 }
 /* 每一块是一张卡片：细线描边、白底、不加阴影，和个人设置、空间设置同一个样子。
    块标题是卡片标题。标题行、标题、正文三条用 :deep()，因为队友、工作电脑、额度那几块

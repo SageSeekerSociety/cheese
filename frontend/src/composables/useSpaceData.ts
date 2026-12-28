@@ -27,7 +27,8 @@ const NEW_TASKS_COUNTED = 50
 export function useSpaceData() {
   const space = useSpaceStore()
 
-  const fetchSpace = async (spaceId: number) => {
+  /** 返回读失败的那个错（读成功为 null），和 `fetchCategories` 一样。 */
+  const fetchSpace = async (spaceId: number): Promise<unknown | null> => {
     // 换了一块板：新板还没回来之前，页面上不该留着上一块板的正文和分类。
     if (spaceId !== space.currentSpaceId) {
       space.setSpace(null)
@@ -41,9 +42,11 @@ export function useSpaceData() {
     try {
       const data = await SpacesApi.detail(spaceId, { queryClassificationTopics: true, queryMyRank: true })
       space.setSpace(data.space)
+      return null
     } catch (error) {
       console.error('获取题目板信息失败:', error)
       toast.error(t('spaces.detail.data.loadFailed'))
+      return error
     }
   }
 
@@ -105,7 +108,8 @@ export function useSpaceData() {
   const updateSpace = async (spaceId: number, data: PatchSpaceRequestData, showToast = true) => {
     try {
       const response = await SpacesApi.update(spaceId, data)
-      space.setSpace(response.space)
+      // 等的时候去了另一个空间：不把人看着的那个换掉。
+      if (!space.currentSpaceId || space.currentSpaceId === spaceId) space.setSpace(response.space)
       if (showToast) {
         toast.success(t('spaces.detail.data.updateSuccess'))
       }
@@ -136,14 +140,15 @@ export function useSpaceData() {
     await updateTemplates(newTemplates)
   }
 
-  const updateClassificationTopics = async (topicIds: number[]) => {
-    if (!space.currentSpace) return
+  const updateClassificationTopics = async (topicIds: number[], spaceId = space.currentSpace?.id) => {
+    if (!spaceId) return
 
     try {
-      await updateSpace(space.currentSpace.id, { classificationTopics: topicIds }, false)
+      await updateSpace(spaceId, { classificationTopics: topicIds }, false)
     } catch (error) {
       console.error('更新分类话题失败:', error)
       toast.error(t('spaces.detail.data.classificationTopicsFailed'))
+      throw error
     }
   }
 
@@ -157,20 +162,33 @@ export function useSpaceData() {
     await updateClassificationTopics(updatedTopicIds)
   }
 
+  /** 交回一个「放回去」：放回的是移除时的那个空间，人这时可能已经去了另一个。 */
   const deleteClassificationTopic = async (topicId: number) => {
-    const updatedTopicIds = space.classificationTopics.map((topic) => topic.id).filter((id) => id !== topicId)
-    await updateClassificationTopics(updatedTopicIds)
+    const spaceId = space.currentSpace?.id
+    const left = space.classificationTopics.map((topic) => topic.id).filter((id) => id !== topicId)
+    await updateClassificationTopics(left, spaceId)
+    return async () => {
+      if (!spaceId) return
+      const now =
+        space.currentSpace?.id === spaceId
+          ? space.classificationTopics
+          : (await SpacesApi.detail(spaceId, { queryClassificationTopics: true })).space.classificationTopics ?? []
+      await updateClassificationTopics([...now.map((topic) => topic.id), topicId], spaceId)
+    }
   }
 
   // Domain groups
-  const fetchDomainGroups = async (spaceId?: number) => {
+  // 返回读失败的那个错（读成功为 null），和 `fetchCategories` 一样：管理页要画读失败。
+  const fetchDomainGroups = async (spaceId?: number): Promise<unknown | null> => {
     const id = spaceId ?? space.currentSpaceId
-    if (!id) return
+    if (!id) return null
     try {
       const data = await SpacesApi.listDomainGroups(id)
       space.setDomainGroups(data.groups ?? [])
+      return null
     } catch (error) {
       console.error('获取域名组失败:', error)
+      return error
     }
   }
 
@@ -185,12 +203,14 @@ export function useSpaceData() {
   // 返回读失败的那个错（读成功为 null）：调用方要能在列表区用错误态替换掉「暂无
   // 分类」——光弹一条 toast 分不出「读失败」和「本来就没有」。行为一字未改，只是把
   // 原本吞掉的错多交出去一份。
-  const fetchCategories = async (includeArchived = false): Promise<unknown | null> => {
+  // 归档的一起读：分类管理页要列，别处各自滤掉。全站共用这一份名单，若有的读归档、有的不读，
+  // 后到的那次会把管理页上归档的分类抹掉，也就没处恢复了。
+  const fetchCategories = async (): Promise<unknown | null> => {
     if (!space.currentSpaceId) return null
 
     space.setLoadingCategories(true)
     try {
-      const data = await SpacesApi.listCategories(space.currentSpaceId, { includeArchived })
+      const data = await SpacesApi.listCategories(space.currentSpaceId, { includeArchived: true })
       space.setCategories(data.categories)
       return null
     } catch (error) {
@@ -256,12 +276,18 @@ export function useSpaceData() {
   }
 
   const archiveCategory = async (categoryId: number) => {
-    if (!space.currentSpaceId) return
+    const spaceId = space.currentSpaceId
+    if (!spaceId) return
 
     try {
-      await SpacesApi.archiveCategory(space.currentSpaceId, categoryId)
+      await SpacesApi.archiveCategory(spaceId, categoryId)
       await fetchCategories()
-      toast.success(t('spaces.detail.manageCategories.archiveSuccess'))
+      toast.success(t('spaces.detail.manageCategories.archiveSuccess'), {
+        action: {
+          label: t('spaces.detail.manageCategories.undo'),
+          onClick: () => void unarchiveCategory(categoryId, spaceId).catch(() => undefined),
+        },
+      })
     } catch (error) {
       console.error('归档分类失败:', error)
       toast.error(t('spaces.detail.manageCategories.archiveFailed'))
@@ -269,11 +295,12 @@ export function useSpaceData() {
     }
   }
 
-  const unarchiveCategory = async (categoryId: number) => {
-    if (!space.currentSpaceId) return
+  /** `spaceId`：分类所在的空间。点「撤销」时人可能已经去了另一个空间。 */
+  const unarchiveCategory = async (categoryId: number, spaceId = space.currentSpaceId) => {
+    if (!spaceId) return
 
     try {
-      await SpacesApi.unarchiveCategory(space.currentSpaceId, categoryId)
+      await SpacesApi.unarchiveCategory(spaceId, categoryId)
       await fetchCategories()
       toast.success(t('spaces.detail.manageCategories.unarchiveSuccess'))
     } catch (error) {

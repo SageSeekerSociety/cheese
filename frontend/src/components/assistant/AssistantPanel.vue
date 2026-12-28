@@ -417,6 +417,8 @@ const props = withDefaults(
     starters?: string[]
     placeholder?: string
     hint?: string
+    /** 上次收起时输入框里还没发的字，打开时放回去。 */
+    keptDraft?: string
     /** 能把文件交给芝士。 */
     canAttach?: boolean
     /** 把说的一段交给后端听写；不给就没有麦克风。 */
@@ -498,6 +500,8 @@ const emit = defineEmits<{
   undoAll: [rows: { change: number; key: string }[]]
   jump: [key: string]
   openDraft: [draftId: number]
+  /** 输入框里的字变了：交给外面留着。 */
+  draft: [text: string]
   openTask: [taskId: number]
   attach: [files: File[]]
   removeFile: [index: number]
@@ -541,7 +545,8 @@ const livePieces = computed<TurnPiece[]>(() => {
     })
   return pieces
 })
-const draft = ref('')
+const draft = ref(props.keptDraft ?? '')
+watch(draft, (text) => emit('draft', text), { flush: 'sync' })
 const scroller = ref<HTMLElement | null>(null)
 const composing = ref(false)
 const { mdAndUp } = useDisplay()

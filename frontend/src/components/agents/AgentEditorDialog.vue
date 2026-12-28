@@ -209,13 +209,16 @@ async function submit() {
     @primary="submit"
   >
     <v-alert v-if="error" type="error" density="comfortable" class="mb-4">{{ error }}</v-alert>
+    <!-- eslint-disable vuejs-accessibility/no-autofocus -- the person opened this dialog to fill this in; focus lands in the field they came for -->
     <v-text-field
       v-model="displayName"
+      autofocus
       autocomplete="off"
       :label="t('work.projectSettings.agents.editor.name')"
       variant="outlined"
       :error-messages="submitted && nameProblem ? [nameProblem] : []"
     />
+    <!-- eslint-enable vuejs-accessibility/no-autofocus -->
     <v-text-field
       v-if="isNew"
       v-model="handle"

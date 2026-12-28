@@ -107,6 +107,9 @@ function setView(v: 'diff' | 'text') {
 function refresh() {
   void loadAll({ silent: true })
 }
+function onRetry() {
+  void loadAll()
+}
 // 「现场工作区没有及时响应」那条说明上的重试：回到现场来源，重新读。
 function onRetryLive() {
   void retryLive()
@@ -181,6 +184,7 @@ function onDownload() {
     @retry-live="onRetryLive"
     @toggle-dir="toggleDir"
     @refresh="refresh"
+    @retry="onRetry"
     @download="onDownload"
     @edit-file="emit('edit-file', $event)"
     @toggle-compare="toggleCompare"

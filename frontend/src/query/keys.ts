@@ -35,6 +35,7 @@ export const keys = {
     projectId: string,
     filter: { channel: string | null; whose: TaskFilter; delivery: TaskDeliveryFilter }
   ) => ['project', projectId, 'tasks', 'closed', filter] as const,
+  projectSite: (projectId: string) => ['project', projectId, 'site'] as const,
   projectOverview: (projectId: string) => ['project', projectId, 'overview'] as const,
   projectProgress: (projectId: string) => ['project', projectId, 'progress'] as const,
   projectSituation: (projectId: string) => ['project', projectId, 'situation'] as const,

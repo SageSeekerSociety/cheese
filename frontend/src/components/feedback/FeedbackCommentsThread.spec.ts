@@ -19,7 +19,7 @@ import type { FeedbackComment } from '@/cx_types'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
-import { fireEvent, render } from '@testing-library/vue'
+import { fireEvent, render, waitFor } from '@testing-library/vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import FeedbackCommentsThread from './FeedbackCommentsThread.vue'
@@ -27,6 +27,7 @@ import FeedbackCommentsThread from './FeedbackCommentsThread.vue'
 // 楼下那个按钮的三个状态现在都走 `feedback.thread.*`，而这一份用例钉的是中文文案
 // 本身 —— 测试环境的默认语言是英文，所以显式站到 zh-CN 上。
 import { setLocale } from '@/i18n'
+import { clearKeptDrafts } from '@/lib/keptDrafts'
 
 const vuetify = createVuetify({ components, directives })
 
@@ -35,10 +36,12 @@ function c(id: string, extra: Partial<FeedbackComment> = {}): FeedbackComment {
     id,
     parent_id: null,
     author_handle: 'andylizf',
+    author_name: null,
     author_is_agent: false,
     author_avatar_id: null,
     body: `正文 ${id}`,
     reply_to_handle: null,
+    reply_to_name: null,
     likes: 0,
     liked: false,
     can_delete: false,
@@ -76,6 +79,7 @@ function mountThread(comments: FeedbackComment[], props: Record<string, unknown>
 
 beforeEach(() => {
   setLocale('zh-CN')
+  clearKeptDrafts()
 })
 
 /** 楼内那个按钮（顶层列表末尾的「加载更多评论」是另一个，两者同类名）。 */
@@ -167,6 +171,42 @@ describe('顶层评论的下一页', () => {
   it('没有下一页时列表末尾多一个按钮都不画', () => {
     const { container } = mountThread([c('t-1')])
     expect(container.querySelectorAll('.fb-thread__more').length).toBe(0)
+  })
+})
+
+describe('写到一半的回复', () => {
+  // 正开着的那一条按钮上写的是「收起」，所以两条评论时总是只剩另一条的「回复」。
+  const act = (container: Element) =>
+    Array.from(container.querySelectorAll<HTMLButtonElement>('.fb-ci__actions .fb-ci__act')).find((b) =>
+      b.textContent?.includes('回复')
+    )!
+  const box = (container: Element) => container.querySelector<HTMLTextAreaElement>('.fb-ci__form textarea')
+
+  it('点到别的评论去回复再回来，写的字还在，也没串过去', async () => {
+    const { container } = mountThread([c('t-1'), c('t-2')])
+    await fireEvent.click(act(container))
+    await fireEvent.update(box(container)!, '回第一条的话')
+    await fireEvent.click(act(container))
+    await waitFor(() => expect(container.querySelectorAll('.fb-ci__form').length).toBe(1))
+    expect(box(container)!.value).toBe('')
+
+    await fireEvent.click(act(container))
+    await waitFor(() => expect(container.querySelectorAll('.fb-ci__form').length).toBe(1))
+    expect(box(container)!.value).toBe('回第一条的话')
+  })
+
+  it('发出去了就清空', async () => {
+    const onReply = vi.fn((_id: string, _body: string, done: (ok: boolean) => void) => done(true))
+    const { container } = mountThread([c('t')], { onReply })
+    await fireEvent.click(act(container))
+    await fireEvent.update(box(container)!, '发出去的话')
+    const send = Array.from(container.querySelectorAll<HTMLButtonElement>('.fb-ci__form button')).find((b) =>
+      b.textContent?.includes('回复')
+    )!
+    await fireEvent.click(send)
+    await waitFor(() => expect(box(container)).toBeNull())
+    await fireEvent.click(act(container))
+    expect(box(container)!.value).toBe('')
   })
 })
 

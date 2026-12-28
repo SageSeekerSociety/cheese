@@ -104,6 +104,7 @@
     "open": "搜索和跳转",
     "placeholder": "搜索或跳转",
     "empty": "暂无结果",
+    "failed": "搜索失败",
     "awaiting": "待你处理",
     "archived": "已归档",
     "recent": "最近去过",

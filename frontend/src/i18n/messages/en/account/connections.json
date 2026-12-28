@@ -1,7 +1,7 @@
 {
   "accountsEmpty": "No mailbox or Feishu connected",
   "accountsTitle": "Connected accounts",
-  "actionFailed": "Action failed",
+  "actionFailed": "Couldn't finish that. Try again later",
   "addMail": "Connect mailbox",
   "attachment": "{name} ({size} bytes)",
   "attachments": "Attachments",

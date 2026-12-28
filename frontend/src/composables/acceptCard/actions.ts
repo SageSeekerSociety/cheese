@@ -13,6 +13,7 @@ import type { useWorkspaceStore } from '@/stores/workspace'
 import { ref } from 'vue'
 
 import { noteAccepted } from '@/composables/useInvitePrompt'
+import { useKeptDraft } from '@/composables/useKeptDraft'
 
 import {
   acceptCard,
@@ -27,12 +28,15 @@ import {
   voidCard,
 } from '@/api'
 import { t } from '@/i18n'
+import { writeDraft } from '@/lib/keptDrafts'
 
 /** 动作要读的卡、它旁边的两个人、以及重新拉一次的那只手。 */
 export interface AcceptCardActionsHost {
   store: ReturnType<typeof useWorkspaceStore>
   /** 拿它去刷新主题行（采纳/退回之后那一下就靠这个把话题状态带回来）。读成函数，话题会换。 */
   topicId: () => string
+  /** 看的是哪件任务：退回理由按它留着。 */
+  taskId: () => string | null | undefined
   /** 谁在看这张卡。默认是登录的那个账号；演示页没有登录的人，读者扮的是卡上点名的审阅人。 */
   me: ComputedRef<string>
   pendingCard: ComputedRef<AcceptCard | null>
@@ -65,7 +69,9 @@ export function useAcceptCardActions(host: AcceptCardActionsHost) {
   const { store, me, pendingCard, acceptedCard, needsPr, comments, reload } = host
 
   const acceptBusy = ref(false)
-  const rejectNote = ref('')
+  // 写到一半的理由按任务留着：去别处看一眼、刷新，回来还在（`useKeptDraft`）。
+  const noteKey = () => `return-note:${host.taskId() ?? host.topicId()}`
+  const rejectNote = useKeptDraft(noteKey)
   const showRejectInput = ref(false)
   // 作废：卡停在一个没人能推进的地方（GitHub 拒绝合并、冲突卡等）时的出口。
   // 它不是退回——不叫芝士改，只结束这次审阅，所以同样要先展开、再确认。
@@ -125,12 +131,13 @@ export function useAcceptCardActions(host: AcceptCardActionsHost) {
   async function onAcceptCard() {
     const card = pendingCard.value
     if (!card) return
+    const note = noteKey()
     acceptBusy.value = true
     try {
       await acceptAsShown(card, me.value, store)
       // 卡已经定了：开着的退回框和里面那半句理由不再适用。
       showRejectInput.value = false
-      rejectNote.value = ''
+      writeDraft(note, '')
       await reload(store.refreshTopicRow(host.topicId()))
     } catch (e) {
       store.reportError(e, needsPr.value ? t('topic.accept.createPrFailed') : t('topic.accept.acceptFailed'))
@@ -148,9 +155,6 @@ export function useAcceptCardActions(host: AcceptCardActionsHost) {
     acceptBusy.value = true
     try {
       await revokeCard(card.id, me.value)
-      // 卡已经定了：开着的退回框和里面那半句理由不再适用。
-      showRejectInput.value = false
-      rejectNote.value = ''
       await reload(store.refreshTopicRow(host.topicId()))
     } catch (e) {
       store.reportError(e, t('topic.accept.undoFailed'))
@@ -195,6 +199,7 @@ export function useAcceptCardActions(host: AcceptCardActionsHost) {
   async function onRejectCard() {
     const card = pendingCard.value
     if (!card) return
+    const note = noteKey()
     acceptBusy.value = true
     try {
       await rejectCard(
@@ -204,7 +209,7 @@ export function useAcceptCardActions(host: AcceptCardActionsHost) {
         comments.toSend.value.map((c) => c.id)
       )
       showRejectInput.value = false
-      rejectNote.value = ''
+      writeDraft(note, '')
       await reload(store.refreshTopicRow(host.topicId()))
       await comments.load()
     } catch (e) {
@@ -230,10 +235,10 @@ export function useAcceptCardActions(host: AcceptCardActionsHost) {
     }
   }
 
-  // 换了话题（或任务）：这几张小表单收回原样。卡本身由 cards.ts 的 `reset` 收。
+  // 换了话题（或任务）：这几张小表单收回原样，退回理由按任务留着，不清。卡本身由 cards.ts
+  // 的 `reset` 收。
   function resetForms() {
     showRejectInput.value = false
-    rejectNote.value = ''
     showVoidInput.value = false
     voidNote.value = ''
     showForceMergeInput.value = false

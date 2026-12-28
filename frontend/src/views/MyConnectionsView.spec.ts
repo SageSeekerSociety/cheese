@@ -11,7 +11,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
-import { cleanup, fireEvent, render, screen } from '@testing-library/vue'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const listMyIntegrations = vi.fn()
@@ -22,6 +22,7 @@ const feishuAuthorizeUrl = vi.fn()
 const claimFeishuHandoff = vi.fn()
 const deleteIntegration = vi.fn()
 const checkIntegration = vi.fn()
+const connectMail = vi.fn()
 
 vi.mock('../api', async () => ({
   ...(await vi.importActual<typeof import('../api')>('../api')),
@@ -30,6 +31,7 @@ vi.mock('../api', async () => ({
   listProjects: () => listProjects(),
   deleteIntegration: (id: string) => deleteIntegration(id),
   checkIntegration: (id: string) => checkIntegration(id),
+  connectMail: (body: Record<string, unknown>) => connectMail(body),
 }))
 
 // 飞书那几个函数住它们自己的模块（`../api/feishu`），所以按模块分别挡。
@@ -46,7 +48,7 @@ vi.mock('vuetify-sonner', () => ({ toast: { success: sonner.success, error: sonn
 
 import MyConnectionsView from './MyConnectionsView.vue'
 
-import { setLocale } from '@/i18n'
+import { setLocale, t } from '@/i18n'
 
 /** 页面把浏览器送去哪了。`window.location.href = …` 在 happy-dom 里会真的去导航，
  *  所以这里换掉这一个属性 —— 路由用的是内存历史，不读它。 */
@@ -243,7 +245,7 @@ describe('「连接飞书」那一格跟着检查走', () => {
 
     expect(await screen.findByText('cli_team · 已连接')).toBeTruthy()
     await fireEvent.click(screen.getByRole('button', { name: '测试连接' }))
-    expect(await screen.findByText('cli_team · 授权已失效，请重新连接')).toBeTruthy()
+    expect(await screen.findByText('cli_team · 授权已失效，需要重新连接')).toBeTruthy()
     expect(screen.queryByText('cli_team · 已连接')).toBeNull()
   })
 })
@@ -353,7 +355,7 @@ describe('从飞书授权回来', () => {
   it('换过授权码之后没存下：说重新连接，领取号不放回去', async () => {
     claimFeishuHandoff.mockResolvedValueOnce({ authorization: { feishu: 'authorize_again' } })
     await mount('/?feishu_integration=i1&feishu_handoff=h4')
-    await vi.waitFor(() => expect(sonner.error).toHaveBeenCalledWith(expect.stringMatching(/请重新连接/)))
+    await vi.waitFor(() => expect(sonner.error).toHaveBeenCalledWith(expect.stringMatching(/需要重新连接/)))
     expect(mounted!.currentRoute.value.query.feishu_handoff).toBeUndefined()
   })
 
@@ -363,5 +365,28 @@ describe('从飞书授权回来', () => {
     await mount('/?feishu_integration=i1&feishu_handoff=h2')
     await vi.waitFor(() => expect(sonner.error).toHaveBeenCalled())
     expect(sonner.success).not.toHaveBeenCalled()
+  })
+})
+
+describe('接入邮箱', () => {
+  it('填了地址就认出是哪家邮箱，不用再选；接好以后再打开是一张空表', async () => {
+    const saved: Record<string, unknown>[] = []
+    connectMail.mockImplementation(async (body: Record<string, unknown>) => {
+      saved.push(body)
+      return FEISHU_ROW
+    })
+    await mount()
+    const open = await screen.findByRole('button', { name: t('account.connections.addMail') })
+    await fireEvent.click(open)
+    await fireEvent.update(await screen.findByLabelText(t('account.connections.form.address')), 'li@gmail.com')
+    await fireEvent.update(screen.getByLabelText(t('account.connections.form.password')), 'app-password')
+    await fireEvent.click(screen.getByRole('button', { name: t('account.connections.testAndSave') }))
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(saved[0]).toMatchObject({ imap_host: 'imap.gmail.com', smtp_host: 'smtp.gmail.com' })
+
+    await waitFor(() => expect(screen.queryByLabelText(t('account.connections.form.address'))).toBeNull())
+    await fireEvent.click(open)
+    const password = (await screen.findByLabelText(t('account.connections.form.password'))) as HTMLInputElement
+    expect(password.value).toBe('')
   })
 })

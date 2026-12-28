@@ -1,4 +1,6 @@
 {
+  "close": "Close terminal",
+  "closeTitle": "Close the terminal and end {program}, which is still running?",
   "ended": "Terminal ended",
   "cannotConnect": "Cannot connect to the terminal",
   "outdated": "This environment needs an update before it can run a terminal",

@@ -15,7 +15,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import ChatPanel from './ChatPanel.vue'
 
 import i18n, { setLocale } from '@/i18n'
-import { loadComposerDraft, saveComposerDraft } from '@/lib/composerDrafts'
+import { clearComposerDrafts, loadComposerDraft, saveComposerDraft, saveUnsent } from '@/lib/composerDrafts'
 import { composerText, fillComposer } from '@/test/composerInput'
 import { loadMarkdownReader } from '@/test/markdownReader'
 
@@ -59,6 +59,10 @@ const daysAgo = (n: number, h = 9) => {
 
 let vuetify: ReturnType<typeof createVuetify>
 let history: Block[] = []
+/** 发出去的每一条：发到哪段对话、说了什么、带的哪个 id。 */
+const posts: { place: string; content: string; requestId: string }[] = []
+/** 后端怎么答一条消息；平时连不上：发出去的消息到不了，留在发件箱里。 */
+let answerPost: (post: (typeof posts)[number]) => Promise<unknown>
 
 beforeAll(() => {
   vuetify = createVuetify({ components, directives })
@@ -68,6 +72,10 @@ beforeEach(() => {
   // These assertions read the Chinese copy.
   setLocale('zh-CN')
   history = []
+  posts.length = 0
+  answerPost = async () => {
+    throw new TypeError('Failed to fetch')
+  }
   vi.stubGlobal(
     'WebSocket',
     class {
@@ -78,8 +86,13 @@ beforeEach(() => {
     }
   )
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
-    // 后端连不上：发出去的消息到不了，留在发件箱里。
-    if (init?.method === 'POST' && String(url).endsWith('/messages')) throw new TypeError('Failed to fetch')
+    const place = /\/topics\/([^/]+)\/messages$/.exec(String(url))?.[1]
+    if (init?.method === 'POST' && place) {
+      const body = JSON.parse(String(init.body)) as { content: string; request_id: string }
+      const post = { place, content: body.content, requestId: body.request_id }
+      posts.push(post)
+      return answerPost(post)
+    }
     return answered(url)
   })
 })
@@ -97,6 +110,16 @@ function answered(url: string) {
           ? { code: 200, data: { data: [], total: 0 } }
           : { code: 200, data: { data: history, total: history.length, has_more: false } },
   }
+}
+
+/** 落库了：后端回的那一条。 */
+function stored(post: (typeof posts)[number]) {
+  const block = {
+    ...msg(`b-${post.requestId}`, 'u', daysAgo(0), post.content),
+    conversation_id: post.place,
+    meta: { client_id: post.requestId },
+  }
+  return { ok: true, status: 200, json: async () => ({ code: 200, data: block }) }
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 0))
@@ -183,22 +206,34 @@ describe('刷新之后草稿还在', () => {
     await waitFor(() => expect(loadComposerDraft('live-save')?.draft).toBe('打了一半'), STORED)
   }, 30_000)
 
-  it('没送出去的消息**不**落盘——它会在下次打开时被自动发出去', async () => {
+  // 上一页打出去、没送到的那几句（saveUnsent 记下的）等价于「发完断网，然后刷新」。
+  it('没送到的那句回到输入框，不自己发出去', async () => {
+    saveUnsent('out-persist', { clientId: 'c1', content: '这条还没送到', state: 'queued' })
+    posts.length = 0
+
     const { container } = render(Panel, {
       props: { topic: topicOf('out-persist'), showComposer: true },
       global: { plugins: [vuetify, i18n] },
     })
     await settle()
+    await new Promise((r) => setTimeout(r, 50))
 
-    const box = container.querySelector<HTMLElement>('.ProseMirror') as HTMLElement
-    box.focus()
-    await fillComposer(box, '这条还没送到')
-    await fireEvent.keyDown(box, { key: 'Enter' })
-    await new Promise((r) => setTimeout(r, 900))
+    expect(composerText(container.querySelector<HTMLElement>('.ProseMirror')!)).toBe('这条还没送到')
+    expect(container.querySelector('.im-row--pending')).toBeNull()
+    expect(posts).toEqual([])
+  })
 
-    // 屏幕上那条还在（发件箱），但磁盘上没有它。
-    expect(container.querySelector('.im-row--pending')?.textContent).toContain('这条还没送到')
-    expect(loadComposerDraft('out-persist')).toBeNull()
+  it('刷新那一下其实已经送到了：历史里有这一条，输入框里就不再留着它', async () => {
+    saveUnsent('out-landed', { clientId: 'c1', content: '其实送到了', state: 'sending' })
+    history = [{ ...msg('m1', 'u', daysAgo(0), '其实送到了'), meta: { client_id: 'c1' } } as Block]
+
+    const { container } = render(Panel, {
+      props: { topic: topicOf('out-landed'), showComposer: true },
+      global: { plugins: [vuetify, i18n] },
+    })
+
+    await waitFor(() => expect(container.querySelector('[data-mid="m1"]')).toBeTruthy())
+    await waitFor(() => expect(composerText(container.querySelector<HTMLElement>('.ProseMirror')!)).toBe(''))
   })
 
   it('发出去了就把落盘的那份也删掉', async () => {
@@ -264,5 +299,80 @@ describe('发出去的消息立刻显示，没送到能重试', () => {
     await rerender({ topic: topicOf('out-a'), showComposer: true })
     await settle()
     expect(container.querySelector('.im-row--pending')?.textContent).toContain('这条是发给 t1 的')
+  })
+
+  async function say(container: Element, text: string) {
+    const box = container.querySelector<HTMLElement>('.ProseMirror') as HTMLElement
+    box.focus()
+    await fillComposer(box, text)
+    await fireEvent.keyDown(box, { key: 'Enter' })
+  }
+
+  it('发完就切走：排着的那几条接着往原来的房间里发，按打出去的顺序，一条都不发到眼前这间', async () => {
+    let release = () => {}
+    const first = new Promise<void>((r) => (release = r))
+    answerPost = async (post) => {
+      if (post.content === '第一句') await first
+      return stored(post)
+    }
+    const { container, rerender } = render(Panel, {
+      props: { topic: topicOf('away-a'), showComposer: true },
+      global: { plugins: [vuetify, i18n] },
+    })
+    await settle()
+    await say(container, '第一句')
+    await say(container, '第二句')
+
+    await rerender({ topic: topicOf('away-b'), showComposer: true })
+    await settle()
+    release()
+
+    await waitFor(() => expect(posts).toHaveLength(2))
+    expect(posts.map((p) => [p.place, p.content])).toEqual([
+      ['away-a', '第一句'],
+      ['away-a', '第二句'],
+    ])
+    await settle()
+    expect(container.textContent).not.toContain('第二句')
+
+    // 已经送到的不再重发，也不再是「没送到」的那几行。
+    await rerender({ topic: topicOf('away-a'), showComposer: true })
+    await settle()
+    expect(container.querySelector('.im-row--pending')).toBeNull()
+    expect(posts).toHaveLength(2)
+  })
+
+  it('离开整个页面也接着发；连不上时带同一个 id 再试', async () => {
+    let attempts = 0
+    answerPost = async (post) => {
+      attempts += 1
+      if (attempts === 1) throw new TypeError('Failed to fetch')
+      return stored(post)
+    }
+    const { container, unmount } = render(Panel, {
+      props: { topic: topicOf('away-page'), showComposer: true },
+      global: { plugins: [vuetify, i18n] },
+    })
+    await settle()
+    await say(container, '说完就走')
+    unmount()
+
+    await waitFor(() => expect(posts).toHaveLength(2), { timeout: 5000 })
+    expect(posts[1]).toEqual(posts[0])
+  })
+
+  it('换人登录之后，上一个人没送到的话不再替他发', async () => {
+    const { container, unmount } = render(Panel, {
+      props: { topic: topicOf('signed-out'), showComposer: true },
+      global: { plugins: [vuetify, i18n] },
+    })
+    await settle()
+    await say(container, '还没送到')
+    await waitFor(() => expect(posts).toHaveLength(1))
+    unmount()
+    clearComposerDrafts()
+
+    await new Promise((r) => setTimeout(r, 1500))
+    expect(posts).toHaveLength(1)
   })
 })

@@ -14,6 +14,7 @@ export const AcceptPage = defineComponent({
     topicId: { type: String, required: true },
     topicStatus: { type: String, required: true },
     taskId: { type: String, default: null },
+    projectId: { type: String, default: null },
     reviewButton: { type: Boolean, default: false },
   },
   emits: ['phase', 'review', 'rejecting'],

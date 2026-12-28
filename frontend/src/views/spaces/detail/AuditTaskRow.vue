@@ -13,8 +13,8 @@ import FoldTransition from '@/components/motion/FoldTransition.vue'
 import TaskDescription from '@/components/tasks/TaskDescription.vue'
 import { userName } from '@/lib/agentNames'
 
-/** `showSpace`：几个空间的题排在一起时（平台管理员的待审核题目），每行写上它在哪个空间。 */
-const props = defineProps<{ task: Task; open: boolean; showSpace?: boolean }>()
+/** `busy`：这一道的审核结果正在交。`showSpace`：几个空间的题排在一起时（平台管理员的待审核题目），每行写上它在哪个空间。 */
+const props = defineProps<{ task: Task; open: boolean; busy?: boolean; showSpace?: boolean }>()
 defineEmits<{ toggle: []; approve: []; reject: [] }>()
 
 const { t } = useI18n()
@@ -99,10 +99,10 @@ const facts = computed(() => {
         </section>
 
         <div class="ar__actions">
-          <BaseButton kind="ghost" @click="$emit('reject')">
+          <BaseButton kind="ghost" :disabled="busy" @click="$emit('reject')">
             {{ t('spaces.detail.auditTasks.reject') }}
           </BaseButton>
-          <BaseButton kind="primary" @click="$emit('approve')">
+          <BaseButton kind="primary" :loading="busy" @click="$emit('approve')">
             {{ t('spaces.detail.auditTasks.approve') }}
           </BaseButton>
         </div>

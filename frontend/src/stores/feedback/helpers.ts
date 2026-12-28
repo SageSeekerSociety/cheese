@@ -71,8 +71,10 @@ export function emptyDraft(): FeedbackDraft {
 }
 
 /** 把表单折成请求体。**只有这一个地方做这件事**：两条提交路走的是同一个动作，
- *  各折一次的话，「可见范围」这种后来加的字段必然只会加进其中一份。 */
-export function toCreateBody(draft: FeedbackDraft): FeedbackCreateBody {
+ *  各折一次的话，「可见范围」这种后来加的字段必然只会加进其中一份。
+ *
+ *  `environment` 是这台浏览器自己的（`lib/feedbackEnvironment`），人提的那条才给。 */
+export function toCreateBody(draft: FeedbackDraft, environment: string | null = null): FeedbackCreateBody {
   const body = draft.body.trim()
   const agent = draft.attachContext ? draft.fromAgent : undefined
   // 按类型收进来的那两栏。**没问过的那一类一律不带**：表单上没出现过的字段，值只
@@ -95,7 +97,7 @@ export function toCreateBody(draft: FeedbackDraft): FeedbackCreateBody {
     what_happened: agent?.whatHappened ?? null,
     evidence: agent?.evidence ?? null,
     session_id: agent?.sessionId ?? null,
-    environment: agent?.environment ?? null,
+    environment: agent?.environment ?? environment,
     // 附件只发 id：字节早在选中那一刻就传上去了。**这份数组里只有传成功的那些**
     // （上传中、上传失败的都在表单自己的那一格，见 `useFeedbackAttachments`），
     // 所以这里不必再筛一遍——没有 id 的占位根本进不了这个数组。

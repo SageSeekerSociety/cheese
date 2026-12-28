@@ -17,10 +17,12 @@ import type {
   AssistantRules,
 } from '@/api'
 
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { pinLeaving } from '@/utils/motion'
+
+import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 
 import AssistantMemoryItems from './AssistantMemoryItems.vue'
 import AssistantMemoryTidies from './AssistantMemoryTidies.vue'
@@ -46,6 +48,11 @@ const props = defineProps<{
   saving: boolean
   saved: boolean
   error: string
+  /** 存下一条例行事务：`null` 是新建；回来的那句是失败原因，空串是成功。表等它回来，
+   *  成了才收起，没成留着填的东西、把原因写在表里。 */
+  saveRoutine: (id: string | null, body: AssistantRoutineForm) => Promise<string>
+  /** 改一条记忆：回来的那句是失败原因，空串是成功。 */
+  memoryEdit: (name: string, description: string, text: string) => Promise<string>
 }>()
 
 const emit = defineEmits<{
@@ -55,13 +62,10 @@ const emit = defineEmits<{
   removeItem: [list: 'ask' | 'allow', index: number]
   routine: [id: string, action: 'pause' | 'resume' | 'delete' | 'run-now']
   memoryEnabled: [on: boolean]
-  memoryEdit: [name: string, description: string, text: string]
   memoryDelete: [name: string]
   memoryClear: []
   tidyUndo: [id: string]
   openConversation: [id: string]
-  /** 存下一条：`null` 是新建；回来的那句是失败原因，空串是成功。 */
-  saveRoutine: [id: string | null, body: AssistantRoutineForm]
 }>()
 
 const { t, locale } = useI18n()
@@ -71,9 +75,19 @@ const drafts = ref({ ask: '', allow: '' })
 function add(list: 'ask' | 'allow') {
   const text = drafts.value[list].trim()
   if (!text) return
+  adding.value = list
   emit('addItem', list, text)
-  drafts.value[list] = ''
 }
+// 存上了才清空输入框；没存上，打的字还在。
+const adding = ref<'ask' | 'allow' | null>(null)
+watch(
+  () => props.saving,
+  (now, before) => {
+    if (!before || now || !adding.value) return
+    if (!props.error) drafts.value[adding.value] = ''
+    adding.value = null
+  }
+)
 
 const clearing = ref(false)
 
@@ -137,7 +151,16 @@ function openForm(routine: AssistantRoutine | null) {
     once: routine?.once ?? false,
   }
   form.value = { routine }
+  openedDraft = JSON.stringify(draft.value)
 }
+/** 打开时的那张表：填的东西和它不一样，才算改过。 */
+let openedDraft = ''
+useUnsavedChanges(
+  () =>
+    !!drafts.value.ask.trim() ||
+    !!drafts.value.allow.trim() ||
+    (!!form.value && JSON.stringify(draft.value) !== openedDraft)
+)
 
 /** What the frequency needs to be one unambiguous moment: hourly names its
  *  minute, weekly its weekdays, monthly its day, once its moment. Empty of
@@ -159,9 +182,9 @@ function momentOf(): Record<string, unknown> {
   }
 }
 
-function submitForm() {
+async function submitForm() {
   const now = form.value
-  if (!now) return
+  if (!now || props.saving) return
   if (!draft.value.note.trim()) {
     formError.value = t('account.assistant.routines.form.goalRequired')
     return
@@ -174,7 +197,7 @@ function submitForm() {
   const event = !draft.value.onTime && draft.value.condition
   formError.value = ''
   const moment = momentOf()
-  emit('saveRoutine', now.routine?.id ?? null, {
+  const failed = await props.saveRoutine(now.routine?.id ?? null, {
     title: draft.value.title.trim(),
     note: draft.value.note.trim(),
     explain: draft.value.explain.trim(),
@@ -191,7 +214,8 @@ function submitForm() {
     outcome: event && draft.value.condition === 'decided' ? draft.value.outcome : '',
     once: Boolean(event) && draft.value.once,
   })
-  form.value = null
+  formError.value = failed
+  if (!failed && form.value === now) form.value = null
 }
 
 /** 「任务被采纳」和「任务被退回」是同一件事的两种结果（后端叫 ``decided``，
@@ -362,7 +386,7 @@ function last(r: AssistantRoutine): string {
         <AssistantMemoryItems
           :items="memory.items"
           :saving="saving"
-          @edit="(name: string, d: string, text: string) => emit('memoryEdit', name, d, text)"
+          :edit="memoryEdit"
           @delete="(name: string) => emit('memoryDelete', name)"
         />
         <AssistantMemoryTidies
@@ -491,7 +515,7 @@ function last(r: AssistantRoutine): string {
               <BaseButton kind="ghost" size="sm" type="button" @click="form = null">
                 {{ t('account.assistant.routines.cancel') }}
               </BaseButton>
-              <BaseButton kind="primary" size="sm" type="submit" :disabled="saving">
+              <BaseButton kind="primary" size="sm" type="submit" :loading="saving" :disabled="saving">
                 {{ t('account.assistant.routines.save') }}
               </BaseButton>
             </div>
@@ -553,16 +577,7 @@ function last(r: AssistantRoutine): string {
                       : t('account.assistant.routines.pause')
                   }}
                 </BaseButton>
-                <BaseButton
-                  v-if="r.once"
-                  kind="ghost"
-                  size="sm"
-                  :disabled="saving"
-                  @click="emit('routine', r.id, 'delete')"
-                >
-                  {{ t('account.assistant.routines.cancel') }}
-                </BaseButton>
-                <BaseButton v-else kind="ghost" size="sm" :disabled="saving" @click="deleting = r">
+                <BaseButton kind="ghost" size="sm" :disabled="saving" @click="deleting = r">
                   {{ t('account.assistant.routines.delete') }}
                 </BaseButton>
               </div>

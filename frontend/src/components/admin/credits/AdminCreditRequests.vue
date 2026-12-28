@@ -2,12 +2,19 @@
 import type { Plan } from '@/lib/adminCredits'
 import type { CreditRequest } from '@/types/creditOffers'
 
-import { ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import ConfirmDialog from '@/components/base/ConfirmDialog.vue'
 
-defineProps<{ requests: CreditRequest[]; plans: Plan[]; busy: boolean; error: string | null }>()
+const props = defineProps<{
+  requests: CreditRequest[]
+  plans: Plan[]
+  /** 正在处理的那一条的 id。 */
+  acting: string | null
+  error: string | null
+}>()
 const emit = defineEmits<{
   handle: [id: string, approve: boolean, paymentConfirmed: boolean, planKey?: string]
   retry: []
@@ -15,6 +22,27 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const confirmed = ref<Record<string, boolean>>({})
 const chosen = ref<Record<string, string>>({})
+
+// 拒绝之后这条申请就结了，要对方重新申请：先问一句，标题写清是哪个团队的哪种申请。
+const declining = ref<CreditRequest | null>(null)
+const declineOpen = ref(false)
+function askDecline(item: CreditRequest) {
+  declining.value = item
+  declineOpen.value = true
+}
+watch(
+  () => props.acting,
+  (now) => {
+    if (!now) declineOpen.value = false
+  }
+)
+const declineTitle = computed(() => {
+  const item = declining.value
+  if (!item) return ''
+  return t(item.kind === 'top_up' ? 'usage.offers.declineTopupTitle' : 'usage.offers.declinePlanTitle', {
+    team: item.team_name,
+  })
+})
 </script>
 
 <template>
@@ -53,15 +81,27 @@ const chosen = ref<Record<string, string>>({})
         <BaseButton
           kind="primary"
           size="sm"
-          :disabled="busy || !confirmed[item.id] || (item.kind === 'team_plan' && !chosen[item.id])"
+          :loading="acting === item.id && !declineOpen"
+          :disabled="!!acting || !confirmed[item.id] || (item.kind === 'team_plan' && !chosen[item.id])"
           @click="emit('handle', item.id, true, !!confirmed[item.id], chosen[item.id])"
           >{{ t('usage.offers.approve') }}</BaseButton
         >
-        <BaseButton kind="danger" size="sm" :disabled="busy" @click="emit('handle', item.id, false, false)">{{
+        <BaseButton kind="ghost" size="sm" :disabled="!!acting" @click="askDecline(item)">{{
           t('usage.offers.decline')
         }}</BaseButton>
       </div>
     </article>
+
+    <ConfirmDialog
+      v-model="declineOpen"
+      :title="declineTitle"
+      :confirm-label="t('usage.offers.decline')"
+      danger
+      :loading="!!acting"
+      @confirm="declining && emit('handle', declining.id, false, false)"
+    >
+      {{ t('usage.offers.declineBody') }}
+    </ConfirmDialog>
   </section>
 </template>
 

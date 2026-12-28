@@ -165,12 +165,17 @@
                         <BaseButton
                           size="sm"
                           kind="secondary"
-                          :loading="replying === keyOf(item)"
+                          :loading="replying === keyOf(item) && !refuseOpen"
                           @click="emit('allow', item, true)"
                         >
                           {{ t('home.inbox.mcpRun.allow') }}
                         </BaseButton>
-                        <BaseButton size="sm" :disabled="replying === keyOf(item)" @click="emit('allow', item, false)">
+                        <BaseButton
+                          size="sm"
+                          kind="danger"
+                          :disabled="replying === keyOf(item)"
+                          @click="askRefuse(item)"
+                        >
                           {{ t('home.inbox.mcpRun.refuse') }}
                         </BaseButton>
                       </template>
@@ -219,7 +224,7 @@
                         <BaseButton
                           size="sm"
                           kind="secondary"
-                          :loading="replying === keyOf(item)"
+                          :loading="replying === keyOf(item) && !refuseOpen"
                           @click="emit('reply', item, true)"
                         >
                           {{
@@ -228,7 +233,12 @@
                               : t('home.inbox.invite.accept')
                           }}
                         </BaseButton>
-                        <BaseButton size="sm" :disabled="replying === keyOf(item)" @click="emit('reply', item, false)">
+                        <BaseButton
+                          size="sm"
+                          kind="danger"
+                          :disabled="replying === keyOf(item)"
+                          @click="askRefuse(item)"
+                        >
                           {{ t('home.inbox.invite.decline') }}
                         </BaseButton>
                       </template>
@@ -241,6 +251,18 @@
         </TransitionGroup>
       </div>
     </Transition>
+
+    <!-- A refusal cannot be taken back from here (the other side has to ask again), so it asks first. -->
+    <ConfirmDialog
+      v-model="refuseOpen"
+      :title="refusal.title"
+      :confirm-label="refusal.action"
+      danger
+      :loading="!!refusing && replying === keyOf(refusing)"
+      @confirm="refuse"
+    >
+      {{ refusal.body }}
+    </ConfirmDialog>
   </section>
 </template>
 
@@ -248,10 +270,11 @@
 import type { WaitingAsk, WaitingItem, WaitingRun, WaitingTask, WaitingWork } from '@/cx_types'
 import type { TaskState } from '@/lib/taskState'
 
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseLoadError from '@/components/base/BaseLoadError.vue'
+import ConfirmDialog from '@/components/base/ConfirmDialog.vue'
 import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
 import InboxRow from '@/components/common/Notification/InboxRow.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
@@ -397,6 +420,46 @@ function askTitleOf(item: WaitingAsk): string {
   if (item.kind === 'team_invite') return t('home.inbox.invite.team', { person })
   return t('home.inbox.invite.request', { person })
 }
+
+// 拒绝（邀请、转让、加入申请、运行命令）在这里收不回来：要对方重新来一次，所以先问一句，
+// 标题写清是哪一个。交上去之前确认框留着转圈，有了结果就收：成了那一行离开清单，没成
+// 那一行还在、原因另说。
+const refusing = ref<WaitingAsk | WaitingRun | null>(null)
+const refuseOpen = ref(false)
+function askRefuse(item: WaitingAsk | WaitingRun) {
+  refusing.value = item
+  refuseOpen.value = true
+}
+function refuse() {
+  const item = refusing.value
+  if (!item) return
+  if (item.kind === 'mcp_run') emit('allow', item, false)
+  else emit('reply', item, false)
+}
+watch(
+  () => props.replying,
+  (now) => {
+    if (!now) refuseOpen.value = false
+  }
+)
+const refusal = computed(() => {
+  const item = refusing.value
+  if (!item) return { title: '', body: '', action: '' }
+  if (item.kind === 'mcp_run')
+    return {
+      title: t('home.inbox.mcpRun.refuseTitle', { device: item.device, server: item.server }),
+      body: t('home.inbox.mcpRun.refuseBody'),
+      action: t('home.inbox.mcpRun.refuse'),
+    }
+  const words = { place: item.place.name, person: item.person.name }
+  const which =
+    item.kind === 'join_request' ? 'reject' : item.kind === 'project_transfer' ? 'declineTransfer' : 'decline'
+  return {
+    title: t(`home.inbox.invite.${which}Title`, words),
+    body: t(`home.inbox.invite.${which}Body`, words),
+    action: t('home.inbox.invite.decline'),
+  }
+})
 
 /** 题目那一行要你做什么：批准几份领取、批改几份提交，两样都有就都写。 */
 function taskQueueAsk(item: WaitingTask): string {

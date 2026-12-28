@@ -72,10 +72,10 @@ function onSecurity(v: unknown) {
   <div class="qdet__main">
     <div class="qdet__main-head">
       <span v-if="item" class="qdet__main-who">
-        {{ item.author_handle }} · {{ relTime(item.created_at) }} ·
+        {{ item.author_name || item.author_handle }} · {{ relTime(item.created_at) }} ·
         {{ t('feedback.queue.supports', { n: item.supports }) }} · {{ t('feedback.queueDetail.comments') }}
         {{ item.comments }} · {{ t('feedback.queueDetail.assign') }}
-        {{ item.assignee_handle ?? t('feedback.queueDetail.unassigned') }}
+        {{ item.assignee_name ?? item.assignee_handle ?? t('feedback.queueDetail.unassigned') }}
       </span>
     </div>
 
@@ -135,11 +135,12 @@ function onSecurity(v: unknown) {
               <div class="t-meta-read qdet__comment-head">
                 <FeedbackAuthorAvatar
                   :handle="comment.author_handle"
+                  :name="comment.author_name ?? undefined"
                   :is-agent="comment.author_is_agent"
                   :avatar-id="comment.author_avatar_id"
                   :size="20"
                 />
-                <span>{{ comment.author_handle }} · {{ relTime(comment.created_at) }}</span>
+                <span>{{ comment.author_name || comment.author_handle }} · {{ relTime(comment.created_at) }}</span>
               </div>
               <p class="t-body-readable qdet__text">{{ comment.body }}</p>
             </div>
@@ -166,8 +167,13 @@ function onSecurity(v: unknown) {
 
             <div v-for="note in item.notes" :key="note.id" class="qdet__note">
               <div class="t-meta-read qdet__comment-head">
-                <FeedbackAuthorAvatar :handle="note.author_handle" :avatar-id="note.author_avatar_id" :size="20" />
-                <span>{{ note.author_handle }} · {{ relTime(note.created_at) }}</span>
+                <FeedbackAuthorAvatar
+                  :handle="note.author_handle"
+                  :name="note.author_name ?? undefined"
+                  :avatar-id="note.author_avatar_id"
+                  :size="20"
+                />
+                <span>{{ note.author_name || note.author_handle }} · {{ relTime(note.created_at) }}</span>
               </div>
               <p class="t-body-readable qdet__text">{{ note.body }}</p>
             </div>

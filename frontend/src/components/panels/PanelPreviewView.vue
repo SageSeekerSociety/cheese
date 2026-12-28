@@ -596,6 +596,7 @@ defineExpose({ handleEscape, handlePick: pick.fromFrame })
       v-if="!path"
       :topic-id="topicId"
       :project-id="projectId"
+      :site-offered="siteOffered"
       :preview-url="previewUrl"
       :preview-file="previewFile"
       :displayed-frame="displayedFrame"

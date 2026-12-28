@@ -12,7 +12,7 @@ import { ApiError, getFeedback } from '@/api'
 import { claimFeedback, type FeedbackClaimFlags, releaseFeedback } from '@/api/feedbackClaim'
 import { t } from '@/i18n'
 import { closeOverlay } from '@/lib/backOut'
-import { toast } from '@/lib/toast'
+import { copyLink } from '@/lib/copy'
 import { useFeedbackStore } from '@/stores/feedback'
 
 // 公开反馈详情页 (/feedback/:id)。
@@ -185,13 +185,8 @@ const {
   download: downloadAttachment,
 } = useFeedbackAttachmentImages(() => item.value?.attachments)
 
-async function share() {
-  try {
-    await navigator.clipboard.writeText(window.location.href)
-    toast.success(t('feedback.detail.copied'))
-  } catch {
-    // 复制失败不弹 toast：剪贴板被拒是环境问题，右侧「已定位」的地址依然可见。
-  }
+function share() {
+  void copyLink(window.location.href)
 }
 </script>
 

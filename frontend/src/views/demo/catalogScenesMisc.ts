@@ -93,7 +93,7 @@ export const SCENES_MISC_ENTRIES: CatalogEntry[] = [
           return t('catalog.mineView.s4.note')
         },
         props: { myTeams: [] },
-        expect: '还没有加入团队',
+        expect: '暂无团队',
       },
     ],
   },
@@ -125,7 +125,7 @@ export const SCENES_MISC_ENTRIES: CatalogEntry[] = [
           return t('catalog.exploreView.s1.note')
         },
         props: {},
-        expect: '招募广场',
+        expect: '与同频者，成就不凡。',
       },
       {
         get name() {
@@ -395,7 +395,7 @@ export const SCENES_MISC_ENTRIES: CatalogEntry[] = [
       loadError: null,
       offset: 0,
       hasMore: false,
-      saving: false,
+      savingId: null,
       pageSize: 50,
       writeError: '',
       selected: null,
@@ -626,8 +626,8 @@ export const SCENES_MISC_ENTRIES: CatalogEntry[] = [
         get note() {
           return t('catalog.teamJoinLinkCard.s4.note')
         },
-        props: { link: null, error: '操作失败，请重试' },
-        expect: '操作失败，请重试',
+        props: { link: null, error: '加入链接未能更新，稍后重试' },
+        expect: '加入链接未能更新，稍后重试',
       },
     ],
   },

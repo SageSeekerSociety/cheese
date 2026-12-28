@@ -165,6 +165,8 @@ import type { RealNameInfo, UserIdentityAccessLog } from '@/types/apiUsers'
 
 import { computed, reactive, ref, watch } from 'vue'
 
+import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+
 import BaseButton from '@/components/base/BaseButton.vue'
 import NavLink from '@/components/common/NavLink.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
@@ -253,6 +255,10 @@ watch(
     attempted.value = false
   }
 )
+useUnsavedChanges(() => {
+  const kept = props.full ?? emptyRecord()
+  return props.editing && FIELDS.some(({ key }) => form[key] !== kept[key])
+})
 
 function submit() {
   attempted.value = true

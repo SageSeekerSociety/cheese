@@ -348,17 +348,21 @@ async def starter_task(session: AsyncSession, key: StarterKey) -> Task:
     return task
 
 
-async def join_board(session: AsyncSession, user_id: int) -> int:
+async def join_board(
+    session: AsyncSession, user_id: int
+) -> tuple[int, dict[StarterKey, int]]:
     """Make this person a member of the starters' board, making the board and
-    any missing starter first, and answer the board's id. Idempotent: the
-    guide calls it every time it is finished."""
+    any missing starter first, and answer the board's id and each starter's 题目.
+    Idempotent: the guide calls it every time it is finished."""
     space_id = 0
+    tasks: dict[StarterKey, int] = {}
     for spec in STARTERS:
-        space_id = (await starter_task(session, spec.key)).space_id
+        task = await starter_task(session, spec.key)
+        space_id, tasks[spec.key] = task.space_id, task.id
     await SpaceService.for_routes(session).add_member(
         space_id=space_id, target_user_id=user_id
     )
-    return space_id
+    return space_id, tasks
 
 
 async def first_request(session: AsyncSession, task_id: int) -> str | None:

@@ -11,7 +11,8 @@ looking at a board -- which is why they leave together.
 
 The gate is the administrator board `_ensure_space_admin` everywhere except the
 learning four, which `app.auth.project_access` judges per project (its own
-comment above those routes says why the split is real and not an oversight).
+comment above those routes says why the split is real and not an oversight) and
+the submission queue asked for one task, which whoever teaches that task reads.
 
 It is a *suffix* of that file's route list, and the module sorts exactly where
 the block stood (`spaces.py` < `spaces_analytics.py` < `spaces_member.py` <
@@ -47,8 +48,10 @@ from app.api.space_deps import (
     get_space_analytics_view_service,
     require_reviewed_space,
 )
-from app.api.task_deps import get_task_submission_service
+from app.api.task_deps import get_task_service, get_task_submission_service
 from app.api.write_access import ROUTE_DECIDES, Can
+from app.auth import can
+from app.auth import task_roles as task_seats
 from app.auth.checker import require_auth_user
 from app.auth.core import AuthUserInfo
 from app.core.client_address import resolved_client_address
@@ -57,7 +60,7 @@ from app.db.session import get_db
 from app.domain.space.analytics_view_service import SpaceAnalyticsViewService
 from app.domain.space.learning_service import SpaceLearningService
 from app.domain.space.permissions import Permission as SpacePermission
-from app.domain.task.services import TaskSubmissionService
+from app.domain.task.services import TaskService, TaskSubmissionService
 from app.domain.user.realname_services import UserRealNameService
 
 # Kept on the channel the participant-export audit warning always used.
@@ -315,10 +318,30 @@ async def get_space_submission_service(
     return await get_task_submission_service(db=db)
 
 
+async def may_read_submissions(
+    space_id: Annotated[int, Path(ge=1, alias="spaceId")],
+    taskId: int | None = Query(default=None),
+    auth_user: AuthUserInfo = Depends(require_auth_user),
+    task_service: TaskService = Depends(get_task_service),
+    db=Depends(get_db),
+) -> None:
+    """带 `taskId` 时问的是那一道题：教这道题的人（出题人也算，他可以只是空间成员）
+    就能看。不带，或者那道题不在这个空间里，按整个空间的看板权限。"""
+    if taskId is not None:
+        task = await task_service.get_task(taskId)
+        if (
+            task is not None
+            and task.space_id == space_id
+            and await task_seats.teaches(db, task, auth_user.user_id)
+        ):
+            return
+    await can.authorize(db, auth_user.user_id, SpacePermission.view_analytics, space_id)
+
+
 @router.get(
     "/{spaceId}/submissions",
     summary="Get Space Submission Queue",
-    dependencies=[Can(SpacePermission.view_analytics)],
+    dependencies=[Depends(may_read_submissions)],
 )
 async def get_space_submissions(
     space_id: Annotated[int, Path(ge=1, alias="spaceId")],
@@ -337,9 +360,9 @@ async def get_space_submissions(
     按板子取一次，而不是逐道题 × 逐个成员地问（那是 N×M 次请求）。每行都带
     `taskId` / `taskTitle` / `participantId`，管理员看的是「谁的哪份作业」。
 
-    判据走那道现成的管理员闸 `_ensure_space_admin`：不在这个板里答 404（不确认它
-    存在），在板里但不是管理员答 403。成员看自己那一份走既有的按题接口 ——
-    整门课的提交是管理员版面。`reviewed=false` 就是验收队列；不给就是全部。
+    整门课的提交是管理员版面：不在这个板里答 404（不确认它存在），在板里但不是管理员
+    答 403。带 `taskId` 只看一道题时，教这道题的人也能看（`may_read_submissions`）。
+    成员看自己那一份走既有的按题接口。`reviewed=false` 就是验收队列；不给就是全部。
     """
     if sortBy not in {"createdAt", "updatedAt"}:
         raise BadRequestError(f"Invalid sortBy: {sortBy}")

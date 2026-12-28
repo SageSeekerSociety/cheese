@@ -1,5 +1,11 @@
 <template>
-  <TemplateFormView :initial="initial" :is-editing="isEditing" :list-route="listRoute" @submit="saveTemplate" />
+  <TemplateFormView
+    :initial="initial"
+    :is-editing="isEditing"
+    :list-route="listRoute"
+    :saving="saving"
+    @submit="saveTemplate"
+  />
 </template>
 
 <script setup lang="ts">
@@ -7,7 +13,7 @@
 // （场景规则见 docs/manual/dev/scenes.md）。
 import type { TemplateDraft } from './templateDraft'
 
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
@@ -69,8 +75,10 @@ const loadTemplate = async () => {
 
 const listRoute = { name: 'SpacesDetailSettingsTemplates', params: { spaceId } }
 
+const saving = ref(false)
 const saveTemplate = async (draft: TemplateDraft) => {
-  if (!currentSpace.value) return
+  if (!currentSpace.value || saving.value) return
+  saving.value = true
 
   try {
     const updatedTemplates = [...templates.value]
@@ -96,10 +104,15 @@ const saveTemplate = async (draft: TemplateDraft) => {
     // 所以走 closeOverlay：身后正是列表就退一格。**不能 replace** —— 进来是 push 的，
     // replace 换掉的是表单这一格，身后那条还是列表，于是连出两条一样的地址，← 按下去
     // 看不出变化，要按两下才出得去。
+    // 存好的这一份就是新的起点，离开时没有「未保存」的改动。
+    initial.value = draft
+    await nextTick()
     closeOverlay(router, listRoute)
   } catch (error) {
     console.error(t('spaces.detail.templateForm.saveTemplateFailed'), error)
     toast.error(t('spaces.detail.templateForm.saveTemplateFailed'))
+  } finally {
+    saving.value = false
   }
 }
 </script>

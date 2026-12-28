@@ -6,11 +6,12 @@
  */
 import type { Component } from 'vue'
 
+import { defineComponent, h, KeepAlive, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
-import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/vue'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const listAwaitingMe = vi.fn()
@@ -55,8 +56,10 @@ vi.mock('@/composables/useNewProjectDialog', () => ({
 
 import InboxView from './InboxView.vue'
 
+import { ApiError } from '@/api/http'
 import { setLocale, t } from '@/i18n'
 import { DEFAULT_SHELL, termParams } from '@/lib/shell'
+import { toast } from '@/lib/toast'
 
 const View = InboxView as unknown as Component
 
@@ -371,6 +374,12 @@ describe('等你回答的邀请和申请', () => {
     await screen.findByText('知是')
 
     await fireEvent.click(screen.getByRole('button', { name: t('home.inbox.invite.decline') }))
+    // 拒绝收不回来：先问，标题写明是哪个团队。
+    const confirm = await screen.findByRole('alertdialog', {
+      name: t('home.inbox.invite.declineTitle', { place: '知是' }),
+    })
+    expect(teams.declineInvitation).not.toHaveBeenCalled()
+    await fireEvent.click(within(confirm).getByRole('button', { name: t('home.inbox.invite.decline') }))
 
     expect(teams.declineInvitation).toHaveBeenCalledWith(42)
     expect(teams.acceptInvitation).not.toHaveBeenCalled()
@@ -398,6 +407,34 @@ describe('等你回答的邀请和申请', () => {
 
     expect(teams.approveJoinRequest).toHaveBeenCalledWith(7, 55)
     await waitFor(() => expect(screen.queryByText('想参与前端')).toBeNull())
+  })
+
+  it('在确认框里取消，什么都没发生', async () => {
+    store.projects = [{ id: 'p1' }]
+    listAwaitingMe.mockResolvedValue({ data: [ask({})], total: 1 })
+    await mount()
+    await screen.findByText('课程设计')
+
+    await fireEvent.click(screen.getByRole('button', { name: t('home.inbox.invite.decline') }))
+    const confirm = await screen.findByRole('alertdialog')
+    await fireEvent.click(within(confirm).getByRole('button', { name: t('global.cancel') }))
+
+    expect(respondToInvitation).not.toHaveBeenCalled()
+    expect(screen.getByText('课程设计')).toBeTruthy()
+  })
+
+  it('服务端说得出原因时，提示里是那个原因', async () => {
+    store.projects = [{ id: 'p1' }]
+    listAwaitingMe.mockResolvedValue({ data: [ask({})], total: 1 })
+    respondToInvitation.mockRejectedValue(new ApiError(410, '这条邀请已经撤回'))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const said = vi.spyOn(toast, 'error')
+    await mount()
+    await screen.findByText('课程设计')
+
+    await fireEvent.click(screen.getByRole('button', { name: t('home.inbox.invite.accept') }))
+
+    await waitFor(() => expect(said.mock.calls.at(-1)?.[0]).toBe('这条邀请已经撤回'))
   })
 
   it('交不上去时这一行留着', async () => {
@@ -447,6 +484,9 @@ describe('等你允许在自己电脑上运行的命令', () => {
     await screen.findByText('uvx zotero-mcp')
 
     await fireEvent.click(screen.getByRole('button', { name: t('home.inbox.mcpRun.refuse') }))
+    const confirm = await screen.findByRole('alertdialog')
+    expect(decideMcpRun).not.toHaveBeenCalled()
+    await fireEvent.click(within(confirm).getByRole('button', { name: t('home.inbox.mcpRun.refuse') }))
 
     expect(decideMcpRun).toHaveBeenCalledWith('run-1', false)
     await waitFor(() => expect(screen.queryByText('uvx zotero-mcp')).toBeNull())
@@ -463,5 +503,50 @@ describe('等你允许在自己电脑上运行的命令', () => {
 
     await waitFor(() => expect(screen.getByText('网络错误')).toBeTruthy())
     expect(screen.getByText('uvx zotero-mcp')).toBeTruthy()
+  })
+})
+
+/** 点开一件事再回来：还停在离开时那一行，离开期间的变化补上。 */
+describe('离开待办页再回来', () => {
+  it('停在原来的位置，清单静静地对上', async () => {
+    store.projects = [{ id: 'p1' }]
+    const item = (over: Record<string, unknown>) => ({
+      kind: 'work',
+      projectId: 'p1',
+      projectName: '课程项目',
+      topicId: 'c1',
+      topicTitle: '前端',
+      taskId: null,
+      taskTitle: null,
+      taskTitleSource: null,
+      phrase: 'change_alert',
+      reason: 'read',
+      alertId: 8,
+      headline: '报名表单改了',
+      at: '2026-10-07T10:00:00Z',
+      ...over,
+    })
+    listAwaitingMe.mockResolvedValueOnce({ data: [item({})], total: 1 })
+    const shown = ref(true)
+    const Host = defineComponent({ render: () => h(KeepAlive, null, () => (shown.value ? h(View) : h('p', '别处'))) })
+    const utils = render(Host, {
+      global: {
+        plugins: [vuetify, router],
+        stubs: { NotificationFeed: { template: '<div />', methods: { catchUp() {} } } },
+      },
+    })
+    await screen.findByText('报名表单改了')
+    const body = utils.container.querySelector('.app-page__body') as HTMLElement
+    body.scrollTop = 240
+    await fireEvent.scroll(body)
+
+    shown.value = false
+    await screen.findByText('别处')
+    body.scrollTop = 0 // 浏览器对离开页面的滚动容器就是这么做的
+    listAwaitingMe.mockResolvedValueOnce({ data: [item({ alertId: 9, headline: '依赖升级了' })], total: 1 })
+    shown.value = true
+
+    expect(await screen.findByText('依赖升级了')).toBeTruthy()
+    expect((utils.container.querySelector('.app-page__body') as HTMLElement).scrollTop).toBe(240)
   })
 })

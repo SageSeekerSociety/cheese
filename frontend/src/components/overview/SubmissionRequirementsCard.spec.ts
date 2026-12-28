@@ -60,7 +60,7 @@ it('shows the latest version and its test result; says so when nothing was hande
   expect(screen.getByTestId('submission-tests').textContent).toContain('3/5')
   view.unmount()
   mount({ entries: [{ prompt: 'a', type: 'TEXT' }] })
-  expect(screen.getByTestId('submission-latest').textContent).toContain('还没有交过')
+  expect(screen.getByTestId('submission-latest').textContent).toContain('暂无提交')
 })
 
 it('closed tasks disable the submit buttons', () => {

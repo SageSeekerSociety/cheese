@@ -338,9 +338,9 @@ import PasswordField from '@/components/account/PasswordField.vue'
 import BaseButton from '@/components/base/BaseButton.vue'
 import { DIALOG_WIDTH } from '@/components/base/dialogSize'
 import i18n, { t } from '@/i18n'
+import { DESKTOP_APP_SIGN_IN, deviceOf, osOf } from '@/lib/deviceName'
 import { GITHUB_APP_PROVIDER_ID, ownGithub } from '@/lib/githubAccount'
 import { oauthProviderIcon, oauthProviderName } from '@/views/account/oauthProvider'
-import { DESKTOP_APP_SIGN_IN, deviceOf, osOf } from '@/views/user/settings/deviceName'
 
 /** Nothing renews this GitHub authorization: PRs fall back to the AI teammate. */
 const githubExpired = (conn: OAuthConnectionInfo) => ownGithub(conn, true).state === 'expired'

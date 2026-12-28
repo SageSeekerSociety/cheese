@@ -16,9 +16,9 @@ import {
   removeTeamFeishuApp,
   saveTeamFeishuApp,
 } from '@/api/feishu'
-import { copyText } from '@/commands/copy'
 import { t } from '@/i18n'
 import { teamDataInjectionKey } from '@/keys'
+import { copyText } from '@/lib/copy'
 import { goAuthorize } from '@/lib/desktopApp'
 import { toast } from '@/lib/toast'
 

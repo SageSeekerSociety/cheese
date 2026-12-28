@@ -913,6 +913,18 @@ useCommands(() => [
   color: var(--text);
 }
 
+/* On a phone the name needs the width more than the role column does. */
+@media (max-width: 599.98px) {
+  .member-role {
+    flex-basis: 84px;
+    margin-inline-start: 4px;
+  }
+
+  .member-role--text {
+    padding-inline-start: 0;
+  }
+}
+
 /* 查到的那个人：一行头像 + 名字，压在输入框下面，两边都留了呼吸。 */
 .found-user {
   display: flex;

@@ -64,6 +64,8 @@ const props = withDefaults(
     machine: TopicEnvironment | null
     machineError: boolean
     actionError: string | null
+    /** 收起上一次没办成的那句话。 */
+    clearError?: () => void
     connected?: boolean
     close: (conclusion: string) => Promise<boolean>
     reopen: () => Promise<boolean>
@@ -99,6 +101,7 @@ const props = withDefaults(
   // 不给就是连着的：Vue 会把没传的布尔 prop 当成 false，那样每个页头都会写「未连接」。
   {
     connected: true,
+    clearError: undefined,
     handIn: null,
     copyLink: undefined,
     resetLayout: undefined,
@@ -219,13 +222,25 @@ const addable = computed(() =>
     (m) => m.member_handle !== props.task?.owner_handle && !collaborators.value.includes(m.member_handle)
   )
 )
-const adding = ref('')
-async function addCollaborator() {
-  if (!adding.value) return
-  if (await props.setCollaborators([...collaborators.value, adding.value])) adding.value = ''
+// 选了人就是要加他，不再要人按第二下；加错了，他那一行上有「移除」。
+const savingPeople = ref(false)
+async function saveCollaborators(handles: string[]) {
+  savingPeople.value = true
+  try {
+    await props.setCollaborators(handles)
+  } finally {
+    savingPeople.value = false
+  }
 }
+const addActions = computed<MenuAction[]>(() =>
+  addable.value.map(({ member_handle: handle }) => ({
+    key: handle,
+    label: nameOf(handle),
+    onSelect: () => void saveCollaborators([...collaborators.value, handle]),
+  }))
+)
 function removeCollaborator(handle: string) {
-  void props.setCollaborators(collaborators.value.filter((h) => h !== handle))
+  void saveCollaborators(collaborators.value.filter((h) => h !== handle))
 }
 
 // 做这件事的队友：菜单里是这间房名册上的队友（后端换的时候也只认名册上那个座位），
@@ -253,7 +268,7 @@ async function pickAgent(handle: string | null) {
   }
   swappingAgent.value = true
   try {
-    // 换成了才收菜单。后端没让换就留着，让他再挑一次——理由写在页头下面那一行。
+    // 换成了才收菜单。后端没让换就留着，让他再挑一次——理由写在菜单里。
     if (await props.setAgent(handle)) agentOpen.value = false
   } finally {
     swappingAgent.value = false
@@ -296,11 +311,23 @@ const canHandOver = computed(() => isOwner.value && isOpen.value && otherPeople.
 const shortId = computed(() => topicShortId(props.task?.id))
 
 const renameOpen = ref(false)
+// 开了框就是来打名字的：光标直接落进去，原来的名字选中着，打字就换掉。
+const renameInput = ref<HTMLInputElement | null>(null)
+watch(renameInput, (input) => {
+  input?.focus()
+  input?.select()
+})
 const renaming = ref(false)
 const newTitle = ref('')
 watch(renameOpen, (open) => {
   if (open) newTitle.value = props.task?.title ?? ''
 })
+/** 输入法里的回车是选字，不是改名。 */
+function onRenameEnter(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  if (newTitle.value.trim()) void confirmRename()
+}
 async function confirmRename() {
   renaming.value = true
   try {
@@ -321,6 +348,12 @@ async function confirmHandOver() {
     handingOver.value = false
   }
 }
+
+// 没办成的原因写在人正看着的那一层：开着的框里，没有框开着才写在页头下面。开一个框、关一个
+// 框都收起上一句，免得它挂在一件不相干的事上。
+watch([detailsOpen, closeOpen, renameOpen, handOverOpen, agentOpen], () => props.clearError?.())
+const errorInDialog = computed(() => detailsOpen.value || closeOpen.value || renameOpen.value || handOverOpen.value)
+const errorInDetails = computed(() => !closeOpen.value && !renameOpen.value && !handOverOpen.value && !agentOpen.value)
 
 // 对这件任务能做的事：和侧栏任务行的右键、命令面板是同一份（`commands/taskActions.ts`）。
 // 权限在那一份里判，不再在这几个模板分支里各写一遍。
@@ -475,6 +508,7 @@ function actionTestId(id: string): string | undefined {
       :cancel-label="t('global.close')"
     >
       <div class="task-details">
+        <p v-if="actionError && errorInDetails" class="t-body c-danger mb-3" role="alert">{{ actionError }}</p>
         <dl class="task-details__list">
           <div class="task-details__row">
             <dt>{{ t('work.task.renameLabel') }}</dt>
@@ -519,26 +553,24 @@ function actionTestId(id: string): string | undefined {
                   v-if="isOpen && (isOwner || handle === ME)"
                   type="button"
                   class="task-details__retry"
+                  :disabled="savingPeople"
                   @click="removeCollaborator(handle)"
                 >
                   {{ handle === ME ? t('work.task.leaveCollaboration') : t('work.task.removeCollaborator') }}
                 </button>
               </span>
-              <span v-if="isOwner && isOpen && addable.length" class="task-details__person">
-                <select
-                  v-model="adding"
-                  class="task-notice__select t-meta"
-                  :aria-label="t('work.task.addCollaborator')"
-                >
-                  <option value="">{{ t('work.task.addCollaborator') }}</option>
-                  <option v-for="m in addable" :key="m.member_handle" :value="m.member_handle">
-                    {{ nameOf(m.member_handle) }}
-                  </option>
-                </select>
-                <button v-if="adding" type="button" class="task-details__retry" @click="addCollaborator">
-                  {{ t('work.task.addCollaborator') }}
-                </button>
-              </span>
+              <AdaptiveMenu
+                v-if="isOwner && isOpen && addable.length"
+                :actions="addActions"
+                :title="t('work.task.addCollaborator')"
+                location="bottom start"
+              >
+                <template #activator="{ props: menuProps }">
+                  <button type="button" class="task-details__retry" :disabled="savingPeople" v-bind="menuProps">
+                    {{ t('work.task.addCollaborator') }}
+                  </button>
+                </template>
+              </AdaptiveMenu>
             </dd>
           </div>
           <div class="task-details__row" data-testid="task-agent">
@@ -574,6 +606,9 @@ function actionTestId(id: string): string | undefined {
                     }}</v-icon>
                     <span>{{ option.name }}</span>
                   </button>
+                  <p v-if="actionError" class="task-agent-menu__error t-meta c-danger" role="alert">
+                    {{ actionError }}
+                  </p>
                 </v-card>
               </v-menu>
             </dd>
@@ -847,9 +882,21 @@ function actionTestId(id: string): string | undefined {
     </BaseButton>
   </div>
 
-  <p v-if="actionError" class="task-notice t-meta" role="alert">{{ actionError }}</p>
+  <div v-if="actionError && !errorInDialog" class="task-notice t-meta">
+    <span role="alert">{{ actionError }}</span>
+    <BaseButton
+      v-if="clearError"
+      kind="ghost"
+      size="sm"
+      icon="mdi-close"
+      class="task-notice__close"
+      :aria-label="t('global.close')"
+      :title="t('global.close')"
+      @click="clearError()"
+    />
+  </div>
 
-  <CloseTaskDialog v-model="closeOpen" :loading="closing" @confirm="confirmClose" />
+  <CloseTaskDialog v-model="closeOpen" :loading="closing" :error="actionError" @confirm="confirmClose" />
   <ConfirmDialog
     v-model="renameOpen"
     :title="t('work.task.renameTitle')"
@@ -859,14 +906,16 @@ function actionTestId(id: string): string | undefined {
     @confirm="confirmRename"
   >
     <input
+      ref="renameInput"
       v-model="newTitle"
       type="text"
       maxlength="80"
       autocomplete="off"
       class="task-dialog__input t-body"
       :aria-label="t('work.task.renameLabel')"
-      @keydown.enter.prevent="newTitle.trim() && confirmRename()"
+      @keydown.enter="onRenameEnter"
     />
+    <p v-if="actionError" class="t-body c-danger mt-2" role="alert">{{ actionError }}</p>
   </ConfirmDialog>
   <ConfirmDialog
     v-model="handOverOpen"
@@ -882,6 +931,7 @@ function actionTestId(id: string): string | undefined {
         {{ memberNames[m.member_handle] || m.member_handle }}
       </option>
     </select>
+    <p v-if="actionError" class="t-body c-danger mt-2" role="alert">{{ actionError }}</p>
   </ConfirmDialog>
 </template>
 
@@ -897,6 +947,7 @@ function actionTestId(id: string): string | undefined {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  align-items: flex-start;
 }
 .task-details__person {
   display: inline-flex;
@@ -1304,6 +1355,9 @@ function actionTestId(id: string): string | undefined {
 .task-agent-menu__row:hover {
   background: var(--fill);
 }
+.task-agent-menu__error {
+  margin: 4px 12px 8px;
+}
 .task-agent-menu__row:disabled {
   cursor: wait;
 }
@@ -1318,12 +1372,8 @@ function actionTestId(id: string): string | undefined {
   background: var(--warn-wash);
   color: var(--warn-ink);
 }
-.task-notice__select {
-  padding: 2px 8px;
-  border: 1px solid var(--line-2);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--ink);
+.task-notice__close {
+  margin-left: auto;
 }
 .task-dialog__input {
   width: 100%;

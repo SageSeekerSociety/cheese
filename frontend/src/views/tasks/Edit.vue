@@ -56,14 +56,17 @@ import { spaceLibraryPath } from '@/lib/spaceRouteNames'
 import { mentorOptions } from '@/lib/taskMentors'
 import { defaultRolePayload, isTeachingBlank } from '@/lib/teaching'
 import { toast } from '@/lib/toast'
+import { useDialog } from '@/plugins/dialog'
 import errorHandler from '@/services/ErrorHandler'
 import { agentDocked, agentOpen, openAgent, useAgentContext } from '@/stores/agent'
 import { useSpaceStore } from '@/stores/space'
 import { draftFieldsOf } from '@/types'
+import { listQueryOf } from '@/views/spaces/detail/taskListFilters'
 
 const { t } = useI18n()
 const { mdAndUp } = useDisplay()
 
+const dialog = useDialog()
 const router = useRouter()
 const route = useRoute()
 const taskId = Number(route.params.taskId)
@@ -77,8 +80,18 @@ const { domainGroups, categories } = storeToRefs(spaceStore)
 const spaceId = computed(() => taskData.value?.space?.id ?? Number(route.params.spaceId))
 // 表单里「用参考答案试跑」测试点：算力记在这个空间的所有者头上。
 provideTestTrial(() => spaceId.value)
-const listTo = computed(() => ({ name: 'SpacesDetailTasksList', params: { spaceId: spaceId.value } }))
-const detailTo = computed(() => ({ name: 'TasksDetail', params: { spaceId: spaceId.value, taskId } }))
+/** 从列表带过来的筛选，回去时接着带。 */
+const listQuery = listQueryOf(route.query)
+const listTo = computed(() => ({
+  name: 'SpacesDetailTasksList',
+  params: { spaceId: spaceId.value },
+  query: listQuery,
+}))
+const detailTo = computed(() => ({
+  name: 'TasksDetail',
+  params: { spaceId: spaceId.value, taskId },
+  query: listQuery,
+}))
 
 /** 活跃（未归档）的分类，加上这道题现在所在的那一个（哪怕已经归档，也得显示得出来）。 */
 const editCategories = computed(() =>
@@ -187,6 +200,8 @@ const draft = useTaskDraft({ spaceId: () => spaceId.value, taskId: () => taskId 
 const initialData = ref<Partial<TaskFormSubmitData>>({})
 const formKey = ref(0)
 const draftReady = ref(false)
+/** 修改没读出来的原因。表单的起点就是它，读不出来就没有表单可填。 */
+const changesError = ref<string | null>(null)
 
 async function openChanges() {
   draftReady.value = false
@@ -373,10 +388,18 @@ async function onSubmit(data: TaskFormSubmitData) {
   }
 }
 
-/** 放弃修改：删掉这份草稿，表单回到题目现在的样子。 */
+/** 放弃修改：删掉这份草稿，表单回到题目现在的样子。删了找不回来，先问一句。 */
 async function discard() {
   const id = draft.id.value
   if (!id) return
+  const sure = await dialog
+    .confirm(t('tasks.edit.discardBody'), {
+      title: t('tasks.edit.discardTitle'),
+      confirmLabel: t('tasks.edit.discard'),
+      danger: true,
+    })
+    .wait()
+  if (!sure) return
   try {
     draft.gone()
     await TaskDraftsApi.remove(id)
@@ -395,7 +418,8 @@ function openTask(id: number) {
   void router.push({ name: 'TasksDetail', params: { spaceId: spaceId.value, taskId: id } })
 }
 
-onMounted(async () => {
+async function load() {
+  changesError.value = null
   await loadTaskData()
   const task = taskData.value
   if (!task) return
@@ -409,7 +433,9 @@ onMounted(async () => {
   try {
     await openChanges()
   } catch (err) {
-    void errorHandler.handle(err as Error, { defaultMessage: t('tasks.edit.loadFailed') })
+    changesError.value = axiosErrorMessage(err, '')
+    void errorHandler.handle(err as Error, { showToast: false })
+    return
   }
   void assistant.load()
   try {
@@ -419,7 +445,8 @@ onMounted(async () => {
   } catch {
     // 读不出来就当没有：增删仍然走得通，只是这一页不列已有的那几份。
   }
-})
+}
+onMounted(() => void load())
 
 onBeforeUnmount(() => void draft.flush())
 </script>
@@ -474,7 +501,13 @@ onBeforeUnmount(() => void draft.flush())
       <v-progress-circular indeterminate color="primary" />
     </div>
     <!-- A failed read trades the form for the error (docs/design-system.md §3.10). -->
-    <BaseLoadError v-else-if="error" :title="t('tasks.loadError.title')" :error="error" @retry="loadTaskData" />
+    <BaseLoadError v-else-if="error" :title="t('tasks.loadError.title')" :error="error" @retry="load" />
+    <BaseLoadError
+      v-else-if="changesError !== null"
+      :title="t('tasks.edit.loadFailed')"
+      :error="changesError"
+      @retry="load"
+    />
     <TaskForm
       v-else-if="taskData && draftReady"
       ref="form"
@@ -501,6 +534,7 @@ onBeforeUnmount(() => void draft.flush())
             :percent="uploads.percent.value"
             :max-file-bytes="uploads.maxFileBytes.value"
             replaceable
+            confirm-remove
             @add="uploads.add"
             @remove="uploads.remove(String($event))"
             @replace="(id, file) => uploads.replace(String(id), file)"

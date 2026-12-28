@@ -54,7 +54,7 @@ const forbidden = computed(() => isForbidden(readError.value))
 
 const load = async () => {
   readError.value = null
-  readError.value = await spaceData.fetchCategories(true)
+  readError.value = await spaceData.fetchCategories()
 }
 
 const submitCategory = async (payload: { id: number | null; values: CategoryFormValues; defaultRole?: string }) => {

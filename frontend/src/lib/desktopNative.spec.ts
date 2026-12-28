@@ -135,13 +135,20 @@ describe('in the desktop app', () => {
 })
 
 describe('in a browser', () => {
-  it('changes nothing', async () => {
+  it('leaves selection, the menu and dragging as they are', async () => {
     await start(false)
     expect(document.documentElement.dataset.desktopApp).toBeUndefined()
     expect(rightClick('.team')).toBe(false)
     expect(rightClick('.tile')).toBe(false)
     expect(drag('.team')).toBe(false)
-    expect(dragFile('drop', 'nav')).toBe(false)
     expect(selection('body')).not.toBe('none')
+  })
+
+  it('refuses a file let go beside the drop zone, and leaves a file input its own', async () => {
+    document.body.insertAdjacentHTML('beforeend', '<input type="file" class="pick" />')
+    await start(false)
+    expect(dragFile('dragover', 'nav')).toBe(true)
+    expect(dragFile('drop', '.said')).toBe(true)
+    expect(dragFile('drop', '.pick')).toBe(false)
   })
 })

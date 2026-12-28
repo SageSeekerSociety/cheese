@@ -10,19 +10,39 @@ export type { DocumentTemplate, RoomOutput }
 
 export function useTaskOutputs(taskId: () => string | null) {
   const outputs = ref<RoomOutput[]>([])
+  /** 读到过没有：没读到之前不说「暂无产出」。 */
+  const listed = ref(false)
+  /** 没读出来的原因；列表已经在了就不说，留着手上这份。 */
+  const loadError = ref<string | null>(null)
   const templates = ref<DocumentTemplate[]>([])
+  const templatesListed = ref(false)
+  const templatesError = ref<string | null>(null)
+
+  const reasonOf = (e: unknown) => (e instanceof Error ? e.message : '')
 
   async function load() {
     const id = taskId()
     if (!id) return
     try {
-      outputs.value = (await listRoomOutputs(id)).data
-    } catch {
-      // 读不到这一块就不显示列表：这一列的主体是上面的文档。
-      outputs.value = []
+      const read = (await listRoomOutputs(id)).data
+      if (taskId() !== id) return
+      outputs.value = read
+      listed.value = true
+      loadError.value = null
+    } catch (e) {
+      if (taskId() === id && !listed.value) loadError.value = reasonOf(e)
     }
   }
-  watch(taskId, () => void load(), { immediate: true })
+  watch(
+    taskId,
+    () => {
+      outputs.value = []
+      listed.value = false
+      loadError.value = null
+      void load()
+    },
+    { immediate: true }
+  )
 
   /** 存进资料库，答出它在那边叫什么（撞名时会加 `(2)`）。 */
   async function save(path: string): Promise<string | null> {
@@ -33,11 +53,13 @@ export function useTaskOutputs(taskId: () => string | null) {
 
   async function loadTemplates() {
     const id = taskId()
-    if (!id || templates.value.length) return
+    if (!id || templatesListed.value) return
+    templatesError.value = null
     try {
       templates.value = (await listDocumentTemplates(id)).data
-    } catch {
-      templates.value = []
+      templatesListed.value = true
+    } catch (e) {
+      templatesError.value = reasonOf(e)
     }
   }
 
@@ -50,5 +72,5 @@ export function useTaskOutputs(taskId: () => string | null) {
     return made.path
   }
 
-  return { outputs, templates, load, save, loadTemplates, create }
+  return { outputs, listed, loadError, templates, templatesListed, templatesError, load, save, loadTemplates, create }
 }

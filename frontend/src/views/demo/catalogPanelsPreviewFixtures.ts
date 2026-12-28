@@ -168,6 +168,7 @@ export function headBarProps(over: Record<string, unknown> = {}): Record<string,
   return {
     topicId: all.topicId,
     projectId: all.projectId,
+    siteOffered: true,
     previewUrl: null,
     previewFile: all.previewFile,
     fullscreenSupported: true,

@@ -13,7 +13,7 @@
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/vue'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/vue'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('vue-i18n', async (importOriginal) => {
@@ -44,6 +44,7 @@ beforeAll(() => {
       disconnect() {}
     }
   )
+  vi.stubGlobal('visualViewport', new EventTarget())
 })
 
 beforeEach(() => {
@@ -63,6 +64,7 @@ beforeEach(() => {
   })
   api.postSubmissionReview.mockResolvedValue({})
   api.patchSubmissionReview.mockResolvedValue({})
+  api.deleteSubmissionReview.mockResolvedValue({})
 })
 
 afterEach(cleanup)
@@ -104,6 +106,23 @@ async function mountReview() {
 
 const scoreInput = () =>
   screen.queryByLabelText(/tasks\.submissionHistory\.\d*(score|manualScore)/) as HTMLInputElement | null
+
+describe('withdrawing a review', () => {
+  it('asks first: the review stays when the answer is no, and goes when it is yes', async () => {
+    savedReview({ accepted: true, score: 90, comment: '写得好' })
+    await mountReview()
+    const ask = async () => {
+      await fireEvent.click(await screen.findByRole('button', { name: 'tasks.submissionHistory.cancelReview' }))
+      return within(await screen.findByRole('alertdialog'))
+    }
+
+    await fireEvent.click((await ask()).getByRole('button', { name: i18n.global.t('global.cancel') }))
+    expect(api.deleteSubmissionReview).not.toHaveBeenCalled()
+
+    await fireEvent.click((await ask()).getByRole('button', { name: 'tasks.submissionHistory.cancelReview' }))
+    await waitFor(() => expect(api.deleteSubmissionReview).toHaveBeenCalledWith(5, 9, 77))
+  })
+})
 
 describe('reviewing a submission', () => {
   it('rejects without asking for a score', async () => {

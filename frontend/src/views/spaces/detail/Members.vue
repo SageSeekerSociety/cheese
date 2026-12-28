@@ -130,9 +130,9 @@ function makeAdmin(row: Row) {
 }
 
 /** 先问一句；取消（包括关掉对话框）就什么都不做。 */
-async function confirmed(message: string, title: string): Promise<boolean> {
+async function confirmed(message: string, action: string, danger = false): Promise<boolean> {
   try {
-    return await dialog.confirm(message, { title }).wait()
+    return await dialog.confirm(message, { title: action, confirmLabel: action, danger }).wait()
   } catch {
     return false
   }
@@ -145,7 +145,8 @@ async function revokeAdmin(row: Row) {
 
 /** 转让所有者：对方成为所有者，我变成管理员。只有管理员能接手，所以成员要先设为管理员。 */
 async function transferOwner(row: Row) {
-  if (!(await confirmed(t('spaces.members.confirmTransfer', { name: row.name }), t('spaces.members.transfer')))) return
+  if (!(await confirmed(t('spaces.members.confirmTransfer', { name: row.name }), t('spaces.members.transfer'), true)))
+    return
   await run(() => spaceData.updateAdmin(row.userId, 'OWNER'))
 }
 

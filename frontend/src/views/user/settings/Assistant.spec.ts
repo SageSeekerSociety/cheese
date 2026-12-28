@@ -3,11 +3,12 @@
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/vue'
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import Assistant from './Assistant.vue'
 
+import { ApiError } from '@/api/http'
 import i18n, { setLocale } from '@/i18n'
 
 const {
@@ -22,6 +23,7 @@ const {
   tidiesMock,
   undoTidyMock,
   clearMemoryMock,
+  createRoutineMock,
 } = vi.hoisted(() => ({
   rulesMock: vi.fn(),
   saveMock: vi.fn(),
@@ -34,6 +36,7 @@ const {
   tidiesMock: vi.fn(),
   undoTidyMock: vi.fn(),
   clearMemoryMock: vi.fn(),
+  createRoutineMock: vi.fn(),
 }))
 
 vi.mock('@/api', () => ({
@@ -42,6 +45,8 @@ vi.mock('@/api', () => ({
   getAssistantActivity: activityMock,
   getAssistantRoutines: routinesMock,
   setAssistantRoutine: setRoutineMock,
+  createAssistantRoutine: createRoutineMock,
+  updateAssistantRoutine: vi.fn(),
   getAssistantMemory: memoryMock,
   saveAssistantMemoryItem: editMemoryMock,
   deleteAssistantMemoryItem: deleteMemoryMock,
@@ -192,7 +197,7 @@ describe('芝士 settings', () => {
     const confirm = view.getAllByRole('button', { name: '删除' })
     await fireEvent.click(confirm[confirm.length - 1])
     await waitFor(() => expect(setRoutineMock).toHaveBeenCalledWith('r1', 'delete'))
-    await waitFor(() => expect(view.getByText('还没有例行事务')).toBeTruthy())
+    await waitFor(() => expect(view.getByText('暂无例行事务')).toBeTruthy())
   })
 
   it('what 芝士 remembers is edited and deleted from the page', async () => {
@@ -213,6 +218,10 @@ describe('芝士 settings', () => {
       .getAllByRole('button', { name: '删除' })
       .filter((b) => b.closest('li')?.textContent?.includes('给老师写东西要正式'))
     await fireEvent.click(removeMemory)
+    await waitFor(() => expect(view.getByText('删除记忆「给老师写东西要正式」？')).toBeTruthy())
+    expect(deleteMemoryMock).not.toHaveBeenCalled()
+    const asking = view.getByText('删除记忆「给老师写东西要正式」？').parentElement as HTMLElement
+    await fireEvent.click(within(asking).getByRole('button', { name: '删除' }))
     await waitFor(() => expect(view.getByText('暂无记忆')).toBeTruthy())
     expect(deleteMemoryMock).toHaveBeenCalledWith('formal-to-teachers')
   })
@@ -259,6 +268,51 @@ describe('芝士 settings', () => {
     expect(view.getByRole('button', { name: '撤销这次整理' })).toBeTruthy()
   })
 
+  it('a memory edit the server refuses stays open with the edited text and says why', async () => {
+    editMemoryMock.mockRejectedValue(new ApiError(409, '这条记忆已被删除'))
+    const view = mount()
+    await waitFor(() => expect(view.getByText('给老师写东西用书面语')).toBeTruthy())
+
+    await fireEvent.click(view.getByRole('button', { name: '编辑' }))
+    await fireEvent.update(view.getByRole('textbox', { name: '描述' }), '给老师写东西要正式')
+    await fireEvent.submit(view.getByRole('textbox', { name: '描述' }).closest('form') as HTMLFormElement)
+
+    await waitFor(() =>
+      expect(
+        view
+          .getAllByRole('alert')
+          .map((a) => a.textContent)
+          .join()
+      ).toContain('这条记忆已被删除')
+    )
+    expect((view.getByRole('textbox', { name: '描述' }) as HTMLInputElement).value).toBe('给老师写东西要正式')
+  })
+
+  it('a routine the server refuses keeps the form and what was typed, and says why', async () => {
+    createRoutineMock.mockRejectedValue(new ApiError(409, '例行事务已达上限'))
+    const view = mount()
+    const create = await waitFor(() =>
+      view.getByRole('button', { name: i18n.global.t('account.assistant.routines.actionNew') })
+    )
+
+    await fireEvent.click(create)
+    const goal = view.container.querySelector('.ast__form textarea') as HTMLTextAreaElement
+    await fireEvent.update(goal, '每周一提醒我交周报')
+    await fireEvent.submit(goal.closest('form') as HTMLFormElement)
+
+    await waitFor(() =>
+      expect(
+        view
+          .getAllByRole('alert')
+          .map((a) => a.textContent)
+          .join()
+      ).toContain('例行事务已达上限')
+    )
+    expect((view.container.querySelector('.ast__form textarea') as HTMLTextAreaElement | null)?.value).toBe(
+      '每周一提醒我交周报'
+    )
+  })
+
   it('a one-off waits with a way to call it off, and once it has run it leaves the list', async () => {
     routinesMock.mockResolvedValue({
       routines: [
@@ -281,7 +335,10 @@ describe('芝士 settings', () => {
     expect(view.queryByText('提醒交报告')).toBeNull()
     expect(view.queryByRole('button', { name: '暂停' })).toBeNull()
 
-    await fireEvent.click(view.getByRole('button', { name: '取消' }))
+    await fireEvent.click(view.getAllByRole('button', { name: '删除' }).at(-1)!)
+    await waitFor(() => expect(view.getByText(/^删除例行事务「/)).toBeTruthy())
+    expect(setRoutineMock).not.toHaveBeenCalled()
+    await fireEvent.click(view.getAllByRole('button', { name: '删除' }).at(-1)!)
     await waitFor(() => expect(setRoutineMock).toHaveBeenCalledWith('w', 'delete'))
   })
 })

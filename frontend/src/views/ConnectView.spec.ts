@@ -11,8 +11,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import ConnectView from './ConnectView.vue'
 
-import { checkSandbox, connectDevice, readSandbox } from '@/api'
+import { checkSandbox, connectDevice, listMyTeams, readSandbox } from '@/api'
 import i18n, { setLocale } from '@/i18n'
+import { rememberEnrollTeam } from '@/lib/enrollTeam'
 
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: { code: 'ABCD-1234' } }) }))
 vi.mock('../api', () => ({
@@ -98,4 +99,17 @@ it('adds nothing when the machine can give a sandbox from the start', async () =
   await waitFor(() => expect(readSandbox).toHaveBeenCalled())
   expect(view.queryByText('无法以沙箱模式使用这台设备')).toBeNull()
   expect(view.queryByText('沙箱模式可用')).toBeNull()
+})
+
+// The command is copied from one team's devices page and approved in the browser that opened it.
+it('approves for the team whose devices page the command was just taken from', async () => {
+  const mine = { id: 7, handle: 'me', name: '个人', personal: true }
+  const lab = { id: 9, handle: 'lab', name: '课程小队', personal: false, role: 'OWNER' }
+  vi.mocked(listMyTeams).mockResolvedValue([mine, lab] as never)
+  rememberEnrollTeam(9)
+  const view = mount()
+  await waitFor(() => expect(view.getAllByText('课程小队').length).toBeGreaterThan(0))
+  await fireEvent.click(await view.findByRole('button', { name: '批准接入' }))
+  await waitFor(() => expect(connectDevice).toHaveBeenCalledWith('ABCD-1234', 'ubuntu-lab', 9))
+  localStorage.clear()
 })

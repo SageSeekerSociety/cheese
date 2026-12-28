@@ -168,7 +168,7 @@ describe('a 终端 tab with no shell to show yet', () => {
     await waitFor(() => expect(FakeSocket.all).toHaveLength(1))
     env.machine = null
     last().say({ type: 'refused', reason: 'unavailable' })
-    expect(await screen.findByText('暂无终端会话')).toBeTruthy()
+    expect(await screen.findByText('暂无终端')).toBeTruthy()
     await fireEvent.click(screen.getByRole('button', { name: '打开终端' }))
     expect(await screen.findByText('正在准备环境')).toBeTruthy()
     await waitFor(() => expect(env.prepares).toBe(1))

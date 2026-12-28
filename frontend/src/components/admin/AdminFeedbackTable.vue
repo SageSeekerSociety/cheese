@@ -240,7 +240,7 @@ const priLabel = (item: FeedbackCard) => (item.priority ? priorityMeta(item.prio
                 </button>
               </td>
 
-              <td class="aft__cell">{{ item.author_handle }}</td>
+              <td class="aft__cell">{{ item.author_name || item.author_handle }}</td>
 
               <td class="aft__cell">{{ SOURCE_LABEL[item.author_is_agent ? 'agent' : 'user'] }}</td>
 
@@ -257,7 +257,7 @@ const priLabel = (item: FeedbackCard) => (item.priority ? priorityMeta(item.prio
               <td class="aft__cell aft__num aft__mono t-meta-read t-num">{{ item.comments }}</td>
 
               <td class="aft__cell">
-                <template v-if="item.assignee_handle">{{ item.assignee_handle }}</template>
+                <template v-if="item.assignee_handle">{{ item.assignee_name || item.assignee_handle }}</template>
                 <span v-else>—</span>
               </td>
 

@@ -102,6 +102,15 @@ describe('creating a team', () => {
     expect(router.currentRoute.value.name).toBe('HomeTeamsExplore')
   })
 
+  it('cannot be submitted while the name is still empty', async () => {
+    await mountPage()
+    await submit('   ')
+
+    const buttons = screen.getAllByRole('button', { name: /创建团队/ }) as HTMLButtonElement[]
+    expect(buttons[buttons.length - 1].disabled).toBe(true)
+    expect(create).not.toHaveBeenCalled()
+  })
+
   it('opens the new team once it is created', async () => {
     create.mockResolvedValueOnce({ team: { id: 9, handle: 'team-9' } })
     const { router } = await mountPage()
@@ -110,7 +119,7 @@ describe('creating a team', () => {
     await waitFor(() => expect(router.currentRoute.value.params.handle).toBe('team-9'))
   })
 
-  // 服务端说了原因，人却只看到「创建团队失败，请稍后重试」，他会照着重试，每次都
+  // 服务端说了原因，人却只看到「创建团队失败，稍后重试」，他会照着重试，每次都
   // 一样失败。现在说服务端自己那一句。
   it('says what the server said instead of the retry line', async () => {
     create.mockRejectedValueOnce(
@@ -128,7 +137,7 @@ describe('creating a team', () => {
     await mountPage()
     await submit('一个新名字')
 
-    await waitFor(() => expect(toastError).toHaveBeenCalledWith('创建团队失败，请稍后重试'))
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith('创建团队失败，稍后重试'))
   })
 
   // 传图和建团队是两件事。都说「创建团队失败」时，人会去重试同一张图——而那张图

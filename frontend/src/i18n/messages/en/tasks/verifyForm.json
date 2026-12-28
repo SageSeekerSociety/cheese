@@ -5,8 +5,6 @@
   "contact": "Contact details",
   "email": "Email",
   "emailInvalid": "Enter a valid email address",
-  "fill": "Fill in",
-  "ignore": "Ignore",
   "phone": "Phone number",
   "phoneInvalid": "Enter a valid phone number",
   "phoneOrEmail": "Enter a phone number or an email",
@@ -15,6 +13,5 @@
   "saveLocal": "Save my contact details in this browser for next time",
   "saveLocalTip1": "To save typing next time, you can keep your contact details in this browser.",
   "saveLocalTip2": "They stay on your device only; the platform does not collect or store them.",
-  "saveLocalTip3": "Your reason for applying is not saved.",
-  "savedFound": "Found contact details you saved before. Fill them in?"
+  "saveLocalTip3": "Your reason for applying is not saved."
 }

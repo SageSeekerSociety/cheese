@@ -62,6 +62,10 @@ afterEach(() => {
 afterEach(async () => {
   const { resetRoomLink } = await import('@/lib/roomLink')
   resetRoomLink()
+  // 草稿、待发附件和发件箱（lib/composerDrafts.ts）也是：上一个用例没送到的消息会在后台
+  // 接着重试，发到下一个用例的替身上去。
+  const { clearComposerDrafts } = await import('@/lib/composerDrafts')
+  clearComposerDrafts()
   // 学情分析那两页的推送（lib/learningLive.ts）也是模块级的：一条一条关掉，
   // 不然下一个用例会被上一个用例留着的连接连出去。
   const { resetLearningLive } = await import('@/lib/learningLive')

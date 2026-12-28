@@ -70,8 +70,10 @@ function submit() {
     <div class="t-body c-muted">
       {{ t('work.projectSettings.archive.dialog.body') }}
     </div>
+    <!-- eslint-disable vuejs-accessibility/no-autofocus -- the person opened this dialog to fill this in; focus lands in the field they came for -->
     <v-text-field
       v-model="typed"
+      autofocus
       autocomplete="off"
       density="compact"
       variant="outlined"
@@ -80,6 +82,7 @@ function submit() {
       :label="t('work.projectSettings.archive.dialog.confirmLabel', { name: projectName })"
       @keydown.enter.prevent="submit"
     />
+    <!-- eslint-enable vuejs-accessibility/no-autofocus -->
     <v-alert v-if="shownError" type="error" density="comfortable" class="mt-4">
       {{ shownError }}
     </v-alert>

@@ -115,7 +115,7 @@ const updatedAt = computed(() => relTime(props.item.last_activity_at ?? props.it
         </template>
         <span>{{ item.display_id }}</span>
         <span class="qrow__sep" aria-hidden="true">·</span>
-        <span>{{ item.author_handle }}</span>
+        <span>{{ item.author_name || item.author_handle }}</span>
         <span class="qrow__sep" aria-hidden="true">·</span>
         <span>{{ createdAt }}</span>
         <span class="qrow__sep" aria-hidden="true">·</span>
@@ -132,7 +132,7 @@ const updatedAt = computed(() => relTime(props.item.last_activity_at ?? props.it
       <span class="qrow__alabel">{{ t('feedback.queue.col.assignee') }}</span>
       <!-- 值单独包一层：窄屏那个标签也是这一格的文字，读「指派给了谁」的地方（e2e 的
            feedback-flows 就是一处）要读的是这一层，不是整格。 -->
-      <span v-if="item.assignee_handle" class="qrow__avalue">{{ item.assignee_handle }}</span>
+      <span v-if="item.assignee_handle" class="qrow__avalue">{{ item.assignee_name || item.assignee_handle }}</span>
       <span v-else class="qrow__avalue qrow__dim">—</span>
     </span>
 

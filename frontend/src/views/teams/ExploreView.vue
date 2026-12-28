@@ -60,7 +60,6 @@ const searchError = defineModel<unknown>('searchError', { required: true })
                 hide-details
                 class="search-field"
                 bg-color="background"
-                @keyup.enter="emit('fetch-search-results', searchQuery)"
               >
                 <template #append>
                   <BaseButton
@@ -133,27 +132,6 @@ const searchError = defineModel<unknown>('searchError', { required: true })
               :title="t('teams.explore.noResults')"
               :desc="t('teams.explore.noResultsHint')"
             />
-
-            <!-- 默认内容 - 招募广场 -->
-            <div v-if="!hasSearched && !searchTeamsData.length" class="default-content">
-              <div class="feature-section recruitment-section">
-                <div class="text-h6 mb-4 d-flex align-center flex-row gap-2">
-                  {{ t('teams.explore.recruitment') }}
-                  <v-chip color="warning" variant="tonal" size="small" prepend-icon="mdi-clock-outline">
-                    {{ t('teams.explore.comingSoon') }}
-                  </v-chip>
-                </div>
-                <div class="feature-preview pa-6 rounded-lg text-center">
-                  <v-avatar size="64" class="mb-3" color="primary" variant="tonal">
-                    <v-icon icon="mdi-sign-caution"></v-icon>
-                  </v-avatar>
-                  <p class="text-subtitle-2 font-weight-medium text-center mb-1">{{ t('teams.explore.stayTuned') }}</p>
-                  <p class="text-body-2 text-medium-emphasis mb-0">
-                    {{ t('teams.explore.recruitmentHint') }}
-                  </p>
-                </div>
-              </div>
-            </div>
           </v-card-text>
         </v-card>
       </v-col>
@@ -222,9 +200,5 @@ const searchError = defineModel<unknown>('searchError', { required: true })
 
 .teams-explore-header {
   padding-top: var(--app-page-header-height);
-}
-
-.default-content {
-  min-height: 300px;
 }
 </style>

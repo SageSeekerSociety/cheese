@@ -1,3 +1,4 @@
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
@@ -17,6 +18,9 @@ vi.mock('vue-i18n', async (importOriginal) => {
 })
 
 import AdminSpacesPage from './AdminSpacesPage.vue'
+
+import { ApiError } from '@/api/http'
+import { toast } from '@/lib/toast'
 
 /**
  * 空间申请（`/admin/spaces`）：待平台管理员过目的开版申请。
@@ -46,8 +50,17 @@ function application(over: Record<string, unknown> = {}) {
   }
 }
 
+let router: ReturnType<typeof createRouter>
+async function openAt(address: string) {
+  router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/admin/spaces', component: AdminSpacesPage }],
+  })
+  await router.push(address)
+}
+beforeEach(() => openAt('/admin/spaces'))
 function mountPage() {
-  return render(AdminSpacesPage, { global: { plugins: [createVuetify({ components, directives })] } })
+  return render(AdminSpacesPage, { global: { plugins: [createVuetify({ components, directives }), router] } })
 }
 
 beforeAll(() => {
@@ -138,6 +151,36 @@ describe('space review queue · 列表', () => {
     await fireEvent.click(buttons[1])
     // 换了堆就从第一页开始（offset 归零），并且多要一条问「后面还有没有」。
     await waitFor(() => expect(reviews).toHaveBeenLastCalledWith('APPROVED', 0, 51))
+  })
+
+  it('点进一个空间再返回，还停在刚才那一堆、那一页', async () => {
+    reviews.mockResolvedValue({ items: Array.from({ length: 51 }, (_, i) => application({ id: i + 1 })) })
+    const page = mountPage()
+    await page.findAllByText('Programming course')
+    await fireEvent.click(page.getByRole('tab', { name: 'spaces.review.APPROVED' }))
+    await waitFor(() => expect(reviews).toHaveBeenLastCalledWith('APPROVED', 0, 51))
+    await fireEvent.click(await page.findByRole('button', { name: 'spaces.review.next' }))
+    await waitFor(() => expect(reviews).toHaveBeenLastCalledWith('APPROVED', 50, 51))
+    await waitFor(() => expect(router.currentRoute.value.query.page).toBeTruthy())
+    const address = router.currentRoute.value.fullPath
+
+    page.unmount()
+    reviews.mockClear()
+    await openAt(address)
+    mountPage()
+
+    await waitFor(() => expect(reviews).toHaveBeenLastCalledWith('APPROVED', 50, 51))
+  })
+
+  it('通过没成时，提示里是服务端说的原因', async () => {
+    review.mockRejectedValue(new ApiError(409, '申请的范围改过了，刷新后再审'))
+    const said = vi.spyOn(toast, 'error')
+    const page = mountPage()
+    await page.findByText('Programming course')
+    await fireEvent.click(page.getByRole('button', { name: 'spaces.review.approve' }))
+
+    await waitFor(() => expect(said.mock.calls.at(-1)?.[0]).toBe('申请的范围改过了，刷新后再审'))
+    expect(page.getByText('Programming course')).toBeTruthy()
   })
 
   it('intro 与 description 是同一句话时只画一遍', async () => {

@@ -8,7 +8,9 @@
 import type { FeedbackClaimFlags } from '@/api/feedbackClaim'
 import type { FeedbackAttachment, FeedbackDetail, FeedbackStatus } from '@/cx_types'
 
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+
+import { useKeptDraft } from '@/composables/useKeptDraft'
 
 import AdminEmptyState from '@/components/admin/AdminEmptyState.vue'
 import BaseButton from '@/components/base/BaseButton.vue'
@@ -26,6 +28,7 @@ import FeedbackStatusTimeline from '@/components/feedback/FeedbackStatusTimeline
 import RollingNumber from '@/components/motion/RollingNumber.vue'
 import { t } from '@/i18n'
 import { isClosed } from '@/lib/feedbackMeta'
+import { writeDraft } from '@/lib/keptDrafts'
 import { relTime } from '@/lib/relTime'
 
 // 公开反馈详情页 (/feedback/:id) 的画面那一半。分工、三种「看不见」合成同一个 404 的
@@ -125,8 +128,15 @@ function onLoadReplies(parentId: string) {
 
 // ── 评论框 ─────────────────────────────────────────────────────────────────
 // 草稿、展开收起、焦点都在这里：它们是这个文件里那几个元素的状态，页面碰不到。
-const commentDraft = ref('')
+// 写到一半的字按反馈记着：刷新、点到别处、换到另一条再回来，都还在，框也直接开着。
+const draftKeyOf = (feedbackId: string) => `feedback-comment:${feedbackId}`
+const commentDraft = useKeptDraft(() => (props.item ? draftKeyOf(props.item.id) : null))
 const composerOpen = ref(false)
+watch(
+  () => props.item?.id,
+  () => (composerOpen.value = !!commentDraft.value.trim()),
+  { immediate: true }
+)
 const composerToggle = ref<HTMLButtonElement | null>(null)
 const composerInput = ref<{ focus: () => void } | null>(null)
 
@@ -148,10 +158,13 @@ function onComposerBlur() {
 /** 发成功了才清空 —— 发失败还清掉，等于把刚写的两段话丢掉。请求那一头在页面里，
  *  `emit` 不能 await，所以结果用回调带回来（同上一条评论里那个 `done`）。 */
 function postComment() {
-  if (props.posting) return
+  const id = props.item?.id
+  if (props.posting || !id) return
   emit('post', commentDraft.value, (ok: boolean) => {
     if (!ok) return
-    commentDraft.value = ''
+    writeDraft(draftKeyOf(id), '')
+    // 等结果的时候已经换到另一条了：那一条的框和字不归这次发送管。
+    if (props.item?.id !== id) return
     // 发完把框收回去。焦点这一刻在按钮上，而那个按钮马上要跟着一起卸载 ——
     // 交给收起态那条，键盘用户不会掉到 body 上（下一个 Tab 从页头重来）。
     composerOpen.value = false
@@ -250,12 +263,13 @@ function postComment() {
             <div class="t-meta-read t-num mb-1 d-flex align-center ga-2">
               <FeedbackAuthorAvatar
                 :handle="item.author_handle"
+                :name="item.author_name ?? undefined"
                 :is-agent="item.author_is_agent"
                 :avatar-id="item.author_avatar_id"
                 :size="28"
               />
               <span
-                ><span class="fb-id">{{ item.display_id }}</span> · {{ item.author_handle }} ·
+                ><span class="fb-id">{{ item.display_id }}</span> · {{ item.author_name || item.author_handle }} ·
                 {{ relTime(item.created_at) }}</span
               >
             </div>
@@ -263,7 +277,9 @@ function postComment() {
                  因为「这是谁提的」在这条路径上有两个都对但不同的答案。 -->
             <div v-if="item.submitted_by_handle" class="t-meta-read t-num">
               <i18n-t keypath="feedback.detail.submittedBy" tag="span">
-                <template #handle><UserRef :handle="item.submitted_by_handle" /></template>
+                <template #handle
+                  ><UserRef :handle="item.submitted_by_handle" :name="item.submitted_by_name"
+                /></template>
               </i18n-t>
             </div>
           </div>
@@ -406,6 +422,7 @@ function postComment() {
             <div v-if="claim && (claim.assignee_handle || claim.can_claim)" class="fb-aside__card">
               <FeedbackClaimCard
                 :holder="claim.assignee_handle"
+                :holder-name="claim.assignee_name"
                 :can-claim="claim.can_claim"
                 :can-release="claim.can_release"
                 :busy="claiming"

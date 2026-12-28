@@ -3,6 +3,7 @@
 // 这一层是 localStorage 的读写，出错的方式全是「读回来一份不是当时写进去的东西」，
 // 所以每条用例都盯着**读回来的那一份**，而不是「写没写成功」。
 import type { Block, ChatAttachment } from '@/cx_types'
+import type { Outgoing } from './composerDrafts'
 import type { QuotedContext } from './quotedContext'
 
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -10,10 +11,14 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import {
   clearComposerDrafts,
   forgetComposerDraft,
+  forgetUnsent,
   loadComposerDraft,
   loadComposerMemory,
+  reclaimUnsent,
   saveComposerDraft,
   saveComposerMemory,
+  saveUnsent,
+  withoutReturned,
 } from './composerDrafts'
 
 const HOUR = 60 * 60 * 1000
@@ -150,34 +155,71 @@ describe('清理', () => {
   // 换账号不刷新页面（SPA），所以只清磁盘等于没清：内存那层排在磁盘前面被读，
   // 上一个人的半句话、回复目标、已传好的附件和没送出去的消息会原样出现在下一个
   // 人的输入框里。这条盯的就是「两层都清干净了」。
-  it('换人登录时内存里那层也要抹掉，连没送出去的消息一起', () => {
-    saveComposerMemory('t1', {
-      draft: '上一个人的半句话',
-      reply: blockOf('m1'),
-      atts: [att('a.png')],
-      outbox: [{ clientId: 'c1', content: '没送出去的那条', state: 'queued' }],
-    })
+  it('换人登录时内存里那层也要抹掉', () => {
+    saveComposerMemory('t1', { draft: '上一个人的半句话', reply: blockOf('m1') })
 
     clearComposerDrafts()
 
     expect(loadComposerMemory('t1')).toBeUndefined()
   })
+})
 
-  // 磁盘那层判空会顺手调 forgetComposerDraft。要是那个函数连内存一起清，消息一
-  // 发出去（正文空了、发件箱还压着）发件箱就没了，重试入口跟着消失。
-  it('清掉磁盘上那份，不会带走还没送出去的消息', () => {
-    saveComposerMemory('t1', {
-      draft: '',
-      reply: null,
-      atts: [],
-      outbox: [{ clientId: 'c1', content: '正在等回声', state: 'sending' }],
-    })
-    saveComposerDraft('t1', { draft: '', reply: null, atts: [] })
+// 打出去、还没送到就刷新了：那几句回到输入框，发不发由人决定。
+describe('上一页没送到的消息', () => {
+  const out = (clientId: string, content: string, rest: Partial<Outgoing> = {}): Outgoing => ({
+    clientId,
+    content,
+    state: 'queued',
+    ...rest,
+  })
 
-    forgetComposerDraft('t1')
+  it('按打出去的先后并到草稿前面，回复目标和附件跟着回来', () => {
+    const t0 = Date.now()
+    saveComposerDraft('t1', { draft: '还在打的半句', reply: null, atts: [att('b.png')] })
+    saveUnsent('t1', out('c2', '第二句'), t0 + 1)
+    saveUnsent('t1', out('c1', '第一句', { replyTo: 'm1', reply: blockOf('m1'), atts: [att('a.png')] }), t0)
+
+    reclaimUnsent('t1', new Set())
+
+    const back = loadComposerDraft('t1')
+    expect(back?.draft).toBe('第一句\n第二句\n还在打的半句')
+    expect(back?.reply?.id).toBe('m1')
+    expect(back?.atts).toEqual([att('a.png'), att('b.png')])
+  })
+
+  it('只回到它自己的话题，而且只回来一次', () => {
+    saveUnsent('t1', out('c1', '说给 t1 的'))
+
+    reclaimUnsent('t2', new Set())
+    expect(loadComposerDraft('t2')).toBeNull()
+
+    reclaimUnsent('t1', new Set())
+    reclaimUnsent('t1', new Set())
+    expect(loadComposerDraft('t1')?.draft).toBe('说给 t1 的')
+  })
+
+  it('送到了的不回来；这一页还在发的那条也不动', () => {
+    saveUnsent('t1', out('sent', '已经送到了'))
+    forgetUnsent('sent')
+    saveUnsent('t1', out('sending', '正在发'))
+
+    reclaimUnsent('t1', new Set(['sending']))
 
     expect(loadComposerDraft('t1')).toBeNull()
-    expect(loadComposerMemory('t1')?.outbox).toHaveLength(1)
+  })
+
+  it('换人登录时一起抹掉', () => {
+    saveUnsent('t1', out('c1', '上一个人没送到的话'))
+    clearComposerDrafts()
+    reclaimUnsent('t1', new Set())
+    expect(loadComposerDraft('t1')).toBeNull()
+  })
+
+  it('其中一条其实送到了：只拿掉它那几行，别的字不动', () => {
+    expect(withoutReturned('第一句', '第一句')).toBe('')
+    expect(withoutReturned('第一句\n第二句\n半句', '第一句')).toBe('第二句\n半句')
+    expect(withoutReturned('第一句\n第二句\n半句', '第二句')).toBe('第一句\n半句')
+    expect(withoutReturned('第一句改过了', '第一句')).toBe('第一句改过了')
   })
 })
 

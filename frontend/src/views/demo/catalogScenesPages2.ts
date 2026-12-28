@@ -248,7 +248,7 @@ export const SCENES_PAGES2_ENTRIES: CatalogEntry[] = [
         name: '授权已失效',
         note: '本人的授权失效了：红字说请重新连接，按钮是「连接我的飞书账号」。',
         props: { connection: { id: 'i-1', status: 'auth_failed', user_authorized: true } },
-        expect: '授权已失效，请重新连接',
+        expect: '授权已失效，需要重新连接',
       },
       {
         name: '读失败',

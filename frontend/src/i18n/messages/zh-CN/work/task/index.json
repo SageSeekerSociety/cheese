@@ -1,5 +1,5 @@
 {
-  "actionFailed": "操作失败，稍后重试",
+  "actionFailed": "任务未能更新，稍后重试",
   "addCollaborator": "添加协作者",
   "agent": "AI 队友",
   "agentEdit": "更换",

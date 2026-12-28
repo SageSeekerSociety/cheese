@@ -43,7 +43,7 @@ const selected = ref(0)
 const recents = ref(readRecents())
 const bar = ref<InstanceType<typeof PaletteInput> | null>(null)
 
-const { scope, ctx, scopeName, groups, rows, searching } = usePaletteSearch({
+const { scope, ctx, scopeName, groups, rows, searching, failed, retry } = usePaletteSearch({
   input,
   recents,
   open: paletteOpen,
@@ -342,7 +342,9 @@ const activeDescendant = computed(() =>
               :selected="selected"
               :input="input"
               :searching="searching"
+              :failed="failed"
               :md-and-up="mdAndUp"
+              @retry="retry"
               @select="selected = $event"
               @choose="choose"
               @contextmenu="onRowContextMenu"

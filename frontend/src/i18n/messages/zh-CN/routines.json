@@ -88,8 +88,9 @@
     "pageAfter": "/ {pages} 页",
     "pageInput": "跳到第几页"
   },
-  "empty": "还没有例行事务",
+  "empty": "暂无例行事务",
   "emptyHint": "点「新建」，或在频道里让 AI 队友帮你起草一条",
+  "emptyHintProject": "在频道里新建，或让 AI 队友帮你起草一条",
   "compose": {
     "tab": {
       "label": "新建例行事务的两页",
@@ -108,6 +109,8 @@
       "monthly": "每月 {day} 日 {time}",
       "hourly": "每小时的 {minute} 分"
     },
+    "deleteTitle": "删除模板「{title}」？",
+    "deleteBody": "项目成员都不能再用它，已经用它建的例行事务不受影响",
     "editTitle": "改模板「{title}」",
     "nameLabel": "模板名字",
     "presets": {

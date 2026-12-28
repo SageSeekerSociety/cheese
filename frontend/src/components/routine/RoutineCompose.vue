@@ -22,6 +22,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { pinLeaving } from '@/utils/motion'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import ConfirmDialog from '@/components/base/ConfirmDialog.vue'
 import FoldTransition from '@/components/motion/FoldTransition.vue'
 import SlidingMark from '@/components/motion/SlidingMark.vue'
 import { t } from '@/i18n'
@@ -62,7 +63,7 @@ const emit = defineEmits<{
   (e: 'update:modelValue', open: boolean): void
   /** `keepAsTemplate` 是那一颗「存成模板」：存下规则的同时，把这张表也收成一条模板。 */
   (e: 'save', payload: { room: string; body: RoutineInput; keepAsTemplate: boolean }): void
-  /** 点了「项目里存的」那一条上的「删除」。 */
+  /** 点了「项目里存的」那一条上的「删除」，也确认过了。 */
   (e: 'delete-template', template: RoutineTemplate): void
   /** 点了「项目里存的」那一条上的「修改」，然后按了「保存」：改的就是那一条模板本身。 */
   (e: 'update-template', payload: { id: string; body: RoutineTemplateInput }): void
@@ -101,6 +102,13 @@ const editingTemplate = ref<RoutineTemplate | null>(null)
 const eventTrigger = ref<RoutineTrigger>('library_file_added')
 /** 「存成模板」那一颗。新建时勾得动，改一条已有的时不画（那条规则已经在了）。 */
 const asTemplate = ref(false)
+/** 问着要不要删的那一条模板。 */
+const confirming = ref<RoutineTemplate | null>(null)
+function confirmDelete() {
+  const template = confirming.value
+  confirming.value = null
+  if (template) emit('delete-template', template)
+}
 /** 点过一次「保存」了没有：缺项的提示只在点过之后才显示，刚打开的一张空表不骂人。 */
 const attempted = ref(false)
 
@@ -387,7 +395,7 @@ function submit() {
               <button type="button" class="tpl__act" @click="editTemplate(tpl)">
                 {{ t('routines.action.edit') }}
               </button>
-              <button type="button" class="tpl__act tpl__act--danger" @click="emit('delete-template', tpl)">
+              <button type="button" class="tpl__act tpl__act--danger" @click="confirming = tpl">
                 {{ t('routines.action.delete') }}
               </button>
             </li>
@@ -545,7 +553,7 @@ function submit() {
         density="compact"
         class="compose__keep"
       />
-      <p v-if="tab === 'new' && (error || localError)" role="alert" class="t-body c-danger compose__error">
+      <p v-if="error || (tab === 'new' && localError)" role="alert" class="t-body c-danger compose__error">
         {{ error || localError }}
       </p>
       <BaseButton :disabled="saving" @click="emit('update:modelValue', false)">{{ t('routines.cancel') }}</BaseButton>
@@ -553,6 +561,18 @@ function submit() {
         {{ t('routines.save') }}
       </BaseButton>
     </div>
+
+    <!-- A template is not brought back once deleted, and everyone in the project shares it. -->
+    <ConfirmDialog
+      :model-value="!!confirming"
+      :title="t('routines.template.deleteTitle', { title: confirming?.title ?? '' })"
+      :confirm-label="t('routines.action.delete')"
+      danger
+      @update:model-value="confirming = null"
+      @confirm="confirmDelete"
+    >
+      {{ t('routines.template.deleteBody') }}
+    </ConfirmDialog>
   </div>
 </template>
 

@@ -472,5 +472,5 @@ it('editing a different refused quote leaves the existing quote and failed messa
     '<@cheese-current> question A'
   )
   expect(ui.container.querySelector('.outbox-fail')).toBeTruthy()
-  expect(ui.container.textContent).toContain('输入框中已有另一份引用，请先发送或移除它。')
+  expect(ui.container.textContent).toContain('输入框中已有另一份引用，先发送或移除它。')
 })

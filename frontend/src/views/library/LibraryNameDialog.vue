@@ -46,7 +46,7 @@ const trimmed = (value: string | null) => (value ?? '').trim().replace(/^\/+|\/+
 const valid = computed(() => !!trimmed(nameField.value) && !trimmed(nameField.value).includes('/'))
 
 function submit() {
-  if (!valid.value) return
+  if (!valid.value || props.loading) return
   const folder = trimmed(folderField.value)
   emit('submit', folder ? `${folder}/${trimmed(nameField.value)}` : trimmed(nameField.value))
 }
@@ -87,6 +87,7 @@ function submit() {
         autofocus
         :error-messages="props.error || undefined"
         :hide-details="!props.error"
+        @keydown.enter.prevent="submit"
       />
       <!-- eslint-enable vuejs-accessibility/no-autofocus -->
     </form>

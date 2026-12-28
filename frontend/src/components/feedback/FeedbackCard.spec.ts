@@ -46,10 +46,13 @@ function item(extra: Partial<FeedbackCardItem> = {}): FeedbackCardItem {
     visibility: 'public',
     security: false,
     author_handle: 'andylizf',
+    author_name: null,
     author_is_agent: false,
     author_avatar_id: null,
     submitted_by_handle: null,
+    submitted_by_name: null,
     assignee_handle: null,
+    assignee_name: null,
     tags: [],
     supports: 0,
     comments: 0,
@@ -80,6 +83,11 @@ function mount(card: FeedbackCardItem = item()) {
 beforeEach(() => setLocale('zh-CN'))
 
 describe('反馈列表里的一行', () => {
+  it('写的是人的名字；没有名字的才写用户名', () => {
+    expect(mount(item({ author_name: '李扬' })).container.textContent).toContain('李扬')
+    expect(mount(item()).container.textContent).toContain('andylizf')
+  })
+
   it('正文那一块点进去是这一条的详情页', () => {
     const { container, getByText } = mount()
 

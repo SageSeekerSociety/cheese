@@ -23,6 +23,8 @@ import { t } from '@/i18n'
 const props = defineProps<{
   topicId: string | null
   projectId: string | null
+  /** 项目有网站可说：发布过，或能发布一个。没有就不给「发布网站」。 */
+  siteOffered?: boolean
   previewUrl: string | null
   previewFile: FileContent | null
   displayedFrame?: PreviewFrame | null
@@ -42,7 +44,12 @@ const emit = defineEmits<{
 
 <template>
   <div class="preview-head">
-    <BaseButton v-if="projectId" kind="ghost" size="sm" :to="{ name: 'workspace-overview', params: { projectId } }">
+    <BaseButton
+      v-if="projectId && siteOffered"
+      kind="ghost"
+      size="sm"
+      :to="{ name: 'workspace-overview', params: { projectId } }"
+    >
       {{ t('work.room.preview.publishSite') }}
     </BaseButton>
     <v-spacer />

@@ -4,6 +4,6 @@
   "individualIdentity": "个人参与",
   "pending": "(待审核)",
   "rejected": "(已驳回)",
-  "teamIdentity": "队伍: {name}",
-  "unnamedTeam": "未命名队伍"
+  "teamIdentity": "团队：{name}",
+  "unnamedTeam": "未命名团队"
 }

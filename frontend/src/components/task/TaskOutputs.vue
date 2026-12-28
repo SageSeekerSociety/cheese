@@ -17,6 +17,7 @@ import { useRowMenu } from '@/composables/useRowMenu'
 import { useTaskOutputs } from '@/composables/useTaskOutputs'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import BaseLoadError from '@/components/base/BaseLoadError.vue'
 import AdaptiveMenu from '@/components/common/AdaptiveMenu.vue'
 import FoldTransition from '@/components/motion/FoldTransition.vue'
 import RollingNumber from '@/components/motion/RollingNumber.vue'
@@ -31,7 +32,7 @@ const emit = defineEmits<{
 
 const io = useTaskOutputs(() => props.topicId)
 const outputs = io.outputs
-const templates = io.templates
+const { listed, loadError, templates, templatesListed, templatesError } = io
 const saving = ref('')
 const error = ref('')
 const saved = ref<Record<string, string>>({})
@@ -133,9 +134,14 @@ defineExpose({ reload: io.load })
       </BaseButton>
     </div>
     <FoldTransition :open="choosing && !picking">
-      <ul class="outs__templates">
+      <BaseLoadError v-if="templatesError !== null" class="mb-2" :error="templatesError" @retry="io.loadTemplates()" />
+      <ul v-else class="outs__templates">
         <li v-if="!templates.length" class="t-meta c-faint">
-          {{ t('tasks.preview.roomOutputs.readingTemplates') }}
+          {{
+            templatesListed
+              ? t('tasks.preview.roomOutputs.noTemplates')
+              : t('tasks.preview.roomOutputs.readingTemplates')
+          }}
         </li>
         <li v-for="tpl in templates" :key="tpl.id">
           <button type="button" class="outs__template" @click="pick(tpl)">
@@ -163,8 +169,9 @@ defineExpose({ reload: io.load })
       </BaseButton>
     </div>
     <p v-if="error" role="alert" class="outs__error t-meta">{{ error }}</p>
-    <p v-if="!files.length" class="t-meta c-faint">{{ t('work.task.noOutputs') }}</p>
-    <ul v-else class="outs__list">
+    <BaseLoadError v-if="loadError !== null" :error="loadError" @retry="io.load()" />
+    <p v-else-if="listed && !files.length" class="t-meta c-faint">{{ t('work.task.noOutputs') }}</p>
+    <ul v-else-if="files.length" class="outs__list">
       <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- contextmenu bubbles here from the row's focused buttons (the keyboard's Menu key fires it too) -->
       <li v-for="output in files" :key="output.path" class="outs-row" @contextmenu="rowMenu.open(output.path, $event)">
         <AdaptiveMenu v-bind="rowMenu.bind(output.path)" :actions="outputActions(output)" :title="name(output.path)">

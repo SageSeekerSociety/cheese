@@ -10,7 +10,12 @@
         <BaseButton prepend-icon="mdi-refresh" :loading="loading" @click="emit('refresh')">
           {{ t('account.modelConnections.recheck') }}
         </BaseButton>
-        <BaseButton kind="secondary" prepend-icon="mdi-plus" @click="addingPersonal = true">
+        <BaseButton
+          v-if="availablePersonal.length"
+          kind="secondary"
+          prepend-icon="mdi-plus"
+          @click="addingPersonal = true"
+        >
           {{ t('account.modelConnections.addPersonal') }}
         </BaseButton>
       </div>
@@ -47,9 +52,10 @@
 
       <p class="settings-card__desc">{{ t('account.modelConnections.loginHint') }}</p>
       <p class="settings-card__desc">{{ t('account.modelConnections.storedOnComputer') }}</p>
-      <p v-if="loginCommand" class="settings-card__desc mc-command">
-        {{ t('account.modelConnections.loginTerminal') }}<code>{{ loginCommand }}</code>
-      </p>
+      <div v-if="loginCommand" class="settings-card__desc mc-command">
+        {{ t('account.modelConnections.loginTerminal') }}
+        <CommandBlock :command="loginCommand" />
+      </div>
 
       <div v-if="firstLoad" class="d-flex justify-center py-6">
         <v-progress-circular indeterminate size="24" />
@@ -120,10 +126,11 @@
               <BaseButton
                 kind="secondary"
                 size="sm"
-                :loading="busy === `${c.id}:models`"
+                :loading="modelsSave?.id === c.id && modelsSave.saving"
                 @click="emit('setModels', c.id, modelDraft[c.id] ?? [], true)"
                 >{{ t('account.modelConnections.saveModels') }}</BaseButton
               >
+              <SaveStatus v-if="modelsSave?.id === c.id" :saved="modelsSave.saved" :error="modelsSave.error" />
             </div>
             <div v-if="c.can_manage || c.can_remove" class="mc-actions">
               <BaseButton
@@ -234,10 +241,11 @@
               <BaseButton
                 kind="secondary"
                 size="sm"
-                :loading="busy === `${h.id}:models`"
+                :loading="modelsSave?.id === h.id && modelsSave.saving"
                 @click="emit('setModels', h.id, modelDraft[h.id] ?? [], false)"
                 >{{ t('account.modelConnections.saveModels') }}</BaseButton
               >
+              <SaveStatus v-if="modelsSave?.id === h.id" :saved="modelsSave.saved" :error="modelsSave.error" />
             </div>
             <div v-if="h.can_manage || h.can_remove" class="mc-actions">
               <template v-if="h.can_manage">
@@ -303,13 +311,16 @@
       @primary="saveHeld"
     >
       <template v-if="addingKind">
+        <!-- eslint-disable vuejs-accessibility/no-autofocus -- the person opened this dialog to fill this in; focus lands in the field they came for -->
         <v-text-field
           v-model="heldForm.name"
+          autofocus
           autocomplete="off"
           :label="t('account.modelConnections.name')"
           :hint="t('account.modelConnections.nameHint')"
           persistent-hint
         />
+        <!-- eslint-enable vuejs-accessibility/no-autofocus -->
         <template v-if="addingKind === 'model_service'">
           <v-text-field
             v-model="heldForm.baseUrl"
@@ -352,15 +363,18 @@
       @update:model-value="renaming = null"
       @primary="saveRename"
     >
+      <!-- eslint-disable vuejs-accessibility/no-autofocus -- the person opened this dialog to fill this in; focus lands in the field they came for -->
       <v-text-field
         v-if="renaming"
         v-model="renameText"
+        autofocus
         autocomplete="off"
         maxlength="64"
         :label="t('account.modelConnections.name')"
         :hint="t('account.modelConnections.nameHint')"
         persistent-hint
       />
+      <!-- eslint-enable vuejs-accessibility/no-autofocus -->
     </AdaptiveDialog>
 
     <AdaptiveDialog
@@ -396,9 +410,13 @@ import type {
 
 import { computed, reactive, ref, useId, watch } from 'vue'
 
+import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 import ConfirmDialog from '@/components/base/ConfirmDialog.vue'
+import SaveStatus from '@/components/base/SaveStatus.vue'
+import CommandBlock from '@/components/CommandBlock.vue'
 import AdaptiveDialog from '@/components/common/AdaptiveDialog.vue'
 import FoldChevron from '@/components/motion/FoldChevron.vue'
 import FoldTransition from '@/components/motion/FoldTransition.vue'
@@ -424,8 +442,10 @@ const props = withDefaults(
     busy: string
     /** 表单保存成功了几次；变了就关上开着的表单。 */
     saved: number
+    /** 「保存模型」的结果，写在存的那份连接旁边。 */
+    modelsSave?: { id: string; saving: boolean; saved: boolean; error: string }
   }>(),
-  { canManage: true, platformModels: () => [], loginCommand: null, personalChoices: () => [] }
+  { modelsSave: undefined, canManage: true, platformModels: () => [], loginCommand: null, personalChoices: () => [] }
 )
 
 const emit = defineEmits<{
@@ -445,17 +465,36 @@ const emit = defineEmits<{
 
 const uid = useId()
 const modelDraft = reactive<Record<string, string[]>>({})
+/** 服务端那一份。别处的动作也会重读清单：草稿没改过才跟着换，改了没存的留着。 */
+const modelBase = reactive<Record<string, string[]>>({})
+const editedModels = (id: string) => JSON.stringify(modelDraft[id]) !== JSON.stringify(modelBase[id])
 watch(
   () => [props.connections, props.held] as const,
   ([connections, held]) => {
-    for (const c of [...connections, ...held]) modelDraft[c.id] = [...(c.allowed_models ?? [])]
+    for (const c of [...connections, ...held]) {
+      const follow = !editedModels(c.id)
+      modelBase[c.id] = [...(c.allowed_models ?? [])]
+      if (follow) modelDraft[c.id] = [...modelBase[c.id]]
+    }
   },
   { immediate: true }
 )
+watch(
+  () => props.modelsSave?.saved && props.modelsSave.id,
+  (id) => {
+    if (id) modelBase[id] = [...(modelDraft[id] ?? [])]
+  }
+)
+useUnsavedChanges(() => [...props.connections, ...props.held].some((c) => c.can_manage && editedModels(c.id)))
 /** 「添加我的连接」的对话框开没开；打开它的按钮在标题那一行。 */
 const addingPersonal = defineModel<boolean>('addingPersonal', { default: false })
 const personalId = ref('')
 const availablePersonal = computed(() => props.personalChoices.filter((c) => !c.added))
+watch([addingPersonal, availablePersonal], ([open]) => {
+  if (!open) return
+  if (!availablePersonal.value.some((c) => c.id === personalId.value))
+    personalId.value = availablePersonal.value.length === 1 ? availablePersonal.value[0]!.id : ''
+})
 // 网关给的名字可以在末尾括号里带一句备注（「免费·限时」这类），列表里把它画成名字下面的一行灰字。
 const platformList = computed(() =>
   props.platformModels.map((m) => {
@@ -605,11 +644,8 @@ watch(
   color: var(--muted);
 }
 
-.mc-command code {
-  display: block;
+.mc-command > * {
   margin-top: 4px;
-  overflow-wrap: anywhere;
-  color: var(--text);
 }
 
 /* The editable model list and its save button share one line. */

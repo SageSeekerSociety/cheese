@@ -340,7 +340,7 @@ describe('the pages above the window', () => {
   it('keeps the records on screen when a prefetch fails', async () => {
     api.getTranscript
       .mockResolvedValueOnce(page([block('a', 1), block('b', 2)], { has_more: true, oldest_id: 'c1' }))
-      .mockRejectedValue(new Error('请求等待超时，请重试'))
+      .mockRejectedValue(new Error('等待超时，再试一次'))
     const { site, scope } = await openAtBottom()
 
     // 读者没在等这一页：失败只是这次没提前拿到，不该把屏上的记录换成一条红条。
@@ -354,7 +354,7 @@ describe('the pages above the window', () => {
     // 把再上面一页补出来——而不是等他再翻一次才补。
     api.getTranscript
       .mockResolvedValueOnce(page([block('a', 1), block('b', 2)], { has_more: true, oldest_id: 'c1' }))
-      .mockRejectedValueOnce(new Error('请求等待超时，请重试'))
+      .mockRejectedValueOnce(new Error('等待超时，再试一次'))
       .mockResolvedValueOnce(page([block('z', 0)], { has_more: true, oldest_id: 'c0' }))
       .mockResolvedValue(page([block('y', -1)], { has_more: false }))
     const { box, site, scope } = await openAtBottom()
@@ -483,7 +483,7 @@ describe('a read that is slow or fails', () => {
     const { site, scope } = await openAtBottom()
     const rows = site.transcript.value.length
 
-    api.getTranscript.mockRejectedValue(new Error('请求等待超时，请重试'))
+    api.getTranscript.mockRejectedValue(new Error('等待超时，再试一次'))
     vi.advanceTimersByTime(3000)
     await settle()
 
@@ -493,10 +493,10 @@ describe('a read that is slow or fails', () => {
   })
 
   it('shows the error when there is nothing on screen yet', async () => {
-    api.getTranscript.mockRejectedValue(new Error('请求等待超时，请重试'))
+    api.getTranscript.mockRejectedValue(new Error('等待超时，再试一次'))
     const { site, scope } = await openAtBottom()
 
-    expect(site.errorMsg.value).toBe('请求等待超时，请重试')
+    expect(site.errorMsg.value).toBe('等待超时，再试一次')
     scope.stop()
   })
 
@@ -510,12 +510,12 @@ describe('a read that is slow or fails', () => {
     const { box, el, site, scope } = await openAtBottom()
 
     api.getTranscript.mockClear()
-    api.getTranscript.mockRejectedValueOnce(new Error('请求等待超时，请重试'))
+    api.getTranscript.mockRejectedValueOnce(new Error('等待超时，再试一次'))
     box.scrollTop = 0
     el.dispatchEvent(new Event('scroll'))
     site.onSiteScroll()
     await settle()
-    expect(site.errorMsg.value, '往上翻的那一页失败了').toBe('请求等待超时，请重试')
+    expect(site.errorMsg.value, '往上翻的那一页失败了').toBe('等待超时，再试一次')
     expect(
       api.getTranscript.mock.calls.filter((call) => call[1]?.before),
       '失败的那一次是往回读'
@@ -552,11 +552,11 @@ describe('a read that is slow or fails', () => {
     await settle()
 
     // 读者往上翻：这一页失败。
-    api.getTranscript.mockRejectedValueOnce(new Error('请求等待超时，请重试'))
+    api.getTranscript.mockRejectedValueOnce(new Error('等待超时，再试一次'))
     box.scrollTop = 0
     site.onSiteScroll()
     await settle()
-    expect(site.errorMsg.value).toBe('请求等待超时，请重试')
+    expect(site.errorMsg.value).toBe('等待超时，再试一次')
 
     // 按下重试：请求挂在路上。错误这一刻就该收掉。
     let release!: () => void
@@ -595,21 +595,21 @@ describe('a read that is slow or fails', () => {
     await settle()
 
     // 读者往上翻：这一页失败。
-    api.getTranscript.mockRejectedValueOnce(new Error('请求等待超时，请重试'))
+    api.getTranscript.mockRejectedValueOnce(new Error('等待超时，再试一次'))
     box.scrollTop = 0
     site.onSiteScroll()
     await settle()
-    expect(site.errorMsg.value).toBe('请求等待超时，请重试')
+    expect(site.errorMsg.value).toBe('等待超时，再试一次')
 
     // 3 秒一次的刷新：最新一页读成了，后台预取那一页仍然失败（所以那几行没回来）。
     api.getTranscript.mockImplementation(async (_topic: string, args: { before?: string } = {}) => {
-      if (args.before) throw new Error('请求等待超时，请重试')
+      if (args.before) throw new Error('等待超时，再试一次')
       return page([], { newest_id: 'n1' })
     })
     vi.advanceTimersByTime(3000)
     await settle()
 
-    expect(site.errorMsg.value, '刷新的那一路替不了往上翻那一条').toBe('请求等待超时，请重试')
+    expect(site.errorMsg.value, '刷新的那一路替不了往上翻那一条').toBe('等待超时，再试一次')
     scope.stop()
   })
 

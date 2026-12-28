@@ -298,7 +298,7 @@ const sendDisabled = computed(() => {
            读者在按下之前看不到这一下会带走几条。其余时候仍是纯图标。 -->
       <!-- One button through every state (send, stop, done, working), so the faces cross-fade in place. -->
       <BaseButton
-        v-guide-anchor="guided && !busy ? 'composer-send' : ''"
+        v-guide-anchor="guided && !busy && canSend ? 'composer-send' : ''"
         class="composer-send"
         :class="{ 'composer-send--labelled': pendingLabel, 'pressable--icon': !pendingLabel }"
         kind="primary"

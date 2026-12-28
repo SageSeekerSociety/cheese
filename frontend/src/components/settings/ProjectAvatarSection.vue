@@ -15,6 +15,8 @@ import {
   projectInitials,
 } from '@/utils/projectAvatar'
 
+import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+
 import BaseButton from '@/components/base/BaseButton.vue'
 import ProjectAvatar from '@/components/common/ProjectAvatar.vue'
 import { t } from '@/i18n'
@@ -64,6 +66,11 @@ const emojiError = computed(() =>
   emojiDraft.value.trim() && !emojiOk.value ? t('work.projectSettings.avatar.emojiInvalid') : ''
 )
 const textError = computed(() => (textOk.value ? '' : t('work.projectSettings.avatar.textInvalid')))
+
+const stored = (kind: ProjectAvatarKind) => (current.value.kind === kind ? current.value.glyph ?? '' : '')
+useUnsavedChanges(
+  () => !props.readonly && (emojiDraft.value.trim() !== stored('emoji') || textDraft.value.trim() !== stored('text'))
+)
 
 /** 格子预览：正在打的表情或文字合规就先画出来，否则画存着的那个。 */
 const preview = computed<ProjectAvatarSpec>(() => {

@@ -97,6 +97,7 @@ import {
   agentAvailable,
   agentContext,
   agentDocked,
+  agentDraft,
   agentFiles,
   agentOpen,
   agentPageOff,
@@ -265,6 +266,7 @@ const panelProps = computed(() => {
     proposals: view.proposals,
     handed: agentThread.handed.value,
     sendingProposal: sendingProposal.value,
+    keptDraft: agentDraft.value,
     files: agentFiles.value.map((f) => ({ name: f.name, mime: f.mime, uploading: f.uploading })),
     context: context.intro ?? '',
     greeting: context.greeting ?? t('tasks.assistant.anywhere.greeting'),
@@ -293,6 +295,7 @@ const panelProps = computed(() => {
 const citing = useAgentCiting(() => agentContext.value?.project?.id ?? null)
 
 const panelEvents = {
+  draft: (text: string) => (agentDraft.value = text),
   send: (text: string) => void askAgent(text),
   stop: () => void agentThread.stop().catch(() => undefined),
   new: () => agentThread.startNew(),

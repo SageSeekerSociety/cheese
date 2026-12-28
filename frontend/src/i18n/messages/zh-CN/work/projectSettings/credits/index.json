@@ -9,7 +9,7 @@
   "memberLimitFor": "{name}的任务额度上限",
   "noSeparateLimit": "不单独设置上限",
   "unattributed": "另有{credits}点开销缺少可靠的人员归属，只计入项目预算。",
-  "validLimit": "请输入有限的非负数，留空表示不单独设置上限。",
+  "validLimit": "上限要写成不小于 0 的数字，留空表示不单独设置。",
   "saveBudget": "保存预算",
   "loading": "正在读取预算……",
   "retry": "重试",

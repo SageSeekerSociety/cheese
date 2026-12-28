@@ -14,9 +14,9 @@
  *
  * On that refusal the page asks for a refresh, with a button that stays until
  * used, rather than reloading by itself: what a person has typed is not all on
- * disk. Chat drafts are (lib/composerDrafts.ts), but the outbox is deliberately
- * not, and neither are the task form, a review comment or an agent's settings,
- * and a reload would drop them without a word. The button reloads the way
+ * disk. Chat drafts and messages not yet delivered are (lib/composerDrafts.ts),
+ * but the task form and an agent's settings are not, and a reload would drop
+ * them without a word. The button reloads the way
  * staleBuild.ts does: the waiting service worker takes over first, or the
  * reload could come back with the old index.html.
  *

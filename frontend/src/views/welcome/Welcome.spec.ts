@@ -7,6 +7,7 @@ import * as directives from 'vuetify/directives'
 import { fireEvent, render } from '@testing-library/vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ApiError } from '@/api/http'
 import i18n, { setLocale } from '@/i18n'
 
 const finishOnboarding = vi.fn()
@@ -51,7 +52,13 @@ beforeEach(() => {
   setLocale('zh-CN')
   vi.clearAllMocks()
   account.user = { id: 1, username: 'lin', nickname: '林小满', onboarded_at: null, work_role: null, organization: null }
-  finishOnboarding.mockResolvedValue({ project_id: null, root_topic_id: null, space_id: 7, teammate: null })
+  finishOnboarding.mockResolvedValue({
+    project_id: null,
+    root_topic_id: null,
+    space_id: 7,
+    starters: { web: 41, slides: 42, lesson: 43, own: 44 },
+    teammate: null,
+  })
   history.state = {}
 })
 
@@ -74,6 +81,15 @@ describe('新手引导', () => {
     // 首页侧栏要重读空间：这个空间刚加进来。
     expect(spacesChanged).toHaveBeenCalled()
     expect(account.user.onboarded_at).toBeTruthy()
+  })
+
+  it('opens the starter the person clicks', async () => {
+    const view = mount()
+    await next(view)
+    await fireEvent.click(view.getByRole('button', { name: /把学期总结做成汇报 PPT/ }))
+    await vi.waitFor(() => expect(replace).toHaveBeenCalled())
+    expect(finishOnboarding.mock.calls[0][0]).toMatchObject({ to_starters: true })
+    expect(replace).toHaveBeenCalledWith({ name: 'TasksDetail', params: { spaceId: '7', taskId: '42' } })
   })
 
   it('introduces all four starters and marks the one for the role picked, first', async () => {
@@ -133,7 +149,7 @@ describe('新手引导', () => {
   })
 
   it('says why the project was not made and stays on the page', async () => {
-    finishOnboarding.mockRejectedValue(new Error('代码仓库服务响应超时'))
+    finishOnboarding.mockRejectedValue(new ApiError(504, '代码仓库服务响应超时', 'RepoTimeout'))
     const view = mount()
     await fireEvent.click(view.getByRole('button', { name: '跳过引导' }))
     expect(await view.findByRole('alert')).toBeTruthy()

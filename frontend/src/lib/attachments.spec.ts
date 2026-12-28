@@ -1,4 +1,14 @@
+import { ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+/** 资料库里那一份：`fetching` 里每一份等到 `arrive` 才回来。 */
+const fetching: (() => void)[] = []
+const arrive = () => fetching.splice(0).forEach((go) => go())
+vi.mock('../api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../api')>()),
+  attachLibraryFile: (_topic: string, path: string) =>
+    new Promise((resolve) => fetching.push(() => resolve({ path: `library/${path}`, mime: 'application/pdf' }))),
+}))
 
 import { pastedImageName, pastedTextName, uploaded, usePendingAttachments } from './attachments'
 
@@ -78,18 +88,62 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('chat attachments', () => {
-  it('does not attach an upload to a different topic after navigation', async () => {
-    let topic = 'first'
+  // 传着的时候切去别的频道看一眼：附件留在它被拖进来的那个频道，回来还在，正在看的
+  // 那个频道一份都不多。
+  it('keeps every file of a pick with the channel it was dropped in, wherever the person goes', async () => {
+    const waiting: FakeXhr[] = []
+    handleUpload = (form, x) => {
+      sent.push(form)
+      waiting.push(x)
+    }
+    const land = (name: string) =>
+      waiting.shift()!.respond(200, { code: 200, data: { path: `uploads/${name}`, mime: 'application/pdf' } })
+    const here = ref('first')
+    const { addFiles, pending, uploading } = usePendingAttachments(() => here.value)
+    const done = addFiles([file('a.pdf', 'application/pdf'), file('b.pdf', 'application/pdf')])
+
+    here.value = 'second'
+    land('a.pdf')
+    await vi.waitFor(() => expect(waiting).toHaveLength(1))
+    expect(pending.value).toEqual([])
+    // 别的频道在传，不挡这个频道发消息。
+    expect(uploading.value).toBe(false)
+    land('b.pdf')
+    await done
+    expect(pending.value).toEqual([])
+
+    here.value = 'first'
+    expect(uploaded(pending.value).map((a) => a.path)).toEqual(['uploads/a.pdf', 'uploads/b.pdf'])
+  })
+
+  it('keeps a failed upload to retry after a look at another channel, and does not report it there', async () => {
+    const here = ref('first')
+    const onError = vi.fn()
     let xhr!: FakeXhr
     handleUpload = (_form, x) => {
       xhr = x
     }
-    const { addFiles, pending } = usePendingAttachments(() => topic)
-    const uploading = addFiles([file('paper.pdf', 'application/pdf')])
-    topic = 'second'
-    xhr.respond(200, { code: 200, data: { path: 'uploads/paper.pdf', mime: 'application/pdf' } })
-    await uploading
-    expect(pending.value).toHaveLength(0)
+    const { addFiles, pending, retry } = usePendingAttachments(() => here.value, onError)
+    const done = addFiles([file('a.pdf', 'application/pdf')])
+    here.value = 'second'
+    xhr.fail()
+    await done
+    expect(onError).not.toHaveBeenCalled()
+
+    here.value = 'first'
+    expect(pending.value[0]).toMatchObject({ name: 'a.pdf', error: true })
+    handleUpload = echoUpload
+    await retry(0)
+    expect(uploaded(pending.value)).toHaveLength(1)
+  })
+
+  it('says why the server refused a file', async () => {
+    const onError = vi.fn()
+    handleUpload = (_form, xhr) => xhr.respond(413, { code: 413, message: '资料库已满' })
+    const { addFiles, pending } = usePendingAttachments(() => 't1', onError)
+    await addFiles([file('a.pdf', 'application/pdf')])
+    expect(onError).toHaveBeenCalledWith(expect.stringContaining('资料库已满'))
+    expect(pending.value[0].reason).toContain('资料库已满')
   })
 
   it('holds the file a place in the strip while it is still going up', async () => {
@@ -271,6 +325,31 @@ describe('chat attachments', () => {
 
     await retry(0)
     expect(pending.value).toHaveLength(0)
+  })
+})
+
+describe('a file picked from the library', () => {
+  it('holds sending back while it is still being fetched, and lets go once it has arrived', async () => {
+    const atts = usePendingAttachments(() => 't1')
+    const adding = atts.addLibraryFile('课程/大纲.pdf')
+
+    expect(atts.uploading.value).toBe(true)
+    arrive()
+    await adding
+
+    expect(atts.uploading.value).toBe(false)
+    expect(uploaded(atts.pending.value)).toEqual([{ path: 'library/课程/大纲.pdf', mime: 'application/pdf' }])
+  })
+
+  it('an upload that finishes first does not let sending go while the library file is still coming', async () => {
+    const atts = usePendingAttachments(() => 't1')
+    const adding = atts.addLibraryFile('课程/大纲.pdf')
+    await atts.addFiles([file('a.png', 'image/png')])
+
+    expect(atts.uploading.value).toBe(true)
+    arrive()
+    await adding
+    expect(atts.uploading.value).toBe(false)
   })
 })
 

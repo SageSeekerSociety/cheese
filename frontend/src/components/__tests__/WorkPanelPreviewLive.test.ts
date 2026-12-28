@@ -51,6 +51,7 @@ vi.mock('../../api', async () => {
   return {
     ...actual,
     getProgress: vi.fn().mockResolvedValue({ items: [], updated_at: null }),
+    getProjectSite: vi.fn(async () => ({ can_publish: false, source_revision: null, candidates: [], site: null })),
     getPreview: (...a: unknown[]) =>
       getPreview(...a).then(
         (preview: Record<string, unknown> | null) =>

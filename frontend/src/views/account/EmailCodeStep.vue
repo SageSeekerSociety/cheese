@@ -5,13 +5,16 @@
     <FoldAlert :text="error" class="mb-6" />
 
     <v-form @submit.prevent="submit">
+      <!-- eslint-disable vuejs-accessibility/no-autofocus -- this page asks for one thing, the code; focus lands in it -->
       <v-otp-input
         v-model="code"
+        autofocus
         length="6"
         type="number"
         class="account-otp"
         @update:model-value="(value: string) => value.length === 6 && submit()"
       />
+      <!-- eslint-enable vuejs-accessibility/no-autofocus -->
 
       <BaseButton
         block

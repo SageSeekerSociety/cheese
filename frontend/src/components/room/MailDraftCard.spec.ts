@@ -115,6 +115,11 @@ describe('房间里的邮件确认卡片', () => {
     expect(getByTestId('mail-waiting').textContent).toContain('chiruotong')
   })
 
+  it('等的是谁，写他在这里的名字', () => {
+    const { getByTestId } = mount('someone-else', null, { chiruotong: '池若彤' })
+    expect(getByTestId('mail-waiting').textContent).toContain('池若彤')
+  })
+
   it('房间里记下的结果让卡片变成终态', () => {
     const { queryByText, getByTestId } = mount('chiruotong', {
       status: 'failed',

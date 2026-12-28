@@ -2,19 +2,20 @@
 // and where it goes.
 //
 // Everything the input box holds belongs to the topic it was composed in — the
-// text, the message being replied to, the images already uploaded to that
-// topic's worktree, and the sends that have not landed yet. This module is that
-// whole set, plus the two other things that read it: the built-in RoomComposer
+// text, the message being replied to, the attachments picked for it (uploading,
+// failed or done, `lib/attachments.ts`), and the sends that have not landed yet
+// (`useOutbox`, which goes on sending whichever topic is on screen). This module
+// brings them together, plus the two other things that read it: the built-in RoomComposer
 // and the 起手区块 (starter prompts), which retire once 芝士 has spoken here.
 //
 // The fetch/socket half is `useChatPanel`; it hands over the few refs the
 // composer must read (the window it is typed into) or write (the error banner,
-// the awaiting-reply flag, the outbox restored into), and the `send` callback
+// the awaiting-reply flag), and the `send` callback
 // that actually posts. Nothing here touches the room socket.
 import type { ComputedRef, Ref } from 'vue'
 import type { Addressing } from '../api/messages'
 import type { Block, ChatAttachment, Topic } from '../cx_types'
-import type { ComposerMemory, Outgoing, StoredComposerDraft } from '../lib/composerDrafts'
+import type { ComposerMemory, Outgoing, ReturnedSend } from '../lib/composerDrafts'
 import type { NoticeRow } from '../lib/platformNotice'
 import type { QuotedContext } from '../lib/quotedContext'
 
@@ -22,14 +23,24 @@ import { computed, inject, ref, watch } from 'vue'
 import { useEventListener } from '@vueuse/core'
 
 import { editMessage, hearVoice as hearVoiceIn, summonAgent } from '../api'
-import { uploaded, usePendingAttachments } from '../lib/attachments'
+import { sendingIn } from '../components/room/composables/useOutbox'
+import { attachmentsOf, restoreAttachments, uploaded, usePendingAttachments } from '../lib/attachments'
 import { isAgentBlock, isAgentHandle } from '../lib/authorship'
 import { replySnippet } from '../lib/blockDisplay'
-import { loadComposerDraft, loadComposerMemory, saveComposerDraft, saveComposerMemory } from '../lib/composerDrafts'
+import {
+  editDraftKey,
+  loadComposerDraft,
+  loadComposerMemory,
+  reclaimUnsent,
+  saveComposerDraft,
+  saveComposerMemory,
+  withoutReturned,
+} from '../lib/composerDrafts'
 import { frozenQuote } from '../lib/quotedContext'
 import { useShareViewing, VIEWING_CONTEXT } from '../lib/viewingContext'
 
 import { t } from '@/i18n'
+import { writeDraft } from '@/lib/keptDrafts'
 
 /** The handle→name / id→title maps the row renderer fills in (see useChatPanel). */
 export interface RowRefs {
@@ -114,6 +125,7 @@ export function useChatComposer(deps: ChatComposerDeps) {
     const content = text.trim()
     if (editSaving.value || !content) return
     if (content === m.content.trim()) {
+      writeDraft(editDraftKey(m.id), '')
       editingId.value = null
       return
     }
@@ -121,6 +133,7 @@ export function useChatComposer(deps: ChatComposerDeps) {
     try {
       const updated = await editMessage(m.id, content)
       timeline.replace(updated)
+      writeDraft(editDraftKey(m.id), '')
       if (editingId.value === m.id) editingId.value = null
     } catch (e) {
       errorMsg.value = e instanceof Error ? e.message : t('work.room.message.saveFailed')
@@ -155,9 +168,9 @@ export function useChatComposer(deps: ChatComposerDeps) {
     editing.add(item.clientId)
     dropSend(item.clientId)
     draft.value = draft.value.trim() ? `${item.content}\n${draft.value}` : item.content
-    const parent = item.replyTo ? timeline.find(item.replyTo) : undefined
+    const parent = item.replyTo ? timeline.find(item.replyTo) ?? item.reply : undefined
     if (parent) replyTarget.value = parent
-    if (item.atts?.length) pendingAtts.value = [...item.atts, ...pendingAtts.value]
+    if (item.atts?.length) putAtts([...item.atts, ...pendingAtts.value])
     composerRef.value?.focus()
   }
 
@@ -168,6 +181,7 @@ export function useChatComposer(deps: ChatComposerDeps) {
     draftQuote.value = undefined
   }
   const composerRef = ref<{
+    $el?: HTMLElement
     focus: () => void
     /** 「交给芝士」（仅你可见那一句的按钮）：正文前面 @ 上这一句写着名字的那位。 */
     addAgentMention?: (handle?: string) => void
@@ -238,7 +252,7 @@ export function useChatComposer(deps: ChatComposerDeps) {
     onDrop: onComposerDrop,
     removeAt: removePendingAtt,
     retry: retryPendingAtt,
-    clear: clearPendingAtts,
+    put: putAtts,
   } = usePendingAttachments(
     () => topic()?.id,
     (msg) => {
@@ -300,6 +314,9 @@ export function useChatComposer(deps: ChatComposerDeps) {
     summon: boolean
     expectsAgent?: boolean
   }) {
+    // 还有一枚在传或在取（资料库里挑的那份也要等后端取来）：这时发出去，那一枚的占位会
+    // 被下面那一下清空一起清掉，消息就少了它。等它到了再发。
+    if (attsUploading.value || pendingAtts.value.some((a) => a.uploading)) return
     if (pendingAtts.value.some((a) => a.error)) {
       errorMsg.value = t('work.room.attachments.sendBlocked')
       return
@@ -307,60 +324,60 @@ export function useChatComposer(deps: ChatComposerDeps) {
     if (send(content, summon, uploaded(pendingAtts.value), draftQuote.value ?? lookingAt(content), expectsAgent)) {
       draft.value = ''
       clearDraftQuote()
-      clearPendingAtts()
+      putAtts([])
+      returned.value = []
     }
   }
 
-  // 每话题草稿: stash / restore everything the composer holds. Nothing here is
-  // "just a preference" — each field names something in the topic being left
-  // (a block to reply to, files already uploaded to that topic's worktree).
-  // 每话题草稿 (飞书语义): what you had typed, who you were replying to, and the
-  // images waiting to go — all belong to the topic they were composed in.
-  //
-  // 之前只有待发图片被清掉，文字和回复目标原地不动地跟着你换话题：打了一半的话
-  // 可能发错房间，而**回复目标**更糟——它指向的块在另一个话题里，屏幕上看不出
-  // 异常（本话题找不到父块就不画引用条），库里的会话树已经串了。
-  //
-  // 存在哪、分几层、谁清它，全在 lib/composerDrafts.ts —— 这里只有调用。那个 Map
-  // 一度住在这个文件里，于是同一个概念有两套规则，换账号只清掉了其中一套。
-  function rememberComposer(topicId: string) {
-    // 两层各写一次，都不在这里判空——两层的「空」本来就不是同一个定义（内存那层还
-    // 管着发件箱），各自判各自的。在这里判一次再分发，等于替它们决定，而那个判据
-    // 只可能对其中一层是对的。
-    saveComposerMemory(topicId, {
-      draft: draft.value,
-      quotedContext: draftQuote.value,
-      reply: replyTarget.value,
-      atts: uploaded(pendingAtts.value),
-      outbox: outbox.value.slice(),
-    })
-    // 落到磁盘上的那份不含发件箱，见 lib/composerDrafts.ts 的解释。
-    saveComposerDraft(topicId, {
-      draft: draft.value,
-      quotedContext: draftQuote.value,
-      reply: replyTarget.value,
-      atts: uploaded(pendingAtts.value),
-    })
+  // 刷新前打出去、没送到、并回了这个输入框的那几条。其中一条其实已经落库（刷新那一下请求
+  // 正在路上，或者另一个标签页还在替它发）：把那段字和附件拿掉，不让人再发一遍。
+  const returned = ref<ReturnedSend[]>([])
+  function settleReturned(block: Block) {
+    const clientId = (block.meta as Record<string, unknown> | null)?.client_id
+    const back = returned.value.find((r) => r.clientId === clientId)
+    if (!back) return
+    returned.value = returned.value.filter((r) => r !== back)
+    draft.value = withoutReturned(draft.value, back.content)
+    const sent = new Set(back.atts.map((a) => a.path))
+    if (sent.size) putAtts(pendingAtts.value.filter((a) => !sent.has(a.path)))
+    if (replyTarget.value && replyTarget.value.id === block.reply_to && !draft.value.trim()) clearReply()
   }
 
-  /** 落盘的那份没有发件箱（它不跨刷新，也不该跨）。 */
-  function asComposerDraft(stored: StoredComposerDraft | null): ComposerMemory | undefined {
-    return stored
-      ? { draft: stored.draft, quotedContext: stored.quotedContext, reply: stored.reply, atts: stored.atts, outbox: [] }
-      : undefined
+  // 每话题草稿 (飞书语义)：打了一半的字、在回复谁，都属于它被打出来的那个话题。跟着人换
+  // 话题走的话，打了一半的话可能发错房间；**回复目标**更糟——它指向的块在另一个话题里，
+  // 屏幕上看不出异常（本话题找不到父块就不画引用条），库里的会话树已经串了。
+  //
+  // 存在哪、分几层、谁清它，全在 lib/composerDrafts.ts。待发的附件和发件箱自己按话题记着，
+  // 不经这里存取。
+  function current(): ComposerMemory {
+    return {
+      draft: draft.value,
+      quotedContext: draftQuote.value,
+      reply: replyTarget.value,
+      returned: returned.value,
+    }
+  }
+  function rememberComposer(topicId: string) {
+    saveComposerMemory(topicId, current())
+    flushComposer(topicId)
   }
 
   function restoreComposer(topicId: string | undefined) {
-    // 内存里那一份优先：它带着发件箱。只有它不在时（刚刷新过、刚开机）才回落到
-    // 磁盘上那份。
-    const saved = topicId ? loadComposerMemory(topicId) ?? asComposerDraft(loadComposerDraft(topicId)) : undefined
+    let saved: ComposerMemory | undefined
+    if (topicId) {
+      saved = loadComposerMemory(topicId)
+      if (!saved) {
+        // 刚刷新过、刚开机：上一页没送到的那几条先并进草稿，再从磁盘上取。
+        reclaimUnsent(topicId, sendingIn(topicId))
+        const stored = loadComposerDraft(topicId)
+        saved = stored ?? undefined
+        restoreAttachments(topicId, stored?.atts ?? [])
+      }
+    }
     draft.value = saved?.draft ?? ''
     draftQuote.value = saved?.quotedContext
     replyTarget.value = saved?.reply ?? null
-    pendingAtts.value = saved?.atts ?? []
-    // 换话题时在飞的那一条被叫停了，回到队列，回到这个话题时带同一个 id 再发
-    // （后端认得它，不会落两遍）。它们不会在别的房间里露面。
-    outbox.value = (saved?.outbox ?? []).map((o) => (o.state === 'sending' ? { ...o, state: 'queued' } : o))
+    returned.value = saved?.returned ?? []
   }
 
   // 边打边落盘。刷新是唯一会丢草稿的路径，而它**不会**经过 rememberComposer
@@ -372,16 +389,12 @@ export function useChatComposer(deps: ChatComposerDeps) {
       clearTimeout(draftSaveTimer)
       draftSaveTimer = null
     }
-    saveComposerDraft(topicId, {
-      draft: draft.value,
-      quotedContext: draftQuote.value,
-      reply: replyTarget.value,
-      atts: uploaded(pendingAtts.value),
-    })
+    // 附件按 `topicId` 取，不读 `pendingAtts`：换话题那一刻它已经是新话题的那几份。
+    saveComposerDraft(topicId, { ...current(), atts: attachmentsOf(topicId) })
   }
 
   watch(
-    [draft, draftQuote, replyTarget, pendingAtts],
+    [draft, draftQuote, replyTarget],
     () => {
       const topicId = topic()?.id
       if (!topicId) return
@@ -430,7 +443,6 @@ export function useChatComposer(deps: ChatComposerDeps) {
     onComposerDrop,
     removePendingAtt,
     retryPendingAtt,
-    clearPendingAtts,
     replyTarget,
     setReply,
     clearReply,
@@ -446,6 +458,7 @@ export function useChatComposer(deps: ChatComposerDeps) {
     retryNow,
     onComposerSend,
     hearVoice,
+    settleReturned,
     rememberComposer,
     restoreComposer,
     flushComposer,

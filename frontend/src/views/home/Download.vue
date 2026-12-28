@@ -26,7 +26,7 @@ const version = ref<string | null>(null)
 const days = ref<ChangelogDay[]>([])
 const showAll = ref(false)
 const downloaded = ref(false)
-const copied = ref(false)
+const copyResult = ref<'copied' | 'failed' | null>(null)
 const menuOpen = ref(false)
 
 const OS_ICON = { mac: 'mdi-apple', windows: 'mdi-microsoft-windows' } as const
@@ -62,14 +62,20 @@ async function install() {
   await promptInstall()
 }
 
+const copyLabel = computed(() => {
+  if (copyResult.value === 'copied') return t('publicSite.downloadPage.copied')
+  return copyResult.value === 'failed' ? t('navigation.copy.failed') : t('publicSite.downloadPage.copyLink')
+})
+
 async function copyLink() {
+  // 公共页外面没有通知条，成没成都写在按钮自己身上。
   try {
     await navigator.clipboard.writeText(pageUrl.value)
-    copied.value = true
-    setTimeout(() => (copied.value = false), 2000)
+    copyResult.value = 'copied'
   } catch {
-    // 剪贴板被拒绝：地址就写在旁边，照着输入即可
+    copyResult.value = 'failed'
   }
+  setTimeout(() => (copyResult.value = null), 2000)
 }
 
 onMounted(async () => {
@@ -217,9 +223,7 @@ onMounted(async () => {
           <span class="dl-desktop__title">{{ t('publicSite.downloadPage.desktopTitle') }}</span>
           <span class="dl-desktop__hint">{{ t('publicSite.downloadPage.desktopHint') }}</span>
         </div>
-        <BaseButton kind="secondary" @click="copyLink">{{
-          copied ? t('publicSite.downloadPage.copied') : t('publicSite.downloadPage.copyLink')
-        }}</BaseButton>
+        <BaseButton kind="secondary" @click="copyLink">{{ copyLabel }}</BaseButton>
       </section>
     </div>
   </LandingShell>

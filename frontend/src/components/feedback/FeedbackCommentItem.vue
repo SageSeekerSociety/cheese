@@ -3,6 +3,8 @@ import type { FeedbackComment } from '@/cx_types'
 
 import { computed, nextTick, ref, watch } from 'vue'
 
+import { useKeptDraft } from '@/composables/useKeptDraft'
+
 import BaseButton from '@/components/base/BaseButton.vue'
 import UserRef from '@/components/common/UserRefLink.vue'
 import FeedbackAuthorAvatar from '@/components/feedback/FeedbackAuthorAvatar.vue'
@@ -63,7 +65,9 @@ const emit = defineEmits<{
  *  一条评论，而弹窗会把这一页的注意力整块拿走。 */
 const confirming = ref(false)
 
-const draft = ref('')
+/** 写到一半的回复按「回的是哪一条」记着：收起、点到别的评论、刷新，再打开都还在。
+ *  发成功了才清（见 `send`）。 */
+const draft = useKeptDraft(() => `feedback-reply:${props.comment.id}`)
 
 /** 这一条正在发。挡住连点两下发出一条重复的回复 —— 那是一条真的会多出来的评论。 */
 const sending = ref(false)
@@ -73,16 +77,10 @@ const replyToggle = ref<HTMLButtonElement | null>(null)
 const removeButton = ref<HTMLButtonElement | null>(null)
 const confirmButton = ref<HTMLButtonElement | null>(null)
 
-// 回复框被线程关掉（点了别的评论的「回复」、或者这一条刚被删）时把草稿丢掉，
-// 否则下次打开还留着上一次的半句话，看着像自己写的又没发出去。
-//
-// **只在真的收起来时才丢**：发失败的那一次框是留着的（见 `send`），草稿当然也留着 ——
-// 写了两段话、服务端一句 500、字全没了，是这一版要修掉的东西之一。
 watch(
   () => props.replying,
   async (on, was) => {
     if (!on) {
-      draft.value = ''
       if (was) replyToggle.value?.focus()
       return
     }
@@ -110,6 +108,8 @@ function send() {
   })
 }
 
+const authorName = computed(() => props.comment.author_name || props.comment.author_handle)
+
 /** 点赞按钮上的字。**文案本身是三个非颜色信号之一**，所以点过和没点过是两个词。
  *  计数单独一格，且只在有人赞过的时候出现 —— 「赞 0」里的 0 会被读成「有人踩过」。 */
 const likeLabel = computed(() => (props.comment.liked ? t('feedback.comment.liked') : t('feedback.comment.like')))
@@ -134,11 +134,12 @@ function confirmRemove() {
     <div class="fb-ci__head">
       <FeedbackAuthorAvatar
         :handle="comment.author_handle"
+        :name="comment.author_name ?? undefined"
         :is-agent="comment.author_is_agent"
         :avatar-id="comment.author_avatar_id"
         :size="isReply ? 20 : 22"
       />
-      <span class="fb-ci__author">{{ comment.author_handle }}</span>
+      <span class="fb-ci__author">{{ authorName }}</span>
       <span v-if="comment.author_is_agent" class="chip-neutral">{{ t('feedback.comment.agent') }}</span>
       <span class="t-meta-read t-num">{{ relTime(comment.created_at) }}</span>
     </div>
@@ -147,7 +148,7 @@ function confirmRemove() {
          把「回复 X」拼进去会让第一段被挤变形，也让人分不清这句是谁写的。 -->
     <div v-if="comment.reply_to_handle" class="fb-ci__re">
       <i18n-t keypath="feedback.comment.replyTo" tag="span" scope="global">
-        <template #handle><UserRef :handle="comment.reply_to_handle" /></template>
+        <template #handle><UserRef :handle="comment.reply_to_handle" :name="comment.reply_to_name" /></template>
       </i18n-t>
     </div>
 
@@ -210,7 +211,7 @@ function confirmRemove() {
             ref="replyBox"
             v-model="draft"
             autocomplete="off"
-            :placeholder="t('feedback.comment.replyPlaceholder', { handle: comment.author_handle })"
+            :placeholder="t('feedback.comment.replyPlaceholder', { handle: authorName })"
             rows="2"
             density="compact"
             hide-details

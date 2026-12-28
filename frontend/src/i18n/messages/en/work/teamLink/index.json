@@ -6,7 +6,7 @@
   "copy": "Copy link",
   "copyFailed": "Copy failed. Select the link and copy it manually",
   "createAddressHint": "4–32 letters, digits, _ or -. Leave blank to get one assigned; you can change it later",
-  "failed": "Something went wrong. Please try again",
+  "failed": "Couldn't update the join link. Try again later",
   "handleInvalid": "Use 4–32 letters, digits, _ or -, and not a reserved name",
   "handleTaken": "This address is already taken",
   "loading": "Loading",

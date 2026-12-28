@@ -123,6 +123,7 @@ function failedAt(f: ConnectFailure) {
       <div v-if="stage === 'ask'" class="flow">
         <p class="flow__body">{{ t('account.connectFlow.askBody') }}</p>
         <v-select
+          v-if="teams.length > 1"
           v-model="teamId"
           autocomplete="off"
           :items="teams"

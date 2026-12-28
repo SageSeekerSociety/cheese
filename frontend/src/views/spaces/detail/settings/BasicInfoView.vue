@@ -113,6 +113,8 @@ import { z } from 'zod'
 import { vuetifyConfig } from '@/utils/form'
 import { getAvatarUrl } from '@/utils/materials'
 
+import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+
 import BaseButton from '@/components/base/BaseButton.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 import { toTypedSchema } from '@/lib/zodTypedSchema'
@@ -187,6 +189,16 @@ watch(
   },
   { immediate: true }
 )
+
+// 删空间那一下要离开这一页，空间都没了，改了什么也不用问。
+useUnsavedChanges(() => {
+  const saved = props.space
+  if (!saved || props.deleting) return false
+  if (selectedAvatar.value || name.value !== (saved.name ?? '') || intro.value !== (saved.intro ?? '')) return true
+  if (!props.isManager) return false
+  const limit = visibleLimitMode.value === 'unlimited' ? null : String(visibleTaskLimitInput.value).trim()
+  return limit !== (saved.visibleTaskLimit == null ? null : String(saved.visibleTaskLimit))
+})
 
 const parseVisibleTaskLimit = () => {
   visibleTaskLimitError.value = ''

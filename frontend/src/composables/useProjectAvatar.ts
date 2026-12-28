@@ -5,6 +5,8 @@ import type { ProjectAvatarSpec } from '@/utils/projectAvatar'
 
 import { ref } from 'vue'
 
+import { shrinkAvatar } from '@/utils/avatarImage'
+
 import { setProjectAvatar } from '@/api'
 import { createAvatar } from '@/api/avatars'
 import { t } from '@/i18n'
@@ -40,7 +42,7 @@ export function useProjectAvatar(projectId: () => string) {
     error.value = ''
     let imageId: number
     try {
-      imageId = (await createAvatar(file)).avatarId
+      imageId = (await createAvatar(await shrinkAvatar(file))).avatarId
     } catch (e) {
       error.value = e instanceof Error && e.message ? e.message : t('work.projectSettings.avatar.uploadFailed')
       saving.value = false

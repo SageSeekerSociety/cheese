@@ -108,15 +108,19 @@ const readers = computed(() => {
     @primary="picked && emit('move', picked)"
   >
     <div class="doc-move">
+      <!-- eslint-disable vuejs-accessibility/no-autofocus -- the person opened this dialog to fill this in; focus lands in the field they came for -->
       <v-text-field
         v-model="query"
+        autofocus
         :placeholder="t('work.room.doc.moveDialog.search')"
+        type="search"
         prepend-inner-icon="mdi-magnify"
         variant="outlined"
         density="compact"
         autocomplete="off"
         hide-details
       />
+      <!-- eslint-enable vuejs-accessibility/no-autofocus -->
       <ul class="doc-move__list" role="listbox" :aria-label="t('work.room.doc.moveDialog.place')">
         <li v-for="row in rows" :key="row.key">
           <button

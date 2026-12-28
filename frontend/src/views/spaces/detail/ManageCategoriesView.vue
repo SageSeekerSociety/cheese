@@ -98,13 +98,16 @@
       @primary="submitForm"
     >
       <v-form @submit.prevent="submitForm">
+        <!-- eslint-disable vuejs-accessibility/no-autofocus -- the person opened this dialog to fill this in; focus lands in the field they came for -->
         <v-text-field
           v-model="formData.name"
           autocomplete="off"
           :label="t('spaces.detail.manageCategories.name')"
           required
+          autofocus
           v-bind="nameProps"
         ></v-text-field>
+        <!-- eslint-enable vuejs-accessibility/no-autofocus -->
 
         <v-textarea
           v-model="formData.description"
@@ -116,12 +119,13 @@
         ></v-textarea>
 
         <v-text-field
-          v-model.number="formData.displayOrder"
+          :model-value="displayOrder"
           :label="t('spaces.detail.manageCategories.displayOrder')"
           type="number"
           min="0"
           :hint="t('spaces.detail.manageCategories.displayOrderHint')"
           v-bind="displayOrderProps"
+          @update:model-value="displayOrder = $event === '' ? undefined : Number($event)"
         ></v-text-field>
 
         <DefaultTeammatePicker
@@ -222,7 +226,7 @@ function categoryActions(category: SpaceCategory): MenuAction[] {
             key: 'archive',
             label: t('spaces.detail.manageCategories.archiveCategory'),
             icon: 'mdi-archive-arrow-down-outline',
-            onSelect: () => void archiveCategory(category.id),
+            onSelect: () => emit('archive', category.id),
           },
         ]),
     {
@@ -260,7 +264,6 @@ const [displayOrder, displayOrderProps] = defineField('displayOrder', vuetifyCon
 const formData = reactive({
   name,
   description,
-  displayOrder: 0,
 })
 
 const openCreateDialog = () => {
@@ -309,13 +312,6 @@ const deleteCategory = async (categoryId: number) => {
   if (!confirmed) return
 
   emit('delete', categoryId)
-}
-
-const archiveCategory = async (categoryId: number) => {
-  const confirmed = await confirm(t('spaces.detail.manageCategories.confirmArchive')).wait()
-  if (!confirmed) return
-
-  emit('archive', categoryId)
 }
 </script>
 

@@ -16,18 +16,18 @@
   "sendUploading": "附件上传中，传完再发",
   "summonBusy": "{name}正在忙，这条它会接着看",
   "summonJoin": "、",
-  "summonOff": "发送并交给{name}（⌘/Ctrl+Enter）",
+  "summonOff": "交给{name}（⌘/Ctrl+Enter）",
   "summonOffMany": "交给{name}（⌘/Ctrl+Enter），右键换一位队友",
   "summonOffManyTouch": "交给{name}，长按换一位队友",
   "summonOn": "这条会交给{name}，点一下取消",
-  "summonOnMany": "这条会交给{names}，每位各起一轮",
+  "summonOnMany": "这条会交给{names}，各自处理",
   "summonPeopleOnly": "这句只说给 {'@'} 到的人",
   "summonPicker": "交给哪位队友",
   "summonPickerBusy": "正在忙",
   "summonPickerOff": "不交给队友",
   "summonRule": "在这里你说的话都会交给{name}",
-  "viewingShared": "芝士会看到：你在看 {name}",
+  "viewingShared": "AI 队友会看到：你在看 {name}",
   "viewingOff": "不带你在看的文件",
   "viewingTurnOff": "点一下：这条消息不带你在看的文件",
-  "viewingTurnOn": "点一下：发消息时让芝士知道你在看 {name}"
+  "viewingTurnOn": "点一下：发消息时让 AI 队友知道你在看 {name}"
 }

@@ -255,6 +255,33 @@ describe('ModelConnectionsView', () => {
     expect(view.emitted('addPersonal')).toEqual([['mine']])
   })
 
+  it('does not offer adding a connection of mine when there is none left to add', () => {
+    mount([])
+    expect(screen.queryByRole('button', { name: t('account.modelConnections.addPersonal') })).toBeNull()
+  })
+
+  it('the only connection of mine comes chosen', async () => {
+    const view = mount([])
+    await view.rerender({
+      personalChoices: [{ id: 'mine', name: 'Mine', kind: 'api_key', allowed_models: ['sonnet'], added: false }],
+    })
+    await fireEvent.click(screen.getByRole('button', { name: t('account.modelConnections.addPersonal') }))
+    const dialog = await screen.findByRole('dialog')
+    await fireEvent.click(within(dialog).getByRole('button', { name: t('account.modelConnections.addPersonal') }))
+    expect(view.emitted('addPersonal')).toEqual([['mine']])
+  })
+
+  it('models typed and not saved yet stay when the list is read again', async () => {
+    const view = mount([connection('lab')])
+    await expand('lab')
+    const field = within(row('lab')).getByLabelText(t('account.modelConnections.models'), { selector: 'input' })
+    await fireEvent.update(field, 'fable')
+    await fireEvent.keyDown(field, { key: 'Enter' })
+    await view.rerender({ connections: [connection('lab')] })
+    await fireEvent.click(within(row('lab')).getByRole('button', { name: t('account.modelConnections.saveModels') }))
+    expect(view.emitted('setModels')).toEqual([['lab', ['sonnet', 'opus', 'fable'], true]])
+  })
+
   it('keeps an API key on the account only once one is typed, exactly as typed', async () => {
     const view = mount([])
     await fireEvent.click(screen.getByRole('button', { name: t('account.modelConnections.addApiKey') }))

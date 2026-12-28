@@ -246,6 +246,32 @@ describe('频道主线上的任务卡', () => {
     expect(card(container, 'sub-1').textContent).toContain('待 linxiao 处理')
   })
 
+  it('已经转成任务的消息不再给「转为任务」：再按什么也不会发生；别的消息照给', async () => {
+    const id = freshRoom()
+    const task = work(id, 'sub-1', '登录验证码', '2026-08-11T09:04:31Z', {
+      upgraded_from_block_id: 'b1',
+      from_thread: true,
+    })
+    listBlocks.mockResolvedValue({
+      data: [
+        { ...message(id, 'b1', '2026-08-11T09:00:00Z', '验证码收不到'), tasks: [task] },
+        message(id, 'b2', '2026-08-11T09:30:00Z', '第 2 项我来'),
+      ],
+      has_more: false,
+    })
+
+    const { container, queryByRole } = mountPanel(room(id))
+    await flush()
+    const offered = async (mid: string) => {
+      await fireEvent.mouseOver(container.querySelector(`[data-mid="${mid}"]`)!)
+      await flush()
+      return !!queryByRole('button', { name: '转为任务' })
+    }
+
+    expect(await offered('b1')).toBe(false)
+    expect(await offered('b2')).toBe(true)
+  })
+
   it('频道里没有任务时，时间线一如既往', async () => {
     const id = freshRoom()
     listBlocks.mockResolvedValue({

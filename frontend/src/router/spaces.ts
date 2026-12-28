@@ -1,5 +1,7 @@
 import type { RouteLocationNormalized, RouteLocationRaw, RouteRecordRaw } from 'vue-router'
 
+import { listQueryOf } from '@/views/spaces/detail/taskListFilters'
+
 /**
  * `/spaces/:spaceId/manage/*` 的门：只有管得了这个空间的人能进 —— 所有者、管理员，
  * 以及不占席位的平台管理员。
@@ -138,6 +140,7 @@ export default {
               path: 'submit',
               name: 'TasksSubmit',
               component: () => import('@/views/tasks/detail/Submit.vue'),
+              props: (route) => ({ listQuery: listQueryOf(route.query) }),
               meta: { titleKey: 'navigation.pages.taskSubmit', backTo: 'TasksDetail' },
             },
             {

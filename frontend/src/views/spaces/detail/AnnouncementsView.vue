@@ -166,10 +166,13 @@ function submit() {
       :primary-label="t(editingId === null ? 'spaces.announcements.form.publish' : 'spaces.announcements.form.save')"
       :primary-loading="submitting"
       :primary-disabled="!draftTitle.trim()"
+      :close-disabled="submitting"
       @primary="submit"
     >
+      <!-- eslint-disable vuejs-accessibility/no-autofocus -- the person opened this dialog to fill this in; focus lands in the field they came for -->
       <v-text-field
         v-model="draftTitle"
+        autofocus
         autocomplete="off"
         :label="t('spaces.announcements.form.title')"
         variant="outlined"
@@ -178,6 +181,7 @@ function submit() {
         :counter="255"
         persistent-counter
       />
+      <!-- eslint-enable vuejs-accessibility/no-autofocus -->
       <TipTapEditor v-model="draftContent" output="html" :aria-label="t('spaces.announcements.form.content')" />
       <div class="ann__opts">
         <!-- Pinning is only chosen while posting; a published announcement uses the card's own action. -->

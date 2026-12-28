@@ -28,9 +28,11 @@
         </template>
       </v-checkbox>
 
+      <!-- eslint-disable vuejs-accessibility/no-autofocus -- this page asks for one thing, the code; focus lands in it -->
       <Transition name="m-swap" mode="out-in">
         <v-otp-input
           v-if="codeType === 'totp'"
+          autofocus
           :model-value="totpCode"
           length="6"
           type="number"
@@ -40,6 +42,7 @@
 
         <v-otp-input
           v-else
+          autofocus
           :model-value="backupCode"
           length="8"
           type="text"
@@ -47,6 +50,7 @@
           @update:model-value="(value: string) => emit('update:backupCode', value)"
         />
       </Transition>
+      <!-- eslint-enable vuejs-accessibility/no-autofocus -->
 
       <p class="account-hint">{{ t('account.twoFactor.lockout') }}</p>
 

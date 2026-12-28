@@ -44,6 +44,8 @@ const props = withDefaults(
     preview: PanelPreviewBundle
     /** 这间房的队友叫什么，见 `PreviewViewProps`。 */
     agentName?: string
+    /** 项目有网站可说（发布过，或能发布一个）：顶栏上给「发布网站」。 */
+    siteOffered?: boolean
   }>(),
   {
     active: false,
@@ -164,6 +166,7 @@ function history(action: 'back' | 'forward' | 'reload') {
     :path="props.path"
     :frame-name="props.frameName"
     :agent-name="props.agentName"
+    :site-offered="props.siteOffered"
     :frames="frames"
     :displayed-frame="displayedFrame"
     :navigation="navigation"

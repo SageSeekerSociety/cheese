@@ -14,9 +14,10 @@ import { pinLeaving } from '@/utils/motion'
 
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseField from '@/components/base/BaseField.vue'
+import ConfirmDialog from '@/components/base/ConfirmDialog.vue'
 import { fmtFileSize, fmtSizeLimit } from '@/lib/usageFormat'
 
-defineProps<{
+const props = defineProps<{
   files: PickedAttachment[]
   /** 正在上传：「添加文件」先按住，免得同一份传两遍。 */
   uploading: boolean
@@ -26,6 +27,8 @@ defineProps<{
   maxFileBytes: number | null
   /** 每一行能不能换成新的一版（改题时，旧的一版留作历史）。 */
   replaceable?: boolean
+  /** 移除前先问一句（改题页：移除当场生效）。 */
+  confirmRemove?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -40,6 +43,24 @@ const input = ref<HTMLInputElement | null>(null)
 const replacement = ref<HTMLInputElement | null>(null)
 /** 正在为哪一份挑新的一版。 */
 const replacing = ref<number | string | null>(null)
+
+/** 等着点「移除」的那一份。关掉以后名字还留着，问句淡出时才不变样。 */
+const removal = ref<PickedAttachment | null>(null)
+const confirming = ref(false)
+
+function askRemove(file: PickedAttachment) {
+  if (!props.confirmRemove) {
+    emit('remove', file.id)
+    return
+  }
+  removal.value = file
+  confirming.value = true
+}
+
+function confirmRemoval() {
+  confirming.value = false
+  if (removal.value) emit('remove', removal.value.id)
+}
 
 function onPicked(event: Event) {
   const target = event.target as HTMLInputElement
@@ -88,7 +109,7 @@ function onReplacement(event: Event) {
             :disabled="uploading"
             :title="t('tasks.attachmentPicker.remove', { name: file.name })"
             :aria-label="t('tasks.attachmentPicker.remove', { name: file.name })"
-            @click="emit('remove', file.id)"
+            @click="askRemove(file)"
           />
         </li>
       </TransitionGroup>
@@ -124,6 +145,15 @@ function onReplacement(event: Event) {
         }}
       </button>
     </div>
+    <ConfirmDialog
+      v-model="confirming"
+      :title="t('tasks.attachmentPicker.removeTitle', { name: removal?.name ?? '' })"
+      :confirm-label="t('tasks.attachmentPicker.removeShort')"
+      danger
+      @confirm="confirmRemoval"
+    >
+      {{ t('tasks.attachmentPicker.removeBody') }}
+    </ConfirmDialog>
   </BaseField>
 </template>
 

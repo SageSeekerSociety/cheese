@@ -10,6 +10,8 @@
     v-model="addTopicsDialog"
     :title="t('spaces.detail.manageTopics.addTopics')"
     :primary-label="t('spaces.detail.manageTopics.add')"
+    :primary-loading="adding"
+    :primary-disabled="!selectedTopics.length"
     size="lg"
     @primary="emit('confirmAdd')"
   >
@@ -61,6 +63,8 @@ defineProps<{
   searchTopics: (query: string) => Promise<{ id: number; name: string }[]>
   /** 按名新建话题，供选择器在其原时机调用。 */
   createTopic: (name: string) => Promise<number>
+  /** 正在把选好的加进去。 */
+  adding?: boolean
 }>()
 
 const emit = defineEmits<{

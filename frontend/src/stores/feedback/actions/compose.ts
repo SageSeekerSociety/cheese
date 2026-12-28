@@ -14,7 +14,13 @@ import type { FeedbackDraft } from '../types'
 import { DRAFT_SAVE_DEBOUNCE_MS, emptyDraft, message, toCreateBody } from '../helpers'
 import { dropListCaches, session } from '../session'
 
-import { acceptFeedbackProposal, createFeedback, dismissFeedbackProposal, listFeedbackProposals } from '@/api'
+import {
+  acceptFeedbackProposal,
+  createFeedback,
+  dismissFeedbackProposal,
+  getAppVersion,
+  listFeedbackProposals,
+} from '@/api'
 import { t } from '@/i18n'
 import {
   clearLiveFeedbackDraft,
@@ -25,6 +31,8 @@ import {
   saveFeedbackDraft,
   takeParkedFeedbackDraft,
 } from '@/lib/feedbackDraft'
+import { feedbackEnvironment } from '@/lib/feedbackEnvironment'
+import { identityChanges } from '@/lib/identity'
 
 interface ComposeSelf {
   draft: FeedbackDraft
@@ -36,6 +44,17 @@ interface ComposeSelf {
   mineItems: FeedbackCard[]
   listRequested: number
   mineRequested: number
+}
+
+/** 这台浏览器的环境。版本没问到就少写一项，不耽误提交。 */
+async function ownEnvironment(): Promise<string> {
+  let version: string | null = null
+  try {
+    version = (await getAppVersion()).short || null
+  } catch {
+    // 少一项而已。
+  }
+  return feedbackEnvironment(version)
 }
 
 export const composeActions = {
@@ -105,14 +124,30 @@ export const composeActions = {
    *
    *  两份都要抹是有意的：只清「正在写的」那一格，人会看到自己刚说不要的那份**下次
    *  打开又一字不差地回来**（它从 parked 那一格回来了），而「丢弃」这个词承诺的正是
-   *  不回来。 */
-  discardDraft(this: ComposeSelf): void {
+   *  不回来。
+   *
+   *  返回的函数是「撤销」：把两份都放回去。丢弃之后又写了别的，那份挪去 parked，不顶掉；
+   *  中间换了人登录就不放回来。 */
+  discardDraft(this: ComposeSelf): () => void {
+    const { draft, draftRestored } = this
+    const mine = identityChanges.value
     if (session.draftTimer) clearTimeout(session.draftTimer)
     session.draftTimer = null
+    const parked = takeParkedFeedbackDraft()
     forgetFeedbackDraft()
     this.draft = emptyDraft()
     this.draftRestored = false
     this.error = null
+    return () => {
+      if (mine !== identityChanges.value) return
+      if (session.draftTimer) clearTimeout(session.draftTimer)
+      session.draftTimer = null
+      const aside = isDraftMeaningful(this.draft) ? this.draft : parked
+      if (aside) parkFeedbackDraft(aside)
+      this.draft = draft
+      this.draftRestored = draftRestored
+      saveFeedbackDraft(draft)
+    }
   },
 
   /** 提交。返回新条目的 **uuid**（路由用它），失败回 null 并把原因写进 error。
@@ -135,7 +170,8 @@ export const composeActions = {
     this.submitting = true
     this.error = null
     try {
-      const body = toCreateBody(draft)
+      // AI 队友提的那条说的是它撞上时的现场，和按发送的这台浏览器无关；人不附现场时也不替他补。
+      const body = toCreateBody(draft, draft.proposal || draft.fromAgent ? null : await ownEnvironment())
       const detail = draft.proposal
         ? await acceptFeedbackProposal(draft.proposal.topicId, draft.proposal.blockId, body)
         : await createFeedback(body)

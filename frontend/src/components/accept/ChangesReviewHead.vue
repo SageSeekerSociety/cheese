@@ -41,10 +41,16 @@ const props = defineProps<{
   note: { text: string; tone: 'error' | 'info' } | null
   prChecks: PrChecks | null
   reviewerChoices: ProjectMemberRow[]
+  /** 有别人可以改派。 */
+  reassignVisible: boolean
+  /** 角色的键 → 它叫什么。 */
+  roleNames: Record<string, string>
   busy: boolean
   autoMergeVisible: boolean
   autoMergeArmedBy: string | null
   forceMergeVisible: boolean
+  /** 看的人能作废这张卡。 */
+  voidVisible: boolean
   /** 我是谁：「你已批准」按它算。 */
   myHandle: string
   agentName: string
@@ -214,15 +220,15 @@ const armedLine = computed<string | null>(() => {
 
 // 偶尔才用、或者有后果的那几样收在「更多操作」里：改派、自动合并、明知没过仍要采纳、作废。
 const moreActions = computed<MenuAction[]>(() => {
-  const list: MenuAction[] = [
-    {
+  const list: MenuAction[] = []
+  if (props.reassignVisible)
+    list.push({
       key: 'reassign',
       label: t('work.room.review.reassign'),
       icon: 'mdi-account-switch-outline',
       disabled: props.busy,
       onSelect: () => (reassignOpen.value = true),
-    },
-  ]
+    })
   if (props.autoMergeVisible) {
     const armed = !!props.autoMergeArmedBy
     list.push({
@@ -246,14 +252,15 @@ const moreActions = computed<MenuAction[]>(() => {
       onSelect: () => (showForceMergeInput.value = true),
     })
   }
-  list.push({
-    key: 'void',
-    label: t('work.room.accept.void'),
-    icon: 'mdi-close-circle-outline',
-    danger: true,
-    disabled: props.busy,
-    onSelect: () => (showVoidInput.value = true),
-  })
+  if (props.voidVisible)
+    list.push({
+      key: 'void',
+      label: t('work.room.accept.void'),
+      icon: 'mdi-close-circle-outline',
+      danger: true,
+      disabled: props.busy,
+      onSelect: () => (showVoidInput.value = true),
+    })
   return list
 })
 </script>
@@ -295,7 +302,7 @@ const moreActions = computed<MenuAction[]>(() => {
         >
           {{ t('work.room.review.openLink') }}
         </BaseButton>
-        <AdaptiveMenu :actions="moreActions">
+        <AdaptiveMenu v-if="moreActions.length" :actions="moreActions">
           <template #activator="{ props: menuProps }">
             <BaseButton
               v-bind="menuProps"
@@ -472,7 +479,9 @@ const moreActions = computed<MenuAction[]>(() => {
             {{ memberName(mbr) || mbr.user_handle }}
             <span v-if="memberName(mbr)" class="c-muted">{{ mbr.user_handle }}</span>
           </v-list-item-title>
-          <v-list-item-subtitle class="text-caption">{{ mbr.role }}</v-list-item-subtitle>
+          <v-list-item-subtitle v-if="roleNames[String(mbr.role)]" class="text-caption">{{
+            roleNames[String(mbr.role)]
+          }}</v-list-item-subtitle>
         </v-list-item>
         <v-list-item v-if="reviewerChoices.length === 0">
           <v-list-item-title class="text-caption c-muted">{{ t('work.room.accept.noMembers') }}</v-list-item-title>

@@ -211,6 +211,6 @@
     "cancel": "Cancel",
     "pause": "Pause",
     "resume": "Resume",
-    "failed": "Could not do that"
+    "failed": "Couldn't save that. Try again later"
   }
 }

@@ -4,5 +4,9 @@
   "connect": "Authorize",
   "removeTitle": "Delete {name}?",
   "removeBody": "{agent} can no longer call it, and its connection and header are cleared.",
-  "remove": "Delete"
+  "remove": "Delete",
+  "disconnectTitle": "Disconnect {name}?",
+  "disconnectBody": "{agent} can no longer call it until it is authorized again.",
+  "clearTitle": "Clear {name}?",
+  "clearBody": "The stored value cannot be recovered. Servers that use it stop working until it is filled in again."
 }
