@@ -167,9 +167,13 @@ export function useSpaceData() {
     const spaceId = space.currentSpace?.id
     const left = space.classificationTopics.map((topic) => topic.id).filter((id) => id !== topicId)
     await updateClassificationTopics(left, spaceId)
-    return () => {
-      const now = space.currentSpace?.id === spaceId ? space.classificationTopics.map((topic) => topic.id) : left
-      return updateClassificationTopics([...now, topicId], spaceId)
+    return async () => {
+      if (!spaceId) return
+      const now =
+        space.currentSpace?.id === spaceId
+          ? space.classificationTopics
+          : (await SpacesApi.detail(spaceId, { queryClassificationTopics: true })).space.classificationTopics ?? []
+      await updateClassificationTopics([...now.map((topic) => topic.id), topicId], spaceId)
     }
   }
 

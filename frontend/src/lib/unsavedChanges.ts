@@ -16,6 +16,8 @@ const pages = new Set<Dirty>()
 /** 刚说了放弃，这一跳还没走完：整页换新版本时（pwa.ts）不再由浏览器问第二遍。登记本身不动——
  *  换一个项目时设置页是同一份组件，之后再改了东西照样要问。 */
 let givenUp = false
+/** 说了放弃的是哪一次跳转：路上被改到规范地址（项目短名）时守卫会再走一遍，不再问第二次。 */
+let givenUpFor: unknown = null
 
 const anyDirty = () => [...pages].some((dirty) => dirty())
 
@@ -35,13 +37,18 @@ export function installUnsavedGuard(
   mustLeave: (name: unknown) => boolean
 ): void {
   router.beforeEach(async (to, from) => {
+    const asked = to.redirectedFrom ?? to
+    if (givenUp && givenUpFor === asked) return
     givenUp = false
     if (to.path === from.path || mustLeave(to.name) || !anyDirty()) return
     if (!(await ask())) return false
     givenUp = true
+    givenUpFor = asked
   })
   router.afterEach((_to, _from, failure) => {
-    if (!failure) givenUp = false
+    if (failure) return
+    givenUp = false
+    givenUpFor = null
   })
   window.addEventListener('beforeunload', warnBeforeUnload)
 }

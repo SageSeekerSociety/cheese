@@ -33,6 +33,7 @@ import type { MergeConflict } from '../types/reviewComment'
 import { computed, effectScope, markRaw, onBeforeUnmount, reactive, ref, watch } from 'vue'
 
 import { ApiError, arrangeTaskFile, listFiles, readFile, writeFile } from '../api'
+import { CLIENT_OUTDATED } from '../lib/apiGeneration'
 import { storageGetJson, storageRemove, storageSetJson } from '../lib/browserStorage'
 import { noteSaved } from '../lib/handIn'
 import {
@@ -376,9 +377,11 @@ async function makeHeldChanges(tid: string) {
   }
 }
 
-/** The backend said no to this change; anything else (no network, a server that broke) may pass. */
+/** The backend said no to this change; anything else (no network, a server that broke, a sign-in that
+ *  ran out, a page older than the server) may pass. */
 function turnedDown(e: unknown): boolean {
-  return e instanceof ApiError && e.status >= 400 && e.status < 500 && ![408, 429].includes(e.status)
+  if (!(e instanceof ApiError) || e.code === CLIENT_OUTDATED) return false
+  return e.status >= 400 && e.status < 500 && ![401, 408, 429].includes(e.status)
 }
 
 /** Text held for a renamed file goes with it; for a deleted one, it is let go. */

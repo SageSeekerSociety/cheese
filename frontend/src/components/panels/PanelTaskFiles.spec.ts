@@ -33,6 +33,8 @@ const server = {
   readFails: 0,
   /** The connection is down: changes to the tree get no answer at all. */
   offline: false,
+  /** The sign-in ran out. */
+  signedOut: false,
 }
 let versions = 0
 /** Every save the fake took, in order. */
@@ -97,6 +99,7 @@ vi.mock('@/api', async () => {
     getTaskMachineStatus: async () => ({ machine: server.machine, failed: server.failed }),
     arrangeTaskFile: async (_p: string, _t: string, change: HeldChange) => {
       if (server.offline) throw new TypeError('Failed to fetch')
+      if (server.signedOut) throw new actual.ApiError(401, '登录已过期')
       if (server.machine !== 'ready') {
         server.machine = 'preparing'
         throw new actual.ApiError(503, '任务的环境正在准备', 'MachinePreparing')
@@ -142,6 +145,7 @@ beforeEach(() => {
   server.listFails = 0
   server.readFails = 0
   server.offline = false
+  server.signedOut = false
   saves.length = 0
   put('src/queue.c', 'int main(void) { return 0; }\n')
   vi.useFakeTimers({ shouldAdvanceTime: true })
@@ -336,6 +340,20 @@ describe('files created, renamed or deleted from the tree', () => {
     await settle()
     expect(server.files.has('notes.md')).toBe(true)
     expect(screen.queryByText(/1 项文件操作/)).toBeNull()
+  })
+
+  it('one whose turn came after the sign-in ran out is kept', async () => {
+    mount()
+    await settle()
+    await newFile('notes.md')
+    server.signedOut = true
+    server.machine = 'ready'
+    await settle(2500)
+
+    server.signedOut = false
+    window.dispatchEvent(new Event('online'))
+    await settle()
+    expect(server.files.has('notes.md')).toBe(true)
   })
 
   it('one refused says why in the dialog it was asked in, which stays open', async () => {

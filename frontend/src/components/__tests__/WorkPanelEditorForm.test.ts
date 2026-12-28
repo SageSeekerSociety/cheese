@@ -371,11 +371,11 @@ describe("the left column's one row in the 文件 view", () => {
 
     await fireEvent.click(more())
     await fireEvent.click(await screen.findByRole('menuitem', { name: '按名称找文件' }))
-    const finder = await screen.findByRole('textbox', { name: '搜索文件' })
+    const finder = await screen.findByRole('searchbox', { name: '搜索文件' })
     await fireEvent.click(
       within(finder.closest('.v-overlay__content') as HTMLElement).getByRole('button', { name: '取消' })
     )
-    await waitFor(() => expect(screen.queryByRole('textbox', { name: '搜索文件' })).toBeNull(), { timeout: 3000 })
+    await waitFor(() => expect(screen.queryByRole('searchbox', { name: '搜索文件' })).toBeNull(), { timeout: 3000 })
 
     const folder = await column.findByRole('button', { name: 'src', expanded: false })
     await fireEvent.click(folder)

@@ -947,6 +947,7 @@ function actionTestId(id: string): string | undefined {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  align-items: flex-start;
 }
 .task-details__person {
   display: inline-flex;

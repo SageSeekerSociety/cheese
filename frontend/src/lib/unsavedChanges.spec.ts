@@ -29,6 +29,7 @@ async function open() {
     ],
   })
   installUnsavedGuard(router, ask, (name) => name === 'SignIn')
+  router.beforeEach((to) => (to.path === '/projects/long-id' ? '/projects/short' : undefined))
   await router.push('/settings')
   render(RouterView, { global: { plugins: [router] } })
   await router.isReady()
@@ -60,6 +61,15 @@ it('asks again about the next project, whose settings are the same page', async 
   await router.push('/projects/b')
   await router.push('/other')
   expect(ask).toHaveBeenCalledTimes(2)
+})
+
+it('asks once about one departure, even when its address is rewritten on the way', async () => {
+  const router = await open()
+  dirty.value = true
+  ask.mockResolvedValue(true)
+  await router.push('/projects/long-id')
+  expect(router.currentRoute.value.path).toBe('/projects/short')
+  expect(ask).toHaveBeenCalledTimes(1)
 })
 
 it('does not ask when nothing changed, nor on the way to signing in again', async () => {

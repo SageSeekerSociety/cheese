@@ -272,12 +272,15 @@ describe('分类的增删改', () => {
       { id: 2, name: '图' },
     ]
     state().setSpace(space(SPACE_ID, { classificationTopics: topics }) as never)
-    spaceUpdate.mockImplementation(async (id: number, body: { classificationTopics: number[] }) => ({
-      space: space(id, {
-        classificationTopics: topics.filter((topic) => body.classificationTopics.includes(topic.id)),
-      }),
-    }))
+    let kept = topics
+    const stored = async (id: number) => ({ space: space(id, { classificationTopics: kept }) })
+    spaceDetail.mockImplementation(stored)
+    spaceUpdate.mockImplementation(async (id: number, body: { classificationTopics: number[] }) => {
+      kept = topics.filter((topic) => body.classificationTopics.includes(topic.id))
+      return stored(id)
+    })
     const putBack = await data().deleteClassificationTopic(2)
+    await data().deleteClassificationTopic(1)
     await data().archiveCategory(8)
     const undo = vi.mocked(toast.success).mock.lastCall![1]!.action as { onClick: () => void }
 
@@ -286,7 +289,8 @@ describe('分类的增删改', () => {
     await putBack()
     undo.onClick()
 
-    expect(spaceUpdate).toHaveBeenLastCalledWith(SPACE_ID, { classificationTopics: [1, 2] })
+    // 只放回撤销的这一个，后来移除的那个不跟着回来。
+    expect(spaceUpdate).toHaveBeenLastCalledWith(SPACE_ID, { classificationTopics: [2] })
     expect(unarchiveCategory).toHaveBeenLastCalledWith(SPACE_ID, 8)
     expect(state().currentSpace?.id).toBe(99)
   })
