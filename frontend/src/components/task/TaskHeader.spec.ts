@@ -7,7 +7,7 @@ import { nextTick } from 'vue'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
-import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 let me = 'alice'
@@ -385,9 +385,35 @@ describe('任务页头', () => {
     // 能加的只有还不在任务里的人：负责人自己和已经在协作的不在里面。
     expect([...pick.options].map((o) => o.value).filter(Boolean)).toEqual(['carol'])
     await fireEvent.update(pick, 'carol')
-    const add = [...row.querySelectorAll('button')].find((b) => b.textContent?.includes('添加协作者'))!
-    await fireEvent.click(add)
     expect(setCollaborators).toHaveBeenCalledWith(['bob', 'carol'])
+  })
+
+  it('改名没成，原因写在改名那个框里；关掉框，那句话也收起', async () => {
+    const clearError = vi.fn()
+    const view = mount()
+    view.rename.mockResolvedValue(false)
+    await view.rerender({ clearError })
+    await openDetails(view.container)
+    await fireEvent.click(document.querySelector('[data-testid="task-info-rename"]')!)
+    const box = await screen.findByRole('alertdialog')
+    await fireEvent.click(within(box).getByRole('button', { name: '重命名' }))
+    await view.rerender({ actionError: '这个名字太长' })
+
+    expect(within(box).getByRole('alert').textContent).toBe('这个名字太长')
+    expect(screen.getAllByText('这个名字太长')).toHaveLength(1)
+
+    clearError.mockClear()
+    await fireEvent.click(within(box).getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(clearError).toHaveBeenCalled())
+  })
+
+  it('没有框开着时，没办成的原因写在页头下面，可以关掉', async () => {
+    const clearError = vi.fn()
+    const view = mount()
+    await view.rerender({ actionError: '操作失败', clearError })
+    expect(screen.getByRole('alert').textContent).toBe('操作失败')
+    await fireEvent.click(screen.getByRole('button', { name: '关闭' }))
+    expect(clearError).toHaveBeenCalled()
   })
 
   it('协作者只能把自己去掉，不能加别人', async () => {

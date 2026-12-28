@@ -5,7 +5,9 @@
 // opens it with a ticket from the backend — asked again on every reconnect,
 // because a ticket only opens a connection for a couple of minutes — and closes
 // it when the document changes or the page goes away. Changes typed while the
-// connection is down stay in the local document and merge in when it comes back.
+// connection is down stay in the local document and merge in when it comes back;
+// a document left before they did keeps its connection until they are in
+// (`leaving`), and closing the page before that asks first.
 //
 // The same connection carries what the backend says about the document that is
 // not its text (stateless messages from the service): a stored version moved on
@@ -34,9 +36,11 @@ import { avatarColor } from '@/utils/avatar'
 import { getAvatarUrl } from '@/utils/materials'
 
 import { collabWsUrl, getDocTicket } from '../api/docCollab'
+import { ApiError } from '../api/http'
 import { announceCanvas } from '../lib/docCanvasSignals'
 import { announceComments } from '../lib/docCommentSignals'
 import { DOC_SCHEMA_MISMATCH } from '../lib/docSchema/version'
+import { identityChanges } from '../lib/identity'
 import { myAccount, myHandle } from '../me'
 
 import { ensureDefaultAvatarId, isChosenAvatar } from './useChosenAvatar'
@@ -67,7 +71,55 @@ export interface DocSession {
  *  nothing that will sync; `reopen` asks again. */
 export type DocConnection = 'connecting' | 'connected' | 'offline' | 'unopened'
 
-function connectToService(ticket: () => Promise<DocTicket>, first: DocTicket) {
+/** One live connection to a document, and whether it still holds something of mine. */
+interface Opened {
+  document: string
+  doc: Y.Doc
+  provider: HocuspocusProvider
+  /** Who was signed in when it was opened. */
+  typist: string
+  /** Something typed here has not reached the service yet. */
+  unsent: () => boolean
+  destroy: () => void
+}
+
+/** Every connection that is up, for the question asked before the page closes. */
+const opened = new Set<Opened>()
+/** Connections nobody looks at any more, kept until what was typed in them is in. */
+const leaving = new Set<Opened>()
+
+window.addEventListener('beforeunload', (event) => {
+  if ([...opened].some((one) => one.unsent())) event.preventDefault()
+})
+// What one person typed is not sent with the next one's ticket. (Restoring the same person's
+// sign-in counts as an identity change too, so whose it is decides, not that one came.)
+watch(identityChanges, () => {
+  for (const one of [...leaving]) if (one.typist !== myHandle()) one.destroy()
+})
+
+/** Done looking at `one`: closed at once, or as soon as what was typed in it has arrived. */
+function leave(one: Opened) {
+  if (!one.unsent() || one.typist !== myHandle()) return one.destroy()
+  leaving.add(one)
+  // Nobody is here to have a caret.
+  one.provider.awareness?.setLocalState(null)
+  one.provider.on('unsyncedChanges', () => {
+    if (!one.unsent()) one.destroy()
+  })
+  one.provider.on('stateless', ({ payload }: { payload: string }) => {
+    heard(one.document, payload, { deleted: one.destroy })
+  })
+  // Refused by the service, it will never take them. A ticket that did not come is not
+  // that: the network may only be down (`connectToService` tells the two apart).
+  one.provider.on('authenticationFailed', ({ reason }: { reason: string }) => {
+    if (!reason.startsWith(NO_TICKET)) one.destroy()
+  })
+}
+
+/** How the provider words an `authenticationFailed` whose ticket could not be fetched. */
+const NO_TICKET = 'Failed to get token'
+
+function connectToService(ticket: () => Promise<DocTicket>, first: DocTicket): Opened {
   const doc = new Y.Doc()
   const socket = new HocuspocusProviderWebsocket({ url: collabWsUrl() })
   let fresh: DocTicket | null = first
@@ -77,24 +129,59 @@ function connectToService(ticket: () => Promise<DocTicket>, first: DocTicket) {
     document: doc,
     // The first ticket was just fetched; every later connection asks again.
     token: async () => {
-      const use = fresh ?? (await ticket())
-      fresh = null
-      return use.ticket
+      try {
+        const use = fresh ?? (await ticket())
+        fresh = null
+        return use.ticket
+      } catch (cause) {
+        // Not let in any more: what is left behind has nowhere to go.
+        if (leaving.has(one) && cause instanceof ApiError && [403, 404].includes(cause.status)) one.destroy()
+        throw cause
+      }
     },
   })
+  // The provider counts its own handshake as unsynced too, so typing is told apart here.
+  let typed = false
+  doc.on('update', (_update: Uint8Array, origin: unknown) => {
+    if (origin !== provider) typed = true
+  })
+  provider.on('unsyncedChanges', ({ number }: { number: number }) => {
+    if (number === 0) typed = false
+  })
+  const one: Opened = {
+    document: first.document,
+    doc,
+    provider,
+    typist: myHandle(),
+    unsent: () => typed && !first.read_only,
+    destroy: () => {
+      opened.delete(one)
+      leaving.delete(one)
+      provider.destroy()
+      socket.destroy()
+      doc.destroy()
+    },
+  }
+  opened.add(one)
+  // Back in a document left with something unsent: it is all here again, and goes in from here.
+  for (const before of [...leaving]) {
+    if (before.document !== one.document) continue
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(before.doc))
+    before.destroy()
+  }
   provider.attach()
-  return { doc, provider, destroy: () => (provider.destroy(), socket.destroy()) }
+  return one
 }
 
 /** What the backend tells a document's open editors, as the service relays it. */
 interface Heard {
-  stored: () => void
+  stored?: () => void
   /** 改了名字（项目资料库里的文档才改得了名）。 */
-  renamed: () => void
+  renamed?: () => void
   /** 被删了：之后打的字不会存下来。 */
   deleted: () => void
   /** 我存回的这一版 @ 了打不开这份文档的人（后端 `api.doc_mentions`，只对我说）。 */
-  mentionedOutside: (outside: MentionedOutside) => void
+  mentionedOutside?: (outside: MentionedOutside) => void
 }
 
 function heard(document: string, payload: string, on: Heard) {
@@ -104,14 +191,14 @@ function heard(document: string, payload: string, on: Heard) {
   } catch {
     return
   }
-  if (frame.type === 'state' && frame.resource === 'doc') on.stored()
-  else if (frame.type === 'state' && frame.resource === 'title') on.renamed()
+  if (frame.type === 'state' && frame.resource === 'doc') on.stored?.()
+  else if (frame.type === 'state' && frame.resource === 'title') on.renamed?.()
   else if (frame.type === 'state' && frame.resource === 'deleted') on.deleted()
   else if (frame.type === 'state' && frame.resource === 'comments') announceComments(document, { kind: 'changed' })
   else if (frame.type === 'state' && frame.resource === 'canvas' && typeof frame.canvas === 'string')
     announceCanvas(frame.canvas)
   else if (frame.type === 'mention_outside' && frame.to === myHandle() && Array.isArray(frame.handles))
-    on.mentionedOutside({
+    on.mentionedOutside?.({
       room_id: String(frame.room_id),
       handles: frame.handles.map(String),
       may_add: !!frame.may_add,
@@ -158,13 +245,14 @@ export function useDocCollab(document: () => string | null, source?: DocLiveSour
   const deleted = ref(false)
   /** The last store of mine that @-mentioned people who cannot open the document. */
   const mentionedOutside = shallowRef<MentionedOutside | null>(null)
-  let close: (() => void) | null = null
+  let close: ((keep: boolean) => void) | null = null
   let generation = 0
   /** The id being opened, for `reopen`. */
   let current: string | null = null
 
-  function teardown() {
-    close?.()
+  /** `keep`: what was typed may still go in; false where the document takes nothing any more. */
+  function teardown(keep = true) {
+    close?.(keep)
     close = null
     session.value = null
     peers.value = []
@@ -192,8 +280,8 @@ export function useDocCollab(document: () => string | null, source?: DocLiveSour
     if (mine !== generation) return
     readOnly.value = first.read_only
     suggestOnly.value = first.suggest_only
-    const opened = connectToService(() => (source ? source.open(id) : getDocTicket(id)), first)
-    const { doc, provider } = opened
+    const live = connectToService(() => (source ? source.open(id) : getDocTicket(id)), first)
+    const { doc, provider } = live
     // 「这个人挑过头像吗」要先知道全局默认头像的 id（见 useChosenAvatar）：注册时
     // profile 一律被填上默认头像，直接 getAvatarUrl 会给没挑过的人配同一张脸。幂等，
     // 问一次全进程共用。问在「真的开了文档」这一刻，不在这里构造的时候：构造这一包
@@ -207,10 +295,12 @@ export function useDocCollab(document: () => string | null, source?: DocLiveSour
     }
     provider.setAwarenessField('user', user)
     provider.on('status', ({ status }: { status: string }) => {
+      // Left behind (`leave`), it speaks for a document this is no longer on.
+      if (mine !== generation) return
       connection.value = status === 'connected' ? 'connected' : status === 'connecting' ? 'connecting' : 'offline'
     })
     provider.on('synced', ({ state }: { state: boolean }) => {
-      if (state) synced.value = true
+      if (state && mine === generation) synced.value = true
     })
     provider.on('authenticated', () => {
       if (mine === generation && !session.value) session.value = { document: first.document, doc, provider, user }
@@ -226,7 +316,7 @@ export function useDocCollab(document: () => string | null, source?: DocLiveSour
         renamed: () => renames.value++,
         deleted: () => {
           generation++
-          teardown()
+          teardown(false)
           deleted.value = true
           connection.value = 'offline'
         },
@@ -235,7 +325,7 @@ export function useDocCollab(document: () => string | null, source?: DocLiveSour
     provider.on('authenticationFailed', ({ reason }: { reason: string }) => {
       if (mine !== generation) return
       if (reason === DOC_SCHEMA_MISMATCH) {
-        teardown()
+        teardown(false)
         outdated.value = true
       }
       connection.value = 'offline'
@@ -259,10 +349,10 @@ export function useDocCollab(document: () => string | null, source?: DocLiveSour
       peers.value = out
     }
     provider.awareness?.on('change', readPeers)
-    close = () => {
+    close = (keep) => {
       provider.awareness?.off('change', readPeers)
-      opened.destroy()
-      doc.destroy()
+      if (keep) leave(live)
+      else live.destroy()
     }
   }
 

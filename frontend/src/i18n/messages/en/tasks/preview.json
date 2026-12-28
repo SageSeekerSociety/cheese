@@ -1,6 +1,6 @@
 {
   "appUnavailable": "The preview connection is active, but the app is not responding. Ask {agent} to check whether the app is running.",
-  "connectionUnavailable": "The preview connection has not been established or has disconnected. {agent} may still be working. Check its status in Live; this panel updates automatically when the connection returns.",
+  "connectionUnavailable": "The preview isn't connected yet or has dropped. That doesn't mean {agent} has stopped; it updates by itself once connected again.",
   "roomOutputs": {
     "cancel": "Cancel",
     "createAndOpen": "Create and open",
@@ -8,6 +8,7 @@
     "newFromTemplate": "New from template",
     "newFromTemplateLabel": "New from {name}, save as",
     "openFile": "Open {path}",
+    "noTemplates": "No templates",
     "readingTemplates": "Reading templates…",
     "saveFailed": "Could not save it to the library",
     "saveToLibrary": "Save to library",

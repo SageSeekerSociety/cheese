@@ -8,7 +8,7 @@
 // 因此这里不读路由、不连 API，在没装路由、没连 API 的树里也能渲染。
 import type { UserRefTarget } from '@/lib/userRef'
 import type { SpaceAnnouncement, SpaceMyPublishedTask, Task, Topic } from '@/types'
-import type { TaskScope, TaskSortKey } from './taskListFilters'
+import type { ListQuery, TaskScope, TaskSortKey } from './taskListFilters'
 
 import { useI18n } from 'vue-i18n'
 
@@ -35,6 +35,12 @@ defineProps<{
   announcementsTarget: UserRefTarget
   /** 每一行的去处：题目页地址，带列表的筛选。 */
   rowTo: (task: Task) => UserRefTarget
+  /** 「我发布的」那几行去题目页时带着的列表筛选。 */
+  listQuery?: ListQuery
+  /** 列表没读到：画失败，不画「暂无题目」。 */
+  failed?: boolean
+  errorReason?: string | null
+  forbidden?: boolean
   loadingMore: boolean
   hasMore: boolean
   refreshing: boolean
@@ -59,6 +65,7 @@ defineProps<{
 const emit = defineEmits<{
   'update:scope': [scope: TaskScope]
   'update:pendingOnly': [on: boolean]
+  retry: []
   loadMore: []
   loadMoreClosed: []
   loadMoreMine: []
@@ -128,8 +135,22 @@ const { t } = useI18n()
         :title="t('spaces.detail.tasks.noTasks')"
       />
       <template v-else>
-        <PublishedTaskRow v-for="task in publishedTasks" :key="task.taskId" :task="task" :space-id="spaceId" />
+        <PublishedTaskRow
+          v-for="task in publishedTasks"
+          :key="task.taskId"
+          :task="task"
+          :space-id="spaceId"
+          :query="listQuery"
+        />
       </template>
+    </div>
+    <div v-else-if="failed" class="tasks-list">
+      <BaseLoadError
+        :title="t('spaces.detail.tasks.loadFailed')"
+        :error="errorReason"
+        :forbidden="forbidden"
+        @retry="emit('retry')"
+      />
     </div>
     <div v-else class="tasks-list">
       <!-- The tasks the viewer holds a claim on: their own group on top, never folded. -->
@@ -152,7 +173,7 @@ const { t } = useI18n()
         :loading="loadingMore"
         :has-more="hasMore"
         :initial-loading="refreshing"
-        :is-empty="tasks.length === 0"
+        :is-empty="tasks.length === 0 && !hasMore"
         :shown="tasks.length"
         :total="total"
         @load-more="emit('loadMore')"

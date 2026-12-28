@@ -51,7 +51,7 @@ vi.mock('../../api', async () => {
 })
 vi.mock('@/me', () => ({ myHandle: () => 'alice', myId: () => null }))
 
-import { AcceptPage, chooseMore, stubOverlayGlobals } from './acceptHarness'
+import { AcceptPage, chooseMore, dialogButton, moreItems, stubOverlayGlobals } from './acceptHarness'
 
 import i18n, { setLocale } from '@/i18n'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -109,11 +109,11 @@ async function flush() {
   for (let i = 0; i < 8; i += 1) await new Promise((r) => setTimeout(r, 0))
 }
 
-async function mountWith(cards: AcceptCard[], topicStatus = 'active') {
+async function mountWith(cards: AcceptCard[], topicStatus = 'active', projectId: string | null = null) {
   getAcceptCards.mockResolvedValue({ data: cards, has_more: false })
   const vuetify = createVuetify({ components, directives })
   const utils = render(AcceptPage, {
-    props: { topicId: 't1', taskId: 'k1', topicStatus },
+    props: { topicId: 't1', taskId: 'k1', topicStatus, projectId },
     global: { plugins: [vuetify, i18n] },
   })
   await flush()
@@ -229,9 +229,22 @@ describe('改由谁审阅', () => {
   })
 })
 
+describe('只有我能审阅的项目', () => {
+  it('没有别人可以改派，「更多操作」里不给「改由他人审阅」', async () => {
+    withMembers([
+      { user_handle: 'alice', role: 'owner', name: 'Alice' },
+      { user_handle: 'cheese-0a1b2c3d4e5f', role: 'member', name: '小苔', source: 'agent', agent: true },
+    ])
+
+    const { container } = await mountWith([card({})])
+
+    expect(await moreItems(container)).not.toContain('改由他人审阅')
+  })
+})
+
 describe('已采纳的话题', () => {
-  it('归档话题上的卡给「撤回采纳」，点下去撤回这次采纳', async () => {
-    const accepted = card({ status: 'accepted', decided_by: 'bob' })
+  it('归档话题上的卡给「撤回采纳」，先问一句，确认后才撤回', async () => {
+    const accepted = card({ status: 'accepted', decided_by: 'alice' })
     revokeCard.mockResolvedValue(accepted)
     const { container } = await mountWith([accepted], 'archived')
 
@@ -239,8 +252,19 @@ describe('已采纳的话题', () => {
 
     await fireEvent.click(button(container, '撤回采纳')!)
     await flush()
+    expect(revokeCard).not.toHaveBeenCalled()
+
+    await fireEvent.click(dialogButton('撤回采纳')!)
+    await flush()
 
     expect(revokeCard).toHaveBeenCalledWith(accepted.id, 'alice')
+  })
+
+  it('别人采纳的，能管所有频道的人也撤得回', async () => {
+    seedProjects([{ id: 'p1', my_permissions: ['manage_channels'] } as never])
+    const { container } = await mountWith([card({ status: 'accepted', decided_by: 'bob' })], 'archived', 'p1')
+
+    expect(button(container, '撤回采纳')).toBeDefined()
   })
 
   it('话题还在进行中时，已采纳的卡不占位置', async () => {

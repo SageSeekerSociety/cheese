@@ -7,9 +7,10 @@
 import type { TeamsApi } from '@/api/teams'
 import type { Team, TeamVisibility } from '@/types'
 
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import ConfirmDialog from '@/components/base/ConfirmDialog.vue'
 import { t } from '@/i18n'
 
 const props = defineProps<{
@@ -36,6 +37,12 @@ const emit = defineEmits<{
 }>()
 
 const url = computed(() => (props.link ? `${window.location.origin}/team-invites/${props.link.token}` : ''))
+
+const confirmingReset = ref(false)
+function reset() {
+  confirmingReset.value = false
+  emit('reset')
+}
 </script>
 
 <template>
@@ -61,7 +68,7 @@ const url = computed(() => (props.link ? `${window.location.origin}/team-invites
           <BaseButton kind="secondary" :disabled="busy" @click="emit('copy', url)">
             {{ copied ? t('work.teamLink.copied') : t('work.teamLink.copy') }}
           </BaseButton>
-          <BaseButton :disabled="busy" @click="emit('reset')">{{ t('teams.settings.resetLink') }}</BaseButton>
+          <BaseButton :disabled="busy" @click="confirmingReset = true">{{ t('teams.settings.resetLink') }}</BaseButton>
         </div>
         <span class="join__note">{{ t('teams.settings.linkHint') }}</span>
       </div>
@@ -111,6 +118,15 @@ const url = computed(() => (props.link ? `${window.location.origin}/team-invites
         </v-radio>
       </v-radio-group>
     </div>
+    <ConfirmDialog
+      v-model="confirmingReset"
+      :title="t('teams.settings.resetTitle')"
+      :confirm-label="t('teams.settings.resetConfirm')"
+      danger
+      @confirm="reset"
+    >
+      {{ t('teams.settings.resetBody') }}
+    </ConfirmDialog>
   </section>
 </template>
 

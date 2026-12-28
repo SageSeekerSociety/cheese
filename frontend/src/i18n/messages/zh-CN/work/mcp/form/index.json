@@ -18,7 +18,7 @@
   "kind": "类型",
   "command": "命令",
   "commandHint": "密钥写成 {example} 这样的变量，添加后在列表里填值",
-  "env": "环境变量（可选）",
+  "env": "环境变量（选填）",
   "envHint": "每行一个，例如 {example}",
   "envInvalid": "每行写成 名称=值",
   "commandOwner": "在成员自己的设备上运行前，要设备主人允许"

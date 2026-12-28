@@ -27,7 +27,7 @@ const base: AdminSpacesPageViewProps = {
   loadError: null,
   offset: 0,
   hasMore: false,
-  saving: false,
+  savingId: null,
   pageSize: 50,
   writeError: '',
   selected: null,

@@ -12,6 +12,9 @@ export type User = {
   // Only on the signed-in person's own record: the account has no address of
   // its own yet and must add one.
   emailMissing?: boolean
+  // Only on the signed-in person's own record: the account's address, null
+  // while it has none of its own.
+  email?: string | null
   // Only on the signed-in person's own record: the UI language they picked,
   // null until they have; what their push notifications are written in.
   language?: string | null

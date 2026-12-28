@@ -13,6 +13,10 @@
 // underneath is merged by the backend against that version; when it cannot be,
 // the person's text stays and they choose.
 //
+// Files created, renamed or deleted before the environment is ready are held with the text and
+// made once it is. Leaving the task does not drop any of it: while an environment is being
+// prepared and something is held for it, the task is followed until it is ready, on screen or not.
+//
 // A cell of the 文件 panel keeps a tab for each file opened in it, remembered
 // per task in this browser; closing a tab only stops showing the file — text
 // held for it is saved as if the person had switched to another file. A cell
@@ -26,12 +30,23 @@ import type { Ref } from 'vue'
 import type { WorkspaceFile } from '../cx_types'
 import type { MergeConflict } from '../types/reviewComment'
 
-import { computed, effectScope, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, effectScope, markRaw, onBeforeUnmount, reactive, ref, watch } from 'vue'
 
 import { ApiError, arrangeTaskFile, listFiles, readFile, writeFile } from '../api'
 import { storageGetJson, storageRemove, storageSetJson } from '../lib/browserStorage'
 import { noteSaved } from '../lib/handIn'
-import { heldEdit, heldOnlyInMemory, heldPaths, holdEdit, releaseEdit } from '../lib/heldEdits'
+import {
+  type HeldChange,
+  heldChanges,
+  heldEdit,
+  heldOnlyInMemory,
+  heldPaths,
+  holdChange,
+  holdEdit,
+  releaseChange,
+  releaseEdit,
+} from '../lib/heldEdits'
+import { identityChanges } from '../lib/identity'
 
 import { taskEnvironment, taskEnvironmentState, useTaskEnvironment } from './useTaskEnvironment'
 
@@ -54,9 +69,7 @@ export interface OpenTaskFile {
   committed: boolean
 }
 
-export type TaskFileArrangement =
-  | { operation: 'create' | 'mkdir' | 'delete'; path: string }
-  | { operation: 'move'; path: string; to: string }
+export type TaskFileArrangement = HeldChange
 
 export interface TaskFilesOptions {
   projectId: () => string | null
@@ -108,15 +121,22 @@ interface FileState {
   error: string
 }
 
+/** What a cell on screen is told of the changes made for it later. */
+interface Cell {
+  /** A change held for the environment was made; `path` is what it made or moved to. */
+  arranged: (change: TaskFileArrangement, path: string) => void
+  refused: (reason: string) => void
+}
+
 /** What a task's cells share. */
 interface TaskState {
   projectId: string
   /** What was saved or held here, for the tree's dots. */
   touched: Set<string>
   /** Cells of this task on screen. */
-  users: number
-  /** Tree changes waiting for the environment. */
-  queue: (() => Promise<unknown>)[]
+  cells: Set<Cell>
+  /** How many tree changes wait for the environment (`heldChanges`). */
+  waiting: number
   /** Stops following the task's environment (`followEnvironment`). */
   unfollow: () => void
 }
@@ -134,8 +154,8 @@ function taskState(tid: string): TaskState {
     state = reactive({
       projectId: '',
       touched: new Set<string>(),
-      users: 0,
-      queue: [],
+      cells: markRaw(new Set<Cell>()),
+      waiting: heldChanges(tid).length,
       unfollow: () => {},
     }) as TaskState
     tasks.set(tid, state)
@@ -152,17 +172,29 @@ const ready = (tid: string) => taskEnvironmentState(tid) === 'ready'
  * many of its cells are on screen.
  */
 function followEnvironment(tid: string): () => void {
+  taskEnvironment.join(tid)
   // Its own scope: the cell that happened to make the task's state may close before the others.
   const scope = effectScope(true)
-  scope.run(() =>
+  scope.run(() => {
     watch(
       () => taskEnvironmentState(tid),
       (now, was) => {
-        if (now === 'ready' && was !== 'ready') void flushHeld(tid).then(() => rereadForge(tid))
+        if (now === 'ready' && was !== 'ready') {
+          void flushHeld(tid)
+            .then(() => rereadForge(tid))
+            .finally(() => forgetIfLeft(tid))
+        } else forgetIfLeft(tid)
       }
     )
-  )
-  return () => scope.stop()
+    // Someone else signed in: what the last person left waiting is not theirs to carry out.
+    watch(identityChanges, () => {
+      if (!tasks.get(tid)?.cells.size) forget(tid)
+    })
+  })
+  return () => {
+    scope.stop()
+    taskEnvironment.leave(tid)
+  }
 }
 
 /** Files shown off the forge, with nothing typed in them: read again from the environment. */
@@ -224,9 +256,9 @@ function scheduleSave(tid: string, path: string) {
 
 /** Save the text held for this file; one save per file at a time. */
 async function saveHeld(tid: string, path: string): Promise<void> {
-  const task = taskState(tid)
+  const task = tasks.get(tid)
   const key = keyOf(tid, path)
-  if (!task.projectId) return
+  if (!task?.projectId) return
   if (inFlight.has(key)) {
     again.add(key)
     return
@@ -267,7 +299,7 @@ async function saveHeld(tid: string, path: string): Promise<void> {
     state.conflict = false
     state.merge = null
     state.error = ''
-    taskEnvironment.sawReady(tid)
+    if (tasks.has(tid)) taskEnvironment.sawReady(tid)
   } catch (e) {
     if (taskEnvironment.learn(tid, e)) {
       // Being prepared, or not answering: the environment's state says so, and the text is
@@ -299,8 +331,48 @@ function saveSoon(tid: string, path: string) {
 /** Save every file of this task with text held, then the tree changes waiting (the environment is ready). */
 async function flushHeld(tid: string) {
   for (const path of heldPaths(tid)) await saveHeld(tid, path)
-  const queued = tasks.get(tid)?.queue.splice(0) ?? []
-  for (const run of queued) await run()
+  await makeHeldChanges(tid)
+}
+
+/** Tasks whose held tree changes are being made. */
+const making = new Set<string>()
+
+/** Make the tree changes held for this task, in the order they were asked for. */
+async function makeHeldChanges(tid: string) {
+  const task = tasks.get(tid)
+  if (!task?.projectId || making.has(tid)) return
+  making.add(tid)
+  try {
+    for (let change = heldChanges(tid)[0]; change; change = heldChanges(tid)[0]) {
+      try {
+        const done = await arrangeTaskFile(task.projectId, tid, change)
+        releaseChange(tid)
+        carryHeld(tid, change, done.path)
+        for (const cell of task.cells) cell.arranged(change, done.path)
+      } catch (e) {
+        // Not there after all, or refused with nobody here to read why: it waits for the next visit.
+        if (taskEnvironment.learn(tid, e) || !task.cells.size) return
+        releaseChange(tid)
+        for (const cell of task.cells) cell.refused(e instanceof Error ? e.message : t('global.updateFailed'))
+      } finally {
+        task.waiting = heldChanges(tid).length
+      }
+    }
+  } finally {
+    making.delete(tid)
+  }
+}
+
+/** Text held for a renamed file goes with it; for a deleted one, it is let go. */
+function carryHeld(tid: string, change: TaskFileArrangement, path: string) {
+  if (change.operation !== 'move' && change.operation !== 'delete') return
+  for (const p of heldPaths(tid)) {
+    if (p !== change.path && !p.startsWith(`${change.path}/`)) continue
+    const kept = heldEdit(tid, p)
+    releaseEdit(tid, p)
+    fileStates.delete(keyOf(tid, p))
+    if (kept && change.operation === 'move') holdEdit(tid, path + p.slice(change.path.length), kept)
+  }
 }
 
 /** Text held from before (a reload, another visit): carry on saving it. */
@@ -311,10 +383,27 @@ async function resume(tid: string) {
   if (now !== 'preparing' && now !== 'failed' && now !== 'unanswered') await taskEnvironment.bringUp(tid)
 }
 
-/** The last cell of a task closed: nothing more is asked for it. Held text stays in storage. */
-function release(tid: string) {
+/**
+ * A cell of a task closed. After the last one the task is forgotten, unless an environment is
+ * being prepared and something is held for it: then once that ended (`followEnvironment`).
+ */
+function release(tid: string, cell: Cell) {
   const task = tasks.get(tid)
-  if (!task || --task.users > 0) return
+  task?.cells.delete(cell)
+  if (task && !task.cells.size) for (const path of heldPaths(tid)) saveSoon(tid, path)
+  forgetIfLeft(tid)
+}
+function forgetIfLeft(tid: string) {
+  if (tasks.get(tid)?.cells.size) return
+  const waits = heldPaths(tid).length > 0 || heldChanges(tid).length > 0
+  if (waits && taskEnvironmentState(tid) === 'preparing') return
+  forget(tid)
+}
+
+/** Nothing more is asked for this task. What is held stays in storage. */
+function forget(tid: string) {
+  const task = tasks.get(tid)
+  if (!task) return
   task.unfollow()
   tasks.delete(tid)
   const prefix = `${tid}\n`
@@ -339,8 +428,10 @@ export function useTaskFiles(opts: TaskFilesOptions) {
   const fileError = ref('')
   /** The lines a file link pointed at, to reveal in the editor. */
   const lines = ref<{ start: number; end: number } | null>(null)
-  /** A tree change refused or failed. */
+  /** Why the change just asked for was refused: said in the dialog that asked for it. */
   const arrangeError = ref('')
+  /** Why a change held for the environment was refused, once nobody was waiting on it. */
+  const refusal = ref('')
   /** The files open as tabs in this cell, in the order they sit. */
   const tabs = ref<string[]>([])
   /** The tab that was shown when the task was last left, opened once the listing says it still exists. */
@@ -352,14 +443,25 @@ export function useTaskFiles(opts: TaskFilesOptions) {
   const environment = useTaskEnvironment(task)
   // This cell counts as one of its task's cells while it is mounted.
   let joined: string | null = null
+  const cell: Cell = {
+    arranged: (change, path) => {
+      followArranged(change, path)
+      void loadListing({ silent: true })
+      // The person moved on since: a new file opens only where nothing else is shown.
+      if (change.operation === 'create' && !openPath.value) void open(path)
+    },
+    refused: (reason) => {
+      refusal.value = reason
+    },
+  }
   watch(
     task,
     (tid) => {
-      if (joined) release(joined)
+      if (joined) release(joined, cell)
       joined = tid
       if (!tid) return
       const state = taskState(tid)
-      state.users += 1
+      state.cells.add(cell)
       state.projectId = opts.projectId() ?? state.projectId
       const saved = keepsTabs() ? readTabs(tid) : { open: [], active: null }
       tabs.value = saved.open
@@ -382,6 +484,8 @@ export function useTaskFiles(opts: TaskFilesOptions) {
   const conflict = computed(() => current.value?.conflict ?? false)
   const merge = computed(() => current.value?.merge ?? null)
   const saveError = computed(() => current.value?.error || '')
+  /** Tree changes held until the environment is ready. */
+  const waiting = computed(() => shared.value?.waiting ?? 0)
   const touched = computed(() => shared.value?.touched ?? new Set<string>())
   /** The file shown is the task's committed version: no environment held the copy when it was read. */
   const committedCopy = computed(() => !!file.value?.committed && !held.value)
@@ -623,14 +727,16 @@ export function useTaskFiles(opts: TaskFilesOptions) {
     try {
       const done = await arrangeTaskFile(pid, tid, change)
       environment.sawReady()
-      afterArrange(tid, change, done.path)
+      carryHeld(tid, change, done.path)
+      followArranged(change, done.path)
       await loadListing({ silent: true })
       if (change.operation === 'create') await open(done.path)
       return true
     } catch (e) {
       if (isRefusal(e, 'MachinePreparing')) {
         // The backend asked for the environment; the change is made once it is ready.
-        shared.queue.push(() => arrange(change))
+        holdChange(tid, change)
+        shared.waiting = heldChanges(tid).length
         environment.learn(e)
         return true
       }
@@ -640,17 +746,11 @@ export function useTaskFiles(opts: TaskFilesOptions) {
     }
   }
 
-  /** Text held for a renamed or deleted file, and its tab, go with it. */
-  function afterArrange(tid: string, change: TaskFileArrangement, path: string) {
+  /** The tabs of a renamed or deleted file go with it. */
+  function followArranged(change: TaskFileArrangement, path: string) {
     if (change.operation !== 'move' && change.operation !== 'delete') return
     const under = (p: string) => p === change.path || p.startsWith(`${change.path}/`)
     const moved = (p: string) => path + p.slice(change.path.length)
-    for (const p of heldPaths(tid).filter(under)) {
-      const kept = heldEdit(tid, p)
-      releaseEdit(tid, p)
-      fileStates.delete(keyOf(tid, p))
-      if (kept && change.operation === 'move') holdEdit(tid, moved(p), kept)
-    }
     const before = tabs.value
     const now = openPath.value
     if (change.operation === 'move') {
@@ -691,7 +791,7 @@ export function useTaskFiles(opts: TaskFilesOptions) {
         else rememberTabs()
       })
       // Text held from an earlier visit is saved even if its file is not opened.
-      if (heldPaths(tid).length && !opts.readOnly()) void resume(tid)
+      if ((heldPaths(tid).length || heldChanges(tid).length) && !opts.readOnly()) void resume(tid)
     },
     { immediate: true }
   )
@@ -728,7 +828,7 @@ export function useTaskFiles(opts: TaskFilesOptions) {
   window.addEventListener('beforeunload', warnBeforeUnload)
   onBeforeUnmount(() => {
     window.removeEventListener('beforeunload', warnBeforeUnload)
-    if (joined) release(joined)
+    if (joined) release(joined, cell)
     joined = null
   })
 
@@ -753,7 +853,9 @@ export function useTaskFiles(opts: TaskFilesOptions) {
     conflict,
     merge,
     touched,
+    waiting,
     arrangeError,
+    refusal,
     canEdit,
     loadListing,
     open,
@@ -786,6 +888,8 @@ export interface FileTreeSource {
   /** The file shown. */
   openPath: Readonly<Ref<string | null>>
   arrange: (change: TaskFileArrangement) => Promise<boolean>
+  /** Why the last change was not made; empty when it was. */
+  arrangeError?: Ref<string>
 }
 
 /**

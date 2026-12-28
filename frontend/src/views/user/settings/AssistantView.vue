@@ -17,10 +17,12 @@ import type {
   AssistantRules,
 } from '@/api'
 
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { pinLeaving } from '@/utils/motion'
+
+import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 
 import AssistantMemoryItems from './AssistantMemoryItems.vue'
 import AssistantMemoryTidies from './AssistantMemoryTidies.vue'
@@ -73,9 +75,19 @@ const drafts = ref({ ask: '', allow: '' })
 function add(list: 'ask' | 'allow') {
   const text = drafts.value[list].trim()
   if (!text) return
+  adding.value = list
   emit('addItem', list, text)
-  drafts.value[list] = ''
 }
+// 存上了才清空输入框；没存上，打的字还在。
+const adding = ref<'ask' | 'allow' | null>(null)
+watch(
+  () => props.saving,
+  (now, before) => {
+    if (!before || now || !adding.value) return
+    if (!props.error) drafts.value[adding.value] = ''
+    adding.value = null
+  }
+)
 
 const clearing = ref(false)
 
@@ -139,7 +151,16 @@ function openForm(routine: AssistantRoutine | null) {
     once: routine?.once ?? false,
   }
   form.value = { routine }
+  openedDraft = JSON.stringify(draft.value)
 }
+/** 打开时的那张表：填的东西和它不一样，才算改过。 */
+let openedDraft = ''
+useUnsavedChanges(
+  () =>
+    !!drafts.value.ask.trim() ||
+    !!drafts.value.allow.trim() ||
+    (!!form.value && JSON.stringify(draft.value) !== openedDraft)
+)
 
 /** What the frequency needs to be one unambiguous moment: hourly names its
  *  minute, weekly its weekdays, monthly its day, once its moment. Empty of
@@ -556,16 +577,7 @@ function last(r: AssistantRoutine): string {
                       : t('account.assistant.routines.pause')
                   }}
                 </BaseButton>
-                <BaseButton
-                  v-if="r.once"
-                  kind="ghost"
-                  size="sm"
-                  :disabled="saving"
-                  @click="emit('routine', r.id, 'delete')"
-                >
-                  {{ t('account.assistant.routines.cancel') }}
-                </BaseButton>
-                <BaseButton v-else kind="ghost" size="sm" :disabled="saving" @click="deleting = r">
+                <BaseButton kind="ghost" size="sm" :disabled="saving" @click="deleting = r">
                   {{ t('account.assistant.routines.delete') }}
                 </BaseButton>
               </div>

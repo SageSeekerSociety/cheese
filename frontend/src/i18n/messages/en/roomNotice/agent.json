@@ -192,7 +192,7 @@
   "conversationNotCarriedTooLarge": "{agent} now runs on another computer. Its earlier conversation was too long to bring along, so it starts a new one. Every earlier message is still here, and it reads them itself",
   "conversationNotCarriedReopened": "After reopening, {agent} could not pick up its earlier conversation, so it starts a new one. Every earlier message is still here, and it reads them itself",
   "actedByTeammate": "{agent} on behalf of {person}",
-  "turnFailedLoginExpired": "This turn did not finish: the Claude login it runs on has expired. Sign in again and it carries on by itself; there is no need to resend the message.",
+  "turnFailedLoginExpired": "This wasn't finished: the Claude account it runs on has an expired login. Sign in again, then tell it to continue in the channel",
   "connectorUpdatingTitle": "Cheese is updating on the computer",
   "connectorUpdating": "Nothing started: Cheese on this computer is still updating.",
   "connectorUpdatingDetail": "Retry once it has finished. If it never finishes, reopen the desktop app on that computer, or run cheesehost link connect again."

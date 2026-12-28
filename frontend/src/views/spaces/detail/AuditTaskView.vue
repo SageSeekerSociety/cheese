@@ -32,9 +32,10 @@
         :key="task.id"
         :task="task"
         :open="expandedTaskId === task.id"
+        :busy="reviewing.includes(task.id)"
         @toggle="toggleExpand(task.id)"
-        @approve="emit('approve', task.id)"
-        @reject="emit('reject', task.id)"
+        @approve="emit('approve', task)"
+        @reject="emit('reject', task)"
       />
     </infinite-scroll>
   </div>
@@ -43,7 +44,7 @@
 <script setup lang="ts">
 // 待审核题目这一页的画面：列表、展开、通过/驳回。读数和写回都归页面 `AuditTask.vue`
 // （场景规则见 docs/manual/dev/scenes.md）。展开哪一行是这一页自己的画面状态，
-// 留在画面里；通过/驳回只把题目 id 发出去。
+// 留在画面里；通过/驳回只把那一道题发出去。
 import type { Task } from '@/types'
 
 import { ref } from 'vue'
@@ -65,13 +66,15 @@ defineProps<{
   hasMore: boolean
   refreshing: boolean
   total: number
+  /** 正在交审核结果的那几道题的 id。 */
+  reviewing: number[]
 }>()
 
 const emit = defineEmits<{
   retry: []
   loadMore: []
-  approve: [taskId: number]
-  reject: [taskId: number]
+  approve: [task: Task]
+  reject: [task: Task]
 }>()
 
 const { t } = useI18n()

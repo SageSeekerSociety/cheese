@@ -113,7 +113,6 @@
     "failedRequests": "Failed requests",
     "configYaml": "Config snippet",
     "copy": "Copy",
-    "copied": "Copied",
     "configNote": "This model comes from the config file. It can only be changed in deploy/gateway/config.yaml, then the gateway is published.",
     "series": {
       "tokens": "tokens",

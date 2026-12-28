@@ -697,7 +697,7 @@ export const VIEW_ASSISTANT_ENTRIES: CatalogEntry[] = [
           tidies: [],
           rules: { ...ASSISTANT_RULES, askItems: [], allowItems: [] },
         },
-        expect: '还没有例行事务',
+        expect: '暂无例行事务',
       },
     ],
   },

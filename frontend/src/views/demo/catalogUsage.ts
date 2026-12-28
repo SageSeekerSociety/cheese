@@ -319,7 +319,7 @@ export const USAGE_ENTRIES: CatalogEntry[] = [
             },
           ],
           plans: [],
-          busy: false,
+          acting: null,
           error: null,
         },
         expect: '已确认付款或试用安排',
@@ -327,7 +327,7 @@ export const USAGE_ENTRIES: CatalogEntry[] = [
       {
         name: '暂无申请',
         note: '明确没有待处理申请。',
-        props: { requests: [], plans: [], busy: false, error: null },
+        props: { requests: [], plans: [], acting: null, error: null },
         expect: '暂无待处理申请',
       },
     ],

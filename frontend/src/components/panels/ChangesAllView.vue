@@ -7,7 +7,7 @@
 // 时叫它滚过去（`reveal`）。
 import type { FileSource, RoomTask, WorkspaceFile } from '../../cx_types'
 import type { FileDiff } from '../../lib/diff'
-import type { ReviewBundle } from '../../types/reviewComment'
+import type { ComposingAt, ReviewBundle } from '../../types/reviewComment'
 
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 
@@ -42,6 +42,9 @@ const props = defineProps<{
   /** 哪几段铺开着（路径）。归 `PanelChangesView`，理由同 `summaryAll`。 */
   expanded: Set<string>
 }>()
+
+/** 正在写的那一条批注：归 `PanelChangesView`，理由同 `summaryAll`。 */
+const composing = defineModel<ComposingAt | null>('composing', { default: null })
 
 const emit = defineEmits<{
   'select-file': [path: string]
@@ -231,6 +234,7 @@ async function pick(path: string) {
       </div>
       <ChangesDiffList
         ref="diffList"
+        v-model:composing="composing"
         :diffs="listDiffs"
         :review="props.review"
         :expanded="props.expanded"

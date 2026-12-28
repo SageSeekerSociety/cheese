@@ -244,6 +244,9 @@ export interface AgentFile {
   uploading: boolean
 }
 
+/** 面板输入框里还没发的字：面板收起、换固定或浮动都会重挂一次，字留在这里。 */
+export const agentDraft = ref('')
+
 /** 先传上去，下一个问题带上它们。浅的：传完按那一行本身找回它，行不能被换成代理。 */
 export const agentFiles = shallowRef<AgentFile[]>([])
 
@@ -303,9 +306,10 @@ export function removeAgentFile(index: number) {
   agentFiles.value = agentFiles.value.filter((_, i) => i !== index)
 }
 
-/** 换了一个人：面板收起，对话和待交的文件都不留。 */
+/** 换了一个人：面板收起，对话、没发的字和待交的文件都不留。 */
 export function resetAgent() {
   agentOpen.value = false
+  agentDraft.value = ''
   agentFiles.value = []
   agentSelection.value = null
   agentPicked.value = {}

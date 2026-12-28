@@ -55,8 +55,10 @@ vi.mock('@/api', async () => {
       diff: 'diff --git a/src/stack.c b/src/stack.c\n--- a/src/stack.c\n+++ b/src/stack.c\n@@ -1 +1,2 @@\n-int pop(void) { return 0; }\n+int pop(void) { return 1; }\n+// checked\n',
     })),
     listTaskTerminals: vi.fn(async () => ({ terminals: [] })),
+    closeTaskTerminal: vi.fn(async () => ({ closed: true })),
     getAgentControl: vi.fn(async () => ({ id: null, connected: false, tasks: {} })),
     getPreview: vi.fn(async () => null),
+    getProjectSite: vi.fn(async () => ({ can_publish: false, source_revision: null, candidates: [], site: null })),
     // 现场, below the centre.
     getTranscript: vi.fn(async () => ({ data: [], total: 0 })),
     // 搜索: the lines of the task's files holding the text, case ignored.
@@ -91,7 +93,7 @@ vi.mock('../CodeEditor.vue', () => ({
 import { EDITOR_BOTTOM, EDITOR_CENTRE } from '../work/workLayout'
 import WorkPanel from '../WorkPanel.vue'
 
-import { searchTaskFiles } from '@/api'
+import { listTaskTerminals, searchTaskFiles } from '@/api'
 
 const room = { id: 'topic-A', project_id: 'p1', title: '综合', status: 'active' } as Topic
 
@@ -116,6 +118,7 @@ beforeAll(() => {
 })
 beforeEach(() => {
   setLocale('zh-CN')
+  vi.mocked(listTaskTerminals).mockResolvedValue({ terminals: [] } as never)
   localStorage.clear()
   for (const cell of document.querySelectorAll('[data-cell]')) cell.remove()
 })
@@ -163,6 +166,9 @@ function mountTask(opts: { editor?: boolean; tab?: string } = {}) {
           props: ['changes'],
           setup: (p: { changes?: { openPath: { value: string | null } } }) => () =>
             h('p', `改动：${p.changes?.openPath.value ?? '全部'}`),
+        }),
+        TerminalHost: defineComponent({
+          setup: () => () => h('p', '终端的屏幕'),
         }),
       },
     },
@@ -457,5 +463,31 @@ describe("the 编辑器 form's centre is one row of tabs", () => {
     const overview = await centreTabs().findByRole('button', { name: '概览' })
     expect(overview.getAttribute('aria-current')).toBe('true')
     await waitFor(() => expect(visible(screen.queryByText('概览的内容'))).toBe(true))
+  })
+})
+
+describe('closing a terminal', () => {
+  /** A terminal on the page, with `program` in its foreground (null: at its prompt). */
+  async function openTerminal(program: string | null) {
+    vi.mocked(listTaskTerminals).mockResolvedValue({ terminals: [{ id: 'term-1', number: 1, program }] } as never)
+    mountTask({ editor: true })
+    await fireEvent.click(await screen.findByRole('button', { name: '终端 1' }))
+    await screen.findByText('终端的屏幕')
+  }
+
+  it('asks first while a program is running in it, and not at its prompt', async () => {
+    await openTerminal('vim')
+    await fireEvent.click(await screen.findByRole('button', { name: '关闭 终端 1' }))
+    const box = within(await screen.findByRole('alertdialog'))
+    expect(box.getByText(/vim/)).toBeTruthy()
+    expect(screen.getByText('终端的屏幕')).toBeTruthy()
+    await fireEvent.click(box.getByRole('button', { name: '关闭终端' }))
+    await waitFor(() => expect(screen.queryByText('终端的屏幕')).toBeNull())
+  })
+
+  it('closes at once at its prompt', async () => {
+    await openTerminal(null)
+    await fireEvent.click(await screen.findByRole('button', { name: '关闭 终端 1' }))
+    await waitFor(() => expect(screen.queryByText('终端的屏幕')).toBeNull())
   })
 })

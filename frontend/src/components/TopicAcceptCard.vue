@@ -32,7 +32,7 @@
 // 审阅本来就在那边看。
 import type { CardPhase } from '@/lib/topicState'
 
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import { injectAcceptCard, useAcceptCard } from '@/composables/useAcceptCard'
 import { vGuideAnchor } from '@/composables/useGuideAnchors'
@@ -41,6 +41,7 @@ import AcceptDeliveringFace from '@/components/accept/AcceptDeliveringFace.vue'
 import AcceptDockBar from '@/components/accept/AcceptDockBar.vue'
 import AcceptGateFace from '@/components/accept/AcceptGateFace.vue'
 import AcceptRejectForm from '@/components/accept/AcceptRejectForm.vue'
+import ConfirmDialog from '@/components/base/ConfirmDialog.vue'
 import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 
@@ -88,6 +89,7 @@ const {
   showRejectInput,
   rejectNote,
   onAcceptCard,
+  revokeVisible,
   onRevokeCard,
   onRejectCard,
   agentName,
@@ -122,6 +124,8 @@ watch([loaded, phase], () => {
   if (loaded.value) emit('phase', phase.value)
 })
 
+const settled = computed(() => !pendingCard.value && !gateCard.value && !deliveringCard.value && !!acceptedCard.value)
+
 const rejecting = computed(() => !!pendingCard.value && showRejectInput.value)
 watch(rejecting, (on) => emit('rejecting', on), { immediate: true })
 
@@ -131,6 +135,13 @@ watch(rejecting, (on) => emit('rejecting', on), { immediate: true })
 // 重写而过时）。判断和横条画按钮读同一条：`!gateCard && decisionOpen`；手机上这一条
 // 只放「审阅」（决定在「改动」页底部），那也不算。
 const decideShown = computed(() => !gateCard.value && decisionOpen.value && !props.reviewButton)
+
+// 撤回清掉的那条采纳记录找不回来，所以先问一句。
+const askRevoke = ref(false)
+async function revoke() {
+  await onRevokeCard()
+  askRevoke.value = false
+}
 
 function cancelReject() {
   showRejectInput.value = false
@@ -193,7 +204,8 @@ defineExpose({ reload: card.reload })
               :busy="acceptBusy"
               :review-button="!!pendingCard && !gateCard && reviewButton"
               :review-alongside="!!pendingCard && !gateCard && reviewAlongside"
-              :revoke="!pendingCard && !gateCard && !deliveringCard && !!acceptedCard"
+              :settled="settled"
+              :revoke="settled && revokeVisible"
               :expandable="!!(gateCard || deliveringCard)"
               :expanded="expanded"
               :aside="unsent"
@@ -201,9 +213,19 @@ defineExpose({ reload: card.reload })
               @toggle="expanded = !expanded"
               @accept="onAcceptCard"
               @reject="showRejectInput = true"
-              @revoke="onRevokeCard"
+              @revoke="askRevoke = true"
             />
           </FoldTransition>
+          <ConfirmDialog
+            v-model="askRevoke"
+            :title="t('work.room.accept.revokeTitle')"
+            :confirm-label="t('work.room.accept.revoke')"
+            danger
+            :loading="acceptBusy"
+            @confirm="revoke"
+          >
+            {{ t('work.room.accept.revokeBody') }}
+          </ConfirmDialog>
         </div>
       </div>
     </div>

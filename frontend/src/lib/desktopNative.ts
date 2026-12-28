@@ -5,7 +5,8 @@
 // file dragged in from outside lands only where the page takes files.
 // What a person reads or writes stays as it is in a browser: what they type,
 // messages, documents, code and file previews keep their selection and the
-// system's menu with Copy on it. In a browser none of this runs.
+// system's menu with Copy on it. In a browser only the last of these holds: a
+// file let go beside the drop zone must not replace the page there either.
 //
 // The page decides this, not the app (desktop/): the list below names this
 // frontend's own surfaces and changes with them, and the page is current as
@@ -57,26 +58,31 @@ ${SELECTABLE.map((s) => `:root[data-desktop-app] ${s}`).join(',\n')} { -webkit-u
 const DRAGGABLE = [...SELECTABLE, '[draggable="true"]'].join(', ')
 const KEEPS_MENU = SELECTABLE.join(', ')
 
-// A file dragged in from Finder and let go anywhere the page does not take
-// files: with the app's own drag-and-drop handler off (desktop/src-tauri,
-// main.rs), WebKit's default for that drop is to open the file in place of the
-// page, and an app window has no Back to return from it. A drop zone that takes
-// files cancels the event itself (the composer, the library, the welcome page;
-// the doc editor cancels its dragover), so whatever reaches the document still
-// uncancelled had no taker and is refused here.
-function carriesFiles(event: DragEvent): boolean {
-  return !!event.dataTransfer?.types.includes('Files')
+// A file dragged in from outside and let go anywhere the page does not take
+// files: the browser's default for that drop is to open the file in place of the
+// page (in the desktop app too, whose own drag-and-drop handler is off,
+// desktop/src-tauri, main.rs), and whatever was being typed goes with it. A drop
+// zone that takes files cancels the event itself (the conversation, the library,
+// the welcome page; the doc editor cancels its dragover), and a file input takes
+// a drop natively; whatever else reaches the document uncancelled had no taker
+// and is refused here.
+function strayFile(event: DragEvent): boolean {
+  return (
+    !event.defaultPrevented &&
+    !!event.dataTransfer?.types.includes('Files') &&
+    !within(event.target, 'input[type="file"]')
+  )
 }
 
 function refuseStrayFileDrops(): void {
   document.addEventListener('dragover', (event) => {
-    if (event.defaultPrevented || !carriesFiles(event)) return
+    if (!strayFile(event)) return
     event.preventDefault()
     // The cursor says the file will not go here, rather than a copy badge.
     event.dataTransfer!.dropEffect = 'none'
   })
   document.addEventListener('drop', (event) => {
-    if (!event.defaultPrevented && carriesFiles(event)) event.preventDefault()
+    if (strayFile(event)) event.preventDefault()
   })
 }
 
@@ -85,8 +91,9 @@ function within(target: EventTarget | null, selector: string): boolean {
   return !!element?.closest(selector)
 }
 
-/** Makes the frame behave as an app's in the desktop app; does nothing in a browser. */
+/** Makes the frame behave as an app's in the desktop app; in a browser it only refuses stray file drops. */
 export function behaveAsDesktopApp(): void {
+  refuseStrayFileDrops()
   if (!inDesktopApp()) return
   document.documentElement.dataset.desktopApp = ''
   const style = document.createElement('style')
@@ -95,7 +102,6 @@ export function behaveAsDesktopApp(): void {
   document.addEventListener('dragstart', (event) => {
     if (!within(event.target, DRAGGABLE)) event.preventDefault()
   })
-  refuseStrayFileDrops()
   // A development build (`pnpm tauri dev` against the dev server) keeps the
   // menu everywhere, since Inspect Element is on it.
   if (import.meta.env.DEV) return

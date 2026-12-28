@@ -106,4 +106,6 @@ export interface PreviewViewProps {
   showHistory: boolean
   /** 这间房的队友叫什么：预览连不上时那句话请它去查（项目可以给它改名）。 */
   agentName?: string
+  /** 项目有网站可说：顶栏上给「发布网站」。 */
+  siteOffered?: boolean
 }

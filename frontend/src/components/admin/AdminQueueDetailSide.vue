@@ -78,7 +78,7 @@ const summary = computed(() => {
   if (!item) return ''
   return [
     status.value.label,
-    item.assignee_handle ?? t('feedback.queueDetail.unassigned'),
+    item.assignee_name ?? item.assignee_handle ?? t('feedback.queueDetail.unassigned'),
     priority.value ? t('feedback.queueDetail.priorityValue', { label: priority.value.label }) : '',
   ]
     .filter(Boolean)
@@ -210,11 +210,12 @@ defineExpose({ focusAssignee })
           <span class="qdet__fact-value">
             <FeedbackAuthorAvatar
               :handle="item.author_handle"
+              :name="item.author_name ?? undefined"
               :is-agent="item.author_is_agent"
               :avatar-id="item.author_avatar_id"
               :size="20"
             />
-            {{ item.author_handle }}
+            {{ item.author_name || item.author_handle }}
           </span>
         </div>
         <div class="qdet__fact">

@@ -23,7 +23,7 @@
     "title": "Your project",
     "members": "Members",
     "about": "Knows that",
-    "hint": "Each answer adds to this card. The project is made only when you confirm on the last step.",
+    "hint": "Each answer adds to this card.",
     "nameFallback": "{name}'s project",
     "aboutSep": ", ",
     "aboutLine": "{name}: {about}"
@@ -32,9 +32,11 @@
   "back": "Back",
   "skipAll": "Skip the guide",
   "exit": "Leave the guide",
-  "finishing": "Creating…",
+  "finishing": "Opening…",
   "failed": "The project was not created: {reason}",
   "failedRetry": "The project was not created. Try again later",
+  "enterFailed": "Couldn't open the Starters space: {reason}",
+  "enterFailedRetry": "Couldn't open the Starters space. Try again later",
   "tour": {
     "aria": "Interface tour",
     "next": "Next",
@@ -49,7 +51,8 @@
   "guide": {
     "send": {
       "title": "Hand off to {agent}",
-      "text": "Your first request is already in the box, starting with {'@'}{agent}. Fill in the rest and send it from here."
+      "text": "Your first task is in the message box. Finish it, then send it to {agent} here.",
+      "textWaiting": "Write the first thing you want done here, then send it to {agent}."
     },
     "reply": {
       "title": "{agent}'s reply",

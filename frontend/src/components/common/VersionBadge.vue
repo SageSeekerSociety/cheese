@@ -14,29 +14,21 @@
     @click="copySha"
   >
     <span class="version-badge__dot" />
-    {{ copied ? t('navigation.copy.done') : version.short }}
+    {{ version.short }}
   </button>
 </template>
 
 <script setup lang="ts">
 import type { AppVersion } from '@/api'
 
-import { ref } from 'vue'
-
 import { t } from '@/i18n'
+import { copyText } from '@/lib/copy'
 
 const props = defineProps<{ version: AppVersion | null }>()
-const copied = ref(false)
 
 async function copySha() {
   if (!props.version?.sha) return
-  try {
-    await navigator.clipboard.writeText(props.version.sha)
-    copied.value = true
-    window.setTimeout(() => (copied.value = false), 1200)
-  } catch {
-    // clipboard blocked — the title tooltip still shows the full sha
-  }
+  await copyText(props.version.sha, t('navigation.copy.done'))
 }
 </script>
 

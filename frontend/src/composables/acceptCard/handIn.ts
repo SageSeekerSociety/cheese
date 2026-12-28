@@ -10,6 +10,7 @@ import { computed, ref, watch } from 'vue'
 import { draftHandIn, getHandInPanel, getHandInStanding, handIn } from '@/api'
 import { t } from '@/i18n'
 import { acceptOffered, handInAction, noteHandedIn, savedRecently, submitsAndAdopts } from '@/lib/handIn'
+import { readDraft, writeDraft } from '@/lib/keptDrafts'
 
 export interface HandInHost {
   taskId: () => string | null | undefined
@@ -18,6 +19,8 @@ export interface HandInHost {
   waiting: () => boolean
   /** 看的人能改这件任务的文件：给不给提交按钮。 */
   mayHandIn: () => boolean
+  /** 能审阅的人（handle）：只有一位时不用选。 */
+  reviewers?: () => string[]
   /** 交上去之后：卡重读。 */
   onHandedIn: () => Promise<void> | void
   reportError: (error: unknown, fallback: string) => void
@@ -61,18 +64,27 @@ export function useHandIn(host: HandInHost) {
   const reviewer = ref<string | null>(null)
   const drafting = ref(false)
   const submitting = ref(false)
-  // 人动过的那一格，起草回来时不再盖掉。
+  // 人动过的那一格，起草回来时不再盖掉。写的字按任务留着（`lib/keptDrafts`）：关掉面板、
+  // 去别处看一眼再打开还在，提交成功才清。
   let subjectTouched = false
   let bodyTouched = false
   let opened = 0
 
+  const draftKey = (task: string, field: 'subject' | 'body') => `hand-in-${field}:${task}`
+  function keep(field: 'subject' | 'body', value: string) {
+    const task = host.taskId()
+    if (task) writeDraft(draftKey(task, field), value)
+  }
+
   function touchSubject(value: string) {
     subjectTouched = true
     subject.value = value
+    keep('subject', value)
   }
   function touchBody(value: string) {
     bodyTouched = true
     body.value = value
+    keep('body', value)
   }
 
   async function openPanel() {
@@ -81,17 +93,19 @@ export function useHandIn(host: HandInHost) {
     const seq = ++opened
     open.value = true
     files.value = null
-    subject.value = ''
-    body.value = ''
+    subject.value = readDraft(draftKey(task, 'subject'))
+    body.value = readDraft(draftKey(task, 'body'))
     reviewer.value = null
-    subjectTouched = bodyTouched = false
+    subjectTouched = !!subject.value
+    bodyTouched = !!body.value
     again.value = host.waiting()
     try {
       const panel = await getHandInPanel(task)
       if (seq !== opened) return
       files.value = panel.files
       again.value = panel.again
-      reviewer.value = panel.reviewers[0] ?? null
+      const people = host.reviewers?.() ?? []
+      reviewer.value = panel.reviewers[0] ?? (people.length === 1 ? people[0] : null)
       if (panel.again) {
         // 再提交一版：卡上那一版的说明还在，照它改。
         if (!subjectTouched) subject.value = panel.subject ?? ''
@@ -104,6 +118,7 @@ export function useHandIn(host: HandInHost) {
       host.reportError(e, t('work.room.accept.handIn.loadFailed'))
       return
     }
+    if (subjectTouched && bodyTouched) return
     drafting.value = true
     try {
       const drafted = await draftHandIn(task)
@@ -137,6 +152,8 @@ export function useHandIn(host: HandInHost) {
         reviewer_handle: reviewer.value,
         accept: adopts.value,
       })
+      writeDraft(draftKey(task, 'subject'), '')
+      writeDraft(draftKey(task, 'body'), '')
       noteHandedIn(task)
       standing.value = false
       closePanel()

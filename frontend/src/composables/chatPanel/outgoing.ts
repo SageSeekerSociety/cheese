@@ -13,8 +13,32 @@ import type { useChatPaging } from '../useChatPaging'
 
 import { ApiError, attachmentRawUrl, downloadFile } from '../../api'
 import { postChatMessage } from '../../api/messages'
-import { SendRefused, useOutbox } from '../../components/room/composables/useOutbox'
+import { type Delivery, SendRefused, useOutbox } from '../../components/room/composables/useOutbox'
 import { outgoingMessageBody } from '../../lib/outgoingMessage'
+
+import { t } from '@/i18n'
+import { toast } from '@/lib/toast'
+
+/** 后端的错误名：发的人以为交给了队友，送到时已经不交给了。 */
+const ADDRESSING_CHANGED = 'AddressingChanged'
+
+/** 一条怎么送到：不认屏幕，人切走之后发件箱还在用它。 */
+const delivery: Delivery = {
+  send: (place, item, signal) =>
+    postChatMessage(place, outgoingMessageBody(item), signal).catch((error: unknown) => {
+      // 4xx 是后端说了「不」（没权限、房间已归档、内容不合法）；408/429 和别的失败
+      // 都是这一刻的事，发件箱会带同一个 id 再试。
+      if (
+        error instanceof ApiError &&
+        (error.code === ADDRESSING_CHANGED ||
+          (error.status >= 400 && error.status < 500 && ![408, 429].includes(error.status)))
+      ) {
+        throw new SendRefused(error.message, error.code, error.data)
+      }
+      throw error
+    }),
+  refusedUnseen: (reason) => void toast.error(t('work.room.outbox.failed', { reason })),
+}
 
 /** 发件箱、发送、回复，和附件的下载。 */
 export function usePanelOutgoing(deps: {
@@ -72,46 +96,40 @@ export function usePanelOutgoing(deps: {
     outbox,
     enqueue,
     flush: flushOutbox,
-    settle: settleOutbox,
+    settle,
     retry: retrySend,
     drop: dropSend,
-    pause: pauseOutbox,
-  } = useOutbox({
-    send: (item, signal) => {
-      const room = deps.place()
-      if (!room) return Promise.reject(new DOMException('no room', 'AbortError'))
-      const body = outgoingMessageBody(item)
-      return postChatMessage(room.id, body, signal).catch((error: unknown) => {
-        // 发的人看到的是「交给」队友，送到时已经不交给了（打字时任务关了）：这条没发。它从
-        // 发件箱回到输入框——原文、回复对象、附件都在——输入框就地问一句交给谁。
-        if (error instanceof ApiError && error.code === 'AddressingChanged') {
-          deps.awaitingReply.value = false
-          deps.composer().editSend(item)
-          deps.composer().composerRef.value?.askRecipient?.((error.data as Addressing | undefined) ?? null)
-          throw new SendRefused(error.message)
-        }
-        // 4xx 是后端说了「不」（没权限、房间已归档、内容不合法）；408/429 和别的失败
-        // 都是这一刻的事，发件箱会带同一个 id 再试。
-        if (
-          error instanceof ApiError &&
-          error.status >= 400 &&
-          error.status < 500 &&
-          ![408, 429].includes(error.status)
-        ) {
-          throw new SendRefused(error.message)
-        }
-        throw error
-      })
+  } = useOutbox(delivery, {
+    place: () => deps.place()?.id,
+    onRefused: (item, refusal) => {
+      if (refusal.code !== ADDRESSING_CHANGED) return false
+      // 发的人看到的是「交给」队友，送到时已经不交给了（打字时任务关了）：这条没发。它从
+      // 发件箱回到输入框——原文、回复对象、附件都在——输入框就地问一句交给谁。
+      deps.awaitingReply.value = false
+      deps.composer().editSend(item)
+      deps.composer().composerRef.value?.askRecipient?.((refusal.data as Addressing | undefined) ?? null)
+      return true
     },
     onDelivered: (block, dimmed) => {
-      // 切走之后才回来的那一条属于上一个房间：它在那边的历史里，不画在这里。
-      if (block.conversation_id !== deps.place()?.id) return
       deps.onPosted?.(block)
       if (dimmed) deps.delivered().add(block.id)
       deps.pushBlock(block)
       deps.autoScroll()
     },
   })
+
+  /** 落库的那条到了：发件箱里的那条收尾；刷新前打出去、已经并回输入框的，从输入框里拿掉。 */
+  function settleOutbox(block: Block): 'dimmed' | 'fast' | false {
+    const settled = settle(block)
+    if (!settled) deps.composer().settleReturned(block)
+    return settled
+  }
+
+  /** 排进发件箱，并记下它是刚打出去的（时间线上那一下入场动画认它）。 */
+  function post(message: Parameters<typeof enqueue>[0]) {
+    const clientId = enqueue(message)
+    if (clientId) deps.sentNow().add(clientId)
+  }
 
   function send(
     content: string,
@@ -126,15 +144,8 @@ export function usePanelOutgoing(deps: {
     if (!trimmed && !atts) return false
     deps.errorMsg.value = null
     deps.paging().backToNewest()
-    deps.sentNow().add(
-      enqueue({
-        content: trimmed,
-        replyTo: deps.composer().replyTarget.value?.id ?? undefined,
-        atts,
-        quotedContext,
-        expectsAgent,
-      })
-    )
+    const reply = deps.composer().replyTarget.value
+    post({ content: trimmed, replyTo: reply?.id, reply, atts, quotedContext, expectsAgent })
     deps.composer().clearReply()
     // Local acceptance starts the waiting indicator, before delivery — where the
     // answer comes.
@@ -149,7 +160,7 @@ export function usePanelOutgoing(deps: {
   function replyToQuestion(question: Block, text: string) {
     deps.errorMsg.value = null
     deps.paging().backToNewest()
-    deps.sentNow().add(enqueue({ content: text, replyTo: question.id }))
+    post({ content: text, replyTo: question.id, reply: question })
     deps.awaitingReply.value = true
     deps.scrollToBottom()
   }
@@ -160,7 +171,6 @@ export function usePanelOutgoing(deps: {
     settleOutbox,
     retrySend,
     dropSend,
-    pauseOutbox,
     send,
     replyToQuestion,
     parentOf,

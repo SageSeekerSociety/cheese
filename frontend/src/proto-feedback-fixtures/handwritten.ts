@@ -231,6 +231,7 @@ export const HANDWRITTEN: FeedbackDetail[] = [
       {
         id: 'n-1',
         author_handle: 'andy',
+        author_name: 'andy',
         author_avatar_id: avatarOf('andy'),
         body: '先别公开：里面可能带着别的项目的数据量信息。等定位完再看要不要合并回普通条目。',
         created_at: ago(1400),
@@ -360,6 +361,7 @@ export const HANDWRITTEN: FeedbackDetail[] = [
       {
         id: 'n-2',
         author_handle: 'andy',
+        author_name: 'andy',
         author_avatar_id: avatarOf('andy'),
         body: '改成 0700；已经在跑的机器要出一条修好的命令，不能只改安装脚本。',
         created_at: ago(300),

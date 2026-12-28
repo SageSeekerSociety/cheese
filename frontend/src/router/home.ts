@@ -48,6 +48,25 @@ async function awayFromMarketingInApp(): Promise<RouteLocationRaw | true> {
   return inDesktopApp() ? { name: 'HomeDefault' } : true
 }
 
+const sidebar = () => import('@/views/home/HomeSidebar.vue')
+
+/**
+ * 首页那一格点开就是这一页：等你处理的事，加上提到你、回复你的动态。
+ *
+ * 单独一条，不挂在下面的 `Home` 底下：外框只保活它自己直接画的那一层（layouts/AppShell 的
+ * `keptAlivePages`），挂在 `Home` 里会跟着 `Home` 一起卸掉，回来就停不到原来那一行。
+ */
+export const inbox: RouteRecordRaw = {
+  name: 'inbox',
+  path: '/inbox',
+  components: { default: () => import('@/views/InboxView.vue'), sidebar },
+  meta: {
+    titleKey: 'navigation.inbox',
+    isFullPage: true,
+    palette: { label: 'navigation.inbox', icon: 'mdi-inbox-outline' },
+  },
+}
+
 export default {
   path: '/',
   name: 'Home',
@@ -55,7 +74,7 @@ export default {
     // 桌面上左边是首页侧栏（待办、团队、空间）；手机上没有侧栏，同一份目录是底栏
     // 「首页」那一格的整页（HomeHub）。
     default: () => import('@/layouts/home/Home.vue'),
-    sidebar: () => import('@/views/home/HomeSidebar.vue'),
+    sidebar,
   },
   children: [
     {
@@ -113,17 +132,6 @@ export default {
       },
       beforeEnter: awayFromMarketingInApp,
       component: () => import('@/views/home/Download.vue'),
-    },
-    {
-      // 首页那一格点开就是这一页：等你处理的事，加上提到你、回复你的动态。
-      name: 'inbox',
-      path: 'inbox',
-      component: () => import('@/views/InboxView.vue'),
-      meta: {
-        titleKey: 'navigation.inbox',
-        isFullPage: true,
-        palette: { label: 'navigation.inbox', icon: 'mdi-inbox-outline' },
-      },
     },
     {
       // 手机底栏「首页」那一格：团队和空间的目录。桌面上这份目录常驻在侧栏里。

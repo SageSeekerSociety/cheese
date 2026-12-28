@@ -111,7 +111,25 @@ export function useProjectMcpSettings(projectId: () => string, options: UseProje
     }
   }
 
+  /** 断开、清除、删除都找不回来（要重新授权或重填），先问一句。答的时候换了项目就不算数。 */
+  async function sure(body: string, title: string, confirmLabel: string): Promise<boolean> {
+    const project = projectId()
+    const confirmed = await dialog
+      .confirm(body, { title, confirmLabel, danger: true })
+      .wait()
+      .catch(() => false)
+    return confirmed && projectId() === project
+  }
+
   async function disconnect(server: McpServer) {
+    if (
+      !(await sure(
+        t('work.mcp.confirm.disconnectBody', { agent: agentName() }),
+        t('work.mcp.confirm.disconnectTitle', { name: server.name }),
+        t('work.mcp.action.disconnect')
+      ))
+    )
+      return
     const current = ++actionGeneration
     busy.value = server.name
     try {
@@ -142,6 +160,14 @@ export function useProjectMcpSettings(projectId: () => string, options: UseProje
   }
 
   async function clear(name: string) {
+    if (
+      !(await sure(
+        t('work.mcp.confirm.clearBody'),
+        t('work.mcp.confirm.clearTitle', { name }),
+        t('work.mcp.action.clear')
+      ))
+    )
+      return
     const current = ++actionGeneration
     busy.value = name
     try {
@@ -193,20 +219,18 @@ export function useProjectMcpSettings(projectId: () => string, options: UseProje
   }
 
   async function remove(server: McpServer) {
-    const project = projectId()
-    const confirmed = await dialog
-      .confirm(t('work.mcp.confirm.removeBody', { agent: agentName() }), {
-        title: t('work.mcp.confirm.removeTitle', { name: server.name }),
-        confirmLabel: t('work.mcp.confirm.remove'),
-        danger: true,
-      })
-      .wait()
-      .catch(() => false)
-    if (!confirmed || projectId() !== project) return
+    if (
+      !(await sure(
+        t('work.mcp.confirm.removeBody', { agent: agentName() }),
+        t('work.mcp.confirm.removeTitle', { name: server.name }),
+        t('work.mcp.confirm.remove')
+      ))
+    )
+      return
     const current = ++actionGeneration
     busy.value = server.name
     try {
-      await removeMcpServer(project, server.name)
+      await removeMcpServer(projectId(), server.name)
       if (current === actionGeneration) await load()
     } catch (e) {
       if (current === actionGeneration) fail(e, t('work.mcp.removeFailed'))

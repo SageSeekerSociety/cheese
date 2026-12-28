@@ -2,6 +2,8 @@
   "accept": "通过",
   "autoPart": "额度用量（自动）",
   "cancelReview": "撤销评审",
+  "cancelReviewTitle": "撤销这份评审？",
+  "cancelReviewBody": "写下的分数和评论会删掉，这一版回到待评审。",
   "comment": "评论",
   "creditsUnit": "额度",
   "editReview": "修改评审",

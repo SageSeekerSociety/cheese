@@ -52,11 +52,14 @@ export function useTaskParticipation(taskDataModule: ReturnType<typeof useTaskDa
 
   // 处理参与任务逻辑
   const onJoinTaskClicked = () => {
-    if (taskData.value?.submitterType === 'TEAM') {
-      events.emit('team-selection-dialog-open', true)
-    } else {
+    if (taskData.value?.submitterType !== 'TEAM') {
       events.emit('verify-dialog-open', true)
+      return
     }
+    // 只有一个团队能参与就不用选：直接到确认那一步，那里写明是哪个团队。
+    const eligible = (taskData.value.participationEligibility?.teams ?? []).filter((it) => it.eligibility.eligible)
+    if (eligible.length === 1) events.emit('select-team', eligible[0].team.id)
+    else events.emit('team-selection-dialog-open', true)
   }
 
   /** 领取、申请、开始做的请求在路上：页头那颗按钮转圈、点不动，确认框的主按钮也一样。 */
@@ -65,9 +68,9 @@ export function useTaskParticipation(taskDataModule: ReturnType<typeof useTaskDa
   /** 一次领取请求：成了返回开出来的项目（申请制的题是 null），没成返回对人说的那句原因。
    *  确认框等它回来才决定关不关：没成就留着，填的字还在，原因写在框里。 */
   const runJoin = async (
-    send: () => Promise<{ project: { id: string } | null }>,
+    send: () => Promise<{ project: StartedProject | null }>,
     fallback: string
-  ): Promise<{ project: { id: string } | null } | string> => {
+  ): Promise<{ project: StartedProject | null } | string> => {
     if (joining.value) return fallback
     joining.value = true
     events.emit('join-state', { busy: true, error: '' })
@@ -206,6 +209,8 @@ export function useTaskParticipation(taskDataModule: ReturnType<typeof useTaskDa
         const confirmed = await dialogs
           .confirm(t('tasks.participation.leaveTeamConfirm', { name: joinedTeams[0].name }), {
             title: t('tasks.participation.leaveConfirmTitle'),
+            confirmLabel: t('tasks.participation.leave'),
+            danger: true,
           })
           .wait()
 
@@ -219,6 +224,8 @@ export function useTaskParticipation(taskDataModule: ReturnType<typeof useTaskDa
       const confirmed = await dialogs
         .confirm(t('tasks.participation.leaveConfirm'), {
           title: t('tasks.participation.leaveConfirmTitle'),
+          confirmLabel: t('tasks.participation.leave'),
+          danger: true,
         })
         .wait()
 

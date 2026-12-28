@@ -11,7 +11,7 @@
 //
 // 它不自己滚：外面那一列（顶部还有这次交付的情况）一起滚，所以段头里的位置由外面问
 // （`scrollTo`）。
-import type { ReviewBundle, ReviewComment, ReviewWriteResult } from '@/types/reviewComment'
+import type { ComposingAt, ReviewBundle, ReviewComment, ReviewWriteResult } from '@/types/reviewComment'
 import type { FileDiff } from '../../lib/diff'
 
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
@@ -28,6 +28,7 @@ import FoldChevron from '@/components/motion/FoldChevron.vue'
 import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 import { whenIdle } from '@/lib/idle'
+import { readDraft, writeDraft } from '@/lib/keptDrafts'
 
 const props = withDefaults(
   defineProps<{
@@ -50,8 +51,9 @@ const emit = defineEmits<{
 }>()
 
 // ---- 批注：挂在它说的那几行下面。 ----
-// 正在写的那一条：哪个文件、哪几行、那几行现在的字。
-const composing = ref<{ path: string; start: number; end: number; text: string } | null>(null)
+// 正在写的那一条：哪个文件、哪几行、那几行现在的字。由 `PanelChangesView` 记着，理由同
+// `expanded`：打开一份文件再返回，写到一半的框还开着。
+const composing = defineModel<ComposingAt | null>('composing', { default: null })
 
 /** 这一条该挂在哪一行下面：未发送的按写的时候那几行的末行，送出过的按那几行在这一版里
  *  的位置；那几行已经不在了是 null。 */
@@ -92,8 +94,19 @@ function atHead(path: string) {
 function where(c: ReviewComment) {
   return placeLabel(c)
 }
+const draftKey = (at: ComposingAt) =>
+  props.review?.scope ? `review-comment:${props.review.scope}:${at.path}:${at.start}-${at.end}` : null
 function onPick(path: string, start: number, end: number, text: string) {
-  composing.value = { path, start, end, text }
+  const was = composing.value
+  const at = { path, start, end, text }
+  // 按住 Shift 把选中的几行拉长或收短：写的还是同一条，字跟着过去。
+  const from = was && draftKey(was)
+  const to = draftKey(at)
+  if (from && to && from !== to && was.path === path && (was.start === start || was.end === end) && !readDraft(to)) {
+    writeDraft(to, readDraft(from))
+    writeDraft(from, '')
+  }
+  composing.value = at
 }
 // 写、改、删都等服务器答应了才收框（见 `ReviewCommentBox`）；没有批注可写时不会走到这里。
 const unavailable = async () => t('work.room.review.saveFailed')
@@ -294,6 +307,8 @@ defineExpose({ scrollTo })
             />
             <ReviewCommentBox
               v-if="composing && composing.path === d.path && composing.end === line"
+              :key="`${composing.start}-${composing.end}`"
+              :draft-key="draftKey(composing)"
               :line-text="composing.text"
               :submit-label="t('work.room.review.add')"
               :busy="review?.busy"

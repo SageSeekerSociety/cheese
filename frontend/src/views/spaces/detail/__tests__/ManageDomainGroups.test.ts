@@ -17,15 +17,15 @@ import { z } from 'zod'
 
 const domainSchema = z
   .string()
-  .min(1, { message: '请输入有效的域名格式' })
+  .min(1, { message: '域名格式不对，例如 example.edu.cn' })
   .refine((v) => !v.includes('@') && !v.includes(' ') && v.includes('.'), {
-    message: '请输入有效的域名格式',
+    message: '域名格式不对，例如 example.edu.cn',
   })
 
 const formSchema = z.object({
   name: z.string().min(1, { message: '域名组名称不能为空' }),
   description: z.string().nullable().optional(),
-  domains: z.array(domainSchema).min(1, { message: '请输入有效的域名格式' }),
+  domains: z.array(domainSchema).min(1, { message: '域名格式不对，例如 example.edu.cn' }),
 })
 
 // ---------------------------------------------------------------------------

@@ -41,6 +41,7 @@ import {
 } from './shapes'
 
 import { t } from '@/i18n'
+import { copyText } from '@/lib/copy'
 
 // ---- Code: highlighted the way the editor highlights it
 
@@ -63,8 +64,6 @@ function hastToDom(nodes: Hast[], into: Node): void {
     }
   }
 }
-
-const COPIED_MS = 1500
 
 /** A code block with its corner controls: a line-wrap toggle and a 复制 button.
  *
@@ -93,15 +92,7 @@ function withCopy(pre: HTMLElement): HTMLElement {
   copy.type = 'button'
   copy.className = 'md-code-btn'
   copy.textContent = t('work.room.message.copy')
-  copy.addEventListener('click', () => {
-    navigator.clipboard.writeText(pre.textContent ?? '').then(
-      () => {
-        copy.textContent = t('work.room.message.copied')
-        setTimeout(() => (copy.textContent = t('work.room.message.copy')), COPIED_MS)
-      },
-      () => {}
-    )
-  })
+  copy.addEventListener('click', () => void copyText(pre.textContent ?? '', t('work.room.message.copied')))
   bar.append(wrap, copy)
   box.append(bar, pre)
   return box

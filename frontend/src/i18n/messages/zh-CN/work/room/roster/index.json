@@ -6,7 +6,7 @@
   "count": "{count} 位",
   "creator": "管理者",
   "empty": "暂无成员",
-  "failed": "操作失败",
+  "failed": "未能更新频道成员，稍后重试",
   "listSeparator": "、",
   "loadFailed": "成员加载失败",
   "managerHint": "在项目设置的频道表里更换",

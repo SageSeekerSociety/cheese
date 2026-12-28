@@ -98,7 +98,8 @@ const emit = defineEmits<{
         </div>
       </Transition>
 
-      <BaseField :label="t('work.room.accept.handIn.reviewer')">
+      <!-- Nobody else could review it: the button already says it is adopted on submitting. -->
+      <BaseField v-if="reviewers.length > 1 || !adopts" :label="t('work.room.accept.handIn.reviewer')">
         <template #default="{ id }">
           <v-select
             :id="id"

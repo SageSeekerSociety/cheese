@@ -83,6 +83,7 @@ async function load() {
           submissionId: s.id,
           version: s.version,
           createdAt: s.createdAt,
+          stage: s.stage,
           review: s.review ?? undefined,
         })
       }

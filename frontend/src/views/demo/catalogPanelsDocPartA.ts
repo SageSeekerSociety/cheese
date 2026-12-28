@@ -161,7 +161,7 @@ export const DOC_PANEL_ENTRIES_A: CatalogEntry[] = [
           return t('catalog.panelDocOutline.s2.note')
         },
         props: { headings: DOC_HEADINGS_EMPTY },
-        expect: '这篇文档还没有标题',
+        expect: '暂无标题',
       },
     ],
   },

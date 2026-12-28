@@ -7,6 +7,7 @@ import type { WaitingAsk, WaitingItem, WaitingRun, WaitingWork } from '@/cx_type
 
 import { onScopeDispose, ref } from 'vue'
 
+import { usePageActive } from '@/composables/usePageActive'
 import { useProjectInvitationAnswer } from '@/composables/useProjectInvitationAnswer'
 import { useProjectTransferAnswer } from '@/composables/useProjectTransferAnswer'
 import { useTeamInvitationAnswer } from '@/composables/useTeamInvitationAnswer'
@@ -51,7 +52,18 @@ export function useWaitingList() {
 
   // 收件箱多了一行，多半是有一件事刚落到你手上（一道提问、一份待审阅、一条邀请）：那
   // 一行只负责把你叫回来，事情本身在这份清单里，所以当场重读。
-  onScopeDispose(onInboxChange(() => void load(true)))
+  // 页面不在眼前时不跟着读，回来那一下会补上（`refresh`）。
+  const active = usePageActive()
+  onScopeDispose(
+    onInboxChange(() => {
+      if (active.value) refresh()
+    })
+  )
+
+  /** 再读一遍，清单留在原处。上一次没读出来的，照头一次那样读：不然报错会先换成「暂无」。 */
+  function refresh() {
+    void load(!failed.value && !loading.value)
+  }
 
   // 拍板、标为已读：交上去，这一件随之从清单上消失。
   const acting = ref<number | null>(null)
@@ -142,6 +154,7 @@ export function useWaitingList() {
     clearing,
     replying,
     load,
+    refresh,
     decide,
     dismiss,
     dismissAll,

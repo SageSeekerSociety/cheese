@@ -69,6 +69,7 @@
   "unknownSource": "Unknown source",
   "upload": "Upload files",
   "uploadFailed": "Upload failed",
+  "uploadFailedFile": "Couldn’t upload “{name}”: {reason}",
   "uploaded": "Uploaded {n} files",
   "uploadProgress": "Uploading {name} · {percent}%",
   "versionCurrent": "Current",

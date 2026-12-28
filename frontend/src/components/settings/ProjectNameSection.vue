@@ -3,6 +3,8 @@
 // 地址里的短名（那在「项目地址」里）。保存由页面去做（`composables/useProjectName.ts`）。
 import { computed, ref, watch } from 'vue'
 
+import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+
 import BaseButton from '@/components/base/BaseButton.vue'
 import { t } from '@/i18n'
 
@@ -29,6 +31,7 @@ watch(
 
 const typed = computed(() => draft.value.trim())
 const savable = computed(() => !!typed.value && typed.value !== props.name && typed.value.length <= MAX)
+useUnsavedChanges(() => !props.readonly && typed.value !== props.name)
 
 function save() {
   if (!props.readonly && savable.value && !props.saving) emit('save', typed.value)

@@ -200,6 +200,12 @@ describe('导览这一站指哪里', () => {
     expect(stop?.action).toBe(false)
   })
 
+  it('输入框还空着时指着输入框让人先写，不说已经写好了', () => {
+    const stop = resolveGuideStep(GUIDE_STEPS[at('send')], onPageEls('composer-input'))
+    expect(stop?.target).toBe(el('composer-input'))
+    expect(stop?.text).toBe('textWaiting')
+  })
+
   it('不是重播时，动作步做到了才算完，没有「下一步」', () => {
     const stop = resolveGuideStep(GUIDE_STEPS[at('send')], onPageEls('composer-send'))
     expect(stop?.action).toBe(true)

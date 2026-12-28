@@ -1,5 +1,5 @@
 {
-  "voiceNotWav": "录音格式不对，请刷新页面后再试。",
+  "voiceNotWav": "录音格式不对，刷新页面后再试。",
   "voiceEmpty": "这段录音是空的。",
   "voiceTooLong": "一段录音最长 {seconds} 秒。",
   "voiceDailyUsedUp": "今天的语音输入已经用完，明天再来。",

@@ -10,7 +10,7 @@ import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/vue'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -226,7 +226,8 @@ describe('空间成员页', () => {
     await waitFor(() => expect(document.body.textContent).toContain('spaces.members.confirmTransfer'))
     expect(updateAdmin).not.toHaveBeenCalled()
 
-    await fireEvent.click(button(document, '确定'))
+    const dialog = within(await screen.findByRole('dialog'))
+    await fireEvent.click(dialog.getByRole('button', { name: 'spaces.members.transfer' }))
     await waitFor(() => expect(updateAdmin).toHaveBeenCalledWith(SPACE_ID, ADMIN.id, { role: 'OWNER' }))
   })
 
@@ -249,6 +250,8 @@ describe('空间成员页', () => {
     await screen.findByRole('textbox', { name: '加入链接' })
 
     await fireEvent.click(screen.getByRole('button', { name: '重置链接' }))
+    expect(resetJoinLink).not.toHaveBeenCalled()
+    await fireEvent.click(await screen.findByRole('button', { name: '重置' }))
     await waitFor(() => expect(resetJoinLink).toHaveBeenCalledWith(SPACE_ID))
     await waitFor(() =>
       expect((screen.getByRole('textbox', { name: '加入链接' }) as HTMLInputElement).value).toBe(

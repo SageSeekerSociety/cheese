@@ -6,7 +6,7 @@ import AccountRoutes from './account'
 import { canonicalNavigation } from './addressHistory'
 import { requireEmail } from './emailRequired'
 import FeedbackRoutes from './feedback'
-import HomeRoutes from './home'
+import HomeRoutes, { inbox } from './home'
 import { legacyProjectRedirects } from './legacyProjectPaths'
 import LegalRoutes from './legal'
 import { carryLoginRedirect, leaveAppForPagesItHasNot } from './loginRedirect'
@@ -48,6 +48,7 @@ const routes: RouteRecordRaw[] = [
     path: '/team-invites/:token',
     component: () => import('@/views/TeamInviteView.vue'),
     props: true,
+    beforeEnter: spaceSignInGuard,
     meta: { titleKey: 'work.teamProfile.joinTitle', isFullPage: true },
   },
   {
@@ -64,6 +65,7 @@ const routes: RouteRecordRaw[] = [
   ...LegalRoutes,
   ...SharedRoutes,
   HomeRoutes,
+  inbox,
   UserRoutes,
   QuestionRoutes,
   SpacesRoutes,
@@ -135,6 +137,8 @@ const routes: RouteRecordRaw[] = [
     name: 'connect',
     path: '/connect',
     component: () => import('@/views/ConnectView.vue'),
+    // 先登录再回到这条链接：码在地址里，丢了要回终端重新找。
+    beforeEnter: spaceSignInGuard,
     meta: { titleKey: 'navigation.pages.connect', isFullPage: true, ...PERSONAL_PAGE },
   },
   {

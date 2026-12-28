@@ -63,6 +63,8 @@ const props = defineProps<{
   askClosed?: boolean
   /** 私聊里的消息不能转为任务：不给「转为任务」。 */
   noUpgrade?: boolean
+  /** 这里此刻不能说话（没加入、已归档、已关闭）：不给「回复」。 */
+  noReply?: boolean
   /** 这是频道的主线：消息可以有支线，下面挂着支线那一行。 */
   threadable?: boolean
   /** 这条消息的支线里谁正在回复（还没有回复时）；没有人时为 null。 */
@@ -579,6 +581,7 @@ const rowLabels = computed(() =>
         :picker-open="!!barBlock && reactionPickerFor === barBlock.id"
         :editable="barEditable"
         :no-upgrade="noUpgrade"
+        :no-reply="noReply"
         :threadable="threadable"
         :processable="processable"
         :pinnable="pinnable"

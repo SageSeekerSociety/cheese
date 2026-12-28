@@ -8,7 +8,7 @@
  *    下一次进来还能看见上次的字）。
  * 3. **提交**（回车 / 表单提交）报的是当下的词，重试报的也是同一个词。
  * 4. 「没有找到团队」只在**搜过了**（`hasSearched`）且结果为空时出现 —— 头一次进来
- *    看到的是招募广场，不是一句「没有找到」。
+ *    还没搜，不说「没有找到」。
  */
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { createVuetify } from 'vuetify'
@@ -57,9 +57,8 @@ beforeEach(() => setLocale('zh-CN'))
 afterEach(cleanup)
 
 describe('发现小队', () => {
-  it('头一次进来画的是招募广场，不是「没有找到团队」', () => {
+  it('头一次进来不说「没有找到团队」', () => {
     const view = mount({ ...base, searchQuery: '', searchTeamsData: [], hasSearched: false, searchError: null })
-    expect(view.queryByText('招募广场')).not.toBeNull()
     expect(view.queryByText('没有找到团队')).toBeNull()
   })
 
@@ -139,7 +138,7 @@ describe('发现小队', () => {
       hasSearched: false,
       searchError: null,
     })
-    await fireEvent.keyUp(view.getByRole('textbox'), { key: 'Enter' })
+    await fireEvent.submit((view.getByRole('textbox') as HTMLInputElement).form as HTMLFormElement)
     expect((view.emitted()['fetch-search-results'] as unknown[][])[0][0]).toBe('开源')
   })
 })

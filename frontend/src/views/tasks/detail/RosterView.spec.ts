@@ -186,7 +186,8 @@ describe('领取者页签', () => {
     const view = mount({ participants: PEOPLE, latest: LATEST })
 
     await fireEvent.click(within(row(view, '周舟')).getByText(t('tasks.roster.review')))
-    expect(view.emitted('review')).toEqual([[{ id: 2, name: '周舟' }]])
+    // 名单上等着评审的只有他一个。
+    expect(view.emitted('review')).toEqual([[{ id: 2, name: '周舟', waiting: [{ id: 2, name: '周舟' }] }]])
     expect(within(row(view, '许一')).queryByText(t('tasks.roster.review'))).toBeNull()
     expect(within(row(view, '林小满')).queryByText(t('tasks.roster.review'))).toBeNull()
   })

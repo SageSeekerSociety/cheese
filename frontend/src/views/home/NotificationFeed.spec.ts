@@ -2,6 +2,7 @@
  *  通知」分不出来。这里锁住它的四种状态各自说自己的话——行还在路上时先画骨架、
  *  读失败时**就地**换成错误 + 重试、本来就没有时说「暂无通知」、重试真的再问一遍。
  */
+import { defineComponent, h, ref } from 'vue'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
@@ -10,17 +11,19 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 const list = vi.fn()
 const refresh = vi.fn()
+const markAll = vi.fn()
+const unreadCount = { value: 0 }
 vi.mock('@/api/notifications', () => ({
   NotificationsApi: {
     list: (...args: unknown[]) => list(...args),
     getUnreadCount: async () => ({ count: 0 }),
     updateStatus: vi.fn(),
-    markAllAsRead: vi.fn(),
+    markAllAsRead: () => markAll(),
     del: vi.fn(),
   },
 }))
 vi.mock('@/composables/useUnreadNotifications', () => ({
-  useUnreadNotifications: () => ({ count: { value: 0 }, refresh, set: vi.fn() }),
+  useUnreadNotifications: () => ({ count: unreadCount, refresh, set: (n: number) => (unreadCount.value = n) }),
 }))
 
 // 服务端那条连接换成一个能在测试里拨动的开关：拨一下就是「收件箱多了一行」。
@@ -37,7 +40,9 @@ function somethingNewArrives() {
 
 import NotificationFeed from './NotificationFeed.vue'
 
+import { ApiError } from '@/api/http'
 import i18n, { setLocale, t } from '@/i18n'
+import { toast } from '@/lib/toast'
 
 let vuetify: ReturnType<typeof createVuetify>
 
@@ -50,6 +55,8 @@ beforeEach(() => {
   localStorage.clear()
   list.mockReset()
   refresh.mockReset()
+  markAll.mockReset()
+  unreadCount.value = 0
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
@@ -242,6 +249,47 @@ describe('待办页「动态」这一块', () => {
 
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2))
     expect(screen.queryByRole('button', { name: /动态/ })).toBeNull()
+  })
+
+  it('没读的都在后面几页时，也能全部标为已读', async () => {
+    unreadCount.value = 3
+    list.mockResolvedValue({ notifications: [{ id: 5, read: true }], page: { hasMore: true, nextStart: 'x' } })
+    await mount()
+
+    expect(await screen.findByRole('button', { name: t('notifications.common.markAllAsRead') })).toBeTruthy()
+  })
+
+  it('全部标为已读没成功：说出原因，按钮还在', async () => {
+    list.mockResolvedValue({ notifications: [{ id: 5, read: false }], page: { hasMore: false } })
+    markAll.mockRejectedValue(new ApiError(503, '服务暂时不可用'))
+    const said = vi.spyOn(toast, 'error')
+    await mount()
+    const button = await screen.findByRole('button', { name: t('notifications.common.markAllAsRead') })
+    await fireEvent.click(button)
+
+    await waitFor(() => expect(said.mock.calls.at(-1)?.[0]).toBe('服务暂时不可用'))
+    expect(screen.getByRole('button', { name: t('notifications.common.markAllAsRead') })).toBeTruthy()
+  })
+
+  it('离开过又回来：停在最上面就直接摆上新的，在别处读过的也对上', async () => {
+    list.mockResolvedValueOnce({ notifications: [{ id: 5, read: false }], page: { hasMore: false } })
+    const feed = ref<{ catchUp: (atTop: boolean) => void } | null>(null)
+    const { container } = render(defineComponent({ render: () => h(NotificationFeed, { ref: feed }) }), {
+      global: { plugins: [vuetify, i18n], stubs: { NotificationItem: true } },
+    })
+    await screen.findByRole('button', { name: t('notifications.common.markAllAsRead') })
+
+    list.mockResolvedValue({
+      notifications: [
+        { id: 6, read: true },
+        { id: 5, read: true },
+      ],
+      page: { hasMore: false },
+    })
+    feed.value!.catchUp(true)
+
+    await waitFor(() => expect(container.querySelectorAll('notification-item-stub').length).toBe(2))
+    expect(screen.queryByRole('button', { name: t('notifications.common.markAllAsRead') })).toBeNull()
   })
 
   it('列表本来是空的，来了新的就直接摆上来', async () => {

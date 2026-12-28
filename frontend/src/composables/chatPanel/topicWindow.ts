@@ -65,7 +65,6 @@ export function usePanelTopicWindow(deps: {
   outbox: Ref<Outgoing[]>
   settleOutbox: (block: Block) => unknown
   flushOutbox: () => void
-  pauseOutbox: () => void
   /** 下面这几块这时还没建出来（它们反过来依赖这一窗），用取值函数晚一步拿。 */
   activity: () => ReturnType<typeof useRoomActivity>
   liveSteps: () => ReturnType<typeof useLiveSteps>
@@ -109,7 +108,6 @@ export function usePanelTopicWindow(deps: {
     deps.composer().editingId.value = null
     deps.unseen.value = []
     deps.tail.reset()
-    deps.composer().clearPendingAtts() // pending images belong to the topic they were typed in
     deps.closeSocket()
     deps.paging().loadingOlder.value = false
     deps.rowBatch.revealAll()
@@ -207,14 +205,10 @@ export function usePanelTopicWindow(deps: {
     (id, oldId) => {
       // Save where we were in the topic we're leaving, so coming back restores it.
       if (oldId) deps.rememberScroll(oldId)
-      if (oldId) {
-        deps.composer().rememberComposer(oldId)
-        deps.pauseOutbox()
-      }
+      // 正文和回复目标跟着这段对话记下；待发的附件和发件箱本来就按对话分开，继续传、继续发。
+      if (oldId) deps.composer().rememberComposer(oldId)
       const room = deps.place()
       if (room) {
-        // loadTopic clears the pending attachments synchronously before its first
-        // await, so this topic's own draft has to be restored AFTER the call.
         void loadTopic(room, true)
         deps.composer().restoreComposer(id)
         deps.flushOutbox() // 上次在这个房间里没送完的，接着送

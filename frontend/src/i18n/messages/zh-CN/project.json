@@ -28,12 +28,12 @@
     "deleteBody": "删除后它不再列在这里，已完成的交付记录保留"
   },
   "connect": {
-    "missingCode": "缺少设备码，请从命令行打开的链接进入",
+    "missingCode": "缺少设备码，要从命令行打开的链接进入",
     "failed": "审批失败",
     "eyebrow": "设备连接",
     "title": "批准这台设备",
     "intro": "设备接入后属于选定团队，由团队管理员管理。",
-    "noCode": "链接里没有设备码，请从 {command} 打开的地址进入",
+    "noCode": "链接里没有设备码，要从 {command} 打开的地址进入",
     "signInFirst": "登录后选择团队并批准设备接入",
     "signIn": "去登录",
     "code": "设备码",
@@ -59,13 +59,13 @@
     "preview": {
       "failed": "预览打开失败",
       "title": "打开预览",
-      "membersOnly": "这个预览仅项目成员可访问，请先登录",
+      "membersOnly": "这个预览只有项目成员能看，登录后继续",
       "opening": "正在打开预览"
     },
     "site": {
       "failed": "网站打开失败",
       "title": "打开网站",
-      "membersOnly": "这个网站仅项目成员可访问，请先登录",
+      "membersOnly": "这个网站只有项目成员能看，登录后继续",
       "opening": "正在打开网站"
     },
     "docs": {

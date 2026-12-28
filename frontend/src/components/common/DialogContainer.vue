@@ -5,8 +5,8 @@
       :key="dialog.id"
       v-model="dialog.isOpen"
       :max-width="DIALOG_WIDTH.sm"
-      :persistent="dialog.showCancel"
-      @update:model-value="onDialogClose(dialog.id, $event)"
+      :persistent="dialog.showCancel && !dialog.onCancel"
+      @update:model-value="onDialogClose(dialog, $event)"
     >
       <v-card rounded="lg">
         <v-card-title class="t-dialog-title">{{ dialog.title }}</v-card-title>
@@ -36,10 +36,12 @@ import { DIALOG_WIDTH } from '@/components/base/dialogSize'
 import { t } from '@/i18n'
 import { closeDialog, dialogs } from '@/plugins/dialog'
 
-const onDialogClose = (id: number, isOpen: boolean) => {
-  if (!isOpen) {
-    closeDialog(id, false)
-  }
+// 问一句「做不做」的框，按 Esc、点外面就是「不做」。要填东西的那几种（没写 `onCancel`）
+// 不认这一下：误碰会丢掉填了一半的内容。
+const onDialogClose = (dialog: DialogInstance, isOpen: boolean) => {
+  if (isOpen) return
+  if (dialog.onCancel) onCancel(dialog)
+  else closeDialog(dialog.id, false)
 }
 
 const onConfirm = (dialog: DialogInstance) => {

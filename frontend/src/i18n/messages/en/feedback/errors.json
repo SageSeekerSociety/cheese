@@ -1,5 +1,5 @@
 {
-  "actionFailed": "Something went wrong",
+  "actionFailed": "Couldn't update the feedback. Try again later",
   "commentSendFailed": "Couldn’t send the comment",
   "commentsLoadFailed": "Couldn’t load comments",
   "dashboardLoadFailed": "Couldn’t load the data",

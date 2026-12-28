@@ -20,7 +20,7 @@ import Explore from './Explore.vue'
 import { setLocale } from '@/i18n'
 
 const NO_RESULTS = '没有找到团队'
-const SEARCH_FAILED = '搜索失败，请稍后重试'
+const SEARCH_FAILED = '搜索失败，稍后重试'
 
 async function mount() {
   const router = createRouter({
@@ -42,7 +42,7 @@ function team(id: number, name: string) {
 async function searchFor(view: Awaited<ReturnType<typeof mount>>, query: string) {
   const input = view.container.querySelector('input') as HTMLInputElement
   await fireEvent.update(input, query)
-  await fireEvent.keyUp(input, { key: 'Enter' })
+  await fireEvent.submit(input.form as HTMLFormElement)
 }
 
 beforeAll(() => {

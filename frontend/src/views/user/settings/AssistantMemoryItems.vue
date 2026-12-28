@@ -10,7 +10,10 @@ import { useI18n } from 'vue-i18n'
 
 import { pinLeaving } from '@/utils/motion'
 
+import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+
 import BaseButton from '@/components/base/BaseButton.vue'
+import ConfirmDialog from '@/components/base/ConfirmDialog.vue'
 
 const props = defineProps<{
   items: AssistantMemoryItem[]
@@ -34,6 +37,19 @@ const failure = ref('')
 function start(item: AssistantMemoryItem) {
   failure.value = ''
   editing.value = { name: item.name, description: item.description, text: item.text }
+}
+
+useUnsavedChanges(() => {
+  const now = editing.value
+  const kept = props.items.find((item) => item.name === now?.name)
+  return !!now && !!kept && (now.description !== kept.description || now.text !== kept.text)
+})
+
+/** 要删的那一条：删了找不回来，先确认。 */
+const deleting = ref<AssistantMemoryItem | null>(null)
+function confirmDelete() {
+  if (deleting.value) emit('delete', deleting.value.name)
+  deleting.value = null
 }
 
 async function save() {
@@ -91,13 +107,25 @@ async function save() {
           <BaseButton kind="ghost" size="sm" :disabled="saving" @click="start(item)">
             {{ t('account.assistant.memory.edit') }}
           </BaseButton>
-          <BaseButton kind="ghost" size="sm" :disabled="saving" @click="emit('delete', item.name)">
+          <BaseButton kind="ghost" size="sm" :disabled="saving" @click="deleting = item">
             {{ t('account.assistant.items.remove') }}
           </BaseButton>
         </div>
       </template>
     </li>
   </TransitionGroup>
+  <ConfirmDialog
+    :model-value="deleting !== null"
+    :title="t('account.assistant.memory.deleteTitle', { title: deleting?.description ?? '' })"
+    :confirm-label="t('account.assistant.items.remove')"
+    :cancel-label="t('account.assistant.routines.cancel')"
+    danger
+    @update:model-value="(open: boolean) => !open && (deleting = null)"
+    @confirm="confirmDelete"
+    @cancel="deleting = null"
+  >
+    {{ t('account.assistant.memory.deleteBody') }}
+  </ConfirmDialog>
 </template>
 
 <style scoped>

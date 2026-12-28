@@ -660,6 +660,66 @@ describe('题目详情', () => {
     expect(container.textContent).not.toContain(i18n.global.t('tasks.side.versionPending', { n: 1 }))
   })
 
+  it('判完一份接着是下一位待评审的人，全判完就收起', async () => {
+    AccountService.user = { id: 1, nickname: '蔡松洋' } as never
+    const judged = new Set<number>()
+    const people = [
+      { id: 21, name: '周舟', createdAt: 2 },
+      { id: 22, name: '许一', createdAt: 1 },
+    ]
+    const version = (participantId: number) => ({
+      id: participantId * 10,
+      version: 1,
+      participantId,
+      createdAt: Date.now(),
+      content: [],
+      submitter: { nickname: '' },
+      review: judged.has(participantId)
+        ? { reviewed: true, detail: { accepted: false, score: 0, comment: '' } }
+        : { reviewed: false },
+    })
+    listSubmissions.mockImplementation(async (_task: number, participantId: number) => ({
+      submissions: [version(participantId)],
+      page: { page_start: 0, page_size: 10, has_more: false, total: 1 },
+    }))
+    getParticipants.mockImplementation(async () => ({
+      participants: people.map((p) => ({
+        id: p.id,
+        member: { id: p.id, name: p.name, intro: '', avatarId: null },
+        createdAt: p.createdAt,
+        approved: 'APPROVED',
+      })),
+    }))
+    getSubmissionQueue.mockImplementation(async () => ({ submissions: people.map((p) => version(p.id)) }))
+    postSubmissionReview.mockImplementation(async (_task: number, participantId: number) => {
+      judged.add(participantId)
+      return {}
+    })
+    const { container, router } = await mount({ participants: { total: 2, approved: 2, examples: [] } })
+    await router.push(`${BASE}/participants`)
+    await waitFor(() => expect(buttonNamed(container, t('tasks.roster.review'))).not.toBeNull())
+    await fireEvent.click(buttonNamed(container, t('tasks.roster.review'))!)
+
+    const titleOf = (name: string) => i18n.global.t('tasks.page.reviewTitle', { name })
+    async function rejectNow(name: string) {
+      await waitFor(() => expect(container.textContent).toContain(titleOf(name)))
+      const radio = await waitFor(() => {
+        const found = container.querySelector<HTMLInputElement>('input[type="radio"][value="false"]')
+        expect(found).toBeTruthy()
+        return found!
+      })
+      radio.checked = true
+      await fireEvent.input(radio)
+      await fireEvent.change(radio)
+      await fireEvent.click(buttonNamed(container, t('tasks.submissionHistory.submit'))!)
+    }
+    await rejectNow('周舟')
+    await rejectNow('许一')
+
+    await waitFor(() => expect([...judged]).toEqual([21, 22]))
+    await waitFor(() => expect(container.querySelector('input[type="radio"]')).toBeNull())
+  })
+
   it('不是出题人：领取者和数据两个页签都没有，名单接口也不问', async () => {
     const { container } = await mount({ participants: { total: 3, approved: 3, examples: [] } })
 

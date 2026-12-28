@@ -57,6 +57,7 @@ export const SCENES_SPACES_ENTRIES: CatalogEntry[] = [
       hasMore: false,
       refreshing: false,
       total: 0,
+      reviewing: [],
     },
     states: [
       {

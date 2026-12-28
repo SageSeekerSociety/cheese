@@ -6,6 +6,7 @@
 // 领取这条路（实名确认、团队选择、退出）走的是 `useTaskParticipation` 与 `TaskDialogs`：
 // 这一页的「领取」按钮只往 `useEvents()` 总线上发 `join-clicked`，不自己发请求。
 import type { TaskSubmissionReview } from '@/types'
+import type { ReviewTarget } from '@/views/tasks/events'
 
 import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -24,6 +25,7 @@ import { TaskBoardApi } from '@/api/taskBoard'
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseLoadError from '@/components/base/BaseLoadError.vue'
 import CheeseAvatar from '@/components/CheeseAvatar.vue'
+import AdaptiveDialog from '@/components/common/AdaptiveDialog.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import RollingNumber from '@/components/motion/RollingNumber.vue'
 import SlidingMark from '@/components/motion/SlidingMark.vue'
@@ -31,6 +33,7 @@ import TaskStageTimeline from '@/components/tasks/TaskStageTimeline.vue'
 import { userName } from '@/lib/agentNames'
 import { TASK_ROUTE_NAMES } from '@/lib/spaceRouteNames'
 import { agentDocked, agentOpen, toggleAgent, useAgentContext, useAgentSurface } from '@/stores/agent'
+import { listQueryOf } from '@/views/spaces/detail/taskListFilters'
 import { splitOrigin } from '@/views/spaces/model'
 import { TaskDialogs } from '@/views/tasks/components'
 import {
@@ -51,7 +54,13 @@ const events = useEvents()
 const { setDynamicTitle } = usePageTitle()
 
 const spaceId = computed(() => String(route.params.spaceId))
-const listTo = computed(() => ({ name: 'SpacesDetailTasksList', params: { spaceId: spaceId.value } }))
+/** 从列表带过来的筛选：回列表、换页签时接着带。 */
+const listQuery = computed(() => listQueryOf(route.query))
+const listTo = computed(() => ({
+  name: 'SpacesDetailTasksList',
+  params: { spaceId: spaceId.value },
+  query: listQuery.value,
+}))
 
 const taskDataModule = useTaskData()
 const { taskId, taskData, loading, error, isTaskCreator, isSpaceAdmin, participationInfo, loadTaskData } =
@@ -304,17 +313,33 @@ const showSide = computed(() => route.name !== routeNames.participants && route.
 // 它自己取数。判了一版就发 `participation-changed`：领取者的表和我自己的进度都跟着重读。
 
 const TaskSubmissionHistory = defineAsyncComponent(() => import('@/components/tasks/TaskSubmissionHistory.vue'))
-const reviewing = ref<{ id: number; name: string } | null>(null)
+const reviewOpen = ref(false)
+/** 正在看谁的；关掉以后还留着，弹窗淡出时内容才不会先没了。 */
+const reviewing = ref<ReviewTarget | null>(null)
+/** 名单上还等着评审的人：判完一份，接着打开下一份。 */
+const waiting = ref<ReviewTarget[]>([])
 /** 分了阶段的题，每个阶段单独批改：对话框里先选批哪个阶段。 */
 const reviewStage = ref(0)
 const stages = computed(() => taskData.value?.stages ?? [])
 
-function closeReview() {
-  reviewing.value = null
+function showReview(who: ReviewTarget) {
+  reviewing.value = who
+  reviewStage.value = Math.max(
+    0,
+    stages.value.findIndex((s) => s.id === who.stage)
+  )
+}
+
+function onReviewed() {
+  const done = waiting.value.findIndex((who) => who.id === reviewing.value?.id)
+  waiting.value = waiting.value.filter((_, i) => i !== done)
+  const next = waiting.value[done] ?? waiting.value[0]
+  if (next) showReview(next)
+  else reviewOpen.value = false
 }
 
 function editTask() {
-  router.push({ name: routeNames.edit, params: params.value })
+  router.push({ name: routeNames.edit, params: params.value, query: listQuery.value })
 }
 
 // ── 装载 ───────────────────────────────────────────────────────────────────────
@@ -352,8 +377,9 @@ onMounted(() => {
   })
   events.on('leave-team', (teamId) => leaveTaskWithTeam(teamId))
   events.on('review-participant', (who) => {
-    reviewStage.value = 0
-    reviewing.value = who
+    waiting.value = who.waiting ?? []
+    showReview(who)
+    reviewOpen.value = true
   })
   // 批了领取、判了一版、交上一版：页头、右栏的进度和页签上的版本号都跟着重读。
   events.on('participation-changed', () => {
@@ -428,7 +454,7 @@ onMounted(() => {
           kind="ghost"
           prepend-icon="mdi-plus"
           data-testid="task-submit"
-          :to="{ name: routeNames.submit, params }"
+          :to="{ name: routeNames.submit, params, query: listQuery }"
         >
           {{ submitAction }}
         </BaseButton>
@@ -465,7 +491,7 @@ onMounted(() => {
       <router-link
         v-for="tab in tabs"
         :key="tab.key"
-        :to="tab.to"
+        :to="{ ...tab.to, query: listQuery }"
         class="td__tab"
         :class="{ 'td__tab--on': isActive(tab) }"
         :aria-current="isActive(tab) ? 'page' : undefined"
@@ -501,8 +527,13 @@ onMounted(() => {
     </div>
   </div>
 
-  <v-dialog :model-value="reviewing !== null" max-width="860" scrollable @update:model-value="closeReview">
-    <div v-if="reviewing && taskData" class="td__review">
+  <AdaptiveDialog
+    v-model="reviewOpen"
+    :title="t('tasks.page.reviewTitle', { name: reviewing?.name ?? '' })"
+    :cancel-label="t('global.close')"
+    max-width="860"
+  >
+    <template v-if="reviewing && taskData">
       <TaskStageTimeline
         v-if="stages.length"
         class="td__review-stages"
@@ -512,6 +543,7 @@ onMounted(() => {
         @select="reviewStage = $event"
       />
       <TaskSubmissionHistory
+        :key="reviewing.id"
         :task-id="taskData.id"
         :participant-id="reviewing.id"
         :stage="stages[reviewStage]?.id ?? null"
@@ -519,13 +551,13 @@ onMounted(() => {
         :test-suite="taskData.testSuite ?? []"
         :reviewable="true"
         :is-dialog="true"
-        :outlined="true"
         :highlight-latest="true"
-        :title="t('tasks.page.reviewTitle', { name: reviewing.name })"
+        hide-title
         @changed="events.emit('participation-changed')"
+        @reviewed="onReviewed"
       />
-    </div>
-  </v-dialog>
+    </template>
+  </AdaptiveDialog>
 
   <!-- 领取/退队/实名那几张对话框：老机器，事件总线上接了它。 -->
   <TaskDialogs
@@ -541,17 +573,8 @@ onMounted(() => {
 <style scoped lang="scss">
 @use '../../styles/breakpoints.scss' as bp;
 
-.td__review {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow-y: auto;
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-}
-
 .td__review-stages {
-  padding: 16px 16px 0;
+  margin-bottom: 16px;
 }
 
 .td__crumb {

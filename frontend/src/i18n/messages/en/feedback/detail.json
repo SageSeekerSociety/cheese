@@ -34,7 +34,6 @@
     "submit": "Post comment"
   },
   "context": "Context",
-  "copied": "Link copied",
   "delete": {
     "ask": "Delete this report?",
     "askWithComments": "Delete this report and its {n} comments?",

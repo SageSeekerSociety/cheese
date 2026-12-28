@@ -9,6 +9,8 @@ import { useAdminInviteCodes } from '@/composables/useAdminInviteCodes'
 import AdminCreditsPageView from './AdminCreditsPageView.vue'
 
 import { getPendingCreditRequests, handleCreditRequest } from '@/api/creditOffers'
+import { t } from '@/i18n'
+import { toast } from '@/lib/toast'
 
 // 方案与额度（`/admin/credits`）。取数与写在 `useAdminCredits`，画法在 `AdminCreditsPageView`。
 defineOptions({ name: 'AdminCreditsPage' })
@@ -16,7 +18,8 @@ defineOptions({ name: 'AdminCreditsPage' })
 const credits = useAdminCredits()
 const inviteCodes = useAdminInviteCodes()
 const requests = ref<CreditRequest[]>([])
-const requestsBusy = ref(false)
+/** 正在处理的那一条申请。 */
+const actingRequest = ref<string | null>(null)
 const requestsError = ref<string | null>(null)
 async function loadRequests() {
   try {
@@ -27,15 +30,16 @@ async function loadRequests() {
   }
 }
 async function handleRequest(id: string, approve: boolean, confirmed: boolean, planKey?: string) {
-  requestsBusy.value = true
+  actingRequest.value = id
   try {
     await handleCreditRequest(id, approve, confirmed, planKey)
-    await loadRequests()
-    await credits.loadTeams()
+    requests.value = requests.value.filter((item) => item.id !== id)
+    // 开通了才有东西变：下面那张表里这个团队的方案或额度。
+    if (approve) void credits.loadTeams()
   } catch (e) {
-    requestsError.value = e instanceof Error ? e.message : String(e)
+    toast.error(e instanceof Error && e.message ? e.message : t('usage.offers.handleFailed'))
   } finally {
-    requestsBusy.value = false
+    actingRequest.value = null
   }
 }
 onMounted(loadRequests)
@@ -52,7 +56,7 @@ function dismissOverseasError() {
 <template>
   <AdminCreditsPageView
     :requests="requests"
-    :requests-busy="requestsBusy"
+    :acting-request="actingRequest"
     :requests-error="requestsError"
     :plans="credits.plans.value"
     :plans-loading="credits.plansLoading.value"

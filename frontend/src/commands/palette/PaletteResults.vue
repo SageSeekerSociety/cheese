@@ -14,6 +14,7 @@ import { optionId, resultsId } from './ids'
 import { shortcutLabel } from './keys'
 
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
+import BaseLoadError from '@/components/base/BaseLoadError.vue'
 import { t } from '@/i18n'
 
 const props = defineProps<{
@@ -25,6 +26,8 @@ const props = defineProps<{
   input: string
   /** 正在问远程数据源：这时候先别急着说「没有」。 */
   searching: boolean
+  /** 有哪一处没搜成。 */
+  failed: boolean
   /** 手机上面板是一整页，行更高，列表也得给底部安全区让位。 */
   mdAndUp: boolean
 }>()
@@ -40,6 +43,8 @@ const emit = defineEmits<{
   longpress: [index: number]
   /** 点了列表的任意一处：桌面上这会收起开着的那份清单。 */
   dismiss: []
+  /** 再搜一次。 */
+  retry: []
 }>()
 
 // 每一组的第一行跨组数下来是第几行。行号是「按 Tab、按方向键」这一层的心跳：输入框的
@@ -116,8 +121,16 @@ function segments(row: ResultRow): { text: string; hit: boolean }[] {
         </span>
       </div>
     </template>
+    <!-- mousedown is held back so the caret stays in the palette's input. -->
+    <BaseLoadError
+      v-if="failed"
+      class="palette__failed"
+      :title="t('navigation.palette.failed')"
+      @mousedown.prevent
+      @retry="emit('retry')"
+    />
     <BaseEmptyState
-      v-if="input.trim() && input.trim() !== '?' && !groups.length && !searching"
+      v-else-if="input.trim() && input.trim() !== '?' && !groups.length && !searching"
       size="inline"
       align="center"
       class="palette__empty"
@@ -192,6 +205,9 @@ function segments(row: ResultRow): { text: string; hit: boolean }[] {
 .palette__badge--ok {
   background: var(--ok-wash);
   color: var(--ok-ink);
+}
+.palette__failed {
+  padding: 8px 10px;
 }
 .palette__empty {
   padding: 24px 10px;

@@ -96,7 +96,7 @@ describe('文档大纲', () => {
   it('没有标题的文档给一句空态', async () => {
     await mountDoc('只有一段普通的话。')
     await fireEvent.click(screen.getByRole('button', { name: '大纲' }))
-    expect(await screen.findByText('这篇文档还没有标题')).toBeTruthy()
+    expect(await screen.findByText('暂无标题')).toBeTruthy()
   })
 })
 

@@ -27,20 +27,21 @@ const me = AccountService.user
 const busy = ref(false)
 const failure = ref('')
 
-async function finish({ answers, skipAll }: WelcomeFinish) {
+async function finish({ answers, skipAll, starter }: WelcomeFinish) {
   busy.value = true
   failure.value = ''
   let done: Awaited<ReturnType<typeof finishOnboarding>>
   try {
     done = await changesSpaces(finishOnboarding(answers))
   } catch (e) {
-    // 服务端说了为什么就说那一句；断网、未知错误没有原因可说，只说没建成。
+    // 服务端说了为什么就说那一句；断网、未知错误没有原因可说，只说没成。
     const reason = await errorHandler.explain(e as Error, '')
-    failure.value = reason ? t('welcome.failed', { reason }) : t('welcome.failedRetry')
+    if (skipAll) failure.value = reason ? t('welcome.failed', { reason }) : t('welcome.failedRetry')
+    else failure.value = reason ? t('welcome.enterFailed', { reason }) : t('welcome.enterFailedRetry')
     busy.value = false
     return
   }
-  // 已经建好了：之后哪一步没成，都不再说「项目创建失败」。
+  // 已经成了：之后哪一步没成，都不再说「失败」。
   try {
     rememberOnAccount(answers, skipAll)
     if (done.project_id) {
@@ -52,8 +53,13 @@ async function finish({ answers, skipAll }: WelcomeFinish) {
           : { name: 'workspace-project', params: { projectId: done.project_id } }
       )
     } else {
-      // 去新手题空间自己挑一道：在题目页领了，项目才建出来。
-      await router.replace({ name: 'SpacesDetail', params: { spaceId: String(done.space_id) } })
+      // 点了哪道就打开哪道，没点就去空间里自己挑：在题目页领了，项目才建出来。
+      const spaceId = String(done.space_id)
+      await router.replace(
+        starter
+          ? { name: 'TasksDetail', params: { spaceId, taskId: String(done.starters[starter]) } }
+          : { name: 'SpacesDetail', params: { spaceId } }
+      )
     }
   } finally {
     busy.value = false

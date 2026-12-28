@@ -26,9 +26,9 @@
   "detail": {
     "staleTitle": "运行中，进度长时间未更新",
     "offlineTitle": "可能已断线",
-    "sessionLive": "会话已连接，运行中",
+    "sessionLive": "已连接，运行中",
     "sessionIdle": "这次运行已结束，等待后台任务",
-    "sessionGone": "会话已断开",
+    "sessionGone": "已断开",
     "updated": "最近更新：{time}前",
     "staleHint": "可查看现场，或在对话里询问",
     "offlineHint": "重新连接后自动继续"

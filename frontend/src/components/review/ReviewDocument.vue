@@ -171,6 +171,8 @@ const compareLabel = computed(() =>
           <div v-if="picked" class="review-doc__picked">
             <div class="t-meta">{{ t('work.room.review.pickedAt', { place: picked.label }) }}</div>
             <ReviewCommentBox
+              :key="picked.place"
+              :draft-key="review.scope ? `review-comment:${review.scope}:${path}:${picked.place}` : null"
               :line-text="picked.text"
               :submit-label="t('work.room.review.add')"
               :busy="review.busy"

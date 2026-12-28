@@ -74,7 +74,7 @@ it('大文件摆的是它的开头，并且说清底下还有', async () => {
 
   // 读者看得见那几个字（高亮会把它切成几段，所以按整块的文字看），也知道底下还有。
   expect(ui.getByTestId('code-view').textContent).toContain('print')
-  expect(ui.getByText(/只摆了开头/)).toBeTruthy()
+  expect(ui.getByText(/只显示开头/)).toBeTruthy()
 })
 
 it('连开头都读不成文本时，才说它不是文本', async () => {
@@ -89,7 +89,7 @@ it('连开头都读不成文本时，才说它不是文本', async () => {
   })
 
   expect(ui.getByText('这个文件不是文本')).toBeTruthy()
-  expect(ui.queryByText(/只摆了开头/)).toBeNull()
+  expect(ui.queryByText(/只显示开头/)).toBeNull()
 })
 
 it('大 markdown 也摆开头，并且说清底下还有', async () => {
@@ -110,7 +110,7 @@ it('大 markdown 也摆开头，并且说清底下还有', async () => {
 
   // markdown 那一档的正文是异步画出来的，等它落下来。
   await waitFor(() => expect(ui.getByTestId('markdown').textContent).toContain('标题'))
-  expect(ui.getByText(/只摆了开头/)).toBeTruthy()
+  expect(ui.getByText(/只显示开头/)).toBeTruthy()
 })
 
 it('只带 content 的调用方照样画得出来', async () => {

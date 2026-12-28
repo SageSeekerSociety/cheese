@@ -24,7 +24,7 @@
 
 <script lang="ts" setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 
 import { useConsentDocuments } from '@/composables/useConsentDocuments'
 
@@ -35,6 +35,7 @@ import VerifyEmailView from './VerifyEmailView.vue'
 import { axiosErrorMessage } from '@/api/axiosHttp'
 import { t } from '@/i18n'
 import { toast } from '@/lib/toast'
+import { postLoginTarget } from '@/router/loginRedirect'
 import AccountService from '@/services/account'
 import { useSignupStore } from '@/stores/signup'
 
@@ -42,6 +43,7 @@ import { useSignupStore } from '@/stores/signup'
 const RESEND_COOLDOWN_SECONDS = 60
 
 const router = useRouter()
+const route = useRoute()
 const signupStore = useSignupStore()
 
 // A refresh keeps the form (sessionStorage) but not the password, which is only
@@ -79,7 +81,7 @@ const submit = async (value: { otp: string; password?: string }) => {
     // has just chosen the password, so asking for it again would be busywork.
     await AccountService.login(data.accessToken, data.user)
     toast.success(t('account.verifyEmail.accountCreated'))
-    router.replace('/')
+    router.replace(postLoginTarget(route.query))
   } catch (e) {
     error.value = attemptMessage(e) ?? axiosErrorMessage(e, t('account.verifyEmail.failed'))
     waitFor(e)

@@ -382,7 +382,6 @@ export function useChatPanel(opts: ChatPanelOptions) {
     outbox: outgoing.outbox,
     settleOutbox: outgoing.settleOutbox,
     flushOutbox: outgoing.flushOutbox,
-    pauseOutbox: outgoing.pauseOutbox,
     activity: () => roomActivity.activity,
     liveSteps: () => roomActivity.liveSteps,
     typing: () => typing,

@@ -11,6 +11,8 @@ import type { McpDeclaringType, McpRun, McpServer, McpServerList } from '../api'
 
 import { computed, ref } from 'vue'
 
+import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 import UserRef from '@/components/common/UserRefLink.vue'
@@ -142,6 +144,7 @@ function toggle(name: string, what: 'values' | 'log') {
 // 密钥输入框里那一行画的字：那一层给的原文（没填就是空）。`values` 是 props，所以走
 // 一个局部读口，省得模板里到处判空。
 const fieldValue = (name: string) => props.values[name] ?? ''
+useUnsavedChanges(() => Object.values(props.values).some((value) => value.trim()))
 </script>
 
 <template>

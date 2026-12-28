@@ -15,8 +15,12 @@ import ChangesDiffList from '../panels/ChangesDiffList.vue'
 import ReviewMergePicker from './ReviewMergePicker.vue'
 
 import i18n, { setLocale } from '@/i18n'
+import { clearKeptDrafts } from '@/lib/keptDrafts'
 
-beforeEach(() => setLocale('zh-CN'))
+beforeEach(() => {
+  setLocale('zh-CN')
+  clearKeptDrafts()
+})
 
 const DIFF: FileDiff = {
   path: 'src/app.ts',
@@ -102,6 +106,51 @@ const plusAt = (container: Element, line: number) =>
   container.querySelector(`button[aria-label="在第 ${line} 行写批注"]`) as HTMLButtonElement | null
 const buttonNamed = (container: Element, label: string) =>
   Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === label)
+
+describe('写到一半的批注', () => {
+  const box = (container: Element) => container.querySelector<HTMLTextAreaElement>('.comment-box textarea')
+
+  it('点了别的行、收起框、离开再回来，字都还在；送出之后不再留着', async () => {
+    const first = mount({ scope: 'k1' })
+    await fireEvent.click(plusAt(first.container, 2)!)
+    await fireEvent.update(box(first.container)!, '这里少一个判断')
+    await fireEvent.click(plusAt(first.container, 1)!)
+    expect(box(first.container)!.value).toBe('')
+    await fireEvent.click(plusAt(first.container, 2)!)
+    expect(box(first.container)!.value).toBe('这里少一个判断')
+    await fireEvent.keyDown(box(first.container)!, { key: 'Escape' })
+    first.unmount()
+
+    const second = mount({ scope: 'k1' })
+    await fireEvent.click(plusAt(second.container, 2)!)
+    expect(box(second.container)!.value).toBe('这里少一个判断')
+    await fireEvent.click(buttonNamed(second.container, '添加批注')!)
+    await settle()
+    expect(written.map((c) => c.body)).toEqual(['这里少一个判断'])
+
+    await fireEvent.click(plusAt(second.container, 2)!)
+    expect(box(second.container)!.value).toBe('')
+  })
+
+  it('写着的时候按住 Shift 多选一行，字跟着过去', async () => {
+    const { container } = mount({ scope: 'k1' })
+    await fireEvent.click(plusAt(container, 2)!)
+    await fireEvent.update(box(container)!, '两行一起看')
+    await fireEvent.click(plusAt(container, 3)!, { shiftKey: true })
+    expect(box(container)!.value).toBe('两行一起看')
+  })
+
+  it('另一件任务里同一行，是空的', async () => {
+    const first = mount({ scope: 'k1' })
+    await fireEvent.click(plusAt(first.container, 2)!)
+    await fireEvent.update(box(first.container)!, '这里少一个判断')
+    first.unmount()
+
+    const other = mount({ scope: 'k2' })
+    await fireEvent.click(plusAt(other.container, 2)!)
+    expect(box(other.container)!.value).toBe('')
+  })
+})
 
 describe('写批注', () => {
   it('选中一段行写批注：送出的是那几行和它们现在的字', async () => {

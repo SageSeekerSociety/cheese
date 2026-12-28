@@ -6,6 +6,7 @@
 import type { EnvironmentDiagnosis, EnvironmentFailure } from '@/types/environment'
 import type { EnvironmentStatus, ProjectEnvironmentInfo } from '../cx_types'
 
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
@@ -15,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ProjectEnvironmentSettings from './ProjectEnvironmentSettings.vue'
 
 import { setLocale } from '@/i18n'
+import { installUnsavedGuard } from '@/lib/unsavedChanges'
 
 const UI = { plugins: [createVuetify({ components, directives })] }
 
@@ -104,6 +106,44 @@ afterEach(() => {
 })
 
 describe('ProjectEnvironmentSettings', () => {
+  it('trying again keeps what was typed: it is saved first', async () => {
+    const room = { id: 'r', title: 'Room', revision: config.revision, failure }
+    const view = mount(info({ rooms: [room] }), { selectedRoom: 'r' })
+    await fireEvent.update(await view.findByLabelText('安装工具（初始化脚本）'), 'pip install torch')
+    await fireEvent.click(view.getByRole('button', { name: '重试' }))
+    expect(view.emitted('retry')).toBeUndefined()
+    expect(view.emitted('adopt')).toEqual([
+      [
+        {
+          setup_script: 'pip install torch',
+          startup_script: config.startup_script,
+          variables: [{ key: 'CUSTOM', value: config.variables.CUSTOM }],
+        },
+      ],
+    ])
+  })
+
+  it('asks before leaving with unsaved changes, and not once they are saved', async () => {
+    const blank = { template: '<div />' }
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: ['/', '/other'].map((path) => ({ path, component: blank })),
+    })
+    const ask = vi.fn(async () => false)
+    installUnsavedGuard(router, ask, () => false)
+    await router.push('/')
+    const view = mount(info())
+    await fireEvent.update(await view.findByLabelText('安装工具（初始化脚本）'), 'pip install torch')
+    await router.push('/other')
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect(router.currentRoute.value.path).toBe('/')
+
+    await view.rerender({ info: info({ config: { ...config, setup_script: 'pip install torch' } }) })
+    await router.push('/other')
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect(router.currentRoute.value.path).toBe('/other')
+  })
+
   it('reports the whole draft upward without applying a revision', async () => {
     const view = mount(info())
     await fireEvent.click(await view.findByRole('button', { name: '保存配置' }))

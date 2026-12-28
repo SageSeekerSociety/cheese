@@ -242,7 +242,7 @@ describe('应用重启/断线后面板自己跟上去', () => {
     }
 
     // 认输了：给出「刷新以打开当前实例」，而且不再自相矛盾地说一句「应用不可用」。
-    expect(await findByText('原实例已被替换，新的还没就绪。刷新以打开当前实例')).toBeTruthy()
+    expect(await findByText('应用已换成新的一份，但还没就绪。稍后刷新查看')).toBeTruthy()
     expect(container.textContent).not.toContain('预览连接正常，但应用没有响应')
     const before = requestPreviewSession.mock.calls.length
 
@@ -257,7 +257,7 @@ describe('应用重启/断线后面板自己跟上去', () => {
 
     // 这一帧装好了，提示让位。
     await loadFrame(submissions[submissions.length - 1]!.target)
-    expect(queryByText('原实例已被替换，新的还没就绪。刷新以打开当前实例')).toBeNull()
+    expect(queryByText('应用已换成新的一份，但还没就绪。稍后刷新查看')).toBeNull()
   })
 
   it('屏幕上那一帧还好好的：跟到新实例失败，也不该在它断线回来时被连坐重载', async () => {

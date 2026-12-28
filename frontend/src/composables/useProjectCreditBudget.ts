@@ -2,20 +2,22 @@ import type { CreditBudgetUpdate, ProjectCreditBudget } from '@/types/creditBudg
 
 import { ref, watch } from 'vue'
 
+import { useSaveState } from '@/composables/useSaveState'
+
 import { getProjectCreditBudget, saveProjectCreditBudget } from '@/api'
 
 export function useProjectCreditBudget(projectId: () => string, options: { enabled?: () => boolean } = {}) {
   const enabled = options.enabled ?? (() => true)
   const budget = ref<ProjectCreditBudget | null>(null)
   const loading = ref(false)
-  const saving = ref(false)
+  const { saving, saved, error: saveError, run, reset } = useSaveState()
   const error = ref<string | null>(null)
   let version = 0
 
   async function load() {
     const current = ++version
     loading.value = true
-    saving.value = false
+    reset()
     error.value = null
     budget.value = null
     try {
@@ -30,16 +32,12 @@ export function useProjectCreditBudget(projectId: () => string, options: { enabl
 
   async function save(update: CreditBudgetUpdate) {
     const current = ++version
-    saving.value = true
     error.value = null
-    try {
+    await run(async () => {
       const got = await saveProjectCreditBudget(projectId(), update)
       if (current === version) budget.value = got
-    } catch (e) {
-      if (current === version) error.value = e instanceof Error ? e.message : String(e)
-    } finally {
-      if (current === version) saving.value = false
-    }
+    })
+    if (current === version) error.value = saveError.value || null
   }
 
   watch(
@@ -49,5 +47,5 @@ export function useProjectCreditBudget(projectId: () => string, options: { enabl
     },
     { immediate: true }
   )
-  return { budget, loading, saving, error, load, save }
+  return { budget, loading, saving, saved, error, load, save }
 }

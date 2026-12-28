@@ -124,9 +124,12 @@ describe('服务端把正在用的登录结束了', () => {
     const session = await import('@/lib/session')
     const composer = await import('@/lib/composerDrafts')
     const kept = await import('@/lib/keptDrafts')
+    const held = await import('@/lib/heldEdits')
     const write = () => {
       composer.saveComposerDraft('room', { draft: '写到一半', reply: null, atts: [] })
       kept.writeDraft('note', '理由写到一半')
+      held.holdEdit('task', 'a.md', { content: '没保存的正文', version: null, base: '' })
+      held.holdChange('task', { operation: 'delete', path: 'b.md' })
     }
     const expire = async () => {
       refresh.mockResolvedValue(answer(401))
@@ -140,11 +143,14 @@ describe('服务端把正在用的登录结束了', () => {
     await account.login(token, USER as never)
     expect(composer.loadComposerDraft('room')?.draft).toBe('写到一半')
     expect(kept.readDraft('note')).toBe('理由写到一半')
+    expect(held.heldEdit('task', 'a.md')?.content).toBe('没保存的正文')
 
     await expire()
     await account.login(token, { ...USER, id: 2 } as never)
     expect(composer.loadComposerDraft('room')).toBeNull()
     expect(kept.readDraft('note')).toBe('')
+    expect(held.heldEdit('task', 'a.md')).toBeNull()
+    expect(held.heldChanges('task')).toEqual([])
   })
 
   it('会话真的放下了才跳 —— 不然登录页的守卫会把这一跳弹回来', async () => {

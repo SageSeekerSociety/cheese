@@ -30,8 +30,10 @@ function router(signedIn = false) {
             beforeEnter: leaveSignInWhenSignedIn(async () => signedIn),
           },
           { path: 'signup', name: 'SignUpStart', component: blank },
+          { path: 'verify-email', name: 'SignUpVerifyEmail', component: blank },
         ],
       },
+      { path: '/connect', name: 'connect', component: blank },
       { path: '/projects/:projectId/topics/:topicId', name: 'topic', component: blank },
     ],
   })
@@ -66,6 +68,18 @@ describe('去登录页的导航带上来路', () => {
     await r.push('/account/signup')
     await r.push('/account/signin')
     expect(r.currentRoute.value.query.redirect).toBeUndefined()
+  })
+
+  it('没有账号的人从登录页去注册，再去验证邮箱，来路一直带着', async () => {
+    const r = router()
+    await r.push('/connect?code=ABCD')
+    await r.push('/account/signin')
+    await r.push({ name: 'SignUpStart' })
+    expect(r.currentRoute.value.query.redirect).toBe('/connect?code=ABCD')
+    await r.push('/account/verify-email')
+    expect(postLoginTarget(r.currentRoute.value.query)).toBe('/connect?code=ABCD')
+    await r.push('/account/signin')
+    expect(r.currentRoute.value.query.redirect).toBe('/connect?code=ABCD')
   })
 
   it('调用方自己带的 redirect 原样保留', async () => {

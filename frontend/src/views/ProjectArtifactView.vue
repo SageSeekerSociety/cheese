@@ -17,6 +17,8 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDisplay } from 'vuetify'
 
+import { useUserRef } from '@/composables/useUserRef'
+
 import { artifactVersionFileUrl, compareArtifactVersions, downloadFile, getProjectArtifact } from '../api'
 import ArtifactVersionPreview from '../components/ArtifactVersionPreview.vue'
 import { t } from '../i18n'
@@ -28,11 +30,12 @@ import ArtifactCompare from './artifact/ArtifactCompare.vue'
 import ArtifactVersionList from './artifact/ArtifactVersionList.vue'
 
 import { useCommands } from '@/commands'
-import { copyLink, linkOf } from '@/commands/copy'
+import { linkOf } from '@/commands/pageLink'
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 import AppPage from '@/components/common/AppPage.vue'
 import MobileActionSheet from '@/components/common/MobileActionSheet.vue'
+import { copyLink } from '@/lib/copy'
 import { keys } from '@/query/keys'
 import { fromSnapshot } from '@/query/snapshot'
 import { usePageTitleStore } from '@/stores/title'
@@ -211,6 +214,12 @@ const parent = computed(() =>
 const titles = usePageTitleStore()
 watch(title, (value) => titles.setDynamicTitle(value, 'project-artifact'), { immediate: true })
 
+// 采纳人写名字，不写登录名。
+const { label: accepter } = useUserRef(
+  () => current.value?.decided_by,
+  () => props.projectId
+)
+
 /** 这一版是什么：第几版、什么时候交的、谁认的、是哪一份。 */
 const facts = computed(() => {
   const now = current.value
@@ -218,7 +227,7 @@ const facts = computed(() => {
   return [
     t('tasks.artifactComparison.version', { number: now.number }),
     now.delivered_at ? t('tasks.artifact.deliveredAt', { when: relTime(now.delivered_at) }) : '',
-    now.decided_by ? t('tasks.artifact.acceptedBy', { who: now.decided_by }) : '',
+    now.decided_by ? t('tasks.artifact.acceptedBy', { who: accepter.value }) : '',
     now.filename ?? '',
     now.bytes !== null && now.bytes !== undefined ? fmtFileSize(now.bytes, 1) : '',
   ]

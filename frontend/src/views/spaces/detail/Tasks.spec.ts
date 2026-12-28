@@ -251,4 +251,45 @@ describe('题目列表的标签与搜索', () => {
     await fireEvent.submit(box.closest('form')!)
     await waitFor(() => expect(taskList).toHaveBeenLastCalledWith(expect.objectContaining({ keywords: '风格迁移' })))
   })
+
+  it('搜索、标签和排序写在地址里：带着这条地址打开，列表还是那样', async () => {
+    const router = await mount({ q: '风格迁移', topics: '3,4', sort: 'nearestDeadline', category: '7' })
+
+    await waitFor(() =>
+      expect(taskList).toHaveBeenLastCalledWith(
+        expect.objectContaining({ keywords: '风格迁移', topics: [3, 4], sort_by: 'deadline', categoryId: 7 })
+      )
+    )
+    expect((screen.getByRole('searchbox') as HTMLInputElement).value).toBe('风格迁移')
+
+    // 点进题目再回来靠的就是题目行上带着的这些。
+    await waitFor(() =>
+      expect(
+        screen
+          .getAllByRole('link')
+          .map((a) => a.getAttribute('href'))
+          .find((href) => href?.startsWith('/spaces/11/tasks/1'))
+      ).toContain(new URLSearchParams({ q: '风格迁移' }).toString().slice(2))
+    )
+    const box = screen.getByRole('searchbox')
+    await fireEvent.update(box, '')
+    await fireEvent.submit(box.closest('form')!)
+    await waitFor(() =>
+      expect(router.currentRoute.value.query).toEqual({ topics: '3,4', sort: 'nearestDeadline', category: '7' })
+    )
+  })
+
+  it('没读到时说没读到，不说「暂无题目」；重试成功就列出来', async () => {
+    taskList.mockRejectedValue(new Error('服务暂时不可用'))
+    await mount()
+    await screen.findByText('无法加载题目')
+    expect(screen.queryByText('暂无题目')).toBeNull()
+
+    taskList.mockImplementation(async (params: { joined?: boolean }) => ({
+      tasks: params.joined ? [] : [task(1, '一道题')],
+      page: { hasMore: false, nextStart: null },
+    }))
+    await fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    await waitFor(() => expect(screen.getAllByText('一道题').length).toBeGreaterThan(0))
+  })
 })

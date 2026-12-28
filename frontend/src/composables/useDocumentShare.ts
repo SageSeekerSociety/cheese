@@ -4,11 +4,13 @@ import { computed, reactive } from 'vue'
 
 import { getDocumentShare, shareDocument, shareUrl, unshareDocument } from '../api/documentShares'
 import { getDocumentAbout } from '../api/projectDocuments'
-import { copyLink } from '../commands/copy'
+import { copyLink } from '../lib/copy'
 
 import { t } from '@/i18n'
+import { useDialog } from '@/plugins/dialog'
 
 export function useDocumentShare() {
+  const dialog = useDialog()
   const state = reactive({
     open: false,
     loading: false,
@@ -58,7 +60,18 @@ export function useDocumentShare() {
     if (url.value) await copyLink(url.value)
   }
 
-  const unshare = () => act(unshareDocument)
+  /** 停止分享：发出去的那条链接就此作废，再分享是另一条，先问一句。 */
+  async function unshare() {
+    const sure = await dialog
+      .confirm(t('work.room.doc.shareDialog.stopBody'), {
+        title: t('work.room.doc.shareDialog.stopTitle', { name: state.title }),
+        confirmLabel: t('work.room.doc.shareDialog.stop'),
+        danger: true,
+      })
+      .wait()
+      .catch(() => false)
+    if (sure) await act(unshareDocument)
+  }
 
   async function copy() {
     if (url.value) await copyLink(url.value)

@@ -44,11 +44,11 @@
     "home": "返回首页"
   },
   "errors": {
-    "actionFailed": "操作失败",
+    "actionFailed": "没有成功，稍后重试",
     "teamLockedBy": "团队已锁定：参与了任务 {tasks}",
     "teamLocked": "团队已锁定，无法修改成员",
     "noPermission": "无权执行这个操作",
-    "sessionExpired": "身份过期，请重新登录",
+    "sessionExpired": "登录已过期，重新登录后继续",
     "network": "网络连接失败，检查网络后重试",
     "server": "服务暂时无法处理这个请求，稍后重试"
   },
@@ -58,7 +58,7 @@
     "unreachableHint": "网络恢复后会自动重试，也可以现在手动重试。",
     "retry": "重试",
     "continueAsGuest": "以访客身份继续",
-    "navigationFailed": "网络仍不稳定，请稍后再试"
+    "navigationFailed": "网络仍不稳定，稍后重试"
   },
   "workspaceErrors": {
     "loadTopics": "加载频道失败",

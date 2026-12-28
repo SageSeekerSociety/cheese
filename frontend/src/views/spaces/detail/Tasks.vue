@@ -17,12 +17,14 @@ import { createEmptyResult, usePaging } from '@/utils/paging'
 
 import { useSpaceData } from '@/composables/useSpaceData'
 
+import { listQueryOf } from './taskListFilters'
 import TasksView from './TasksView.vue'
 import { useSpaceAnnouncements } from './useSpaceAnnouncements'
 
 import { SpacesApi } from '@/api/spaces'
 import { TaskBoardApi } from '@/api/taskBoard'
 import { useCommands } from '@/commands'
+import { isForbidden, loadFailureReason } from '@/lib/loadFailure'
 import { markTasksSeen } from '@/lib/spaceTasksSeen'
 import { useSpaceStore } from '@/stores/space'
 
@@ -54,9 +56,6 @@ type QueryOptions = {
 
 const route = useRoute()
 const router = useRouter()
-const searchQuery = ref('')
-// 选了几个话题就是「带其中任一个」。
-const selectedTopics = ref<number[]>([])
 
 const { t } = useI18n()
 
@@ -99,23 +98,62 @@ const scope = computed<TaskScope>(() => {
   return value === 'participating' || value === 'publishing' ? value : 'all'
 })
 
-const selectScope = (value: TaskScope) => {
-  const query = { ...route.query }
-  if (value === 'all') delete query.filter
-  else query.filter = value
-  if (value !== 'publishing') delete query.pending
-  router.replace({ name: 'SpacesDetailTasksList', params: { spaceId: route.params.spaceId }, query })
+const queryText = (key: string) => {
+  const value = route.query[key]
+  return typeof value === 'string' ? value : ''
 }
+/** 地址里的搜索、标签和排序。 */
+const filtersInAddress = () => ({ q: queryText('q'), topics: queryText('topics'), sort: queryText('sort') })
+const topicIds = (text: string) => text.split(',').map(Number).filter(Boolean)
+const sortOf = (text: string): TaskSortKey => (text in SORTS ? (text as TaskSortKey) : 'latestPublished')
+
+const searchQuery = ref(queryText('q'))
+// 选了几个话题就是「带其中任一个」。
+const selectedTopics = ref<number[]>(topicIds(queryText('topics')))
+const sortKey = ref<TaskSortKey>(sortOf(queryText('sort')))
+
+/** 筛选都写在地址里（`listQueryOf`）：从题目页返回、刷新，列表还是原来那样。`undefined` 是去掉那一项。 */
+const setQuery = (patch: Record<string, string | undefined> = {}) =>
+  router.replace({
+    name: 'SpacesDetailTasksList',
+    params: { spaceId: route.params.spaceId },
+    query: {
+      ...route.query,
+      q: searchQuery.value.trim() || undefined,
+      topics: selectedTopics.value.join(',') || undefined,
+      sort: sortKey.value === 'latestPublished' ? undefined : sortKey.value,
+      ...patch,
+    },
+  })
+watch([searchQuery, selectedTopics, sortKey], () => {
+  const { q, topics, sort } = filtersInAddress()
+  if (searchQuery.value.trim() === q && selectedTopics.value.join(',') === topics && sortKey.value === sortOf(sort)) {
+    return
+  }
+  void setQuery()
+})
+// 地址自己变了（返回、点侧栏的「全部题目」）：跟着地址走。
+watch(
+  () => Object.values(filtersInAddress()).join('\n'),
+  () => {
+    if (route.name !== 'SpacesDetailTasksList') return
+    const { q, topics, sort } = filtersInAddress()
+    if (searchQuery.value.trim() !== q) searchQuery.value = q
+    if (selectedTopics.value.join(',') !== topics) selectedTopics.value = topicIds(topics)
+    sortKey.value = sortOf(sort)
+  }
+)
+
+const selectScope = (value: TaskScope) =>
+  setQuery({
+    filter: value === 'all' ? undefined : value,
+    ...(value === 'publishing' ? {} : { pending: undefined }),
+  })
 
 /** 「只看待处理」：只在「我发布的」下生效，写在地址的 `pending=1` 里。 */
 const pendingOnly = computed(() => scope.value === 'publishing' && route.query.pending === '1')
 
-const setPendingOnly = (on: boolean) => {
-  const query = { ...route.query }
-  if (on) query.pending = '1'
-  else delete query.pending
-  router.replace({ name: 'SpacesDetailTasksList', params: { spaceId: route.params.spaceId }, query })
-}
+const setPendingOnly = (on: boolean) => setQuery({ pending: on ? '1' : undefined })
 
 const categoryFilterOptions = computed(() => [
   { title: t('spaces.detail.allContests'), value: null },
@@ -130,14 +168,9 @@ const selectedCategoryIdModel = computed({
     return selectedCategoryId.value
   },
   set(value: null | number) {
-    const query = { ...route.query }
-    if (value) query.category = String(value)
-    else delete query.category
-    router.replace({ name: 'SpacesDetailTasksList', params: { spaceId: route.params.spaceId }, query })
+    void setQuery({ category: value ? String(value) : undefined })
   },
 })
-
-const sortKey = ref<TaskSortKey>('latestPublished')
 
 const queryOptions = computed<QueryOptions>(() => ({
   space: Number(route.params.spaceId),
@@ -176,15 +209,29 @@ async function listTasks(pageStart: string | undefined, options: QueryOptions | 
 const {
   data: tasks,
   loadMore,
+  refresh,
   reset,
   hasMore,
   refreshing,
   loadingMore,
   total,
+  error,
 } = usePaging<Task, QueryOptions, string>(listTasks, undefined, queryOptions.value)
 
 const closed = usePaging<Task, QueryOptions, string>(listTasks, undefined, closedOptions.value)
 const mine = usePaging<Task, QueryOptions, string>(listTasks, undefined, mineOptions.value)
+/** 哪一段一条都没读到、又是读失败了：整张列表换成读失败，不说「暂无题目」。 */
+const loadError = computed<Error | null>(() => {
+  if (error.value && !tasks.value.length) return error.value
+  if (scope.value !== 'all') return null
+  return [mine, closed].find((part) => part.error.value && !part.data.value.length)?.error.value ?? null
+})
+const retry = () => {
+  for (const part of scope.value === 'all' ? [{ reset, refresh }, mine, closed] : [{ reset, refresh }]) {
+    part.reset()
+    void part.refresh()
+  }
+}
 /** 收起来的那一段开着没有；换了筛选就收回去。 */
 const closedOpen = ref(false)
 
@@ -302,6 +349,10 @@ onMounted(async () => {
     :announcements="announcements"
     :announcements-target="announcementsTarget"
     :category-filter-options="categoryFilterOptions"
+    :failed="loadError !== null"
+    :error-reason="loadFailureReason(loadError)"
+    :forbidden="isForbidden(loadError)"
+    :list-query="listQueryOf(route.query)"
     :has-more="hasMore"
     :hot-topics="hotTopics"
     :loading-more="loadingMore"
@@ -324,6 +375,7 @@ onMounted(async () => {
     :closed-total="scope === 'all' ? closed.total.value : 0"
     :closed-has-more="closed.hasMore.value"
     :closed-loading-more="closed.loadingMore.value"
+    @retry="retry"
     @load-more="loadMore"
     @load-more-closed="closed.loadMore"
     @load-more-mine="mine.loadMore"

@@ -149,6 +149,8 @@ export function useTeamParticipation(taskDataModule: ReturnType<typeof useTaskDa
     const confirmed = await dialogs
       .confirm(t('tasks.participation.leaveTeamConfirm', { name: teamName }), {
         title: t('tasks.participation.leaveConfirmTitle'),
+        confirmLabel: t('tasks.participation.leave'),
+        danger: true,
       })
       .wait()
 

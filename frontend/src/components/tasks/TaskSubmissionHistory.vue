@@ -207,9 +207,10 @@
             </v-form>
           </template>
           <template #actions>
-            <BaseButton v-if="latestSubmission.review?.reviewed" kind="danger" @click="cancelReview">
+            <BaseButton v-if="latestSubmission.review?.reviewed" kind="ghost" @click="cancelling = true">
               {{ t('tasks.submissionHistory.cancelReview') }}
             </BaseButton>
+            <v-spacer />
             <BaseButton kind="primary" :loading="isSubmitting" :disabled="isSubmitting" @click="submitReview">
               {{ t('tasks.submissionHistory.submit') }}
             </BaseButton>
@@ -242,7 +243,8 @@
       </template>
     </v-card>
 
-    <v-card v-if="showHistory" flat rounded="lg" :class="{ border: outlined }">
+    <!-- One version is not a history: the block shows from the second one on, or to say there is none at all. -->
+    <v-card v-if="showHistory && submissions.length !== 1" flat rounded="lg" :class="{ border: outlined }">
       <template v-if="submissions.length && !hideHistoryTitle" #title>
         {{ historyTitle || t('tasks.submissionHistory.history') }}
       </template>
@@ -298,6 +300,16 @@
         </v-expansion-panels>
       </infinite-scroll>
     </v-card>
+
+    <ConfirmDialog
+      v-model="cancelling"
+      :title="t('tasks.submissionHistory.cancelReviewTitle')"
+      :confirm-label="t('tasks.submissionHistory.cancelReview')"
+      danger
+      @confirm="confirmCancel"
+    >
+      {{ t('tasks.submissionHistory.cancelReviewBody') }}
+    </ConfirmDialog>
   </div>
 </template>
 
@@ -319,6 +331,7 @@ import TaskSubmissionJudge from './TaskSubmissionJudge.vue'
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 import BaseField from '@/components/base/BaseField.vue'
+import ConfirmDialog from '@/components/base/ConfirmDialog.vue'
 import InfiniteScroll from '@/components/common/InfiniteScroll.vue'
 import { fmtNum } from '@/lib/usageFormat'
 import { toTypedSchema } from '@/lib/zodTypedSchema'
@@ -328,7 +341,11 @@ const { t } = useI18n()
 
 /** `changed`：这一版的评审写下、改了或撤了。外面别处也显示这一版判没判（领取者的表、我的进度），
  *  它们听这一声重读。 */
-const emit = defineEmits<{ changed: [] }>()
+const emit = defineEmits<{
+  changed: []
+  /** 待评审的这一版判完了（改已有的评审、撤销都不算）：外面可以接着批下一份。 */
+  reviewed: []
+}>()
 
 interface Props {
   taskId: number
@@ -627,7 +644,7 @@ const submitReview = handleSubmit(async (form) => {
   }
   adjustError.value = ''
   // The review row keeps a score either way; a rejection's is never shown, so it is 0.
-  await saveReview({
+  const done = await saveReview({
     accepted: form.accepted,
     score: form.accepted ? form.score ?? 0 : 0,
     comment: form.comment,
@@ -641,7 +658,14 @@ const submitReview = handleSubmit(async (form) => {
         }
       : {}),
   })
+  if (done) emit('reviewed')
 })
+
+const cancelling = ref(false)
+function confirmCancel() {
+  cancelling.value = false
+  void cancelReview()
+}
 
 onMounted(refresh)
 

@@ -16,7 +16,7 @@
           inset
           class="notification-feed__unread"
         />
-        <BaseButton v-if="hasUnread" size="sm" @click="markAllAsRead">
+        <BaseButton v-if="hasUnread" size="sm" :loading="markingAll" @click="markAllAsRead">
           {{ t('notifications.common.markAllAsRead') }}
         </BaseButton>
       </div>
@@ -99,8 +99,10 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useEventListener } from '@vueuse/core'
 
+import { usePageActive } from '@/composables/usePageActive'
 import { useUnreadNotifications } from '@/composables/useUnreadNotifications'
 
+import { axiosErrorMessage } from '@/api/axiosHttp'
 import { NotificationsApi } from '@/api/notifications'
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseLoadError from '@/components/base/BaseLoadError.vue'
@@ -111,6 +113,7 @@ import { storageGet, storageSet } from '@/lib/browserStorage'
 import { dayKey, dayLabel } from '@/lib/chatGrouping'
 import { clockTime } from '@/lib/dateText'
 import { onInboxChange } from '@/lib/inboxLive'
+import { toast } from '@/lib/toast'
 import { keys } from '@/query/keys'
 import { fromSnapshot } from '@/query/snapshot'
 
@@ -134,8 +137,10 @@ const cursorStart = ref<string | undefined>(undefined)
 const pageSize = ref(20)
 const hasMore = ref(false)
 
-// 判断是否有未读通知
-const hasUnread = computed(() => notifications.value.some((notification) => !notification.read))
+// 有没有未读：没读的可能都在还没翻到的那几页里，所以也看服务端数的那个数。
+const hasUnread = computed(
+  () => unread.count.value > 0 || notifications.value.some((notification) => !notification.read)
+)
 
 // 按本地日期分组，新的在前（服务端给的就是这个顺序）。读的人在哪个时区，「今天」就是
 // 那个时区的今天，和对话里的日期线同一个说法（`lib/chatGrouping.ts`）。
@@ -231,12 +236,14 @@ const markAsRead = async (notificationId: number) => {
 
     fetchUnreadCount()
   } catch (error) {
-    console.error('标记通知已读失败:', error)
+    toast.error(axiosErrorMessage(error, t('notifications.common.markReadFailed')))
   }
 }
 
 // 标记所有通知为已读
+const markingAll = ref(false)
 const markAllAsRead = async () => {
+  markingAll.value = true
   try {
     await NotificationsApi.markAllAsRead()
 
@@ -244,9 +251,12 @@ const markAllAsRead = async () => {
       notification.read = true
     })
 
+    unread.set(0)
     fetchUnreadCount()
   } catch (error) {
-    console.error('标记所有通知已读失败:', error)
+    toast.error(axiosErrorMessage(error, t('notifications.common.markAllReadFailed')))
+  } finally {
+    markingAll.value = false
   }
 }
 
@@ -259,7 +269,7 @@ const deleteNotification = async (notificationId: number) => {
 
     fetchUnreadCount()
   } catch (error) {
-    console.error('删除通知失败:', error)
+    toast.error(axiosErrorMessage(error, t('notifications.common.deleteFailed')))
   }
 }
 
@@ -270,8 +280,9 @@ const fetchUnreadCount = () => unread.refresh()
 const fresh = ref(0)
 
 // 有没有新的：问一遍第一页，比列表最上面那一条新的就是。列表还空着就直接摆上来——
-// 没有正在读的东西可打断。
-async function lookForNew() {
+// 没有正在读的东西可打断；`place` 也是（人刚回到这一页，停在最上面）。已经在列表里的，
+// 换成此刻的样子：在别处读过的、有了结局的，当场对上。
+async function lookForNew(place = false) {
   if (loading.value || failed.value) return
   const mine = generation
   try {
@@ -284,7 +295,19 @@ async function lookForNew() {
       return
     }
     const newest = Math.max(...notifications.value.map((n) => n.id))
-    fresh.value = page.notifications.filter((n) => n.id > newest).length
+    const incoming = page.notifications.filter((n) => n.id > newest)
+    if (place && incoming.length && incoming.length === page.notifications.length) {
+      // 一整页都是新的，和手上的接不上：从头取。
+      reload()
+      return
+    }
+    const current = new Map(page.notifications.map((n) => [n.id, n]))
+    const known = notifications.value.map((n) => {
+      const now = current.get(n.id)
+      return now ? { ...now, read: now.read || n.read } : n
+    })
+    notifications.value = place ? [...incoming, ...known] : known
+    fresh.value = place ? 0 : incoming.length
   } catch {
     // 只是看一眼有没有新的：没问到就等下一次，列表照旧。
   }
@@ -294,16 +317,28 @@ function showFresh() {
   reload()
 }
 
+/** 离开过又回来：把离开期间的补上。停在最上面的直接摆上来，往下翻过的只说有几条新的，
+ *  不把正看着的那一行顶走。 */
+function catchUp(atTop: boolean) {
+  lookedAt = Date.now()
+  if (failed.value) reload()
+  else void lookForNew(atTop)
+}
+defineExpose({ catchUp })
+
 // 新的一行一来服务端就说（`lib/inboxLive.ts`）。连接断开期间漏掉的，在这一页重新回
 // 到眼前时补问一次；切来切去不必每次都问，隔 30 秒以上才问。
+// 页面不在眼前（保活）时不问，回来由 `catchUp` 补。
 const LOOK_INTERVAL_MS = 30_000
+const active = usePageActive()
 let lookedAt = Date.now()
 function lookIfStale() {
-  if (document.visibilityState !== 'visible' || Date.now() - lookedAt < LOOK_INTERVAL_MS) return
+  if (!active.value || document.visibilityState !== 'visible' || Date.now() - lookedAt < LOOK_INTERVAL_MS) return
   lookedAt = Date.now()
   void lookForNew()
 }
 const stopListening = onInboxChange(() => {
+  if (!active.value) return
   lookedAt = Date.now()
   void lookForNew()
 })

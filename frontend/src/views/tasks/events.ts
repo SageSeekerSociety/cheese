@@ -1,5 +1,12 @@
 import { createEventBus } from '@/events/core'
 
+/** 要评审谁；`stage` 是他最新那一版交的阶段（不分阶段的题没有）。 */
+export interface ReviewTarget {
+  id: number
+  name: string
+  stage?: string | null
+}
+
 /**
  * 任务模块事件映射类型
  */
@@ -35,7 +42,8 @@ export interface TaskEvents {
   // 成了由发请求的一方关框。
   'join-state': { busy: boolean; error: string }
   'reload-joined-teams': undefined // 重新加载已加入的队伍
-  'review-participant': { id: number; name: string } // 领取者页签：打开某人的逐版评审
+  // 领取者页签：打开某人的逐版评审。`waiting` 是名单上还等着评审的那些人（含他），判完一份接着下一份。
+  'review-participant': ReviewTarget & { waiting?: ReviewTarget[] }
   // 谁的领取或提交变了（批准/拒绝领取、改截止、评审、交上一版）：题目页重读我那一份
   // （页头的主操作、我的进度、「我的提交」上的数），领取者页签重读名单。一处改，各处跟着变。
   'participation-changed': undefined

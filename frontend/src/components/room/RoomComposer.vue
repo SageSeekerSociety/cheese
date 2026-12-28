@@ -80,6 +80,8 @@ const props = defineProps<{
   /** 已经传上去、等着跟下一条一起发出去的附件。 */
   atts: ChatAttachment[]
   attsUploading: boolean
+  /** 有文件正拖在这一栏的别处（消息上）：松手也是放进这里，落区照样亮着。 */
+  filesOver?: boolean
   /** 这条消息回复的是哪一条，读出来的样子（「回复 谁：说了什么」）。不回复时是 null。 */
   replyLabel?: string | null
   /** 这条消息带着的引用（幻灯片的一页、文档的一段……）。没有时是 null。 */
@@ -715,7 +717,7 @@ defineExpose({
   <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- a drop target for files dragged in; the attach button is the keyboard's way -->
   <div
     class="composer"
-    :class="{ 'composer--drop': dragOver }"
+    :class="{ 'composer--drop': dragOver || filesOver }"
     @dragenter.prevent="onDragOverFiles"
     @dragover.prevent="onDragOverFiles"
     @dragleave="onDragLeaveFiles"

@@ -92,6 +92,7 @@ async function removeOne(id: string) {
         :line-text="comment.line_text"
         :body="comment.body"
         :suggestion="comment.suggestion"
+        :draft-key="`review-comment-edit:${comment.id}`"
         :submit-label="t('work.room.review.save')"
         :busy="busy"
         :send="(b, s) => saveEdit(comment.id, b, s)"
@@ -120,6 +121,7 @@ async function removeOne(id: string) {
           v-if="editing === r.id"
           :body="r.body"
           :allow-suggestion="false"
+          :draft-key="`review-comment-edit:${r.id}`"
           :submit-label="t('work.room.review.save')"
           :busy="busy"
           :send="(b) => saveEdit(r.id, b, null)"
@@ -139,6 +141,7 @@ async function removeOne(id: string) {
       <ReviewCommentBox
         v-if="replying"
         :allow-suggestion="false"
+        :draft-key="`review-comment-reply:${comment.id}`"
         :submit-label="t('work.room.review.reply')"
         :busy="busy"
         :send="(b) => sendReply(b)"

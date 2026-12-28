@@ -5,7 +5,8 @@
     :classification-topics="classificationTopics"
     :search-topics="searchTopics"
     :create-topic="createTopic"
-    @delete="deleteClassificationTopic"
+    :adding="adding"
+    @delete="removeTopic"
     @confirm-add="confirmAddTopics"
   />
 </template>
@@ -35,14 +36,32 @@ const { t } = useI18n()
 const selectedTopics = ref<Topic[]>([])
 const addTopicsDialog = ref(false)
 
+const adding = ref(false)
 const confirmAddTopics = async () => {
+  adding.value = true
   try {
     await addClassificationTopics(selectedTopics.value.map((topic) => topic.id))
     selectedTopics.value = []
     addTopicsDialog.value = false
     toast.success(t('spaces.detail.manageTopics.addSuccess'))
-  } catch (error) {
-    toast.error(t('spaces.detail.manageTopics.addFailed'))
+  } catch {
+    // 原因 useSpaceData 说过了；选好的还在，再点一次就行。
+  } finally {
+    adding.value = false
+  }
+}
+
+async function removeTopic(topicId: number) {
+  try {
+    await deleteClassificationTopic(topicId)
+    toast.success(t('spaces.detail.manageTopics.removed'), {
+      action: {
+        label: t('spaces.detail.manageTopics.undo'),
+        onClick: () => void addClassificationTopics([topicId]).catch(() => undefined),
+      },
+    })
+  } catch {
+    // 原因 useSpaceData 说过了。
   }
 }
 </script>

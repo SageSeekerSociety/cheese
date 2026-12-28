@@ -7,7 +7,7 @@
   "autoMerge": "允许自动合并",
   "autoMergeHint": "开启后，被规则拦下的采纳可设为检查全部通过后自动合并",
   "checkName": "检查名称",
-  "checkPaths": "路径范围（可选），如 backend/**",
+  "checkPaths": "路径范围（选填），如 backend/**",
   "checks": "合并前必须通过的检查",
   "checksHint": "列出的检查全部通过才能合并；设了路径范围的检查只在改动对应文件时要求",
   "checksNone": "暂无必须通过的检查",

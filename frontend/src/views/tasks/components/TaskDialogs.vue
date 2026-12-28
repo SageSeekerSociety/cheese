@@ -11,6 +11,9 @@
     @update:model-value="handleCloseVerify"
     @primary="submitVerifyForm"
   >
+    <p v-if="teamName" class="text-body-1 mb-2" data-user-content>
+      {{ t('tasks.verifyDialog.asTeam', { name: teamName }) }}
+    </p>
     <div class="text-body-1 mb-4">
       <template v-if="taskData?.requireRealName">
         {{ t('tasks.verifyDialog.introRealName') }}
@@ -116,6 +119,7 @@
       data-role="verify-info-form"
       :require-real-name="taskData?.requireRealName ?? false"
       :ask-reason="!startsDirectly"
+      :account-email="AccountService.user?.email"
       @submit="handleSubmitVerify"
     />
     <div class="privacy-consent">
@@ -252,6 +256,7 @@ import BaseButton from '@/components/base/BaseButton.vue'
 import AdaptiveDialog from '@/components/common/AdaptiveDialog.vue'
 import TaskMentorNotice from '@/components/tasks/TaskMentorNotice.vue'
 import { userName } from '@/lib/agentNames'
+import AccountService from '@/services/account'
 
 const { t } = useI18n()
 
@@ -304,6 +309,13 @@ const said = computed(() =>
 )
 
 const mentorNames = computed(() => (props.taskData?.mentors ?? []).map((m) => userName(m) || m.handle).join('、'))
+/** 以哪个团队参与：只有一个能选时直接到确认这一步，这里写明是哪个。 */
+const teamId = ref<number | null>(null)
+const teamName = computed(() =>
+  props.taskData?.submitterType === 'TEAM'
+    ? props.availableTeams.find(({ team }) => team.id === teamId.value)?.team.name
+    : undefined
+)
 const verifyInfoDialogOpen = ref(false)
 const startDialogOpen = ref(false)
 const privacyDialogOpen = ref(false)
@@ -323,6 +335,10 @@ onMounted(() => {
   events.on('verify-dialog-open', (value) => {
     verifyInfoDialogOpen.value = value
     if (value) joinError.value = ''
+  })
+
+  events.on('select-team', (id) => {
+    teamId.value = id
   })
 
   events.on('start-dialog-open', (value) => {
@@ -372,10 +388,8 @@ const privacyAgreedProxy = computed({
 
 // 提交表单
 const submitVerifyForm = async () => {
-  console.log('提交表单', props.taskData?.requireRealName, privacyAgreedProxy.value)
   // 如果需要实名并且没有同意隐私协议，先弹出隐私协议
   if (props.taskData?.requireRealName && !privacyAgreedProxy.value) {
-    console.log('需要先同意隐私协议')
     events.emit('show-privacy', undefined)
     events.emit('set-from-submit', true)
     fromSubmit.value = true
@@ -384,7 +398,6 @@ const submitVerifyForm = async () => {
 
   // 已同意隐私协议或不需要实名，直接提交
   if (verifyInfoFormRef.value) {
-    console.log('提交表单', verifyInfoFormRef.value)
     verifyInfoFormRef.value.submit()
   } else {
     console.error('找不到有效的表单引用')

@@ -1,6 +1,7 @@
 // Answering a project invitation from its row in 等你处理: the call and its toasts
 // live here, the row only clicks.
 import { respondToInvitation } from '@/api'
+import { axiosErrorMessage } from '@/api/axiosHttp'
 import { t } from '@/i18n'
 import { toast } from '@/lib/toast'
 
@@ -12,10 +13,13 @@ export function useProjectInvitationAnswer() {
     } catch (error) {
       console.error('Failed to answer the project invitation', error)
       toast.error(
-        t(
-          accept
-            ? 'notifications.PROJECT_INVITE.toast.acceptFailed'
-            : 'notifications.PROJECT_INVITE.toast.declineFailed'
+        axiosErrorMessage(
+          error,
+          t(
+            accept
+              ? 'notifications.PROJECT_INVITE.toast.acceptFailed'
+              : 'notifications.PROJECT_INVITE.toast.declineFailed'
+          )
         )
       )
       return false

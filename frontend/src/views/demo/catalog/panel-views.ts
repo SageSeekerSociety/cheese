@@ -154,7 +154,7 @@ export const PANEL_VIEW_ENTRIES: CatalogEntry[] = [
         }),
         // 那条说明在「看原文」里：这一格先点进去，再看它。
         click: 'toggle-frame-source',
-        expect: '只摆了开头',
+        expect: '只显示开头',
       },
       {
         name: '网页很长，底下还能接着看',

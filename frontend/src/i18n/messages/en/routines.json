@@ -90,6 +90,7 @@
   },
   "empty": "No routines yet",
   "emptyHint": "Click “New”, or ask the AI teammate in a channel to draft one",
+  "emptyHintProject": "Create one in a channel, or ask the AI teammate there to draft one",
   "compose": {
     "tab": {
       "label": "The two pages for a new routine",
@@ -108,6 +109,8 @@
       "monthly": "Day {day} of every month at {time}",
       "hourly": "{minute} minutes past every hour"
     },
+    "deleteTitle": "Delete the template “{title}”?",
+    "deleteBody": "Nobody in the project can use it any more; routines already made from it keep running",
     "editTitle": "Edit the template “{title}”",
     "nameLabel": "Template name",
     "presets": {

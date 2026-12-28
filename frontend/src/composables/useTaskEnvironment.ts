@@ -202,7 +202,8 @@ export function taskEnvironmentState(tid: string): TaskEnvironmentState {
   return entries.get(tid)?.state ?? 'unknown'
 }
 
-export const taskEnvironment = { check, bringUp, learn, sawReady, sawGone }
+/** `join` / `leave`: code outside a component counts as a surface of the task while it waits. */
+export const taskEnvironment = { check, bringUp, learn, sawReady, sawGone, join, leave }
 
 /** The task's environment, for one surface of the task page: counted as on screen while mounted. */
 export function useTaskEnvironment(taskId: () => string | null) {

@@ -401,7 +401,7 @@ describe('发题表单：直接开始的题', () => {
   it.each([
     ['直接开始', 'DIRECT', ['free', 'freeHintStart', 'lockedStart', 'lockedHintStart']],
     ['申请制', 'APPLY', ['free', 'freeHint', 'locked', 'lockedHint']],
-  ])('%s的团队题：队伍成员变更说的是从哪一刻起', async (_, startMode, said) => {
+  ])('%s的团队题：团队成员变更说的是从哪一刻起', async (_, startMode, said) => {
     const view = mountForm({ initialData: { ...FILLED, submitterType: 'TEAM', startMode } })
 
     const choices = Array.from(view.container.querySelectorAll('.tf-choices .v-radio'))

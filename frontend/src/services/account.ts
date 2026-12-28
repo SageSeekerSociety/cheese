@@ -17,6 +17,7 @@ import i18n, {
 import { storageGet, storageGetJson, storageRemove, storageSet, storageSetJson } from '@/lib/browserStorage'
 import { clearComposerDrafts } from '@/lib/composerDrafts'
 import { forgetFeedbackDraft } from '@/lib/feedbackDraft'
+import { clearHeldEdits } from '@/lib/heldEdits'
 import { identityChanges } from '@/lib/identity'
 import { clearKeptDrafts } from '@/lib/keptDrafts'
 import { resetRoomLink } from '@/lib/roomLink'
@@ -58,13 +59,14 @@ const API_CACHE = 'cheese-api-get'
 const DRAFTS_LEFT_BY = 'cheese.drafts-left-by'
 
 /**
- * 这个人写到一半的字：聊天输入框、反馈表单、其余各处（lib/composerDrafts、feedbackDraft、
- * keptDrafts）。它们的键里都没有用户，不清就等于把上一个人的半句话递给下一个人看。
+ * 这个人写到一半的字：聊天输入框、反馈表单、没保存的文件、其余各处（lib/composerDrafts、
+ * feedbackDraft、heldEdits、keptDrafts）。它们的键里都没有用户，不清就等于把上一个人的半句话递给下一个人看。
  */
 function forgetDrafts(): void {
   clearComposerDrafts()
   forgetFeedbackDraft()
   clearKeptDrafts()
+  clearHeldEdits()
   storageRemove(DRAFTS_LEFT_BY)
 }
 

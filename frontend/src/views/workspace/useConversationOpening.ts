@@ -61,11 +61,19 @@ export function useConversationOpening(opts: {
     return opts.router.replace(taskPage(taskId))
   }
 
+  // 正在转的消息：每一次请求都会开出一件任务、叫起一个 AI 队友，连按两下只算一下。
+  const upgrading = new Set<string>()
   async function upgrade(messageId: string): Promise<RoomTask | null> {
-    const made = await store.upgradeMessage(messageId)
-    // 手上那份支线还写着没转：作废，之后再点开它读回来的是任务。
-    if (made) void queryClient.invalidateQueries({ queryKey: keys.roomThread(made.id) })
-    return made
+    if (upgrading.has(messageId)) return null
+    upgrading.add(messageId)
+    try {
+      const made = await store.upgradeMessage(messageId)
+      // 手上那份支线还写着没转：作废，之后再点开它读回来的是任务。
+      if (made) void queryClient.invalidateQueries({ queryKey: keys.roomThread(made.id) })
+      return made
+    } finally {
+      upgrading.delete(messageId)
+    }
   }
 
   // 支线里转为任务：支线页头那颗是这条支线原地转成任务，支线里的一条回复是另开一件。都接着

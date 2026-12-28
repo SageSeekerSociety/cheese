@@ -227,7 +227,6 @@ import { useWorkspaceLayout } from '@/composables/useWorkspaceLayout'
 
 import { type AppVersion, getAppVersion } from '@/api'
 import { defineCommands } from '@/commands'
-import { copyLink } from '@/commands/copy'
 import ConsentGate from '@/components/account/ConsentGate.vue'
 import AppShortcutSheet from '@/components/common/AppShortcutSheet.vue'
 import MyApp from '@/components/common/MyApp.vue'
@@ -253,8 +252,11 @@ import { providePagePanels } from '@/layouts/pagePanels'
 import { routeIds } from '@/lib/addresses'
 import { firstPaintDone } from '@/lib/afterFirstPaint'
 import { rememberRailCount } from '@/lib/bootShape'
+import { copyLink } from '@/lib/copy'
 import { desktopBadge, inDesktopApp } from '@/lib/desktopApp'
 import { landBootSplash } from '@/lib/desktopSplash'
+import { noteFeedbackOrigin } from '@/lib/feedbackEnvironment'
+import { identityChanges } from '@/lib/identity'
 import { pageMotion } from '@/lib/pageMotion'
 import {
   applyProjectOrder,
@@ -293,6 +295,7 @@ const contentRef = ref<HTMLElement | null>(null)
 const MOTION_CLASSES = ['page-enter--forward', 'page-enter--back', 'page-enter--fade']
 const stopPageMotion = router.afterEach((to, from, failure) => {
   if (failure) return
+  noteFeedbackOrigin(from.name)
   let motion = pageMotion(to, from, router, workspaceLayout.value === 'split')
   if (!motion) return
   if (display.mdAndUp.value) {
@@ -326,7 +329,14 @@ function endPageMotion(event: AnimationEvent) {
 // 名字来自各自组件里的 defineOptions({ name })。保活的页面离开时组件还在，它的查询
 // 把 `enabled` 绑到页面在不在屏幕上（composables/usePageActive）：离开时不跟着别处的
 // 失效重读，回来时过期了的再读一次。
-const keptAlivePages = ['ProjectDocsView', 'ProfileView']
+const KEPT_ALIVE = ['ProjectDocsView', 'ProfileView', 'InboxView']
+const keptAlivePages = ref(KEPT_ALIVE)
+// 换了人登录（含退出）：留着的页面里是上一个人的东西，清空名单让它们卸载，再从头留。
+watch(identityChanges, async () => {
+  keptAlivePages.value = []
+  await nextTick()
+  keptAlivePages.value = KEPT_ALIVE
+})
 
 // 确认身份的弹窗第一次被要用时才加载：大多数会话从不需要它
 const SudoDialog = defineAsyncComponent(() => import('@/components/account/SudoDialog.vue'))

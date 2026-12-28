@@ -9,7 +9,7 @@ import type { Integration, MailDraft } from '../api'
 import type { FeishuTeamChoice } from '../api/feishu'
 import type { Project } from '../cx_types'
 
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 
 import ConfirmDialog from '../components/base/ConfirmDialog.vue'
 import AdaptiveDialog from '../components/common/AdaptiveDialog.vue'
@@ -56,9 +56,11 @@ const pending = computed(() => props.drafts.filter((d) => d.status === 'drafted'
 
 const statusLabel = (status: Integration['status']) => t(`account.connections.status.${status}`)
 
+/** `domains`：地址是这几个域名就是这家，不用人再选。企业邮箱用自己的域名，看不出来。 */
 const PRESETS = [
   {
     title: t('account.connections.preset.qq'),
+    domains: ['qq.com', 'foxmail.com'],
     imap: 'imap.qq.com',
     smtp: 'smtp.qq.com',
     smtpPort: 465,
@@ -66,6 +68,7 @@ const PRESETS = [
   },
   {
     title: t('account.connections.preset.163'),
+    domains: ['163.com'],
     imap: 'imap.163.com',
     smtp: 'smtp.163.com',
     smtpPort: 465,
@@ -73,6 +76,7 @@ const PRESETS = [
   },
   {
     title: t('account.connections.preset.exmail'),
+    domains: [],
     imap: 'imap.exmail.qq.com',
     smtp: 'smtp.exmail.qq.com',
     smtpPort: 465,
@@ -80,6 +84,7 @@ const PRESETS = [
   },
   {
     title: t('account.connections.preset.aliyun'),
+    domains: [],
     imap: 'imap.qiye.aliyun.com',
     smtp: 'smtp.qiye.aliyun.com',
     smtpPort: 465,
@@ -87,6 +92,7 @@ const PRESETS = [
   },
   {
     title: t('account.connections.preset.gmail'),
+    domains: ['gmail.com', 'googlemail.com'],
     imap: 'imap.gmail.com',
     smtp: 'smtp.gmail.com',
     smtpPort: 465,
@@ -94,12 +100,13 @@ const PRESETS = [
   },
   {
     title: 'Outlook / Microsoft 365',
+    domains: ['outlook.com', 'hotmail.com', 'live.com', 'msn.com'],
     imap: 'outlook.office365.com',
     smtp: 'smtp.office365.com',
     smtpPort: 587,
     security: 'starttls',
   },
-  { title: t('account.connections.preset.other'), imap: '', smtp: '', smtpPort: 465, security: 'ssl' },
+  { title: t('account.connections.preset.other'), domains: [], imap: '', smtp: '', smtpPort: 465, security: 'ssl' },
 ]
 
 const attachmentList = (d: MailDraft) =>
@@ -133,7 +140,7 @@ function confirmRemove() {
 const adding = ref(false)
 const saving = ref(false)
 const formError = ref('')
-const mailForm = reactive({
+const emptyMail = () => ({
   preset: PRESETS[0].title,
   address: '',
   username: '',
@@ -145,6 +152,15 @@ const mailForm = reactive({
   security: PRESETS[0].security,
   grants: [] as string[],
 })
+const mailForm = reactive(emptyMail())
+// 地址一看就知道是哪家邮箱：域名认得就替人选上。换成别的域名才再选一次，人自己改过的不动。
+watch(
+  () => mailForm.address.trim().toLowerCase().split('@')[1] ?? '',
+  (domain) => {
+    const known = PRESETS.find((p) => p.domains.includes(domain))
+    if (known) applyPreset(known.title)
+  }
+)
 function applyPreset(title: string) {
   const preset = PRESETS.find((p) => p.title === title)
   if (!preset) return
@@ -196,6 +212,8 @@ function save() {
       saving.value = false
       if (ok) {
         adding.value = false
+        // 接好了：下一次打开是一张空表，授权码也不留在页面里。
+        Object.assign(mailForm, emptyMail())
         return
       }
       formError.value = message ?? ''
@@ -422,7 +440,14 @@ function save() {
           :label="t('account.connections.form.service')"
           @update:model-value="applyPreset"
         />
-        <v-text-field v-model="mailForm.address" autocomplete="email" :label="t('account.connections.form.address')" />
+        <!-- eslint-disable vuejs-accessibility/no-autofocus -- the person opened this dialog to fill this in; the address comes first, and the service above follows it -->
+        <v-text-field
+          v-model="mailForm.address"
+          autofocus
+          autocomplete="email"
+          :label="t('account.connections.form.address')"
+        />
+        <!-- eslint-enable vuejs-accessibility/no-autofocus -->
         <v-text-field
           v-model="mailForm.password"
           autocomplete="new-password"

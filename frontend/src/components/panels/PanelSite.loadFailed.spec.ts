@@ -66,11 +66,11 @@ function open() {
 
 describe('a 现场 that could not be read', () => {
   it('says so in place and reads again when the reader asks it to', async () => {
-    api.getTranscript.mockRejectedValue(new Error('请求等待超时，请重试'))
+    api.getTranscript.mockRejectedValue(new Error('等待超时，再试一次'))
     const view = open()
 
     await waitFor(() => expect(view.container.textContent).toContain('加载失败'))
-    expect(view.container.textContent).toContain('请求等待超时，请重试')
+    expect(view.container.textContent).toContain('等待超时，再试一次')
 
     // 重试真的又读了一次，而不是只把红字收起来；读成了这一格就回到正常样子。
     api.getTranscript.mockClear()

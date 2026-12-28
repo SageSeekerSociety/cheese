@@ -6,7 +6,7 @@
   "count": "1 member | {count} members",
   "creator": "Manager",
   "empty": "No members",
-  "failed": "Something went wrong",
+  "failed": "Couldn't update the channel's members. Try again later",
   "listSeparator": ", ",
   "loadFailed": "Couldn't load members",
   "managerHint": "Change it in the project's channel table",

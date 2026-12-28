@@ -2,7 +2,7 @@
   "body": "在「{topicTitle}」",
   "outcome": {
     "accepted": "采纳",
-    "archived": "随房间归档",
+    "archived": "随频道归档",
     "rejected": "退回",
     "voided": "作废"
   },

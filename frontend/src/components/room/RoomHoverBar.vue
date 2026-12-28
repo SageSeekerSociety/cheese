@@ -21,12 +21,14 @@ import SwapIcon from '../motion/SwapIcon.vue'
 
 import { copyMessage, QUICK_EMOJIS } from './messageActions'
 
-import { copyText } from '@/commands/copy'
 import { t } from '@/i18n'
+import { copyText } from '@/lib/copy'
 
 const props = defineProps<{
   /** 私聊里的消息不能转为任务：不给「转为任务」。 */
   noUpgrade?: boolean
+  /** 这里此刻不能说话（没加入、已归档、已关闭）：不给「回复」。 */
+  noReply?: boolean
   /** 频道主线上的消息才有支线：私聊、任务、支线里都不给「在支线中回复」。 */
   threadable?: boolean
   /** 支线里：AI 队友的回复可以看它那一轮的过程。 */
@@ -157,12 +159,16 @@ const menuActions = computed<MenuAction[]>(() => {
   if (!target) return []
   const block = target.block
   const actions: MenuAction[] = [
-    {
-      key: 'reply',
-      label: t('work.room.message.reply'),
-      icon: 'mdi-reply-outline',
-      onSelect: () => emit('reply', block),
-    },
+    ...(props.noReply
+      ? []
+      : [
+          {
+            key: 'reply',
+            label: t('work.room.message.reply'),
+            icon: 'mdi-reply-outline',
+            onSelect: () => emit('reply', block),
+          },
+        ]),
     ...(props.threadable
       ? [
           {
@@ -311,6 +317,7 @@ function onFocusOut(event: FocusEvent) {
           <v-icon size="15">mdi-emoticon-happy-outline</v-icon>
         </button>
         <button
+          v-if="!noReply"
           type="button"
           class="hover-bar__act pressable pressable--icon"
           :title="t('work.room.message.reply')"
@@ -526,23 +533,10 @@ function onFocusOut(event: FocusEvent) {
 .hover-bar__wide {
   display: contents;
 }
-.hover-bar__more {
-  display: none;
-}
-/* Esc 从浮层回到更多入口后，指针可能已在列外。列变宽也不藏掉当前
-   焦点；离开入口才恢复完整动作，避免把键盘留在不可见按钮上。 */
-.hover-bar__more:focus {
-  display: inline-flex;
-}
-.hover-bar:has(.hover-bar__more:focus) .hover-bar__wide {
-  display: none;
-}
+/* 窄栏放不下整排，只留 ⋯：排上有的它里面都有。 */
 @container chat-timeline (width < 310px) {
   .hover-bar__wide {
     display: none;
-  }
-  .hover-bar__more {
-    display: inline-flex;
   }
 }
 .hover-menu__emojis {

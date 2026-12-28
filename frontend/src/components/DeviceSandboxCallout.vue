@@ -4,10 +4,11 @@
 // container asks the machine again on `recheck` and passes `checking` while it waits.
 import type { DeviceSandbox } from '@/types/deviceSandbox'
 
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
 import { t } from '@/i18n'
+import { copyText } from '@/lib/copy'
 import { renderNoticeMessage } from '@/lib/noticeText'
 
 const props = defineProps<{
@@ -23,18 +24,6 @@ const reason = computed(() => renderNoticeMessage(props.sandbox.reason, ''))
 const words = computed(() =>
   (props.sandbox.command ?? '').split(' ').map((word, i, all) => (i < all.length - 1 ? `${word} ` : word))
 )
-const copied = ref(false)
-
-async function copy() {
-  if (!props.sandbox.command) return
-  try {
-    await navigator.clipboard.writeText(props.sandbox.command)
-    copied.value = true
-    window.setTimeout(() => (copied.value = false), 1200)
-  } catch {
-    // clipboard blocked: the command is on screen to select by hand
-  }
-}
 </script>
 
 <template>
@@ -51,9 +40,13 @@ async function copy() {
       </div>
     </div>
     <div v-if="sandbox.command" class="sandbox-callout__actions">
-      <BaseButton kind="secondary" size="sm" prepend-icon="mdi-content-copy" @click="copy">{{
-        copied ? t('teams.compute.sandbox.copied') : t('teams.compute.sandbox.copy')
-      }}</BaseButton>
+      <BaseButton
+        kind="secondary"
+        size="sm"
+        prepend-icon="mdi-content-copy"
+        @click="copyText(sandbox.command, t('navigation.copy.done'))"
+        >{{ t('teams.compute.sandbox.copy') }}</BaseButton
+      >
       <BaseButton
         kind="secondary"
         size="sm"

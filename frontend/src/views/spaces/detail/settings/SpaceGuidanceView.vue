@@ -9,8 +9,11 @@ import type { SpaceMaterial, SpaceMaterialsState, SpaceTeaching } from '@/types'
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+
 import BaseButton from '@/components/base/BaseButton.vue'
 import TeachingFields from '@/components/common/TeachingFields.vue'
+import { buildTeaching, draftFromConfig } from '@/lib/teaching'
 
 const props = defineProps<{
   /** 这块板今天存着的那份默认；`undefined`（没设过）与 `{}` 一样地填成空格子。 */
@@ -39,6 +42,10 @@ watch(
   },
   { immediate: true, deep: true }
 )
+
+// 没设过和六格全空是一回事，所以按表单那几格比，不按存着的样子比。
+const filled = (teaching?: SpaceTeaching) => JSON.stringify(buildTeaching(draftFromConfig(teaching)))
+useUnsavedChanges(() => filled(draft.value) !== filled(props.teaching))
 
 function submit() {
   // 整份交出去：六格全空 = 清掉这块板的默认，于是没有默认。

@@ -2,7 +2,7 @@
 import type { ChartSeries } from '@/components/admin/AdminLineChart.vue'
 import type { SourceRow } from '@/lib/adminModels'
 
-import { computed, ref, watch } from 'vue'
+import { computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useDisplay } from 'vuetify'
 
@@ -14,6 +14,7 @@ import AdminModelSources from '@/components/admin/models/AdminModelSources.vue'
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 import { blockedReasonText } from '@/lib/adminModels'
+import { copyText } from '@/lib/copy'
 import { fmtCost, fmtNum, fmtPercent } from '@/lib/usageFormat'
 
 // 一个模型的详情抽屉（契约 §3.2）。**它自己去拉数据**（收一个 `name`），不接一个塞满
@@ -56,16 +57,12 @@ const { width: viewportWidth } = useDisplay()
 const drawerWidth = computed(() => Math.min(480, viewportWidth.value))
 
 const { detail, loading, error, load } = useGatewayModelDetail()
-const copied = ref(false)
 
 // 打开时拉一次，窗口变了（用户在页面上切了天数）也重拉 —— 抽屉开着时窗口不该是旧的。
 watch(
   () => [props.modelValue, props.name, props.days, props.reloadKey] as const,
   ([open]) => {
-    if (!open) {
-      copied.value = false
-      return
-    }
+    if (!open) return
     void load(props.name, props.days)
   },
   { immediate: true }
@@ -109,16 +106,9 @@ const failRate = computed(() => {
   return fmtPercent(usage.failed_requests / usage.requests)
 })
 
-async function copyConfig() {
+function copyConfig() {
   const text = model.value?.config_yaml
-  if (!text) return
-  try {
-    await navigator.clipboard.writeText(text)
-    copied.value = true
-  } catch {
-    // 剪贴板不可用（非安全上下文 / 权限被拒）不是错误到要弹窗的程度，静默即可 ——
-    // 那段 YAML 本来就在屏幕上选得中。
-  }
+  if (text) void copyText(text, t('navigation.copy.done'))
 }
 
 function close() {
@@ -227,7 +217,7 @@ function close() {
               <div class="amdd__blockhead">
                 <h2 class="amdd__blocktitle t-eyebrow-read">{{ t('models.detail.configYaml') }}</h2>
                 <BaseButton kind="ghost" size="sm" @click="copyConfig">
-                  {{ copied ? t('models.detail.copied') : t('models.detail.copy') }}
+                  {{ t('models.detail.copy') }}
                 </BaseButton>
               </div>
               <pre class="amdd__pre t-num">{{ model.config_yaml }}</pre>

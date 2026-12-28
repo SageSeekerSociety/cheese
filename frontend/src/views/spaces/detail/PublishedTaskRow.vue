@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // 「我发布的」里的一行：和普通的题目行同一个外形，右边换成出题人关心的——审核到哪一步、
 // 有几件事在等他。待批准的领取和待评审的提交都在题目页的「领取者」页签里处理。
+import type { LocationQueryRaw } from 'vue-router'
 import type { SpaceMyPublishedTask, SpaceTaskVisibilityStatus } from '@/types/apiSpaces'
 
 import { computed } from 'vue'
@@ -10,6 +11,8 @@ import dayjs from 'dayjs'
 const props = defineProps<{
   task: SpaceMyPublishedTask
   spaceId: number
+  /** 列表的筛选：去题目页时带着，回来时列表还是原来那样。 */
+  query?: LocationQueryRaw
 }>()
 
 const { t } = useI18n()
@@ -44,7 +47,7 @@ const stats = computed(() => {
 <template>
   <div class="pr">
     <div class="pr__main">
-      <router-link :to="{ name: 'TasksDetail', params }" class="pr__name">{{ task.taskName }}</router-link>
+      <router-link :to="{ name: 'TasksDetail', params, query }" class="pr__name">{{ task.taskName }}</router-link>
       <div class="pr__meta">
         <span class="pr__tag">{{ task.category.name }}</span>
         <span>{{
@@ -78,12 +81,16 @@ const stats = computed(() => {
       </span>
       <router-link
         v-if="task.pendingParticipantApprovalCount > 0"
-        :to="{ name: 'TasksParticipants', params }"
+        :to="{ name: 'TasksParticipants', params, query }"
         class="pr__todo"
       >
         {{ t('spaces.detail.tasks.published.pendingClaims', { n: task.pendingParticipantApprovalCount }) }}
       </router-link>
-      <router-link v-if="task.pendingReviewCount > 0" :to="{ name: 'TasksParticipants', params }" class="pr__todo">
+      <router-link
+        v-if="task.pendingReviewCount > 0"
+        :to="{ name: 'TasksParticipants', params, query }"
+        class="pr__todo"
+      >
         {{ t('spaces.detail.tasks.published.pendingReviews', { n: task.pendingReviewCount }) }}
       </router-link>
     </div>

@@ -14,14 +14,17 @@ import type { MenuCommand } from '.'
 
 import { reactive } from 'vue'
 
+import { copyLink } from '../lib/copy'
+
 import { requestChannelDetails } from './channelDetails'
-import { copyLink, linkOf } from './copy'
 import { notifyChoices, notifyLevelName } from './notifyChoices'
+import { linkOf } from './pageLink'
 
 import { createRoomTask } from '@/api/tasks'
 import { t } from '@/i18n'
 import { routeIds } from '@/lib/addresses'
 import { toast } from '@/lib/toast'
+import { useDialog } from '@/plugins/dialog'
 import { useWorkspaceStore } from '@/stores/workspace'
 
 export interface TopicActionHandlers {
@@ -122,7 +125,7 @@ export function topicActions(topic: Topic, router: Router, on: TopicActionHandle
       id: 'topic.leave',
       title: t('work.channel.leave'),
       icon: 'mdi-logout-variant',
-      run: () => void store.setJoined(topic.id, false),
+      run: () => void leaveChannel({ ...topic, archived }, router),
     })
   else if (!general && !archived)
     membership.push({
@@ -162,19 +165,65 @@ export async function newTask(topic: Topic, router: Router): Promise<void> {
   }
 }
 
-/** 归档一个话题。正开着的就是它的话，回到项目首页：不把一个冻住的房间留在内容区。 */
-export async function archiveTopic(topic: Topic, router: Router): Promise<void> {
-  const store = useWorkspaceStore()
-  await store.archive(topic.id)
-  // 归档可能失败（store 只记下错误、不抛）：本地这一行没变成 archived 就什么都不做。
-  if (store.topics.find((row) => row.id === topic.id)?.status !== 'archived') return
+/** 正开着的就是这个频道的话，回到项目首页：它已经不是一个能待的地方了。 */
+function stepOutOf(channel: { id: string; project_id: string }, router: Router): void {
   const here = router.currentRoute.value
-  if (here.name === 'workspace-topic' && routeIds(here.params).topicId === topic.id)
-    void router.replace({ name: 'workspace-project', params: { projectId: topic.project_id } })
+  if (here.name === 'workspace-topic' && routeIds(here.params).topicId === channel.id)
+    void router.replace({ name: 'workspace-project', params: { projectId: channel.project_id } })
+}
+
+/**
+ * 退出一个频道，各处入口都走这里。公开频道当场退出、给「撤销」；私密频道退出之后自己回不
+ * 来，先问一句。已归档的频道加不回来，不给撤销。`changed`：退出成了、撤销成了各叫一次，拿着自己那份清单的页面据此重读。
+ */
+export async function leaveChannel(
+  channel: { id: string; project_id: string; title: string; members_only?: boolean; archived?: boolean },
+  router: Router,
+  changed?: () => void
+): Promise<void> {
+  const store = useWorkspaceStore()
+  if (channel.members_only) {
+    const sure = await useDialog()
+      .confirm(t('work.channel.leavePrivate.body'), {
+        title: t('work.channel.leavePrivate.title', { name: channel.title }),
+        confirmLabel: t('work.channel.leavePrivate.confirm'),
+        danger: true,
+      })
+      .wait()
+    if (!sure) return
+  }
+  if (!(await store.setJoined(channel.id, false))) return
+  changed?.()
+  if (channel.members_only) return stepOutOf(channel, router)
+  const left = t('work.channel.left', { name: channel.title })
+  if (channel.archived) return void toast(left)
+  toast(left, {
+    duration: 6000,
+    action: {
+      label: t('work.room.archiveNotice.undo'),
+      onClick: () => void store.setJoined(channel.id, true).then((back) => back && changed?.()),
+    },
+  })
+}
+
+/** 归档一个话题。正开着的就是它的话，回到项目首页：不把一个冻住的房间留在内容区。
+ *  `changed`：归档成了、撤销成了各叫一次。 */
+export async function archiveTopic(
+  topic: { id: string; project_id: string },
+  router: Router,
+  changed?: () => void
+): Promise<void> {
+  const store = useWorkspaceStore()
+  if (!(await store.archive(topic.id))) return
+  changed?.()
+  stepOutOf(topic, router)
   // 归档是就地发生的一件事：不说一声，人就以为菜单点错了、房间凭空没了。撤销把刚
   // 才那一下退回去——时间给够，因为它要人读一句再决定是不是点。
   toast(t('work.room.archiveNotice.done'), {
     duration: 6000,
-    action: { label: t('work.room.archiveNotice.undo'), onClick: () => void store.unarchive(topic.id) },
+    action: {
+      label: t('work.room.archiveNotice.undo'),
+      onClick: () => void store.unarchive(topic.id).then((back) => back && changed?.()),
+    },
   })
 }

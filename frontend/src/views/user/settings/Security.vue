@@ -167,7 +167,11 @@ const handleAddPasskey = async () => {
 
 const handleDeletePasskey = async (credentialId: string) => {
   const confirmed = await dialogs
-    .confirm(t('account.security.removePasskeyBody'), { title: t('account.security.removePasskeyTitle') })
+    .confirm(t('account.security.removePasskeyBody'), {
+      title: t('account.security.removePasskeyTitle'),
+      confirmLabel: t('account.security.remove'),
+      danger: true,
+    })
     .wait()
   if (confirmed) await deletePasskey(credentialId)
 }
@@ -347,7 +351,13 @@ const handleUnbind = async (conn: OAuthConnectionInfo) => {
     conn.providerId === GITHUB_APP_PROVIDER_ID
       ? t('account.security.githubUnlinkBody')
       : t('account.security.unlinkBody', { provider })
-  const confirmed = await dialogs.confirm(body, { title: t('account.security.unlinkTitle', { provider }) }).wait()
+  const confirmed = await dialogs
+    .confirm(body, {
+      title: t('account.security.unlinkTitle', { provider }),
+      confirmLabel: t('account.security.unlink'),
+      danger: true,
+    })
+    .wait()
   if (confirmed) await unbind(conn.id)
 }
 
@@ -403,7 +413,10 @@ const signOutDevice = async (sessionId: string) => {
 
 const handleSignOutOthers = async () => {
   const confirmed = await dialogs
-    .confirm(t('account.security.signOutOthersBody'), { title: t('account.security.signOutOthersTitle') })
+    .confirm(t('account.security.signOutOthersBody'), {
+      title: t('account.security.signOutOthersTitle'),
+      confirmLabel: t('account.security.signOutDevice'),
+    })
     .wait()
   if (!confirmed) return
   signingOutOthers.value = true

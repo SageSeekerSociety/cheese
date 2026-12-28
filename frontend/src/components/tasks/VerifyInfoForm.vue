@@ -1,19 +1,5 @@
 <template>
   <div>
-    <v-banner v-if="hasSavedInfo" class="mb-4" lines="one">
-      <template #text>
-        <div class="d-flex align-center justify-space-between">
-          <span>{{ t('tasks.verifyForm.savedFound') }}</span>
-        </div>
-      </template>
-      <template #actions>
-        <BaseButton kind="ghost" @click="hasSavedInfo = false">{{ t('tasks.verifyForm.ignore') }}</BaseButton>
-        <BaseButton kind="primary" append-icon="mdi-lightning-bolt" @click="fillSavedInfo">{{
-          t('tasks.verifyForm.fill')
-        }}</BaseButton>
-      </template>
-    </v-banner>
-
     <v-form ref="verifyForm" @submit.prevent="submitForm">
       <div class="contact-section">
         <div class="d-flex align-center mb-2">
@@ -100,8 +86,7 @@ import { z } from 'zod'
 
 import { vuetifyConfig } from '@/utils/form'
 
-import BaseButton from '@/components/base/BaseButton.vue'
-import { storageGet, storageGetJson, storageSetJson } from '@/lib/browserStorage'
+import { storageGetJson, storageSetJson } from '@/lib/browserStorage'
 import { toTypedSchema } from '@/lib/zodTypedSchema'
 import { useEvents } from '@/views/tasks/events'
 
@@ -112,8 +97,10 @@ const props = withDefaults(
     requireRealName: boolean
     /** 申请制的题才问申请理由：直接开始的题没有申请，这一栏不出现，也不发出去。 */
     askReason?: boolean
+    /** 账号的邮箱：没存过联系方式时先填它。 */
+    accountEmail?: string | null
   }>(),
-  { askReason: true }
+  { askReason: true, accountEmail: null }
 )
 
 const STORAGE_KEY = 'verify_info_form_data'
@@ -167,32 +154,18 @@ const formData = reactive({
 
 const verifyForm = ref<HTMLFormElement | null>(null)
 const saveToLocal = ref(false)
-const hasSavedInfo = ref(false)
 
 // 使用事件总线
 const events = useEvents()
 
-// 检查本地存储
+// 联系方式直接填好：上次存下的那一份，没有就用账号的邮箱。
 onMounted(() => {
-  if (storageGet(STORAGE_KEY)) {
-    hasSavedInfo.value = true
-    // 如果有保存的信息，默认勾选保存选项
-    saveToLocal.value = true
-  }
+  const saved = storageGetJson<Partial<VerifyInfoFormData>>(STORAGE_KEY)
+  saveToLocal.value = Boolean(saved)
+  if (saved?.phone) setFieldValue('phone', saved.phone, false)
+  const address = saved ? saved.email : props.accountEmail
+  if (address) setFieldValue('email', address, false)
 })
-
-// 填入保存的信息
-const fillSavedInfo = () => {
-  const data = storageGetJson<Partial<VerifyInfoFormData>>(STORAGE_KEY)
-  if (data) {
-    Object.entries(data).forEach(([key, value]) => {
-      if (key !== 'applyReason' && value) {
-        setFieldValue(key as keyof VerifyInfoFormData, value)
-      }
-    })
-    hasSavedInfo.value = false
-  }
-}
 
 const submitForm = handleSubmit((given) => {
   const values = { ...given }
@@ -216,7 +189,6 @@ defineExpose({
    * 提交表单的方法
    */
   submit: () => {
-    console.log('提交表单', verifyForm.value)
     if (verifyForm.value) {
       verifyForm.value.requestSubmit()
     } else {

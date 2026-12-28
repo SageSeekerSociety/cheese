@@ -44,7 +44,7 @@
     "home": "Back to home"
   },
   "errors": {
-    "actionFailed": "Something went wrong",
+    "actionFailed": "That didn't work. Try again later",
     "teamLockedBy": "This team is locked: it’s taking part in {tasks}",
     "teamLocked": "This team is locked, so its members can’t be changed",
     "noPermission": "This action needs a permission this account doesn't have",

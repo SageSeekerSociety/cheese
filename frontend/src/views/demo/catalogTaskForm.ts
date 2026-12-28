@@ -159,7 +159,7 @@ export const TASK_FORM_ENTRIES: CatalogEntry[] = [
       },
       {
         name: '团队题',
-        note: '选了团队才出现每队几人和「队伍成员变更」，人数上限换成队伍数上限。',
+        note: '选了团队才出现每队几人和「团队成员变更」，人数上限换成团队数上限。',
         props: participation({
           submitterType: 'TEAM',
           teamLockingPolicy: 'LOCK_ON_APPROVAL',

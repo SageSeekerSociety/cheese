@@ -34,7 +34,6 @@
     "submit": "发表评论"
   },
   "context": "现场",
-  "copied": "链接已复制",
   "delete": {
     "ask": "删掉这条反馈？",
     "askWithComments": "删掉这条反馈，连同它下面的 {n} 条评论一起？",

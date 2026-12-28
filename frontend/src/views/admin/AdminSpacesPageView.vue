@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { SpaceApplication } from '@/types'
 
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import dayjs from 'dayjs'
 
@@ -49,7 +49,10 @@ const props = defineProps<{
   loadError: string | null
   offset: number
   hasMore: boolean
-  saving: boolean
+  /** 正在交审核结果的那个空间的 id；没有在交的是 null。 */
+  savingId: number | null
+  /** 驳回没成的原因，写在框里。 */
+  writeError: string
   /** 一页多少条。多要的那一条由页面拿去判断「后面还有」，这一半只按数字画。 */
   pageSize: number
 }>()
@@ -64,12 +67,12 @@ const emit = defineEmits<{
   'submit-reject': []
 }>()
 
-/** 通过 / 驳回失败。和读失败分开：重试的不是同一件事。框里说还是页顶说，看框开不开。 */
-const writeError = defineModel<string>('writeError', { required: true })
 /** 正在驳回的那一条；非空即驳回框开着。 */
 const selected = defineModel<SpaceApplication | null>('selected', { required: true })
 /** 驳回理由。 */
 const reason = defineModel<string>('reason', { required: true })
+
+const saving = computed(() => props.savingId !== null)
 
 const statusOptions = computed(() => [
   { value: 'PENDING', label: t('spaces.review.PENDING') },
@@ -100,6 +103,10 @@ function localStamp(iso: string | null | undefined): string {
 function avatarUrl(avatarId: number | null | undefined): string {
   return avatarId == null ? '' : getAvatarUrl(avatarId)
 }
+
+// 驳回框一打开就能直接写理由。
+const field = ref<{ focus: () => void } | null>(null)
+watch(field, (el) => el?.focus())
 </script>
 
 <template>
@@ -126,15 +133,6 @@ function avatarUrl(avatarId: number | null | undefined): string {
       </template>
 
       <div class="asp__body admin-page__body">
-        <!-- 通过 / 驳回失败：一条 token 画的横条。驳回框开着时这一句在框里说
-             （见下面的对话框），读的人不会去页面上找。 -->
-        <AdminFlash
-          tone="error"
-          :text="selected ? null : writeError"
-          :dismiss-aria="t('spaces.review.dismiss')"
-          @dismiss="writeError = ''"
-        />
-
         <div class="asp__panel">
           <!-- 读失败：中性标题说清是哪一页，服务端原话作说明行，重试就在旁边；**不**画成
                「暂无申请」。判据是 `!== null` 而不是真值：原话取不到时 `loadError` 是空串，
@@ -202,7 +200,13 @@ function avatarUrl(avatarId: number | null | undefined): string {
                   </p>
                 </div>
                 <div v-if="item.reviewStatus === 'PENDING'" class="asp__actions">
-                  <BaseButton kind="primary" size="sm" :disabled="saving" @click="emit('approve', item)">
+                  <BaseButton
+                    kind="primary"
+                    size="sm"
+                    :loading="savingId === item.id && !selected"
+                    :disabled="saving"
+                    @click="emit('approve', item)"
+                  >
                     {{ t('spaces.review.approve') }}
                   </BaseButton>
                   <BaseButton size="sm" :disabled="saving" @click="emit('reject', item)">
@@ -242,6 +246,7 @@ function avatarUrl(avatarId: number | null | undefined): string {
       <p class="asp__who t-body">{{ selected?.name }}</p>
       <AdminFlash tone="error" :text="writeError" />
       <v-textarea
+        ref="field"
         v-model="reason"
         autocomplete="off"
         :label="t('spaces.review.reason')"

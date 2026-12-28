@@ -5,6 +5,7 @@
     "adminHelp": "Challenges waiting for review in every space, oldest first. A platform admin can approve or reject them without being in the space.",
     "applyDeadline": "Applications close {date}",
     "approve": "Approve",
+    "approved": "Approved “{name}”",
     "by": "By {name}",
     "deadline": "Due {date}",
     "description": "Challenge description",
@@ -19,14 +20,13 @@
     "noDescription": "No description",
     "noRequirements": "No submission requirements",
     "noTasks": "No challenges awaiting review",
-    "operationFailed": "Couldn't complete the operation",
-    "operationSuccess": "Done",
     "reject": "Reject",
-    "rejectReason": "Enter a reason for rejecting",
-    "rejectReasonDialogTitle": "Reason for rejection",
-    "rejectReasonRequired": "Enter a reason for rejecting",
+    "rejectReason": "Reason for rejection",
+    "rejectTitle": "Reject “{name}”",
+    "rejected": "Rejected “{name}”",
     "requireRealName": "Real name required",
     "resubmittable": "Can be submitted more than once",
+    "reviewFailed": "Couldn't submit the review",
     "submissionRequirements": "Submission requirements",
     "teamContest": "Team challenge",
     "teamLockingPolicyLockOnApproval": "Team locked on approval",
@@ -57,11 +57,11 @@
     "archiveCategory": "Archive",
     "archiveFailed": "Couldn't archive the category",
     "archiveSuccess": "Category archived",
+    "undo": "Undo",
     "cancel": "Cancel",
     "categoryNameMaxLength": "Category name can be at most 32 characters",
     "categoryNameRequired": "Enter a category name",
     "confirm": "Confirm",
-    "confirmArchive": "Archive this category? Challenges in it keep their link to it.",
     "confirmDelete": "Delete this category?",
     "createCategory": "Create category",
     "createFailed": "Couldn't create the category",
@@ -99,11 +99,12 @@
   },
   "manageTopics": {
     "add": "Add",
-    "addFailed": "Couldn't add tag",
     "addSuccess": "Tag added",
     "addTopics": "Add tags",
     "delete": "Remove tag",
-    "noTopics": "No tags yet"
+    "noTopics": "No tags yet",
+    "removed": "Tag removed",
+    "undo": "Undo"
   },
   "publishTask": {
     "attachmentsUploading": "Attachments are still uploading. Publish once they finish.",
@@ -114,7 +115,6 @@
     "drafts": {
       "untitled": "Untitled"
     },
-    "initializationFailed": "Couldn't start",
     "needsReview": "An admin reviews it after publishing",
     "publish": "Publish",
     "teaching": {

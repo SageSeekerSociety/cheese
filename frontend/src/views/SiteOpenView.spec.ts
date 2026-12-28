@@ -40,7 +40,7 @@ beforeEach(() => setLocale('zh-CN'))
 
 it('requires login before asking for a Site grant', async () => {
   mount()
-  expect(await screen.findByText('这个网站仅项目成员可访问，请先登录')).toBeTruthy()
+  expect(await screen.findByText('这个网站只有项目成员能看，登录后继续')).toBeTruthy()
   expect(requestSiteSession).not.toHaveBeenCalled()
 })
 

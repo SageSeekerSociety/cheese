@@ -47,6 +47,14 @@ describe('AssistantPanel', () => {
     await waitFor(() => expect(composerText(view.container)).toBe(''))
   })
 
+  it('opens with what was typed before it was put away', async () => {
+    const view = mount()
+    await typeInComposer(view.container, '验证集怎么划？')
+    const kept = view.emitted<[string]>('draft').at(-1)![0]
+    view.unmount()
+    expect(composerText(mount({ keptDraft: kept }).container)).toBe('验证集怎么划？')
+  })
+
   it('sends files handed over alone, with nothing typed', async () => {
     const view = mount({ files: [{ name: '课题.pdf', uploading: false }], canAttach: true })
     await fireEvent.click(view.getByRole('button', { name: '发送' }))

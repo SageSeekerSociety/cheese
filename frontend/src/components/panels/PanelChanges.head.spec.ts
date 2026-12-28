@@ -9,8 +9,8 @@ import { h } from 'vue'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
-import { render, screen } from '@testing-library/vue'
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/vue'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { changesBundle } from '../../views/demo/catalogPanelsFixtures'
 
@@ -25,9 +25,9 @@ beforeAll(() => {
   vuetify = createVuetify({ components, directives })
 })
 
-function mount(over: Parameters<typeof changesBundle>[0]) {
+function mount(over: Parameters<typeof changesBundle>[0], actions: Record<string, unknown> = {}) {
   return render(PanelChanges as unknown as Component, {
-    props: { topicId: 'room-1', changes: changesBundle({ openPath: null, ...over }) },
+    props: { topicId: 'room-1', changes: { ...changesBundle({ openPath: null, ...over }), ...actions } },
     slots: { head: () => h('button', { type: 'button' }, '采纳') },
     global: { plugins: [vuetify] },
   })
@@ -38,6 +38,13 @@ describe('取不到差异时，交付情况还在', () => {
     mount({ errorMsg: '任务的环境空闲后已释放；可以查看已提交版本', loading: false })
     expect(screen.getByText(/任务的环境空闲后已释放/)).toBeTruthy()
     expect(screen.getByText('采纳')).toBeTruthy()
+  })
+
+  it('取失败：给一颗「重试」，按下去从头再读', async () => {
+    const loadAll = vi.fn(async () => {})
+    mount({ taskLoadError: '任务加载失败' }, { loadAll })
+    await fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    expect(loadAll).toHaveBeenCalledOnce()
   })
 
   it('还在取：「采纳」不用等它', () => {

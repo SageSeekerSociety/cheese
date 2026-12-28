@@ -87,6 +87,7 @@ function submit() {
         autofocus
         :error-messages="props.error || undefined"
         :hide-details="!props.error"
+        @keydown.enter.prevent="submit"
       />
       <!-- eslint-enable vuejs-accessibility/no-autofocus -->
     </form>

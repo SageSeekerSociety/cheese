@@ -23,14 +23,17 @@
         />
       </AccountField>
 
+      <!-- eslint-disable vuejs-accessibility/no-autofocus -- this page asks for one thing, the code; focus lands in it -->
       <v-otp-input
         v-model="otp"
+        :autofocus="!needsPassword"
         length="6"
         type="number"
         v-bind="otpProps"
         class="account-otp"
         @update:model-value="handleOtpInput"
       />
+      <!-- eslint-enable vuejs-accessibility/no-autofocus -->
 
       <LegalConsent
         v-if="needsConsent"

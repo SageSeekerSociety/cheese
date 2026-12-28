@@ -33,8 +33,10 @@ function submit() {
     @primary="submit"
   >
     <BaseField :label="t('work.projectSettings.roles.nameLabel')" :error="error ?? undefined">
+      <!-- eslint-disable vuejs-accessibility/no-autofocus -- the person opened this dialog to fill this in; focus lands in the field they came for -->
       <v-text-field
         v-model="name"
+        autofocus
         autocomplete="off"
         variant="outlined"
         density="comfortable"
@@ -43,6 +45,7 @@ function submit() {
         :aria-label="t('work.projectSettings.roles.nameLabel')"
         @keydown.enter="submit"
       />
+      <!-- eslint-enable vuejs-accessibility/no-autofocus -->
     </BaseField>
   </AdaptiveDialog>
 </template>

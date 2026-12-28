@@ -30,6 +30,7 @@ const {
   renameDevice,
   removeHeld,
   setModels,
+  modelsSave,
   refresh,
 } = useTeamModels()
 
@@ -49,6 +50,7 @@ const addingPersonal = ref(false)
     :error="error"
     :busy="busy"
     :saved="saved"
+    :models-save="modelsSave"
     :login-command="loginCommand"
     @login="login"
     @add-personal="addPersonal"

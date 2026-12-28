@@ -26,9 +26,9 @@ import { useTopicUsage } from '@/composables/useTopicUsage'
 
 import { menuActionOf, useCommands } from '@/commands'
 import { channelDetailsRequest } from '@/commands/channelDetails'
-import { copyLink, linkOf } from '@/commands/copy'
 import { notifyLevelName } from '@/commands/notifyChoices'
-import { archiveTopic, topicActions } from '@/commands/topicActions'
+import { linkOf } from '@/commands/pageLink'
+import { archiveTopic, leaveChannel, topicActions } from '@/commands/topicActions'
 import BaseButton from '@/components/base/BaseButton.vue'
 import ChannelDetailsDialog from '@/components/channel/ChannelDetailsDialog.vue'
 import DeleteChannelDialog from '@/components/channel/DeleteChannelDialog.vue'
@@ -38,6 +38,7 @@ import PageSidebarToggle from '@/components/common/Navigation/PageSidebarToggle.
 import TopicMembers from '@/components/TopicMembers.vue'
 import { t } from '@/i18n'
 import { routeIds } from '@/lib/addresses'
+import { copyLink } from '@/lib/copy'
 import { mayIn, roleName } from '@/lib/projectPermissions'
 import { topicShortId, topicStateBadge, topicTitle } from '@/lib/topicState'
 import { normalizeTopicTitle, TOPIC_TITLE_MAX_LENGTH } from '@/lib/topicTitle'
@@ -188,7 +189,7 @@ function archiveFromDetails() {
 }
 function leaveFromDetails() {
   detailsOpen.value = false
-  void store.setJoined(props.topic.id, false)
+  if (nav) void leaveChannel({ ...props.topic, archived: props.topic.status === 'archived' }, nav.router)
 }
 function copyChannelLink() {
   if (!nav) return

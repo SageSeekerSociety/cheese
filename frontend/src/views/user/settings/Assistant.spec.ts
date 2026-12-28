@@ -3,7 +3,7 @@
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/vue'
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import Assistant from './Assistant.vue'
@@ -197,7 +197,7 @@ describe('芝士 settings', () => {
     const confirm = view.getAllByRole('button', { name: '删除' })
     await fireEvent.click(confirm[confirm.length - 1])
     await waitFor(() => expect(setRoutineMock).toHaveBeenCalledWith('r1', 'delete'))
-    await waitFor(() => expect(view.getByText('还没有例行事务')).toBeTruthy())
+    await waitFor(() => expect(view.getByText('暂无例行事务')).toBeTruthy())
   })
 
   it('what 芝士 remembers is edited and deleted from the page', async () => {
@@ -218,6 +218,10 @@ describe('芝士 settings', () => {
       .getAllByRole('button', { name: '删除' })
       .filter((b) => b.closest('li')?.textContent?.includes('给老师写东西要正式'))
     await fireEvent.click(removeMemory)
+    await waitFor(() => expect(view.getByText('删除记忆「给老师写东西要正式」？')).toBeTruthy())
+    expect(deleteMemoryMock).not.toHaveBeenCalled()
+    const asking = view.getByText('删除记忆「给老师写东西要正式」？').parentElement as HTMLElement
+    await fireEvent.click(within(asking).getByRole('button', { name: '删除' }))
     await waitFor(() => expect(view.getByText('暂无记忆')).toBeTruthy())
     expect(deleteMemoryMock).toHaveBeenCalledWith('formal-to-teachers')
   })
@@ -331,7 +335,10 @@ describe('芝士 settings', () => {
     expect(view.queryByText('提醒交报告')).toBeNull()
     expect(view.queryByRole('button', { name: '暂停' })).toBeNull()
 
-    await fireEvent.click(view.getByRole('button', { name: '取消' }))
+    await fireEvent.click(view.getAllByRole('button', { name: '删除' }).at(-1)!)
+    await waitFor(() => expect(view.getByText(/^删除例行事务「/)).toBeTruthy())
+    expect(setRoutineMock).not.toHaveBeenCalled()
+    await fireEvent.click(view.getAllByRole('button', { name: '删除' }).at(-1)!)
     await waitFor(() => expect(setRoutineMock).toHaveBeenCalledWith('w', 'delete'))
   })
 })

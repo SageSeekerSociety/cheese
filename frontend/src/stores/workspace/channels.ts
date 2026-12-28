@@ -285,7 +285,12 @@ export function useChannelActions(deps: ChannelDeps) {
 
   // 乐观：本地这一行立刻变成新的状态——菜单、列表、rail 当场就是改后的样子，省掉的
   // 是「点一下到界面动」之间那一次往返。服务端那份回来覆盖它；失败时还原并说一声。
-  async function setStatus(topicId: string, status: Topic['status'], write: () => Promise<Topic>, failed: string) {
+  async function setStatus(
+    topicId: string,
+    status: Topic['status'],
+    write: () => Promise<Topic>,
+    failed: string
+  ): Promise<boolean> {
     const topic = topics.value.find((row) => row.id === topicId)
     // 归档的正是 rail 记着的那一个：就地忘掉（归档的话题还在清单里，读清单时的检查
     // 找不到它）。失败时这一步要退回去。
@@ -299,20 +304,22 @@ export function useChannelActions(deps: ChannelDeps) {
       const updated = await write()
       await patchRows(topicId, (row) => ({ ...row, ...updated }))
       void refreshTopics()
+      return true
     } catch (e) {
       if (topic) {
         await patchRows(topicId, (row) => ({ ...row, status: topic.status }))
         if (wasRemembered && held) rememberPlace(topic.project_id, held)
       }
       reportError(e, failed)
+      return false
     }
   }
 
-  function archive(topicId: string): Promise<void> {
+  function archive(topicId: string): Promise<boolean> {
     return setStatus(topicId, 'archived', () => archiveTopic(topicId), t('shell.workspaceErrors.archive'))
   }
 
-  function unarchive(topicId: string): Promise<void> {
+  function unarchive(topicId: string): Promise<boolean> {
     return setStatus(topicId, 'active', () => unarchiveTopic(topicId), t('shell.workspaceErrors.unarchive'))
   }
 

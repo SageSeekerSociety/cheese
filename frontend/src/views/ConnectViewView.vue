@@ -81,6 +81,7 @@ watch(
         <div class="device-code mb-4">{{ code || '—' }}</div>
 
         <v-select
+          v-if="teams.length > 1"
           v-model="teamId"
           autocomplete="off"
           :items="teams"

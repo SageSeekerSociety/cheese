@@ -30,7 +30,7 @@ vi.mock('@/views/spaces/SpaceApplication.vue', () => ({ default: { template: '<d
 vi.mock('@/views/teams/Index.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/views/teams/Mine.vue', () => ({ default: { template: '<div />' } }))
 
-import home from './home'
+import home, { inbox } from './home'
 
 const blank = { template: '<div />' }
 
@@ -39,6 +39,7 @@ function router() {
     history: createWebHistory(),
     routes: [
       home,
+      inbox,
       { path: '/account/signin', name: 'SignIn', component: blank },
       { path: '/welcome', name: 'welcome', component: blank },
       { path: '/projects/:projectId', name: 'workspace-project', component: blank },

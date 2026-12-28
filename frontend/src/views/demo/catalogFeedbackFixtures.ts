@@ -21,10 +21,12 @@ export function comment(over: Partial<FeedbackComment> & Pick<FeedbackComment, '
     id,
     parent_id: null,
     author_handle: 'andylizf',
+    author_name: null,
     author_is_agent: false,
     author_avatar_id: null,
     body: `正文 ${id}`,
     reply_to_handle: null,
+    reply_to_name: null,
     likes: 0,
     liked: false,
     can_delete: false,
@@ -81,15 +83,16 @@ export const LADDER: FeedbackStatus[] = ['received', 'in_progress', 'resolved', 
 
 /** 刚收录：只有第一步，后面几档还没到。 */
 export const JUST_RECEIVED: FeedbackTimelineEntry[] = [
-  { status: 'received', by_handle: 'alice', at: '2026-09-28T09:12:00Z', note: null },
+  { status: 'received', by_handle: 'alice', by_name: null, at: '2026-09-28T09:12:00Z', note: null },
 ]
 
 /** 一步按到「已上线」：部署管线推的那一步没有人，靠一句说明说清是哪次改动。 */
 export const DEPLOYED_WITH_NOTE: FeedbackTimelineEntry[] = [
-  { status: 'received', by_handle: 'alice', at: '2026-09-28T09:12:00Z', note: null },
+  { status: 'received', by_handle: 'alice', by_name: null, at: '2026-09-28T09:12:00Z', note: null },
   {
     status: 'deployed',
     by_handle: null,
+    by_name: null,
     at: '2026-10-01T10:00:00Z',
     note: '已由 PR #4321 修复并上线：https://github.com/example/repo/pull/4321',
   },
@@ -97,9 +100,9 @@ export const DEPLOYED_WITH_NOTE: FeedbackTimelineEntry[] = [
 
 /** 不修复：它是另一种结局，不在梯子上，画到它就停。 */
 export const DECLINED: FeedbackTimelineEntry[] = [
-  { status: 'received', by_handle: 'alice', at: '2026-09-28T09:12:00Z', note: null },
-  { status: 'in_progress', by_handle: 'admin', at: '2026-09-29T09:12:00Z', note: null },
-  { status: 'declined', by_handle: 'admin', at: '2026-09-30T09:12:00Z', note: null },
+  { status: 'received', by_handle: 'alice', by_name: null, at: '2026-09-28T09:12:00Z', note: null },
+  { status: 'in_progress', by_handle: 'admin', by_name: null, at: '2026-09-29T09:12:00Z', note: null },
+  { status: 'declined', by_handle: 'admin', by_name: null, at: '2026-09-30T09:12:00Z', note: null },
 ]
 
 // ---- 反馈列表页的那半张画面（FeedbackCenterPageView / FeedbackMinePageView）----
@@ -119,10 +122,13 @@ function listRow(over: Partial<FeedbackCard> = {}): FeedbackCard {
     visibility: 'public',
     security: false,
     author_handle: 'andylizf',
+    author_name: null,
     author_is_agent: false,
     author_avatar_id: null,
     submitted_by_handle: null,
+    submitted_by_name: null,
     assignee_handle: null,
+    assignee_name: null,
     tags: [],
     supports: 0,
     comments: 0,
@@ -142,6 +148,7 @@ export const CENTER_ROWS: FeedbackCard[] = [
     kind: 'suggestion',
     title: '反馈列表能按标签筛一下吗',
     author_handle: 'cheese',
+    author_name: null,
     author_is_agent: true,
   }),
   listRow({ id: 'fb-2004', title: '手机上底栏会盖住最后一行', status: 'deployed', supports: 12, comments: 4 }),

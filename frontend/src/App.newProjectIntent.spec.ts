@@ -206,12 +206,12 @@ it('does not let one project inherit the previous answer', async () => {
 it('retries a failed creation as the same project, and starts a new one next time', async () => {
   const harness = await mountApp()
   try {
-    vi.mocked(api.createProject).mockRejectedValueOnce(new Error('代码仓库服务响应超时，请稍后重试'))
+    vi.mocked(api.createProject).mockRejectedValueOnce(new Error('代码仓库服务响应超时，稍后重试'))
     await openDialog()
     type(inDialog('input') as HTMLInputElement, '慢的时候建的项目')
     await settle()
     await submitDialog()
-    expect(document.querySelector('.v-dialog')?.textContent).toContain('代码仓库服务响应超时，请稍后重试')
+    expect(document.querySelector('.v-dialog')?.textContent).toContain('代码仓库服务响应超时，稍后重试')
 
     button('创建项目').click()
     await settle()

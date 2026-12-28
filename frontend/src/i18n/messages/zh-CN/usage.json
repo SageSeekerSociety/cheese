@@ -61,7 +61,7 @@
     "teamBody": "和课题组成员共用项目与 AI 队友，统一管理额度，按项目和任务查看用量，为成员设置任务额度上限。",
     "privacy": "我们不会使用团队内容训练模型。",
     "teamApply": "申请 Team 方案",
-    "managerOnly": "请联系团队管理员开通方案或充值。",
+    "managerOnly": "联系团队管理员开通方案或充值。",
     "topupTitle": "补充团队额度",
     "manual": "提交所需点数，我们会与你确认付款和开通事宜。",
     "amount": "充值点数",
@@ -78,6 +78,10 @@
     "choosePlan": "选择已约定的方案",
     "approve": "确认并开通",
     "decline": "拒绝",
+    "declinePlanTitle": "拒绝「{team}」的 Team 方案申请？",
+    "declineTopupTitle": "拒绝「{team}」的充值申请？",
+    "declineBody": "拒绝后，对方重新申请才能再处理",
+    "handleFailed": "处理申请失败",
     "reward": "采纳并奖励 100 点",
     "rewarded": "已发放 {n} 点反馈奖励",
     "rewardHint": "奖励将发放到提交者的个人额度，每条反馈只能发放一次。"
@@ -158,7 +162,7 @@
     "teamWeekBody": "本周的方案额度还剩 {n} 点，{at}恢复。",
     "teamMonthBody": "本月的方案额度还剩 {n} 点，{at}恢复。",
     "projectTitle": "项目额度预算快用完了",
-    "projectBody": "还剩 {n} 点。这个上限不会自动恢复，请项目管理员调整。",
+    "projectBody": "还剩 {n} 点。这个上限不会自动恢复，需要项目管理员调整。",
     "memberTitle": "你在本项目的任务额度快用完了"
   }
 }

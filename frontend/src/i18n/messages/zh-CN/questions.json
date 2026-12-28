@@ -10,8 +10,8 @@
     "submit": "发布问题",
     "guide": {
       "title": "提问的艺术",
-      "tried": "当提问时，请先简要分享你已经做过的尝试，这有助于展示你的积极态度，表明你不是想轻易获取答案，而是真心寻求帮助。我们更愿意帮助那些通过提问能够学到东西的人。",
-      "effort": "请确保你的问题经过深思熟虑。展现出你在求助前已经努力尝试解决问题，这样更容易获得有价值的回答。",
+      "tried": "先简要写下你已经做过的尝试，回答的人能更快看出卡在哪里。",
+      "effort": "把问题想清楚再写：目标是什么、现在是什么结果、差在哪里。",
       "premise": "确保你的问题建立在正确的基础上。提出有意义且具有启发性的问题，这不仅能帮助自己，也能对社区有所贡献。",
       "willing": "最后，表示你愿意在解决问题的过程中做出努力，例如，通过问“有哪些提示可以给我？”或“我应该检查哪里？”来显示你的积极性和解决问题的决心，通常能得到更好的回答。"
     },
@@ -43,7 +43,7 @@
       "showAll": "展开全部"
     },
     "postAnswerTitle": "回答问题",
-    "postAnswerPlaceholder": "请输入你的回答",
+    "postAnswerPlaceholder": "输入你的回答",
     "postAnswerSuccess": "发布回答成功",
     "postAnswerEmpty": "填写回答内容",
     "postAnswerExist": "你已经回答过该问题，点击查看",
@@ -52,6 +52,7 @@
     "bountyTip": "{before} 前回答问题，被采纳后可获得 {bounty} 芝士；未被采纳则按照点赞数比例瓜分 {bounty} 芝士",
     "addBountyTitle": "悬赏",
     "addBountySuccess": "悬赏成功，等待回答",
+    "reactFailed": "操作失败",
     "acceptedAnswerTitle": "来自 {user} 的回答已被采纳",
     "searchUsers": "搜索用户",
     "close": "关闭"

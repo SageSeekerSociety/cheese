@@ -180,6 +180,9 @@ export function useTaskPage(opts: { taskId: () => string | undefined; people: ()
     machine: machine.value,
     machineError: machineError.value,
     actionError: actionError.value,
+    clearError: () => {
+      actionError.value = null
+    },
     copyLink: () => {
       const row = task.value
       if (row) copyTaskLink(router, row)

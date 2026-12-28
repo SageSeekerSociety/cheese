@@ -86,6 +86,31 @@ describe('任务的产出', () => {
     expect(container.querySelectorAll('.outs-row')).toHaveLength(0)
   })
 
+  it('产出没读出来时说没读出来，不说「暂无产出」；重试读到就列出来', async () => {
+    vi.mocked(listRoomOutputs).mockRejectedValueOnce(new Error('网络连接失败'))
+    const { container, findByText, findByRole } = mount()
+
+    expect(await findByText('网络连接失败')).toBeTruthy()
+    expect(container.textContent).not.toContain('暂无产出')
+
+    await fireEvent.click(await findByRole('button', { name: '重试' }))
+    await waitFor(() => expect(rowNames(container)).toEqual(['评审简报.docx']))
+  })
+
+  it('模板没读出来时说没读出来，重试读到就能选', async () => {
+    vi.mocked(listDocumentTemplates)
+      .mockRejectedValueOnce(new Error('网络连接失败'))
+      .mockResolvedValue({ data: [{ id: 'weekly', name: '周报', suffix: 'docx', about: '' }], total: 1 })
+    const { container, getByTestId, findByRole, findByText } = mount()
+
+    await fireEvent.click(getByTestId('new-from-template'))
+    expect(await findByText('网络连接失败')).toBeTruthy()
+    expect(container.textContent).not.toContain('正在读取模板')
+
+    await fireEvent.click(await findByRole('button', { name: '重试' }))
+    expect(await findByText('周报（.docx）')).toBeTruthy()
+  })
+
   it('选一份模板，按给的名字在任务里建出来并打开它', async () => {
     vi.mocked(listDocumentTemplates).mockResolvedValue({
       data: [{ id: 'weekly', name: '周报', suffix: 'docx', about: '本周完成、下周计划' }],

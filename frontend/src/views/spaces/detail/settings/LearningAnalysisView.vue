@@ -21,6 +21,8 @@ import { useI18n } from 'vue-i18n'
 
 import { pinLeaving } from '@/utils/motion'
 
+import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 import BaseField from '@/components/base/BaseField.vue'
@@ -70,6 +72,8 @@ watch(
 
 /** 本地草稿和已保存的值不同：底下那条才展开（§3.11）。 */
 const dirty = computed(() => draft.value !== props.enabled)
+
+useUnsavedChanges(() => dirty.value)
 
 function revert() {
   draft.value = props.enabled

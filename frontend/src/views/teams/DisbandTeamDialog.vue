@@ -54,8 +54,10 @@ function confirm() {
     <div class="t-body c-muted">
       {{ t('home.nav.disbandTeamBody') }}
       <div class="t-meta mt-4">{{ t('home.nav.disbandTeamTypeName', { name: team.name }) }}</div>
+      <!-- eslint-disable vuejs-accessibility/no-autofocus -- the person opened this dialog to fill this in; focus lands in the field they came for -->
       <v-text-field
         v-model="typed"
+        autofocus
         autocomplete="off"
         density="compact"
         variant="outlined"
@@ -64,6 +66,7 @@ function confirm() {
         :aria-label="t('home.nav.disbandTeamTypeName', { name: team.name })"
         @keyup.enter="confirm"
       />
+      <!-- eslint-enable vuejs-accessibility/no-autofocus -->
       <v-alert v-if="error" type="error" density="comfortable" class="mt-4">{{ error }}</v-alert>
     </div>
   </AdaptiveDialog>

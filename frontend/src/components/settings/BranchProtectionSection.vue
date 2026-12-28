@@ -4,6 +4,8 @@ import type { BranchProtectionLoadState } from '@/composables/useBranchProtectio
 
 import { computed } from 'vue'
 
+import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+
 import BaseButton from '@/components/base/BaseButton.vue'
 import { t } from '@/i18n'
 
@@ -58,6 +60,7 @@ const emit = defineEmits<{
 // 的概念，保持可编。status === 'unknown' 查不到 ≠ 已开启，不灰。
 const ghEnforced = computed(() => props.bp?.github_protection.enforced ?? false)
 const bpBusy = computed(() => props.saving !== null)
+useUnsavedChanges(() => !!props.checkName.trim() || !!props.checkPaths.trim())
 </script>
 
 <template>

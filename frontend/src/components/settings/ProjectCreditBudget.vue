@@ -3,7 +3,10 @@ import type { CreditBudgetUpdate, ProjectCreditBudget } from '@/types/creditBudg
 
 import { computed, ref, watch } from 'vue'
 
+import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+
 import BaseButton from '@/components/base/BaseButton.vue'
+import SaveStatus from '@/components/base/SaveStatus.vue'
 import CreditWarning from '@/components/usage/CreditWarning.vue'
 import { t } from '@/i18n'
 
@@ -12,6 +15,8 @@ const props = defineProps<{
   editable: boolean
   loading?: boolean
   saving?: boolean
+  /** 刚存好：按钮旁边说一声。 */
+  saved?: boolean
   error?: string | null
 }>()
 const emit = defineEmits<{ save: [update: CreditBudgetUpdate]; reload: [] }>()
@@ -53,6 +58,7 @@ const update = computed<CreditBudgetUpdate>(() => {
   return patch
 })
 const dirty = computed(() => Object.keys(update.value).length > 0)
+useUnsavedChanges(() => props.editable && dirty.value)
 function fmt(value: number): string {
   return value.toLocaleString(undefined, { maximumFractionDigits: 2 })
 }
@@ -168,16 +174,12 @@ function save() {
         <p v-if="!valid" role="alert" class="t-meta c-danger mt-2">
           {{ t('work.projectSettings.credits.validLimit') }}
         </p>
-        <BaseButton
-          v-if="editable"
-          type="submit"
-          kind="primary"
-          class="mt-4"
-          :loading="saving"
-          :disabled="!valid || !dirty || saving"
-        >
-          {{ t('work.projectSettings.credits.saveBudget') }}
-        </BaseButton>
+        <div v-if="editable" class="d-flex align-center ga-3 mt-4">
+          <BaseButton type="submit" kind="primary" :loading="saving" :disabled="!valid || !dirty || saving">
+            {{ t('work.projectSettings.credits.saveBudget') }}
+          </BaseButton>
+          <SaveStatus :saved="saved" />
+        </div>
       </form>
     </div>
   </section>

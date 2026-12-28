@@ -116,8 +116,10 @@ function submit() {
           <v-radio value="command" :label="t('work.mcp.group.local')" class="ms-4" />
         </v-radio-group>
       </div>
+      <!-- eslint-disable vuejs-accessibility/no-autofocus -- the person opened this dialog to fill this in; focus lands in the field they came for -->
       <v-text-field
         v-model="name"
+        autofocus
         :label="t('work.mcp.form.name')"
         :hint="t('work.mcp.form.nameHint', { agent: agentName })"
         persistent-hint
@@ -126,6 +128,7 @@ function submit() {
         :disabled="!!initial"
         autocomplete="off"
       />
+      <!-- eslint-enable vuejs-accessibility/no-autofocus -->
       <template v-if="kind === 'command'">
         <v-text-field
           v-model="command"

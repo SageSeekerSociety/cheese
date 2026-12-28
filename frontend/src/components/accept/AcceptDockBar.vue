@@ -34,7 +34,9 @@ const props = withDefaults(
     reviewButton?: boolean
     /** 任务页的编辑器那一种：「审阅」一颗摆在「退回 / 采纳」前面（点了在中间打开改动）。 */
     reviewAlongside?: boolean
-    /** 已采纳的卡：给反悔留一个「撤回采纳」。 */
+    /** 已采纳的卡：状态那半句只说结果，不能点。 */
+    settled?: boolean
+    /** 已采纳、看的人又撤得回：给「撤回采纳」。 */
     revoke?: boolean
     /** 历史卡：点这一条在上面展开它当年的那张卡。 */
     expandable?: boolean
@@ -50,6 +52,7 @@ const props = withDefaults(
     busy: false,
     reviewButton: false,
     reviewAlongside: false,
+    settled: false,
     revoke: false,
     expandable: false,
     expanded: false,
@@ -72,77 +75,81 @@ function onStatus() {
 
 /** 待审阅的卡点状态那半句是去「改动」：右边跟一颗向右的箭头，让人先看得出这里能点。
  *  手机上有独立的「审阅」按钮，历史卡有自己的上下箭头，都不再跟这一颗。 */
-const goToChanges = computed(() => !props.expandable && !props.revoke && !props.reviewButton && !props.reviewAlongside)
+const goToChanges = computed(() => !props.expandable && !props.settled && !props.reviewButton && !props.reviewAlongside)
 </script>
 
 <template>
-  <div class="accept-bar">
-    <!-- 状态那半句：待审阅的卡点它去「改动」页，历史卡点它展开当年那张卡。 -->
-    <button
-      type="button"
-      class="accept-bar__status"
-      :aria-expanded="expandable ? expanded : undefined"
-      :aria-controls="expandable ? 'accept-detail' : undefined"
-      :title="
-        expandable
-          ? expanded
-            ? t('work.room.accept.collapse')
-            : t('work.room.accept.expand')
-          : revoke
-            ? undefined
-            : t('work.room.accept.review')
-      "
-      :disabled="revoke"
-      @click="onStatus"
-    >
-      <!-- 状态换了（检查跑完、采纳落定），圈和字一起换：读得出是同一条在往下走。 -->
-      <Transition name="m-swap" mode="out-in">
-        <span :key="title" class="accept-bar__state">
-          <span v-if="column" class="accept-bar__dot" :style="columnDotStyle(column)" aria-hidden="true" />
-          <v-icon v-else :color="color" size="18">{{ icon }}</v-icon>
-          <span class="accept-bar__title">{{ title }}</span>
-        </span>
-      </Transition>
-      <span v-if="aside" class="accept-bar__aside">{{ aside }}</span>
-      <FoldChevron v-if="expandable" closed="up" :open="expanded" class="accept-bar__caret" />
-      <v-icon v-else-if="goToChanges" size="16" class="accept-bar__go" aria-hidden="true"> mdi-chevron-right </v-icon>
-    </button>
-    <BaseButton v-if="reviewButton" kind="primary" size="sm" @click="emit('review')">
-      {{ t('work.room.accept.review') }}
-    </BaseButton>
-    <BaseButton v-else-if="reviewAlongside" kind="secondary" size="sm" @click="emit('review')">
-      {{ t('work.room.accept.review') }}
-    </BaseButton>
-    <Transition name="m-swap" mode="out-in">
-      <div v-if="decide && !reviewButton" class="accept-bar__decide">
-        <BaseButton kind="secondary" size="sm" prepend-icon="mdi-undo" :disabled="busy" @click="emit('reject')">
-          {{ t('work.room.accept.sendBack') }}
-        </BaseButton>
-        <!-- 采纳 = 当场合并 (#718)：亮在后端会合的那两档，为什么灰写在 title 里。 -->
-        <span :title="blockedTitle ?? undefined" class="accept-bar__accept">
-          <BaseButton
-            kind="primary"
-            size="sm"
-            prepend-icon="mdi-check"
-            :loading="busy"
-            :disabled="busy || !!blockedTitle"
-            @click="emit('accept')"
-          >
-            {{ acceptLabel }}
-          </BaseButton>
-        </span>
-      </div>
-      <BaseButton
-        v-else-if="revoke && !reviewButton && !reviewAlongside"
-        kind="ghost"
-        size="sm"
-        :loading="busy"
-        :disabled="busy"
-        @click="emit('revoke')"
+  <div>
+    <div class="accept-bar">
+      <!-- 状态那半句：待审阅的卡点它去「改动」页，历史卡点它展开当年那张卡。 -->
+      <button
+        type="button"
+        class="accept-bar__status"
+        :aria-expanded="expandable ? expanded : undefined"
+        :aria-controls="expandable ? 'accept-detail' : undefined"
+        :title="
+          expandable
+            ? expanded
+              ? t('work.room.accept.collapse')
+              : t('work.room.accept.expand')
+            : settled
+              ? undefined
+              : t('work.room.accept.review')
+        "
+        :disabled="settled"
+        @click="onStatus"
       >
-        {{ t('work.room.accept.revoke') }}
+        <!-- 状态换了（检查跑完、采纳落定），圈和字一起换：读得出是同一条在往下走。 -->
+        <Transition name="m-swap" mode="out-in">
+          <span :key="title" class="accept-bar__state">
+            <span v-if="column" class="accept-bar__dot" :style="columnDotStyle(column)" aria-hidden="true" />
+            <v-icon v-else :color="color" size="18">{{ icon }}</v-icon>
+            <span class="accept-bar__title">{{ title }}</span>
+          </span>
+        </Transition>
+        <span v-if="aside" class="accept-bar__aside">{{ aside }}</span>
+        <FoldChevron v-if="expandable" closed="up" :open="expanded" class="accept-bar__caret" />
+        <v-icon v-else-if="goToChanges" size="16" class="accept-bar__go" aria-hidden="true"> mdi-chevron-right </v-icon>
+      </button>
+      <BaseButton v-if="reviewButton" kind="primary" size="sm" @click="emit('review')">
+        {{ t('work.room.accept.review') }}
       </BaseButton>
-    </Transition>
+      <BaseButton v-else-if="reviewAlongside" kind="secondary" size="sm" @click="emit('review')">
+        {{ t('work.room.accept.review') }}
+      </BaseButton>
+      <Transition name="m-swap" mode="out-in">
+        <div v-if="decide && !reviewButton" class="accept-bar__decide">
+          <BaseButton kind="secondary" size="sm" prepend-icon="mdi-undo" :disabled="busy" @click="emit('reject')">
+            {{ t('work.room.accept.sendBack') }}
+          </BaseButton>
+          <!-- 采纳 = 当场合并 (#718)：亮在后端会合的那两档，为什么灰写在 title 里。 -->
+          <span :title="blockedTitle ?? undefined" class="accept-bar__accept">
+            <BaseButton
+              kind="primary"
+              size="sm"
+              prepend-icon="mdi-check"
+              :loading="busy"
+              :disabled="busy || !!blockedTitle"
+              @click="emit('accept')"
+            >
+              {{ acceptLabel }}
+            </BaseButton>
+          </span>
+        </div>
+        <BaseButton
+          v-else-if="revoke && !reviewButton && !reviewAlongside"
+          kind="ghost"
+          size="sm"
+          :loading="busy"
+          :disabled="busy"
+          @click="emit('revoke')"
+        >
+          {{ t('work.room.accept.revoke') }}
+        </BaseButton>
+      </Transition>
+    </div>
+    <!-- A touch screen has no tooltip to read the button's title in. -->
+    <p v-if="decide && !reviewButton && blockedTitle" class="accept-bar__why">{{ blockedTitle }}</p>
   </div>
 </template>
 
@@ -227,5 +234,18 @@ const goToChanges = computed(() => !props.expandable && !props.revoke && !props.
 }
 .accept-bar__accept {
   flex: none;
+}
+.accept-bar__why {
+  margin: 0;
+  padding: 0 12px 8px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: var(--lh-13);
+}
+/* 鼠标悬在按钮上就读得到同一句。 */
+@media (hover: hover) {
+  .accept-bar__why {
+    display: none;
+  }
 }
 </style>

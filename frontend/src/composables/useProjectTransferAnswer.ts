@@ -1,6 +1,7 @@
 // Answering an offer to take a project over, from its row in 等你处理 (#3830): the
 // call and its toasts live here, the row only clicks.
 import { respondToTransfer } from '@/api'
+import { axiosErrorMessage } from '@/api/axiosHttp'
 import { t } from '@/i18n'
 import { toast } from '@/lib/toast'
 
@@ -12,10 +13,13 @@ export function useProjectTransferAnswer() {
     } catch (error) {
       console.error('Failed to answer the project transfer', error)
       toast.error(
-        t(
-          accept
-            ? 'notifications.PROJECT_TRANSFER.toast.acceptFailed'
-            : 'notifications.PROJECT_TRANSFER.toast.declineFailed'
+        axiosErrorMessage(
+          error,
+          t(
+            accept
+              ? 'notifications.PROJECT_TRANSFER.toast.acceptFailed'
+              : 'notifications.PROJECT_TRANSFER.toast.declineFailed'
+          )
         )
       )
       return false

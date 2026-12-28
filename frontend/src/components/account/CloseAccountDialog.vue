@@ -305,7 +305,9 @@ function reasons(team: CloseBlockingTeam): string[] {
               {{ typeNameLine[0] }}<b class="cad__username">{{ username }}</b
               >{{ typeNameLine[1] }}
             </label>
-            <v-text-field :id="fieldId" v-model="typed" autocomplete="off" hide-details class="cad__input" />
+            <!-- eslint-disable vuejs-accessibility/no-autofocus -- the person opened this dialog to fill this in; focus lands in the field they came for -->
+            <v-text-field :id="fieldId" v-model="typed" autofocus autocomplete="off" hide-details class="cad__input" />
+            <!-- eslint-enable vuejs-accessibility/no-autofocus -->
             <Transition v-if="error" name="m-fade" appear>
               <p class="cad__error" role="alert">{{ error }}</p>
             </Transition>

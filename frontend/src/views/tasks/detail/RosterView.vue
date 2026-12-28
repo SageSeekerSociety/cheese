@@ -152,20 +152,10 @@
                 </BaseButton>
                 <BaseButton kind="ghost" size="sm" @click="openReject(row)">{{ t('tasks.roster.reject') }}</BaseButton>
               </template>
-              <BaseButton
-                v-else-if="row.status === 'REVIEW_PENDING'"
-                kind="primary"
-                size="sm"
-                @click="emit('review', { id: row.id, name: row.name })"
-              >
+              <BaseButton v-else-if="row.status === 'REVIEW_PENDING'" kind="primary" size="sm" @click="openReview(row)">
                 {{ t('tasks.roster.review') }}
               </BaseButton>
-              <BaseButton
-                v-else-if="row.latest"
-                kind="ghost"
-                size="sm"
-                @click="emit('review', { id: row.id, name: row.name })"
-              >
+              <BaseButton v-else-if="row.latest" kind="ghost" size="sm" @click="openReview(row)">
                 {{ t('tasks.roster.view') }}
               </BaseButton>
               <AdaptiveMenu v-if="row.approved === 'APPROVED'" v-bind="rowMenu.bind(row.id)" :actions="rowActions(row)">
@@ -302,6 +292,7 @@ import type {
   TaskTeamParticipantMemberSummary,
   TaskUsage,
 } from '@/types'
+import type { ReviewTarget } from '@/views/tasks/events'
 
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -355,7 +346,13 @@ const STATUS: Record<Status, { label: string; tone: string }> = {
   FAILED: { label: 'tasks.roster.failed', tone: 'danger' },
 }
 
-export type Latest = { submissionId: number; version: number; createdAt: number; review?: TaskSubmissionReview }
+export type Latest = {
+  submissionId: number
+  version: number
+  createdAt: number
+  stage?: string | null
+  review?: TaskSubmissionReview
+}
 
 type Row = {
   id: number
@@ -402,10 +399,17 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   approve: [id: number]
-  review: [who: { id: number; name: string }]
+  /** 看谁的提交，以及这张表上还等着评审的那些人（照现在的筛选和排序）。 */
+  review: [who: ReviewTarget & { waiting: ReviewTarget[] }]
   retry: []
   rejudge: []
 }>()
+
+const reviewTarget = (row: Row): ReviewTarget => ({ id: row.id, name: row.name, stage: row.latest?.stage })
+function openReview(row: Row) {
+  const waiting = sorted.value.filter((r) => r.status === 'REVIEW_PENDING').map(reviewTarget)
+  emit('review', { ...reviewTarget(row), waiting })
+}
 
 const rejudgeOpen = ref(false)
 /** 确认了就往上报、关掉确认框；排的时候表下那颗按钮转圈。 */

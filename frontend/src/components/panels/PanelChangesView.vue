@@ -26,7 +26,7 @@ import type { DocumentRevisionsBundle } from '../../composables/useDocumentRevis
 import type { FileSource, RoomTask, WorkspaceFile } from '../../cx_types'
 import type { DiffLine, FileDiff } from '../../lib/diff'
 import type { FileKind } from '../../lib/fileKind'
-import type { OfficeComparison, ReviewBundle } from '../../types/reviewComment'
+import type { ComposingAt, OfficeComparison, ReviewBundle } from '../../types/reviewComment'
 
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useDisplay } from 'vuetify'
@@ -40,6 +40,7 @@ import ChangesFileTree from './ChangesFileTree.vue'
 import ChangesOpenFile from './ChangesOpenFile.vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import BaseLoadError from '@/components/base/BaseLoadError.vue'
 import { t } from '@/i18n'
 import { storageGet, storageSet } from '@/lib/browserStorage'
 
@@ -115,6 +116,8 @@ const emit = defineEmits<{
   'retry-live': []
   'toggle-dir': [path: string]
   refresh: []
+  /** 没读出来，从头再读一次。 */
+  retry: []
   download: []
   /** 在任务的「文件」那一格编辑打开的这份文件。 */
   'edit-file': [path: string]
@@ -184,6 +187,8 @@ const summaryAll = ref(false)
 // 哪几段的差异铺开着（路径），同样归这一面，理由同上：读完一份文件返回时，刚才铺开的
 // 那几段还该是铺开的。默认一段都不铺（空集合）——先给一眼清单，要看哪一段点哪一段。
 const expandedSections = ref(new Set<string>())
+// 正在写的那一条批注，同上：打开一份文件再返回，写到一半的框还开着。
+const composing = ref<ComposingAt | null>(null)
 function toggleSection(path: string) {
   const next = new Set(expandedSections.value)
   if (next.has(path)) next.delete(path)
@@ -246,9 +251,7 @@ const fileRows = computed(() =>
       class="changes-scroll"
     >
       <slot v-if="!props.openPath" name="head" />
-      <v-alert v-if="props.taskLoadError" type="error" density="compact" class="ma-4">{{
-        props.taskLoadError
-      }}</v-alert>
+      <BaseLoadError v-if="props.taskLoadError" class="ma-4" :error="props.taskLoadError" @retry="emit('retry')" />
       <v-alert v-else-if="props.sourceUnavailable" type="warning" density="compact" class="ma-4">{{
         t('work.room.changes.sourceUnavailable')
       }}</v-alert>
@@ -256,16 +259,16 @@ const fileRows = computed(() =>
       <div v-else-if="props.loading" class="d-flex justify-center py-8">
         <v-progress-circular indeterminate color="primary" size="28" />
       </div>
-      <v-alert v-else type="error" density="compact" class="ma-4 file-load-error">
-        {{ props.errorMsg }}
+      <div v-else class="ma-4">
+        <BaseLoadError :error="props.errorMsg" @retry="emit('retry')" />
         <BaseButton
           v-if="props.fileSource === 'live'"
-          kind="secondary"
-          size="sm"
+          kind="ghost"
+          class="mt-2"
           @click="emit('select-version', 'committed')"
           >{{ t('work.room.changes.switchToCommitted') }}</BaseButton
         >
-      </v-alert>
+      </div>
     </div>
     <div v-else class="file-tool">
       <!-- 现场工作区没在读取预算里答上来：差异和文件已经退到已提交版本。这不是
@@ -340,6 +343,7 @@ const fileRows = computed(() =>
           <ChangesAllView
             v-else
             ref="allView"
+            v-model:composing="composing"
             :tree-files="props.treeFiles"
             :diff-by-path="props.diffByPath"
             :file-diffs="props.fileDiffs"
@@ -386,9 +390,6 @@ const fileRows = computed(() =>
   min-width: 0;
   min-height: 0;
   background: var(--surface);
-}
-.file-load-error {
-  flex: 0 0 auto;
 }
 
 /* 树上的变更标记。增删各自用 wash 底 + ink 字：mark 色（--ok / --danger）当文字

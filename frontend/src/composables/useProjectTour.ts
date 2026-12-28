@@ -41,7 +41,8 @@ export interface GuideStep {
 }
 
 export const GUIDE_STEPS: GuideStep[] = [
-  { key: 'send', anchors: ['composer-send'], done: (c) => c.facts.asked },
+  // 输入框里还没有字时发送键不登记：指着输入框，说先写什么。
+  { key: 'send', anchors: ['composer-send'], waiting: ['composer-input'], done: (c) => c.facts.asked },
   {
     key: 'reply',
     // 芝士还在回：指着输入框上面那一行「正在工作」，回复落下之前不说「回复了」。

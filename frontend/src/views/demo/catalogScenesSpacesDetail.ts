@@ -213,8 +213,8 @@ export const SCENES_SPACES_DETAIL_ENTRIES: CatalogEntry[] = [
       {
         name: '上一次没做成',
         note: '重置、切换或复制失败：那一句画在卡顶上，链接和开关照旧在。',
-        props: { error: '操作失败，稍后重试' },
-        expect: '操作失败，稍后重试',
+        props: { error: '加入链接未能更新，稍后重试' },
+        expect: '加入链接未能更新，稍后重试',
       },
     ],
   },

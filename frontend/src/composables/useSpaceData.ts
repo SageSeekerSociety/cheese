@@ -27,7 +27,8 @@ const NEW_TASKS_COUNTED = 50
 export function useSpaceData() {
   const space = useSpaceStore()
 
-  const fetchSpace = async (spaceId: number) => {
+  /** 返回读失败的那个错（读成功为 null），和 `fetchCategories` 一样。 */
+  const fetchSpace = async (spaceId: number): Promise<unknown | null> => {
     // 换了一块板：新板还没回来之前，页面上不该留着上一块板的正文和分类。
     if (spaceId !== space.currentSpaceId) {
       space.setSpace(null)
@@ -41,9 +42,11 @@ export function useSpaceData() {
     try {
       const data = await SpacesApi.detail(spaceId, { queryClassificationTopics: true, queryMyRank: true })
       space.setSpace(data.space)
+      return null
     } catch (error) {
       console.error('获取题目板信息失败:', error)
       toast.error(t('spaces.detail.data.loadFailed'))
+      return error
     }
   }
 
@@ -144,6 +147,7 @@ export function useSpaceData() {
     } catch (error) {
       console.error('更新分类话题失败:', error)
       toast.error(t('spaces.detail.data.classificationTopicsFailed'))
+      throw error
     }
   }
 
@@ -163,14 +167,17 @@ export function useSpaceData() {
   }
 
   // Domain groups
-  const fetchDomainGroups = async (spaceId?: number) => {
+  // 返回读失败的那个错（读成功为 null），和 `fetchCategories` 一样：管理页要画读失败。
+  const fetchDomainGroups = async (spaceId?: number): Promise<unknown | null> => {
     const id = spaceId ?? space.currentSpaceId
-    if (!id) return
+    if (!id) return null
     try {
       const data = await SpacesApi.listDomainGroups(id)
       space.setDomainGroups(data.groups ?? [])
+      return null
     } catch (error) {
       console.error('获取域名组失败:', error)
+      return error
     }
   }
 
@@ -185,12 +192,14 @@ export function useSpaceData() {
   // 返回读失败的那个错（读成功为 null）：调用方要能在列表区用错误态替换掉「暂无
   // 分类」——光弹一条 toast 分不出「读失败」和「本来就没有」。行为一字未改，只是把
   // 原本吞掉的错多交出去一份。
-  const fetchCategories = async (includeArchived = false): Promise<unknown | null> => {
+  // 归档的一起读：分类管理页要列，别处各自滤掉。全站共用这一份名单，若有的读归档、有的不读，
+  // 后到的那次会把管理页上归档的分类抹掉，也就没处恢复了。
+  const fetchCategories = async (): Promise<unknown | null> => {
     if (!space.currentSpaceId) return null
 
     space.setLoadingCategories(true)
     try {
-      const data = await SpacesApi.listCategories(space.currentSpaceId, { includeArchived })
+      const data = await SpacesApi.listCategories(space.currentSpaceId, { includeArchived: true })
       space.setCategories(data.categories)
       return null
     } catch (error) {
@@ -261,7 +270,12 @@ export function useSpaceData() {
     try {
       await SpacesApi.archiveCategory(space.currentSpaceId, categoryId)
       await fetchCategories()
-      toast.success(t('spaces.detail.manageCategories.archiveSuccess'))
+      toast.success(t('spaces.detail.manageCategories.archiveSuccess'), {
+        action: {
+          label: t('spaces.detail.manageCategories.undo'),
+          onClick: () => void unarchiveCategory(categoryId).catch(() => undefined),
+        },
+      })
     } catch (error) {
       console.error('归档分类失败:', error)
       toast.error(t('spaces.detail.manageCategories.archiveFailed'))

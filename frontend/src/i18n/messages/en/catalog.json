@@ -1275,10 +1275,10 @@
     }
   },
   "exploreView": {
-    "about": "The find-teams page: a search box on top; before searching it shows the \"Recruiting\" placeholder, and after searching it swaps in results, no-results or a search failure.",
+    "about": "The find-teams page: a search box on top; after searching it swaps in results, no-results or a search failure.",
     "s1": {
       "name": "Not searched yet",
-      "note": "Default state: the search box is empty and below it sits the recruiting placeholder (coming soon)."
+      "note": "Default state: the search box is empty and nothing is below it."
     },
     "s2": {
       "name": "Found teams",

@@ -2,6 +2,7 @@
 // 只管点。
 import { ref } from 'vue'
 
+import { axiosErrorMessage } from '@/api/axiosHttp'
 import { TeamsApi } from '@/api/teams'
 import { t } from '@/i18n'
 import { toast } from '@/lib/toast'
@@ -22,10 +23,13 @@ export function useTeamJoinRequestAnswer() {
     } catch (error) {
       console.error('Failed to answer team join request', error)
       toast.error(
-        t(
-          approve
-            ? 'notifications.TEAM_JOIN_REQUEST.toast.approveFailed'
-            : 'notifications.TEAM_JOIN_REQUEST.toast.rejectFailed'
+        axiosErrorMessage(
+          error,
+          t(
+            approve
+              ? 'notifications.TEAM_JOIN_REQUEST.toast.approveFailed'
+              : 'notifications.TEAM_JOIN_REQUEST.toast.rejectFailed'
+          )
         )
       )
       return false
