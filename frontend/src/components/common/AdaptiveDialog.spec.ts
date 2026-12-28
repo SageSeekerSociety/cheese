@@ -56,6 +56,16 @@ function mount(width: number, props: Record<string, unknown>) {
 }
 
 describe('AdaptiveDialog', () => {
+  it('桌面：没填过时 Esc 关掉；填过字以后 Esc 关不掉，取消照样能走', async () => {
+    mount(1280, {})
+    await fireEvent.update(await screen.findByLabelText('名称'), '写到一半')
+    await fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    await fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.getByTestId('state').textContent).toBe('open')
+    await fireEvent.click(screen.getByRole('button', { name: t('global.cancel') }))
+    expect(screen.getByTestId('state').textContent).toBe('closed')
+  })
+
   for (const [name, width] of [
     ['桌面', 1280],
     ['手机', 390],

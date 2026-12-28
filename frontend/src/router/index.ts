@@ -17,12 +17,15 @@ import TeamsRoutes from './teams'
 import UserRoutes from './user'
 import { workspaceRoutes } from './workspaceRoutes'
 
+import { t } from '@/i18n'
 import { isUuid, noteSignedOut, routeIds } from '@/lib/addresses'
 import { installPageTiming } from '@/lib/pageTiming'
 import { preloadPdfViewer } from '@/lib/pdfPreload'
 import { rememberPageBeforeSettings } from '@/lib/settingsReturn'
+import { installUnsavedGuard } from '@/lib/unsavedChanges'
 import { installTopicTransitions } from '@/lib/viewTransition'
 import { myId } from '@/me'
+import { useDialog } from '@/plugins/dialog'
 import { prefetchNewestBlocks } from '@/query/blocks'
 import { prefetchPersonalRoute } from '@/query/homeNav'
 import { keys } from '@/query/keys'
@@ -191,6 +194,19 @@ const router = createRouter({
 // 所有守卫前面：它的 beforeEach 要赶在 prefetch 守卫发出首屏请求之前记下这一跳的起点。
 installPageTiming(router)
 
+// 排在最前：说了留下，后面那些预取、改标题都不该发生。
+installUnsavedGuard(
+  router,
+  () =>
+    useDialog()
+      .confirm(t('global.unsaved.body'), {
+        title: t('global.unsaved.title'),
+        confirmLabel: t('global.unsaved.discard'),
+        danger: true,
+      })
+      .wait(),
+  (name) => name === 'SignIn'
+)
 router.beforeEach(carryLoginRedirect)
 router.beforeEach(handSignInToApp(() => !!myId()))
 requireEmail(router, async () => (await import('@/services/account')).default)

@@ -106,5 +106,10 @@
     "markAllRead": "Mark all rooms read",
     "voice": "Voice input: start, press again when done",
     "voiceCancel": "Discard a recording"
+  },
+  "unsaved": {
+    "title": "Discard unsaved changes?",
+    "body": "Leave now and the changes on this page are lost.",
+    "discard": "Discard changes"
   }
 }

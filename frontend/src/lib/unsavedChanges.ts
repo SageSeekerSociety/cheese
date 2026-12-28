@@ -1,0 +1,40 @@
+/**
+ * 有改动没保存时，离开这一页先问一句。
+ *
+ * 问在路由上而不是各个出口上：按 Esc、点 ←、换一栏、点面包屑、浏览器后退，到最后都是一次
+ * 路由跳转，拦这一处就都拦到了，新加一个出口也不用记得再写一遍。关标签页、刷新走不到路由，
+ * 用浏览器自己的提示。
+ *
+ * 页面用 `composables/useUnsavedChanges.ts` 登记；只有字的地方（评论、批注、理由）不用它，
+ * 直接留着草稿（`useKeptDraft`），连问都不用问。
+ */
+import type { Router } from 'vue-router'
+
+type Dirty = () => boolean
+const pages = new Set<Dirty>()
+
+const anyDirty = () => [...pages].some((dirty) => dirty())
+
+export function registerUnsaved(dirty: Dirty): () => void {
+  pages.add(dirty)
+  return () => pages.delete(dirty)
+}
+
+function warnBeforeUnload(event: BeforeUnloadEvent) {
+  if (anyDirty()) event.preventDefault()
+}
+
+/** `mustLeave`：不能拦的去处（登录过期去登录页）。 */
+export function installUnsavedGuard(
+  router: Router,
+  ask: () => Promise<boolean>,
+  mustLeave: (name: unknown) => boolean
+): void {
+  router.beforeEach(async (to, from) => {
+    if (to.path === from.path || mustLeave(to.name) || !anyDirty()) return
+    if (!(await ask())) return false
+    // 说了放弃：整页换新版本时（pwa.ts）不再由浏览器问第二遍。
+    pages.clear()
+  })
+  window.addEventListener('beforeunload', warnBeforeUnload)
+}

@@ -15,7 +15,7 @@
 //
 // 多出来的次要操作（分步表单的「上一步」）放进 #actions：桌面上排在取消和主操作
 // 之间，手机上排在正文最后。
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useDisplay } from 'vuetify'
 
 import { useFocusReturn } from '@/composables/useFocusReturn'
@@ -46,7 +46,7 @@ const props = withDefaults(
     size?: DialogSize
     /** 旧写法，只留给三档都放不下的少数弹窗；新代码用 size。 */
     maxWidth?: number | string
-    /** 点遮罩、按 Esc 不关（表单填到一半时）。 */
+    /** 点遮罩、按 Esc 一律不关。填过字的弹窗不用写，自己就不关。 */
     persistent?: boolean
     /** 正在提交、关不得：取消和 ✕ 点不动，遮罩和 Esc 也不关。 */
     closeDisabled?: boolean
@@ -81,6 +81,16 @@ const width = computed(() => props.maxWidth ?? DIALOG_WIDTH[props.size])
 // 操作一起没了就退到主内容区（App.vue 的 <main id="main-content">）。
 useFocusReturn(open, () => document.getElementById('main-content'))
 
+// 填过字以后，点到外面、按 Esc 不关：多半是手滑，写的东西跟着就没了。要走有「取消」和 ✕。
+// 找东西的搜索框不算。
+const typed = ref(false)
+watch(open, (now) => now && (typed.value = false))
+function onInput(event: Event) {
+  const field = event.target as HTMLInputElement
+  if (!['search', 'checkbox', 'radio', 'range', 'file'].includes(field.type)) typed.value = true
+}
+const held = computed(() => props.persistent || props.closeDisabled || typed.value)
+
 function close() {
   if (props.closeDisabled) return
   open.value = false
@@ -93,14 +103,8 @@ function primary() {
 </script>
 
 <template>
-  <v-dialog
-    v-if="mdAndUp"
-    v-model="open"
-    :max-width="width"
-    :persistent="props.persistent || props.closeDisabled"
-    scrollable
-  >
-    <v-card rounded="lg">
+  <v-dialog v-if="mdAndUp" v-model="open" :max-width="width" :persistent="held" scrollable>
+    <v-card rounded="lg" @input="onInput">
       <v-card-title class="t-dialog-title">
         <v-icon v-if="props.titleIcon" size="20" class="adaptive-dialog__title-icon">{{ props.titleIcon }}</v-icon
         >{{ props.title }}
@@ -130,11 +134,11 @@ function primary() {
     v-else
     v-model="open"
     fullscreen
-    :persistent="props.persistent || props.closeDisabled"
+    :persistent="held"
     transition="adaptive-dialog-page"
     content-class="adaptive-dialog__page-content"
   >
-    <div class="adaptive-dialog__page" role="document">
+    <div class="adaptive-dialog__page" role="document" @input="onInput">
       <header class="adaptive-dialog__head">
         <!-- eslint-disable-next-line vue/no-restricted-syntax -- phone full-page dialog header action (design-system §3.6 exception) -->
         <v-btn
