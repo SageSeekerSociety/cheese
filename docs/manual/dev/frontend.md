@@ -186,7 +186,7 @@ messages → coalesceSplitFencedCodeBlocks → collapseNotices → 渲染
 
 | 机制 | 细节 |
 |---|---|
-| 读预算 | `withinBudget(..., READ_BUDGET_MS)`（20 秒）给 GET 一个 `AbortController`，超时抛 `RequestTimeoutError`（「请求等待超时，请重试」）；外部传了 signal 就一起接 |
+| 读预算 | `withinBudget(..., READ_BUDGET_MS)`（20 秒）给 GET 一个 `AbortController`，超时抛 `RequestTimeoutError`（「等待超时，再试一次」）；外部传了 signal 就一起接 |
 | 信封 | 成功路径要求 `envelope.code === 200`，否则抛 `Error(envelope.message || 'API error code N')`，返回值是 `envelope.data` |
 | 错误 | 非 2xx 抛 `ApiError(status, message, code, requestId, retryable)`。文案优先取 `error.message || message` —— 一个只显示 `HTTP 422 for /path` 的提示会让房间里的人去找服务器早就解释过的东西。`requestId` 取响应头 `X-Request-ID` |
 | 401 | **任何方法**都重试一次，且只在强制刷新真的换到了不同的 token 时重试（否则一个因别的原因 401 的服务器会让每次调用都发两遍）。这一次不计入退避预算（`attempt -= 1`） |

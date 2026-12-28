@@ -76,7 +76,7 @@ parts:
     at: 3
     until: 4
   - kind: line
-    text: 还没有项目
+    text: 暂无项目
     sub: 点「新建项目」直接开一个，进去就能和芝士开工。
     at: 3
     until: 4
@@ -143,7 +143,7 @@ parts:
     press: 1
     until: 1
   - kind: line
-    text: 还没有项目
+    text: 暂无项目
     sub: 点「新建项目」直接开一个，进去就能和芝士开工。
     until: 1
   - kind: head

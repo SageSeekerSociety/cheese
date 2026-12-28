@@ -258,7 +258,7 @@ parts:
     at: 2
     until: 3
   - kind: line
-    text: 操作成功
+    text: 已通过「B 树的插入与删除」
     at: 3
   - kind: task
     title: B 树的插入与删除
