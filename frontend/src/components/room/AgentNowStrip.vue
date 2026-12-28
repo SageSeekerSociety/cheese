@@ -27,6 +27,9 @@ const emit = defineEmits<{
 
 const working = computed(() => props.lines.filter((l) => l.kind !== 'typing'))
 
+// 用时每秒走一格，和输入框上面那一行（MemberActivity）同一个节奏：这两处说的是
+// 同一位队友的同一轮，格不一样就会差十几秒，读的人以为有一处算错了。行数不变时
+// 每秒重画一次这一小块，代价可以忽略。红行那句话只到分钟，跟着走也不会闪。
 const now = ref(Date.now())
 let ticker: ReturnType<typeof setInterval> | undefined
 watch(
@@ -34,7 +37,7 @@ watch(
   (on) => {
     clearInterval(ticker)
     now.value = Date.now()
-    ticker = on ? setInterval(() => (now.value = Date.now()), 30_000) : undefined
+    ticker = on ? setInterval(() => (now.value = Date.now()), 1_000) : undefined
   },
   { immediate: true }
 )
