@@ -7,6 +7,7 @@ import * as directives from 'vuetify/directives'
 import { fireEvent, render } from '@testing-library/vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ApiError } from '@/api/http'
 import i18n, { setLocale } from '@/i18n'
 
 const finishOnboarding = vi.fn()
@@ -133,7 +134,7 @@ describe('新手引导', () => {
   })
 
   it('says why the project was not made and stays on the page', async () => {
-    finishOnboarding.mockRejectedValue(new Error('代码仓库服务响应超时'))
+    finishOnboarding.mockRejectedValue(new ApiError(504, '代码仓库服务响应超时', 'RepoTimeout'))
     const view = mount()
     await fireEvent.click(view.getByRole('button', { name: '跳过引导' }))
     expect(await view.findByRole('alert')).toBeTruthy()

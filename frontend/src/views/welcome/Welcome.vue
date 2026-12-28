@@ -19,6 +19,7 @@ import { t } from '@/i18n'
 import { storageSetJson } from '@/lib/browserStorage'
 import { refreshProjects } from '@/query/projects'
 import AccountService from '@/services/account'
+import errorHandler from '@/services/ErrorHandler'
 
 defineProps<{ again?: boolean }>()
 const router = useRouter()
@@ -29,8 +30,18 @@ const failure = ref('')
 async function finish({ answers, skipAll }: WelcomeFinish) {
   busy.value = true
   failure.value = ''
+  let done: Awaited<ReturnType<typeof finishOnboarding>>
   try {
-    const done = await changesSpaces(finishOnboarding(answers))
+    done = await changesSpaces(finishOnboarding(answers))
+  } catch (e) {
+    // 服务端说了为什么就说那一句；断网、未知错误没有原因可说，只说没建成。
+    const reason = await errorHandler.explain(e as Error, '')
+    failure.value = reason ? t('welcome.failed', { reason }) : t('welcome.failedRetry')
+    busy.value = false
+    return
+  }
+  // 已经建好了：之后哪一步没成，都不再说「项目创建失败」。
+  try {
     rememberOnAccount(answers, skipAll)
     if (done.project_id) {
       // 跳过了引导：进那个以名字命名的项目。
@@ -44,8 +55,6 @@ async function finish({ answers, skipAll }: WelcomeFinish) {
       // 去新手题空间自己挑一道：在题目页领了，项目才建出来。
       await router.replace({ name: 'SpacesDetail', params: { spaceId: String(done.space_id) } })
     }
-  } catch (e) {
-    failure.value = t('welcome.failed', { reason: e instanceof Error ? e.message : String(e) })
   } finally {
     busy.value = false
   }

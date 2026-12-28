@@ -34,6 +34,7 @@
   "exit": "Leave the guide",
   "finishing": "Creating…",
   "failed": "The project was not created: {reason}",
+  "failedRetry": "The project was not created. Try again later",
   "tour": {
     "aria": "Interface tour",
     "next": "Next",
