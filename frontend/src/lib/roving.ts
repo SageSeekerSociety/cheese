@@ -73,7 +73,12 @@ export function restoreTabStop(el: HTMLElement): void {
   else setTabIndex(el, own)
 }
 
-/** The Tab stops under `root`, parked ones included; an element deliberately at -1 is not one. */
+/** A Tab stop, parked ones included; an element deliberately at -1 is not one. */
+export function isTabStop(el: Element): el is HTMLElement {
+  return el.matches(TAB_STOP) && (el.hasAttribute(PARKED) || el.getAttribute('tabindex') !== '-1')
+}
+
+/** The Tab stops under `root`, parked ones included. */
 export function tabStopsIn(root: ParentNode): HTMLElement[] {
   return [...root.querySelectorAll<HTMLElement>(TAB_STOP)].filter(
     (el) => el.hasAttribute(PARKED) || el.getAttribute('tabindex') !== '-1'

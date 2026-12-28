@@ -55,6 +55,8 @@ const BELOW_CUT = 0.55
 const EDGE = 12
 /** 在整个窗口里找空地时，每隔这么多像素试一个位置。 */
 const GRID = 16
+/** 页面一直在动（滚动、展开）时，隔这么久才重新看一遍小窗压没压到东西。 */
+const SCAN_MS = 100
 /** 人会去点、会去输入的控件。 */
 const CONTROLS =
   'button, a[href], input:not([type="hidden"]), textarea, select, [contenteditable="true"], [role="button"], [role="option"], [role="menuitem"]'
@@ -91,6 +93,8 @@ let placedFor: DOMRectReadOnly | null = null
 const dragged = ref<{ left: number; top: number } | null>(null)
 let dragFrom: { x: number; y: number; left: number; top: number; pointerId: number } | null = null
 let bubbleNode: HTMLElement | null = null
+/** 上一次看压没压到东西是什么时候；0 是这一站还没看过。 */
+let scannedAt = 0
 let bubbleH = BUBBLE_H
 function holdBubble(el: unknown) {
   bubbleNode = el instanceof HTMLElement ? el : null
@@ -185,6 +189,10 @@ function measure(): boolean {
     parked.value = false
     return animating()
   }
+  // 圈每一帧跟着目标走；小窗压没压到东西要把整页的字和控件量一遍，长频道里一趟就占掉
+  // 半帧，滚动时每帧都量会掉帧。没到时候就下一帧再来，停下来之后总会量到最后那个样子。
+  if (scannedAt && performance.now() - scannedAt < SCAN_MS) return true
+  scannedAt = performance.now()
   const obstacles = collectObstacles(rect)
   const moving = animating()
   const here = spot.value
@@ -208,6 +216,7 @@ function measure(): boolean {
   }
   // 小窗还没画出来过：高度是估的，先藏着画一帧，量到真高度再落一次位。
   parked.value = !bubbleNode
+  if (!bubbleNode) scannedAt = 0
   return !bubbleNode
 }
 
@@ -371,6 +380,7 @@ watch(
   () => {
     spot.value = null
     placedFor = null
+    scannedAt = 0
     if (measure()) measureSoon()
   },
   { immediate: true }
