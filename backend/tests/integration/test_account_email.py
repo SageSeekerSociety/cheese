@@ -377,6 +377,20 @@ class TestAccountWithoutEmail:
         assert authenticated_user.token
         assert _me(api_client, authenticated_user.token)["emailMissing"] is False
 
+    def test_only_the_owner_is_told_the_account_s_address(
+        self, api_client: TestClient, user_client: UserCreator
+    ):
+        address = f"{_unique('mine')}@example.com"
+        owner = user_client.create_user(email=address)
+        token = user_client.login(api_client, owner.username, owner.password)
+        assert _me(api_client, token)["email"] == address
+
+        other = user_client.create_user()
+        looking = user_client.login(api_client, other.username, other.password)
+        seen = api_client.get(f"/users/{owner.user_id}", headers=_bearer(looking))
+        assert seen.status_code == 200, seen.text
+        assert address not in seen.text
+
     def test_adding_a_verified_email_clears_the_requirement(
         self,
         api_client: TestClient,

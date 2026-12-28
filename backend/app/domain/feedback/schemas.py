@@ -21,6 +21,10 @@ not the question, and filling the gap with the default would draw every
 never-chooser as the one shared face. Absent means the UI draws its coloured
 initial — see `UserProfileRepository.chosen_avatar_ids`.
 
+Names travel the same way: every ``*_handle`` a reader is shown has a ``*_name``
+beside it, read from the page-wide ``names`` map (handle → what the person or AI
+teammate is called). A handle that names nobody any more is shown as itself.
+
 There is deliberately no schema with a ``status`` field on the write side: status
 only ever moves through ``PATCH /admin/feedback/{id}``, where the service writes
 the timeline row in the same transaction. A client cannot set it directly, so a
@@ -52,6 +56,10 @@ from app.domain.feedback.models import (
 #: stored, and the string people paste to each other.
 def display_id(row: Feedback) -> str:
     return f"FB-{row.display_no}"
+
+
+def _name(names: Mapping[str, str], handle: str | None) -> str | None:
+    return names.get(handle, handle) if handle else None
 
 
 #: Output models are built whole and ``model_dump``-ed whole, so a field with a
@@ -235,9 +243,18 @@ class TimelineOut(BaseModel):
 
     status: FeedbackStatus
     by_handle: str | None
+    by_name: str | None = None
     at: datetime
     #: 这一步的说明（例如修复它的 PR），没有就是 None。见 `FeedbackTimeline.note`。
     note: str | None
+
+    @classmethod
+    def from_row(
+        cls, row: FeedbackTimeline, *, names: Mapping[str, str]
+    ) -> TimelineOut:
+        out = cls.model_validate(row)
+        out.by_name = _name(names, row.by_handle)
+        return out
 
 
 class CommentOut(BaseModel):
@@ -246,6 +263,7 @@ class CommentOut(BaseModel):
     id: uuid.UUID
     parent_id: uuid.UUID | None
     author_handle: str
+    author_name: str | None = None
     author_is_agent: bool
     #: 作者挑过的头像 id，没挑过就是 None（客户端画首字母）。和卡片的
     #: `author_avatar_id` 是同一份契约，理由也一样。
@@ -255,6 +273,7 @@ class CommentOut(BaseModel):
     #: 折掉的目标没有任何地方记过，补不出来）。None 的含义是「不知道」，
     #: 客户端不显示这一句就是了 —— 不要拿它当「没回谁」去编一个。
     reply_to_handle: str | None
+    reply_to_name: str | None = None
     #: 点赞数。和卡片的 `supports` 是同一类事实，走同一处整页批量取 ——
     #: 一条回复一次查询就是 N+1，而帖子正是一页回复。
     likes: int
@@ -285,6 +304,7 @@ class CommentOut(BaseModel):
         row: FeedbackComment,
         *,
         avatars: Mapping[str, int],
+        names: Mapping[str, str],
         likes: int,
         liked: bool,
         can_delete: bool,
@@ -295,10 +315,12 @@ class CommentOut(BaseModel):
             id=row.id,
             parent_id=row.parent_id,
             author_handle=row.author_handle,
+            author_name=names.get(row.author_handle, row.author_handle),
             author_is_agent=row.author_is_agent,
             author_avatar_id=avatars.get(row.author_handle),
             body=row.body,
             reply_to_handle=row.reply_to_handle,
+            reply_to_name=_name(names, row.reply_to_handle),
             likes=likes,
             liked=liked,
             can_delete=can_delete,
@@ -313,16 +335,24 @@ class NoteOut(BaseModel):
 
     id: uuid.UUID
     author_handle: str
+    author_name: str | None = None
     #: 同 `CommentOut.author_avatar_id`。
     author_avatar_id: int | None
     body: str
     created_at: datetime
 
     @classmethod
-    def from_row(cls, row: FeedbackNote, *, avatars: Mapping[str, int]) -> NoteOut:
+    def from_row(
+        cls,
+        row: FeedbackNote,
+        *,
+        avatars: Mapping[str, int],
+        names: Mapping[str, str],
+    ) -> NoteOut:
         return cls(
             id=row.id,
             author_handle=row.author_handle,
+            author_name=names.get(row.author_handle, row.author_handle),
             author_avatar_id=avatars.get(row.author_handle),
             body=row.body,
             created_at=row.created_at,
@@ -388,12 +418,15 @@ class FeedbackCard(BaseModel):
     visibility: FeedbackVisibility
     security: bool
     author_handle: str
+    author_name: str | None = None
     author_is_agent: bool
     #: 作者挑过的头像 id，没挑过就是 None —— 客户端画首字母，不拿默认头像顶替。
     #: 判据见模块顶部和 `UserProfileRepository.chosen_avatar_ids`。
     author_avatar_id: int | None
     submitted_by_handle: str | None
+    submitted_by_name: str | None = None
     assignee_handle: str | None
+    assignee_name: str | None = None
     tags: list[str]
     supports: int
     comments: int
@@ -410,6 +443,7 @@ class FeedbackCard(BaseModel):
         comments: int,
         supported: bool,
         avatars: Mapping[str, int],
+        names: Mapping[str, str],
         last_activity_at: datetime | None = None,
     ) -> FeedbackCard:
         return cls(
@@ -423,10 +457,13 @@ class FeedbackCard(BaseModel):
             visibility=row.visibility,
             security=row.security,
             author_handle=row.author_handle,
+            author_name=names.get(row.author_handle, row.author_handle),
             author_is_agent=row.author_is_agent,
             author_avatar_id=avatars.get(row.author_handle),
             submitted_by_handle=row.submitted_by_handle,
+            submitted_by_name=_name(names, row.submitted_by_handle),
             assignee_handle=row.assignee_handle,
+            assignee_name=_name(names, row.assignee_handle),
             tags=list(row.tags or []),
             supports=supports,
             comments=comments,
@@ -487,6 +524,7 @@ class FeedbackDetail(FeedbackCard):
         comments: int,
         supported: bool,
         avatars: Mapping[str, int],
+        names: Mapping[str, str],
         last_activity_at: datetime | None = None,
         attachments: list[FeedbackAttachment] | None = None,
         timeline: list[FeedbackTimeline] | None = None,
@@ -503,6 +541,7 @@ class FeedbackDetail(FeedbackCard):
             comments=comments,
             supported=supported,
             avatars=avatars,
+            names=names,
             last_activity_at=last_activity_at,
         )
         return cls(
@@ -519,7 +558,7 @@ class FeedbackDetail(FeedbackCard):
             topic_id=row.topic_id,
             project_id=row.project_id,
             attachments=[FeedbackAttachmentOut.from_row(x) for x in attachments or []],
-            timeline=[TimelineOut.model_validate(x) for x in timeline or []],
+            timeline=[TimelineOut.from_row(x, names=names) for x in timeline or []],
             # Comments arrive already built. Their `from_row` needs more than the
             # avatar map now — a like count and two per-viewer answers, one of
             # which (`can_delete`) is a policy the service owns — so building
@@ -532,7 +571,9 @@ class FeedbackDetail(FeedbackCard):
             # place that already has the page-wide map.
             thread=list(thread or []),
             thread_next_cursor=thread_next_cursor,
-            notes=[NoteOut.from_row(x, avatars=avatars) for x in notes or []],
+            notes=[
+                NoteOut.from_row(x, avatars=avatars, names=names) for x in notes or []
+            ],
             can_delete=can_delete,
             can_claim=can_claim,
             can_release=can_release,

@@ -158,9 +158,10 @@ def test_finishing_the_guide_puts_the_board_in_the_sidebar_with_four_starters(
     assert done["project_id"] is None and done["teammate"] is None
     projects = api_client.get("/projects", headers=_headers(token)).json()["data"]
     assert projects["data"] == []
-    assert set(_board_tasks(api_client, token, done["space_id"])) == set(
-        _NAMES.values()
-    )
+    on_board = _board_tasks(api_client, token, done["space_id"])
+    assert set(on_board) == set(_NAMES.values())
+    # Each starter the page draws leads to its own 题目 on the board.
+    assert done["starters"] == {key: on_board[name] for key, name in _NAMES.items()}
     me = api_client.get("/users/me", headers=_headers(token)).json()["data"]["user"]
     assert me["onboarded_at"]
 

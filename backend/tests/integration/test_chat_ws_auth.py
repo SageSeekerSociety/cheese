@@ -78,7 +78,7 @@ def test_garbage_token_is_refused(client):
     assert frame["code"] == "auth_expired"
     # The screen says it in its reader's language, from the sentence's key.
     assert frame["i18n"] == {"key": "chatSignInAgain", "params": {}}
-    assert frame["message"] == "登录状态已失效，请重新登录后再发言"
+    assert frame["message"] == "登录已过期，重新登录后再发言"
     assert _blocks(client, tid) == []
 
 

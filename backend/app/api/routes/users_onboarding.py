@@ -75,6 +75,9 @@ class OnboardingOut(BaseModel):
     root_topic_id: uuid.UUID | None
     #: The 「新手题」 board, which the person is now a member of.
     space_id: int
+    #: Each starter's 题目 on that board, by the welcome page's name for it: the
+    #: page opens the one the person clicked.
+    starters: dict[str, int]
     #: The stored name of the project's default teammate, the one an ``@名字``
     #: in a message is matched against on the roster (``expand_mention_names``):
     #: the page writes the first request to it, and a name nobody on the roster
@@ -101,7 +104,7 @@ async def finish_onboarding(
     if user is None:
         raise NotFoundError()
 
-    space_id = await join_board(session, user.id)
+    space_id, starters = await join_board(session, user.id)
     project = None
     teammate = None
     if not payload.to_starters:
@@ -142,6 +145,7 @@ async def finish_onboarding(
             project_id=project.id if project else None,
             root_topic_id=project.root_topic_id if project else None,
             space_id=space_id,
+            starters={key: task_id for key, task_id in starters.items()},
             teammate=teammate,
         ).model_dump(mode="json")
     )

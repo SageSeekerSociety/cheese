@@ -130,7 +130,7 @@ def test_a_timed_out_creation_answers_honestly_and_its_retry_reuses_the_account(
     fake_forge.stall_repository_creation = True
     response = post_project(client, json=body)
     assert response.status_code == 503, response.text
-    assert response.json()["message"] == "代码仓库服务响应超时，请稍后重试"
+    assert response.json()["message"] == "代码仓库服务响应超时，稍后重试"
     assert _projects(client, project_id) == []
 
     fake_forge.stall_repository_creation = False

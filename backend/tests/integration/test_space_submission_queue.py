@@ -9,7 +9,9 @@
 2. **`reviewed=false` 就是验收队列**：打完分那一份立刻不在队列里；
 3. **数字对得上**：没交的人数 = 报名人数 − 交过东西的人数；
 4. **只有这门课的管理员看得到**：在板里的成员答 403，不在板里的答 404（不确认
-   这个板存在），而且**别的板子的提交不会串进来**。
+   这个板存在），而且**别的板子的提交不会串进来**；
+5. **出题人看得到自己那道题的提交**：普通成员发的题由他自己批改，只看这一道题时
+   （`taskId`）按这道题的权限放行。
 """
 
 from __future__ import annotations
@@ -298,3 +300,48 @@ def test_a_board_admin_who_did_not_publish_is_still_a_teacher(
     resp = _queue(api_client, s, assistant_token)
     assert resp.status_code == 200, resp.text
     assert resp.json()["data"]["page"]["total"] == 2
+
+
+def test_a_member_reads_the_submissions_to_a_task_they_published(
+    api_client: TestClient, user_client: UserCreator
+):
+    """普通成员发了题，名单和提交归他管：只看自己那道题的提交要看得到。别人的题、
+    整门课的提交照旧不给他。"""
+    s = _course_with_two_assignments(api_client, user_client)
+    setter = user_client.create_user()
+    setter_token = _login(user_client, api_client, setter)
+    added = api_client.post(
+        f"/spaces/{s['space_id']}/members",
+        json={"userId": setter.user_id},
+        headers=_auth(s["creator_token"]),
+    )
+    assert added.status_code == 201, added.text
+    own = _create_task(
+        api_client, {**s, "creator_token": setter_token}, name="成员出的题"
+    )
+    _approve_task(api_client, s, own)
+    student = user_client.create_user()
+    student_token = _login(user_client, api_client, student)
+    claim = _enroll(api_client, s, own, student, student_token)
+    _submit(api_client, own, claim, student_token, "交给成员的作业")
+
+    mine = _queue(api_client, s, setter_token, taskId=own)
+    assert mine.status_code == 200, mine.text
+    assert [row["participantId"] for row in mine.json()["data"]["submissions"]] == [
+        claim
+    ]
+
+    assert _queue(api_client, s, setter_token).status_code == 403
+    assert _queue(api_client, s, setter_token, taskId=s["task_a"]).status_code == 403
+
+
+def test_teaching_a_task_does_not_open_another_board(
+    api_client: TestClient, user_client: UserCreator
+):
+    """拿自己空间里的题去问别人的空间：和没带这道题一样，答 404。"""
+    s = _course_with_two_assignments(api_client, user_client)
+    other = _new_board(user_client, api_client)
+    other_task = _create_task(api_client, other, name="别的课的作业")
+
+    resp = _queue(api_client, s, other["creator_token"], taskId=other_task)
+    assert resp.status_code == 404, resp.text
