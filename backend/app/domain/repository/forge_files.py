@@ -1354,15 +1354,18 @@ class ProjectFiles:
             live = await self._project_live(
                 "write", path=path, content=content, version=version
             )
-            if live is not None and live.get("error") != "not_found":
-                return {
-                    "path": path,
-                    "version": live["version"],
-                    "source": "live",
-                    "merged": False,
-                    "committed": False,
-                    "ignored": True,
-                }
+            if live is not None:
+                if live.get("error") == "conflict":
+                    raise ConflictError(say("taskFileChangedReload"))
+                if "version" in live and "error" not in live:
+                    return {
+                        "path": path,
+                        "version": live["version"],
+                        "source": "live",
+                        "merged": False,
+                        "committed": False,
+                        "ignored": True,
+                    }
             raise ValidationError(say("projectFileIgnoredByGitignore"))
 
         author = await forge_writes.commit_author(self.session, author_handle)
