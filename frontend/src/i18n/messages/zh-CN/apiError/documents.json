@@ -48,6 +48,7 @@
   "docReceiptNeedsWriter": "操作回执需要已认证的写入者",
   "docReceiptNotFound": "没有这份文档操作回执",
   "docReplaceHitsSuggestions": "文档里还有 {n} 处别人留下、还没处理的修改建议，整份覆盖会连它们一起丢掉。先让人处理这些建议，或者改用 cheese_doc(action=edit) 逐处修改。",
+  "docReplaceNeedsSuggest": "按当前项目的文档修改设置，修改这份文档需要先提出建议，不能整篇覆盖。改用 cheese_doc(action=edit) 逐处提出修改建议。",
   "docRestoreNeedsWriter": "恢复文档需要已认证的写入者",
   "docVersionNotFound": "没有这份历史文档版本",
   "docWriterGone": "写入者账号已失效",

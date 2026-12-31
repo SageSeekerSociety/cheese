@@ -1,0 +1,13 @@
+{
+  "alwaysDirectDetail": "{agent} 对文档的修改直接生效并保留版本历史，随时可对比或恢复",
+  "alwaysDirectTitle": "{agent} 可直接修改文档",
+  "alwaysSuggestDetail": "{agent} 对已有文档的每次修改都提出修改建议，经采纳后写入正式版",
+  "alwaysSuggestTitle": "所有文档改动一律待采纳",
+  "intro": "控制 {agent} 修改项目文档和任务文档时如何生效，不影响成员自己的编辑",
+  "label": "文档修改方式",
+  "loadFailed": "加载文档修改设置失败",
+  "readonlyHint": "只有拥有「修改项目设置」权限的成员可以更改此项",
+  "saveFailed": "保存文档修改设置失败",
+  "suggestHumanEditedDetail": "{agent} 新建且成员未编辑过的文档直接生效并保留历史；成员写过或编辑过的文档改为提出修改建议，经采纳后写入正式版",
+  "suggestHumanEditedTitle": "人改过的文档待采纳（默认）"
+}

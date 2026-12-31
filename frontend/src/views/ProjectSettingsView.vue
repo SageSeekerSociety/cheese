@@ -12,6 +12,7 @@ import { useProjectAvatar } from '@/composables/useProjectAvatar'
 import { useProjectComputeSettings } from '@/composables/useProjectComputeSettings'
 import { useProjectCreditBudget } from '@/composables/useProjectCreditBudget'
 import { useProjectDefaultModelSettings } from '@/composables/useProjectDefaultModelSettings'
+import { useProjectDocEditPolicySettings } from '@/composables/useProjectDocEditPolicySettings'
 import { useProjectEnvironmentSettings } from '@/composables/useProjectEnvironmentSettings'
 import { useProjectExport } from '@/composables/useProjectExport'
 import { useProjectMcpSettings } from '@/composables/useProjectMcpSettings'
@@ -31,6 +32,7 @@ import DeviceSessionsSwitch from '@/components/DeviceSessionsSwitch.vue'
 import McpServerDialog from '@/components/McpServerDialog.vue'
 import ProjectComputeSettings from '@/components/ProjectComputeSettings.vue'
 import ProjectDefaultModelSettings from '@/components/ProjectDefaultModelSettings.vue'
+import ProjectDocEditPolicySettings from '@/components/ProjectDocEditPolicySettings.vue'
 import ProjectEnvironmentSettings from '@/components/ProjectEnvironmentSettings.vue'
 import ProjectMcpSettings from '@/components/ProjectMcpSettings.vue'
 import ProjectTaskNamingSettings from '@/components/ProjectTaskNamingSettings.vue'
@@ -252,6 +254,7 @@ const SECTIONS = computed(() => [
   ...(editsSettings.value ? [{ group: 'collab', key: 'address', icon: 'mdi-link-variant' }] : []),
   { group: 'ai', key: 'agents', icon: 'mdi-robot-outline' },
   { group: 'ai', key: 'task-naming', icon: 'mdi-format-title' },
+  { group: 'ai', key: 'doc-edit-policy', icon: 'mdi-file-document-edit-outline' },
   { group: 'run', key: 'environment', icon: 'mdi-console' },
   { group: 'code', key: 'merge', icon: 'mdi-source-merge' },
   { group: 'code', key: 'repository', icon: 'mdi-source-repository' },
@@ -326,6 +329,10 @@ watch([() => props.projectId, () => section.value], () => {
 const taskNaming = useProjectTaskNamingSettings(() => props.projectId, {
   revealGate: gate,
   enabled: () => section.value === 'task-naming',
+})
+const docEditPolicy = useProjectDocEditPolicySettings(() => props.projectId, {
+  revealGate: gate,
+  enabled: () => section.value === 'doc-edit-policy',
 })
 const compute = useProjectComputeSettings(() => props.projectId, {
   revealGate: gate,
@@ -509,6 +516,16 @@ function close() {
             :error="taskNaming.error.value"
             :busy="taskNaming.busy.value"
             @choose="taskNaming.choose"
+          />
+        </section>
+        <section v-else-if="section === 'doc-edit-policy'" class="page-section">
+          <ProjectDocEditPolicySettings
+            :state="docEditPolicy.state.value"
+            :error="docEditPolicy.error.value"
+            :busy="docEditPolicy.busy.value"
+            :readonly="!editsSettings"
+            :agent-name="agentName"
+            @choose="docEditPolicy.choose"
           />
         </section>
 

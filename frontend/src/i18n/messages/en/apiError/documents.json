@@ -48,6 +48,7 @@
   "docReceiptNeedsWriter": "An operation receipt requires an authenticated writer",
   "docReceiptNotFound": "This document operation receipt doesn't exist",
   "docReplaceHitsSuggestions": "The document still has {n} unhandled suggestion(s) left by someone; replacing the whole document would drop them. Have them handled first, or change it passage by passage with cheese_doc(action=edit).",
+  "docReplaceNeedsSuggest": "This project's document edit setting requires AI changes to this document to be proposed as suggestions instead of replacing the whole document. Use cheese_doc(action=edit) instead.",
   "docRestoreNeedsWriter": "Restoring the document requires an authenticated writer",
   "docVersionNotFound": "This document version doesn't exist",
   "docWriterGone": "The writer's account is no longer valid",

@@ -273,7 +273,7 @@ describe('project settings', () => {
 
   // 每一栏只放一类事：人一次只为一件事来（换队友 / 调机器 / 定合并规则 / 接仓库）。
   // 「名称和头像」「角色和权限」人人看得到，排前两个；「频道」「项目地址」各看各的权限；归档只给所有者。
-  const REST = ['AI 队友', '任务命名', '环境', '合并规则', '仓库与署名', 'MCP 服务器', '导出项目']
+  const REST = ['AI 队友', '任务命名', '文档修改', '环境', '合并规则', '仓库与署名', 'MCP 服务器', '导出项目']
   it.each([
     ['owner', ALL, ['名称和头像', '角色和权限', '频道', '项目地址', ...REST, '归档项目']],
     ['admin', ALL, ['名称和头像', '角色和权限', '频道', '项目地址', ...REST]],
@@ -330,6 +330,26 @@ describe('project settings', () => {
           Array.from(wrapper.element.querySelectorAll('.page-section-title'), (el) => el.textContent?.trim())
         ).toEqual(blocks)
       )
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('loads and saves the document edit policy when the member can edit settings', async () => {
+    asRole('owner', ALL)
+    vi.mocked(api.getDocEditPolicy).mockResolvedValue({ mode: 'suggest_human_edited' })
+    vi.mocked(api.setDocEditPolicy).mockResolvedValue({ mode: 'always_suggest' })
+    const wrapper = await openSettings('doc-edit-policy')
+    try {
+      const alwaysSuggest = await vi.waitFor(() => {
+        const buttons = Array.from(wrapper.element.querySelectorAll<HTMLButtonElement>('[role="radio"]'))
+        const found = buttons.find((b) => b.textContent?.includes('所有文档改动一律待采纳'))
+        if (!found || found.disabled) throw new Error('doc edit policy options not editable yet')
+        return found
+      })
+      alwaysSuggest.click()
+      await vi.waitFor(() => expect(api.setDocEditPolicy).toHaveBeenCalledWith('project', 'always_suggest'))
+      await vi.waitFor(() => expect(alwaysSuggest.getAttribute('aria-checked')).toBe('true'))
     } finally {
       wrapper.unmount()
     }

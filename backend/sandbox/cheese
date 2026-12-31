@@ -985,8 +985,10 @@ PLATFORM_TOOLS = ToolTable(
                     "改一份文档里的几处文字，其余部分和别人正在打的字都不动。每处给"
                     "原文 old（照 cheese_doc(action=get) 读到的 Markdown 原样抄，要在文档里只出现"
                     "一次）和改后的 new，按顺序生效；有一处用不上就一处都不改。改已有文档"
-                    "用它，不用 cheese_doc(action=set) 整份覆盖。改动直接生效；想先让人看过再定的，"
-                    "设 suggest=true，作为建议留在文档里，等人接受或拒绝。建议可以改文字，"
+                    "用它，不用 cheese_doc(action=set) 整份覆盖。改动是否直接生效取决于项目的文档"
+                    "修改设置：默认情况下，由你新建且人未编辑过的文档直接生效并留历史，人写过或"
+                    "编辑过的文档会自动作为修改建议留在文档里，等人接受或拒绝；想主动先让人看过"
+                    "再定的，也可以设 suggest=true。建议可以改文字，"
                     "也可以整段增删、把段落改成标题或列表；表格的行和列、分栏里的栏、时间线"
                     "和数据卡里的项不能作为建议增删。"
                     "改到一处 AI 队友（包括自己）留下、还没处理的建议时，那条旧建议会被"
@@ -4366,7 +4368,7 @@ def _document(host, args: dict | None = None) -> dict:
 #: What to do after a refused edit, where rereading the document is not it: a
 #: change that cannot be a suggestion stays one however the original is quoted.
 _EDIT_NEXT = {
-    "structure": "要么不设 suggest 直接改；要么在对话里说。",
+    "structure": "如果项目要求修改文档先提建议，就在对话里把要改的结构告诉成员；否则可以不设 suggest 直接改。",
 }
 
 
@@ -4759,6 +4761,14 @@ def _doc_set(args: dict, host) -> str:
         except (ValueError, KeyError, TypeError):
             error = {}
         data = error.get("data") or {}
+        if data.get("reason") == "policy_suggest":
+            why = str(
+                error.get("message")
+                or "按这个项目的文档修改设置，修改这份文档要先提建议，不能整篇覆盖"
+            ).rstrip("。")
+            raise PlatformToolError(
+                f"没写进去，文档没有变：{why}。改用 cheese_doc(action=edit) 逐处提出修改建议。"
+            ) from exc
         if data.get("reason") == "suggestions":
             # 有人留的修改建议还挂着：整份覆盖会把它们一起丢掉，服务拒绝。
             why = str(

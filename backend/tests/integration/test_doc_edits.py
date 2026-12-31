@@ -16,6 +16,7 @@ import asyncio
 import uuid
 from datetime import UTC, datetime
 
+from app.core.sandbox_auth import mint_scoped_token
 from app.domain.agent.announce import instance_of_seat
 from app.domain.agent.repositories import AgentTurnRepository
 from app.domain.living_doc import collab
@@ -37,11 +38,26 @@ def _path(client, task) -> str:
     return f"/documents/{document_of(client, task)}"
 
 
-def _document(client) -> tuple[str, str, dict]:
+def _set_doc_policy(client, project: str, mode: str, *, by: str = "alice") -> None:
+    resp = client.put(
+        f"/projects/{project}/doc-edit-policy",
+        json={"mode": mode},
+        headers=session_auth_headers(by),
+    )
+    assert resp.status_code == 200, resp.text
+
+
+def _document(client, *, policy: str = "always_direct") -> tuple[str, str, dict]:
     """A task of alice's, worked with bob, whose document has a paragraph the
     agent wrote, then one alice wrote. Returns (task, the agent's seat, its
-    credential in the task)."""
+    credential in the task).
+
+    Defaults to ``always_direct`` for tests that exercise direct-edit mechanics
+    on human-edited text; policy-specific tests pass ``policy`` explicitly.
+    """
     room, project = _room(client)
+    if policy != "suggest_human_edited":
+        _set_doc_policy(client, project, policy)
     seat = room_agent_seat(client, room)
     task = open_task(client, room, contributors=["bob"])["id"]
     store = client.collab.type_in
@@ -428,3 +444,250 @@ def test_an_edits_line_names_the_document_by_its_task(client):
 
     _edit(client, task, agent, ("讲范围", "讲边界"), mode="suggest")
     assert _doc_lines(client, task)[-1]["meta"]["doc_title"] == "一个任务"
+
+
+# --- Project doc_edit_policy -------------------------------------------------
+
+
+def _project_agent_headers(project: str, room: str, seat: str) -> dict[str, str]:
+    token = mint_scoped_token(
+        project_id=project,
+        topic_id=str(room),
+        agent_handle=seat,
+        access_scope="project",
+    )
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_default_policy_edits_ai_only_docs_directly_and_suggests_after_human_edit(
+    client,
+):
+    """Default ``suggest_human_edited``: an AI-created document that no human
+    has edited accepts direct AI edits with version history; once a human edits
+    it, AI passage edits become suggestions and whole-doc replace is refused."""
+    room, project = _room(client)
+    seat = room_agent_seat(client, room)
+    agent = _project_agent_headers(project, room, seat)
+
+    policy = client.get(
+        f"/projects/{project}/doc-edit-policy",
+        headers=session_auth_headers("alice"),
+    )
+    assert policy.status_code == 200, policy.text
+    assert policy.json()["data"]["mode"] == "suggest_human_edited"
+
+    # AI creates a project document and edits it directly.
+    created = client.post(
+        f"/projects/{project}/documents",
+        json={"title": "接口草案", "content": "初版正文。"},
+        headers=agent,
+    )
+    assert created.status_code == 200, created.text
+    doc_id = created.json()["data"]["id"]
+
+    direct = client.post(
+        f"/documents/{doc_id}/edits",
+        json={"edits": [{"old": "初版正文。", "new": "二版正文。"}]},
+        headers=agent,
+    )
+    assert direct.status_code == 200, direct.text
+    assert direct.json()["data"]["mode"] == "direct"
+    doc_now = client.get(
+        f"/documents/{doc_id}", headers=session_auth_headers("alice")
+    ).json()["data"]
+    assert doc_now["content"] == "二版正文。"
+    assert doc_now["doc_version"] == 2
+
+    # A human edits the document.
+    human = client.post(
+        f"/documents/{doc_id}/edits",
+        json={"edits": [{"old": "二版正文。", "new": "人改过的正文。"}]},
+        headers=session_auth_headers("alice"),
+    )
+    assert human.status_code == 200, human.text
+    assert human.json()["data"]["mode"] == "direct"
+    before_ai = client.get(
+        f"/documents/{doc_id}", headers=session_auth_headers("alice")
+    ).json()["data"]
+
+    # Now AI edits become suggestions instead of writing directly.
+    suggested = client.post(
+        f"/documents/{doc_id}/edits",
+        json={"edits": [{"old": "人改过的正文。", "new": "AI 改过的正文。"}]},
+        headers=agent,
+    )
+    assert suggested.status_code == 200, suggested.text
+    assert suggested.json()["data"]["mode"] == "suggest"
+    after_ai = client.get(
+        f"/documents/{doc_id}", headers=session_auth_headers("alice")
+    ).json()["data"]
+    assert after_ai["content"] == before_ai["content"]
+    assert after_ai["doc_version"] == before_ai["doc_version"]
+    assert len(after_ai["pending_suggestions"]) == 1
+
+    # Whole-document replace by AI is also refused once suggestions are required.
+    replaced = client.put(
+        f"/documents/{doc_id}",
+        json={"content": "整篇覆盖。", "expected_version": before_ai["doc_version"]},
+        headers=agent,
+    )
+    assert replaced.status_code == 409, replaced.text
+    assert replaced.json()["error"]["data"]["reason"] == "policy_suggest"
+
+
+def test_default_policy_suggests_on_human_created_document(client):
+    """A document created by a person always gets suggestions from AI under the
+    default policy."""
+    room, project = _room(client)
+    seat = room_agent_seat(client, room)
+    agent = _project_agent_headers(project, room, seat)
+
+    created = client.post(
+        f"/projects/{project}/documents",
+        json={"title": "需求说明", "content": "人写的初稿。"},
+        headers=session_auth_headers("alice"),
+    )
+    assert created.status_code == 200, created.text
+    doc_id = created.json()["data"]["id"]
+
+    res = client.post(
+        f"/documents/{doc_id}/edits",
+        json={"edits": [{"old": "人写的初稿。", "new": "AI 修改稿。"}]},
+        headers=agent,
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["data"]["mode"] == "suggest"
+    doc = client.get(
+        f"/documents/{doc_id}", headers=session_auth_headers("alice")
+    ).json()["data"]
+    assert doc["content"] == "人写的初稿。"
+    assert len(doc["pending_suggestions"]) == 1
+
+
+def test_always_suggest_policy_turns_even_ai_only_doc_edits_into_suggestions(client):
+    """Under ``always_suggest``, every AI edit to an existing document becomes a
+    suggestion even when no human ever touched it, while human edits stay direct."""
+    room, project = _room(client)
+    _set_doc_policy(client, project, "always_suggest")
+    seat = room_agent_seat(client, room)
+    agent = _project_agent_headers(project, room, seat)
+
+    created = client.post(
+        f"/projects/{project}/documents",
+        json={"title": "AI 笔记", "content": "初版第一段。\n\n初版第二段。"},
+        headers=agent,
+    )
+    assert created.status_code == 200, created.text
+    doc_id = created.json()["data"]["id"]
+
+    res = client.post(
+        f"/documents/{doc_id}/edits",
+        json={"edits": [{"old": "初版第一段。", "new": "AI 新版第一段。"}]},
+        headers=agent,
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["data"]["mode"] == "suggest"
+    doc = client.get(
+        f"/documents/{doc_id}", headers=session_auth_headers("alice")
+    ).json()["data"]
+    assert doc["content"] == "初版第一段。\n\n初版第二段。"
+    assert len(doc["pending_suggestions"]) == 1
+
+    # Whole-document replace by AI on non-empty doc is refused.
+    refused = client.put(
+        f"/documents/{doc_id}",
+        json={"content": "整篇重写。", "expected_version": doc["doc_version"]},
+        headers=agent,
+    )
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"]["data"]["reason"] == "policy_suggest"
+
+    # Human edits on another passage remain direct under always_suggest.
+    human = client.post(
+        f"/documents/{doc_id}/edits",
+        json={"edits": [{"old": "初版第二段。", "new": "人直接改的第二段。"}]},
+        headers=session_auth_headers("alice"),
+    )
+    assert human.status_code == 200, human.text
+    assert human.json()["data"]["mode"] == "direct"
+
+
+def test_default_policy_task_doc_ai_only_direct_then_suggest_after_human_edit(
+    client,
+):
+    """A task's living document drafted solely by AI accepts direct AI edits
+    under the default policy until a human edits it."""
+    room, project = _room(client)
+    seat = room_agent_seat(client, room)
+    task = open_task(client, room, contributors=["bob"])["id"]
+    agent = task_agent_headers(project, task, seat)
+    client.portal.call(client.collab.type_in, uuid.UUID(task), "任务初始目标。", seat)
+
+    first = _edit(client, task, agent, ("任务初始目标。", "任务细化目标。"))
+    assert first.status_code == 200, first.text
+    assert first.json()["data"]["mode"] == "direct"
+    assert _doc(client, task)["content"] == "任务细化目标。"
+
+    # Human edits the task living doc.
+    client.portal.call(
+        client.collab.type_in, uuid.UUID(task), "人修订的目标。", "alice"
+    )
+
+    second = _edit(client, task, agent, ("人修订的目标。", "AI 想改的目标。"))
+    assert second.status_code == 200, second.text
+    assert second.json()["data"]["mode"] == "suggest"
+    assert _doc(client, task)["content"] == "人修订的目标。"
+
+
+def test_always_direct_policy_lets_ai_edit_human_docs_directly(client):
+    """Under ``always_direct``, AI edits to a human-edited document apply
+    directly and record history."""
+    task, seat, agent = _document(client, policy="always_direct")
+    res = _edit(client, task, agent, ("讲范围", "讲清晰边界"))
+    assert res.status_code == 200, res.text
+    assert res.json()["data"]["mode"] == "direct"
+    assert "讲清晰边界" in _doc(client, task)["content"]
+    assert _history(client, task)[-1]["actor"] == seat
+
+
+def test_doc_edit_policy_endpoint_requires_edit_settings_and_announces_change(client):
+    """Changing doc-edit-policy requires ``edit_settings``, rejects invalid
+    modes, and posts a setting-change notice in the project's root channel."""
+    room, project = _room(client)
+    # Invalid mode is rejected.
+    bad = client.put(
+        f"/projects/{project}/doc-edit-policy",
+        json={"mode": "unknown"},
+        headers=session_auth_headers("alice"),
+    )
+    assert bad.status_code in (400, 422)
+
+    # Owner switches policy and root topic gets a setting-change notice.
+    updated = client.put(
+        f"/projects/{project}/doc-edit-policy",
+        json={"mode": "always_direct"},
+        headers=session_auth_headers("alice"),
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["data"]["mode"] == "always_direct"
+
+    fetched = client.get(
+        f"/projects/{project}/doc-edit-policy",
+        headers=session_auth_headers("alice"),
+    )
+    assert fetched.status_code == 200, fetched.text
+    assert fetched.json()["data"]["mode"] == "always_direct"
+
+    proj = client.get(
+        f"/projects/{project}", headers=session_auth_headers("alice")
+    ).json()["data"]
+    assert proj["doc_edit_policy"] == "always_direct"
+    blocks = client.get(
+        f"/topics/{proj['root_topic_id']}/blocks",
+        headers=session_auth_headers("alice"),
+    ).json()["data"]["data"]
+    assert any(
+        (b.get("meta") or {}).get("setting") == "doc_edit_policy"
+        and (b.get("meta") or {}).get("to") == "always_direct"
+        for b in blocks
+    )

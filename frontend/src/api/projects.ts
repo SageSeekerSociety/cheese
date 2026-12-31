@@ -133,3 +133,20 @@ export function requestSiteSession(projectId: string): Promise<{ url: string; gr
     method: 'POST',
   })
 }
+
+export type DocEditPolicyMode = 'suggest_human_edited' | 'always_suggest' | 'always_direct'
+
+export interface DocEditPolicyState {
+  mode: DocEditPolicyMode
+}
+
+export function getDocEditPolicy(projectId: string): Promise<DocEditPolicyState> {
+  return request<DocEditPolicyState>(`/projects/${encodeURIComponent(projectId)}/doc-edit-policy`)
+}
+
+export function setDocEditPolicy(projectId: string, mode: DocEditPolicyMode): Promise<DocEditPolicyState> {
+  return request<DocEditPolicyState>(`/projects/${encodeURIComponent(projectId)}/doc-edit-policy`, {
+    method: 'PUT',
+    body: JSON.stringify({ mode }),
+  })
+}

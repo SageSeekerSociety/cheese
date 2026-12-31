@@ -1,0 +1,13 @@
+{
+  "alwaysDirectDetail": "Edits by {agent} apply directly and record version history so you can compare or restore any time",
+  "alwaysDirectTitle": "{agent} can edit documents directly",
+  "alwaysSuggestDetail": "Every edit by {agent} to an existing document is proposed as a suggestion and applied only after acceptance",
+  "alwaysSuggestTitle": "Always require acceptance",
+  "intro": "Control how edits by {agent} to project and task documents take effect; member edits are unaffected",
+  "label": "Document edit policy",
+  "loadFailed": "Couldn't load document edit settings",
+  "readonlyHint": "Only members with the Edit project settings permission can change this",
+  "saveFailed": "Couldn't save document edit settings",
+  "suggestHumanEditedDetail": "Documents created by {agent} and never edited by a member apply directly with history; documents written or edited by a member become suggestions until accepted",
+  "suggestHumanEditedTitle": "Require acceptance on member-edited documents (default)"
+}

@@ -26,6 +26,8 @@ export interface Project {
   slug?: string
   /** 这个项目用哪种 AI 模式；后端 `ProjectOut` 一直下发，前端目前只声明不读。 */
   ai_mode?: string
+  /** AI 队友修改项目文档的生效方式；后端 `ProjectOut` 一直下发。 */
+  doc_edit_policy?: 'suggest_human_edited' | 'always_suggest' | 'always_direct'
   created_at: string
   // 建项目的人自己写的「打算做什么」（#946 片 C）。空串 = 建的时候没答，或跳过了。
   intent?: string

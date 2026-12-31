@@ -58,6 +58,19 @@ class AiMode(enum.StrEnum):
     collaborative = "collaborative"
 
 
+class DocEditPolicy(enum.StrEnum):
+    """How an AI teammate's edits to a project's documents take effect."""
+
+    # Default: AI-created documents that no person has edited apply directly
+    # (recording history); documents created or edited by a person become
+    # suggestions waiting for acceptance.
+    suggest_human_edited = "suggest_human_edited"
+    # Every AI document edit becomes a suggestion waiting for acceptance.
+    always_suggest = "always_suggest"
+    # AI teammates can edit any project document directly (recording history).
+    always_direct = "always_direct"
+
+
 class ProjectAvatarKind(enum.StrEnum):
     """What a project's tile shows instead of the letters taken from its name."""
 
@@ -84,6 +97,10 @@ class Project(UuidPk, Timestamps, Base):
         CheckConstraint(
             "avatar_hue IS NULL OR avatar_hue BETWEEN 0 AND 359",
             name="ck_projects_avatar_hue",
+        ),
+        CheckConstraint(
+            "doc_edit_policy IN ('suggest_human_edited', 'always_suggest', 'always_direct')",
+            name="ck_projects_doc_edit_policy",
         ),
     )
 
@@ -120,6 +137,13 @@ class Project(UuidPk, Timestamps, Base):
     ai_mode: Mapped[AiMode] = mapped_column(
         Enum(AiMode, native_enum=False, length=16),
         default=AiMode.collaborative,
+    )
+    # How AI teammates' edits to this project's documents take effect.
+    # One of `DocEditPolicy`; `ck_projects_doc_edit_policy` holds the set.
+    doc_edit_policy: Mapped[str] = mapped_column(
+        String(24),
+        default=DocEditPolicy.suggest_human_edited.value,
+        server_default=DocEditPolicy.suggest_human_edited.value,
     )
     # The root topic of this project (its 总览/大本营). Set after creation.
     # use_alter: projects↔topics is a circular FK; add this one via ALTER.

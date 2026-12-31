@@ -57,6 +57,7 @@ from app.domain.library import service as library
 from app.domain.living_doc import collab, room_file_collab
 from app.domain.living_doc import links as doc_links
 from app.domain.living_doc.overview import overview_document
+from app.domain.living_doc.policy import requires_suggestion
 from app.domain.living_doc.schemas import (
     DocumentIn,
     DocumentRenameIn,
@@ -676,6 +677,17 @@ async def replace_document(
         if (doc.content or "").strip():
             raise ForbiddenError(say("docWholeWriteNeedsBlank"))
         author = answering
+    editor_is_agent = await IdentityService(db).is_agent(author)
+    # Whole-document replace cannot create suggestions; when the project's
+    # policy requires suggestions for this document, refuse non-empty agent
+    # overwrites so changes go through passage edits (``/edits``) instead.
+    if (doc.content or "").strip() and await requires_suggestion(
+        db, doc, editor_is_agent=editor_is_agent
+    ):
+        raise ConflictError(
+            say("docReplaceNeedsSuggest"),
+            data={"reason": "policy_suggest"},
+        )
     operation = None
     if body.operation_id is not None:
         operation = {
@@ -777,9 +789,11 @@ async def edit_doc_passages(
     delegation = resolver.delegation()
     author = _answering_agent(resolver) or actor.handle
     editor_is_agent = await IdentityService(db).is_agent(author)
-    # A suggestion is made only when it is asked for; an edit, by default, is
-    # made.
-    mode = "suggest" if body.mode == "suggest" else "direct"
+    # The project's doc_edit_policy governs whether an AI teammate's edits land
+    # directly or become suggestions waiting for acceptance; a person's edits
+    # (and an explicit suggest request) follow their own mode.
+    forced_suggest = await requires_suggestion(db, doc, editor_is_agent=editor_is_agent)
+    mode = "suggest" if body.mode == "suggest" or forced_suggest else "direct"
     # The service's store takes the document's lock in a transaction of its own.
     agent_authors = await _agent_authors(db, doc.id)
     await db.commit()
