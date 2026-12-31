@@ -841,6 +841,49 @@ describe('an edit to part of the live document', () => {
     expect(exportMarkdown(a.doc)).toContain('新增关键文字')
     expect(exportMarkdown(a.doc)).not.toContain('整篇覆盖的新内容')
   })
+
+  it('switches a queued AI direct edit to suggest after a human HTTP edit runs first', async () => {
+    const { backend, http } = await opened()
+    let releaseHumanEdit!: () => void
+    let humanEditStarted!: () => void
+    const started = new Promise<void>((resolve) => {
+      humanEditStarted = resolve
+    })
+    backend.onStore = (sent) => {
+      if (sent.actors.includes('alice')) {
+        backend.onStore = undefined
+        humanEditStarted()
+        return new Promise<void>((resolve) => {
+          releaseHumanEdit = resolve
+        })
+      }
+    }
+
+    // Human edits via HTTP /edit (direct connection); AI queues a guarded direct edit while human store is mid-flight.
+    const humanPromise = edit(http, {
+      edits: [{ old: '第一段讲目标。', new: '第一段人通过 HTTP 改的。' }],
+      actor: 'alice',
+      mode: 'direct',
+      editor_is_agent: false,
+    })
+    await started
+
+    const aiPromise = edit(http, {
+      edits: [{ old: '第二段讲范围。', new: '第二段 AI 修改。' }],
+      actor: 'cheese-agent',
+      mode: 'direct',
+      editor_is_agent: true,
+      suggest_on_unsaved_human: true,
+    })
+    releaseHumanEdit()
+
+    expect((await humanPromise).status).toBe(200)
+    const aiResponse = await aiPromise
+    expect(aiResponse.status).toBe(200)
+    expect((await aiResponse.json()).mode).toBe('suggest')
+    expect(backend.content).toBe('第一段人通过 HTTP 改的。\n\n第二段讲范围。')
+    expect(backend.sent.at(-1)?.suggested).toBe(true)
+  })
 })
 
 /** A copy of `doc` with `text` inserted after the first paragraph, marked as a suggestion by `id`. */

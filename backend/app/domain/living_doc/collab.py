@@ -143,6 +143,7 @@ async def replace(
     check: bool = False,
     agent_authors: list[str] | None = None,
     refuse_on_unsaved_human: bool = False,
+    editor_is_agent: bool = False,
 ) -> dict:
     """Make the live document read ``content``, as ``actor``.
 
@@ -181,6 +182,7 @@ async def replace(
                     "check": check,
                     "agent_authors": agent_authors or [],
                     "refuse_on_unsaved_human": refuse_on_unsaved_human,
+                    "editor_is_agent": editor_is_agent,
                 },
                 headers={"Authorization": f"Bearer {_key('internal')}"},
             )

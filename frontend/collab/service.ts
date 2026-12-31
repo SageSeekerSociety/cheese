@@ -292,6 +292,8 @@ export function createCollabServer(config: CollabConfig): Server {
         /** Under ``suggest_human_edited``, refuse an agent whole-document write
          *  when a person has unsaved edits in the debounce window. */
         refuse_on_unsaved_human?: boolean
+        /** The writer (``actor``) is an agent seat (the backend judges it). */
+        editor_is_agent?: boolean
       }
       const problem = body.check ? checkMarkdownWrite(body.content) : null
       if (problem) {
@@ -333,6 +335,7 @@ export function createCollabServer(config: CollabConfig): Server {
             operation: body.operation ?? null,
             suggestions: liveSuggestions(copy),
           })
+          if (!body.editor_is_agent) humanTouched.add(name)
           Y.applyUpdate(document, Y.encodeStateAsUpdate(copy, snapshotVector))
           return { conflict: false as const, stored }
         })
@@ -399,6 +402,7 @@ export function createCollabServer(config: CollabConfig): Server {
           suggested: effectiveMode === 'suggest',
           reason: body.reason ?? null,
         })
+        if (!body.editor_is_agent) humanTouched.add(name)
         Y.applyUpdate(document, Y.encodeStateAsUpdate(copy, snapshotVector))
         return { ok: true as const, stored, edits: result.edits, mode: effectiveMode }
       })

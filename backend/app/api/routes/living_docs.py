@@ -736,6 +736,7 @@ async def replace_document(
         check=True,
         agent_authors=agent_authors,
         refuse_on_unsaved_human=refuse_unsaved_human,
+        editor_is_agent=editor_is_agent,
     )
     await db.refresh(doc)
     await tell_origin_room(db, _origin(resolver, actor), doc, author)
@@ -963,6 +964,7 @@ async def restore_document(
         operation=operation,
         agent_authors=agent_authors,
         refuse_on_unsaved_human=refuse_unsaved_human,
+        editor_is_agent=editor_is_agent,
     )
 
 
