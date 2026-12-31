@@ -27,6 +27,7 @@ LIVE_ONLY = (
     "reaction",
     "agent_control",
     "live",
+    "landed",
     "activity",
     "comment_activity",
     "thread_status",

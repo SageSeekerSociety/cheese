@@ -16,6 +16,9 @@ const defineTheme = vi.fn()
 const setTheme = vi.fn()
 const create = vi.fn(() => ({
   onDidChangeModelContent: vi.fn(),
+  onMouseDown: vi.fn(),
+  onKeyDown: vi.fn(),
+  createDecorationsCollection: vi.fn(() => ({ set: vi.fn(), clear: vi.fn() })),
   addCommand: vi.fn(),
   getModel: vi.fn(() => null),
   setValue: vi.fn(),
@@ -26,7 +29,7 @@ const create = vi.fn(() => ({
 vi.mock('monaco-editor', () => ({
   editor: { defineTheme, setTheme, create, setModelLanguage: vi.fn() },
   KeyMod: { CtrlCmd: 1 },
-  KeyCode: { KeyS: 2 },
+  KeyCode: { KeyS: 2, KeyP: 3 },
 }))
 // Vite 的 ?worker 导入在 vitest 里没有实现，换成不会被调用的空构造函数。
 const worker = { default: class {} }
