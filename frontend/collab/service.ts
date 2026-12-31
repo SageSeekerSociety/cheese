@@ -96,9 +96,15 @@ export function createCollabServer(config: CollabConfig): Server {
   // Per document: whose changes the next store holds, how many of them, and
   // whether every unsaved change from that handle came from an agent ticket.
   const pending = new Map<string, Map<string, PendingActor>>()
+  // Documents that have received at least one non-agent edit while loaded in
+  // memory. Because human authorship in version history is monotonic, tracking
+  // this closes the window where storeLive has already popped `pending` while
+  // its backend PUT has not committed yet.
+  const humanTouched = new Set<string>()
   const retries = new Map<string, ReturnType<typeof setTimeout>>()
 
   function noteChange(name: string, handle: string, agent: boolean) {
+    if (!agent) humanTouched.add(name)
     const counts = pending.get(name) ?? new Map<string, PendingActor>()
     const prev = counts.get(handle)
     counts.set(handle, {
@@ -120,6 +126,10 @@ export function createCollabServer(config: CollabConfig): Server {
       if (!entry.agent) return true
     }
     return false
+  }
+
+  function hasHumanEdits(name: string): boolean {
+    return humanTouched.has(name) || hasUnsavedHuman(name)
   }
 
   function takeActors(name: string): Map<string, PendingActor> {
@@ -238,6 +248,10 @@ export function createCollabServer(config: CollabConfig): Server {
       await storeLive(document)
     },
 
+    async onUnloadDocument({ documentName }) {
+      humanTouched.delete(documentName)
+    },
+
     async onRequest({ request, response, instance }) {
       const url = new URL(request.url ?? '/', 'http://collab')
       if (request.method === 'GET' && url.pathname === '/healthz') {
@@ -288,21 +302,29 @@ export function createCollabServer(config: CollabConfig): Server {
       try {
         const document = connection.document as Document
         const outcome = await document.saveMutex.runExclusive(async () => {
-          const unsavedHuman = hasUnsavedHuman(name)
-          if (body.refuse_on_unsaved_human && unsavedHuman) {
+          let flushes = 0
+          while (hasPendingChanges(name) && flushes < 3) {
+            flushes++
             await storeLive(document)
+          }
+          if (body.refuse_on_unsaved_human && hasHumanEdits(name)) {
             return { refused: { error: 'policy_suggest' } as const }
           }
+          // Capture a synchronous snapshot before any await: checking pending
+          // suggestions and base against `copy` guarantees keystrokes arriving
+          // during `storeLive` trigger a 409 conflict instead of being erased,
+          // and keystrokes arriving during `backend.store` survive the merge.
+          const snapshot = Y.encodeStateAsUpdate(document)
+          const snapshotVector = Y.encodeStateVector(document)
+          const copy = new Y.Doc()
+          Y.applyUpdate(copy, snapshot)
           // A suggestion a person left is still waiting on a decision:
           // rewriting the whole document from Markdown would drop it, so refuse
           // and let them decide first. An agent's own suggestion is dropped.
           const agents = new Set(body.agent_authors ?? [])
-          const theirs = liveSuggestions(document).filter((item) => !agents.has(item.author))
+          const theirs = liveSuggestions(copy).filter((item) => !agents.has(item.author))
           if (theirs.length) return { refused: { error: 'suggestions', count: theirs.length } as const }
-          if (!readsAs(document, body.base)) return { conflict: true as const }
-          if (hasPendingChanges(name)) await storeLive(document)
-          const copy = new Y.Doc()
-          Y.applyUpdate(copy, Y.encodeStateAsUpdate(document))
+          if (!readsAs(copy, body.base)) return { conflict: true as const }
           writeMarkdown(copy, body.content)
           const stored = await backend.store(name, {
             state: Y.encodeStateAsUpdate(copy),
@@ -311,7 +333,7 @@ export function createCollabServer(config: CollabConfig): Server {
             operation: body.operation ?? null,
             suggestions: liveSuggestions(copy),
           })
-          Y.applyUpdate(document, Y.encodeStateAsUpdate(copy, Y.encodeStateVector(document)))
+          Y.applyUpdate(document, Y.encodeStateAsUpdate(copy, snapshotVector))
           return { conflict: false as const, stored }
         })
         if ('refused' in outcome) {
@@ -348,22 +370,25 @@ export function createCollabServer(config: CollabConfig): Server {
     try {
       const document = connection.document as Document
       const outcome = await document.saveMutex.runExclusive(async () => {
-        const unsavedHuman = hasUnsavedHuman(name)
-        if (hasPendingChanges(name)) {
+        let flushes = 0
+        while (hasPendingChanges(name) && flushes < 3) {
+          flushes++
           // Flush pending live-editor typing under its own authors before
           // applying the API edit so human edits are never attributed to the AI
           // and policy checks observe them immediately.
           await storeLive(document)
         }
         const effectiveMode: EditMode =
-          body.mode === 'direct' && body.suggest_on_unsaved_human && unsavedHuman ? 'suggest' : body.mode
-        const result = applyEdits(liveNode(document), body.edits, effectiveMode, body.actor, {
+          body.mode === 'direct' && body.suggest_on_unsaved_human && hasHumanEdits(name) ? 'suggest' : body.mode
+        const snapshot = Y.encodeStateAsUpdate(document)
+        const snapshotVector = Y.encodeStateVector(document)
+        const copy = new Y.Doc()
+        Y.applyUpdate(copy, snapshot)
+        const result = applyEdits(liveNode(copy), body.edits, effectiveMode, body.actor, {
           editorIsAgent: body.editor_is_agent,
           agentAuthors: new Set(body.agent_authors ?? []),
         })
         if (!result.ok) return result
-        const copy = new Y.Doc()
-        Y.applyUpdate(copy, Y.encodeStateAsUpdate(document))
         writeNode(copy, result.doc)
         const stored = await backend.store(name, {
           state: Y.encodeStateAsUpdate(copy),
@@ -374,7 +399,7 @@ export function createCollabServer(config: CollabConfig): Server {
           suggested: effectiveMode === 'suggest',
           reason: body.reason ?? null,
         })
-        Y.applyUpdate(document, Y.encodeStateAsUpdate(copy, Y.encodeStateVector(document)))
+        Y.applyUpdate(document, Y.encodeStateAsUpdate(copy, snapshotVector))
         return { ok: true as const, stored, edits: result.edits, mode: effectiveMode }
       })
       if (outcome.ok) respond(response, 200, { stored: outcome.stored, edits: outcome.edits, mode: outcome.mode })

@@ -745,8 +745,9 @@ def test_default_policy_switches_to_suggest_when_human_has_unsaved_collab_edits(
 
 def test_restore_and_live_ticket_enforce_doc_edit_policy_for_agents(client):
     """``POST /documents/{id}/restore`` refuses agent restores when the policy
-    requires suggestions, and ``GET /documents/{id}/ticket`` marks agent live
-    tickets ``suggest_only=True`` while leaving human editors direct."""
+    requires suggestions, and ``GET /documents/{id}/ticket`` always issues
+    read-only tickets to agent seats (so agents cannot bypass ``doc_edit_policy``
+    via a long-lived WebSocket) while leaving human editors direct."""
     room, project = _room(client)
     _set_doc_policy(client, project, "always_suggest")
     seat = room_agent_seat(client, room)
@@ -784,12 +785,13 @@ def test_restore_and_live_ticket_enforce_doc_edit_policy_for_agents(client):
     assert restored.status_code == 409, restored.text
     assert restored.json()["error"]["data"]["reason"] == "policy_suggest"
 
-    # Agent live ticket is suggest_only while human ticket remains direct.
+    # Agent live ticket is read-only so policy cannot be bypassed over a live
+    # connection, while human ticket remains direct.
     agent_ticket = client.get(f"/documents/{doc_id}/ticket", headers=agent).json()[
         "data"
     ]
-    assert agent_ticket["read_only"] is False
-    assert agent_ticket["suggest_only"] is True
+    assert agent_ticket["read_only"] is True
+    assert agent_ticket["suggest_only"] is False
     human_ticket = client.get(
         f"/documents/{doc_id}/ticket", headers=session_auth_headers("alice")
     ).json()["data"]
@@ -808,10 +810,11 @@ def test_restore_and_live_ticket_enforce_doc_edit_policy_for_agents(client):
     )
     assert human_restore.status_code == 200, human_restore.text
 
-    # Switching to always_direct lifts suggest_only on agent tickets.
+    # Even under always_direct, agent live tickets stay read-only so later
+    # policy changes cannot be bypassed by an already-open WebSocket.
     _set_doc_policy(client, project, "always_direct")
     direct_ticket = client.get(f"/documents/{doc_id}/ticket", headers=agent).json()[
         "data"
     ]
-    assert direct_ticket["read_only"] is False
+    assert direct_ticket["read_only"] is True
     assert direct_ticket["suggest_only"] is False

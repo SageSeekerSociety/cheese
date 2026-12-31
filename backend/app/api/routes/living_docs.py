@@ -574,22 +574,20 @@ async def document_ticket(
     Whoever may read the document may open it; who may change it is decided
     here and carried in the ticket, because the service trusts nothing a
     browser says about itself. Read-only: a caller without a verified
-    credential, an archived room, an archived project. Suggest-only: a person
-    who may comment but not change the text (a mentor, #3830) writes
+    credential, an archived room, an archived project, or an agent seat (AI
+    teammates always write through the HTTP document endpoints so the project's
+    ``doc_edit_policy`` is evaluated freshly on every write). Suggest-only: a
+    person who may comment but not change the text (a mentor, #3830) writes
     suggestions of their own and nothing else.
     """
     reached = await reach(db, resolver, document_id)
     agent = await IdentityService(db).is_agent(reached.actor.handle)
-    cannot_edit = not reached.actor.authenticated or await frozen(db, reached)
+    cannot_edit = agent or not reached.actor.authenticated or await frozen(db, reached)
     suggest_only = (
         cannot_edit
         and reached.actor.authenticated
         and not agent
         and not await frozen(db, reached, Permission.comment)
-    ) or (
-        not cannot_edit
-        and agent
-        and await requires_suggestion(db, reached.doc, editor_is_agent=True)
     )
     read_only = cannot_edit and not suggest_only
     return ok(
