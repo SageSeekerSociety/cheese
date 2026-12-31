@@ -32,7 +32,12 @@ export function postLoginTarget(query: LocationQuery): string {
 }
 
 export const carryLoginRedirect: NavigationGuardWithThis<undefined> = (to, from) => {
-  if (to.name !== 'SignIn' || to.query.redirect !== undefined) return true
+  if (to.query.redirect !== undefined) return true
+  // 没账号的人从登录页去注册、再去验证邮箱，要回去的那一页一路带着：放在地址里，刷新也在。
+  const back = from.query.redirect
+  if (back !== undefined && from.matched[0]?.name === 'Account' && to.matched[0]?.name === 'Account')
+    return { ...to, query: { ...to.query, redirect: back } }
+  if (to.name !== 'SignIn') return true
   // 冷打开登录页时 from 是起点（path `/`）；从注册、找回密码这些页回到登录页，
   // 来路也不是一个值得回去的地方。
   if (from.matched.length === 0 || from.path === '/' || from.matched[0]?.name === 'Account') return true

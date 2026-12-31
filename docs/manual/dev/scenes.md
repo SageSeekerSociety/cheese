@@ -152,10 +152,10 @@ python3 .claude/scripts/scene-ratchet.py --list     # 每个场景的档和理�
 | `views/MarketView.vue` | 容器 | 画面在 `MarketViewView.vue`（A 级）；本页留着：直接取数（`api.ts`）；经 `api/machineSkills.ts` 取数 |
 | `views/MyArchivedProjectsView.vue` | 容器 | 画面在 `MyArchivedProjectsViewView.vue`（A 级）；本页留着：直接取数（`api.ts`）；读 store（workspace） |
 | `views/MyConnectionsView.vue` | 容器 | 画面在 `MyConnectionsViewView.vue`（A 级）；本页留着：直接取数（`api.ts`）；经 `api/feishu.ts` 取数；读路由 |
-| `views/MyDevicesView.vue` | C | 直接取数（`api.ts`）；经 `components/DeviceLiveViewer.vue` 取数；经 `lib/desktop.ts` 取数；经 `api/ownAgents.ts` 取数；经 `commands/copy.ts` 取数；直接取数（`services/account.ts`） |
+| `views/MyDevicesView.vue` | C | 直接取数（`api.ts`）；经 `components/DeviceLiveViewer.vue` 取数；经 `lib/desktop.ts` 取数；经 `api/ownAgents.ts` 取数；经 `commands/pageLink.ts` 取数；直接取数（`services/account.ts`） |
 | `views/PreviewOpenView.vue` | 容器 | 画面在 `PreviewOpenViewView.vue`（A 级）；本页留着：直接取数（`api.ts`）；读路由 |
 | `views/ProfileView.vue` | D | 经 `composables/useChosenAvatar.ts` 取数；直接取数（`api.ts`）；模板里画 `<router-link>` |
-| `views/ProjectArtifactView.vue` | D | 直接取数（`api.ts`）；经 `components/ArtifactVersionPreview.vue` 取数；经 `views/artifact/ArtifactCompare.vue` 取数；经 `commands/copy.ts` 取数；读路由 |
+| `views/ProjectArtifactView.vue` | D | 直接取数（`api.ts`）；经 `components/ArtifactVersionPreview.vue` 取数；经 `views/artifact/ArtifactCompare.vue` 取数；经 `commands/pageLink.ts` 取数；读路由 |
 | `views/ProjectDocsView.vue` | D | 经 `composables/useProjectAgentName.ts` 取数；直接取数（`api.ts`）；经 `api/projectDocuments.ts` 取数；经 `components/work/PanelDocHost.vue` 取数；经 `query/project.ts` 取数；读路由；读 store（workspace） |
 | `views/ProjectLibraryView.vue` | D | 直接取数（`api.ts`）；经 `components/library/LibraryDocumentPage.vue` 取数；经 `composables/useLibraryDocuments.ts` 取数；经 `composables/useLibraryNaming.ts` 取数；经 `composables/useLibraryPages.ts` 取数；经 `composables/useOpenLibraryDocument.ts` 取数；经 `lib/libraryApi.ts` 取数；经 `views/library/LibraryVersionsDialog.vue` 取数；读路由；读 store（workspace） |
 | `views/ProjectRoutinesView.vue` | 容器 | 画面在 `ProjectRoutinesViewView.vue`（A 级）；本页留着：经 `composables/useProjectAgentName.ts` 取数；经 `composables/useRoutineList.ts` 取数；直接取数（`api.ts`）；读路由；读 store（workspace） |
@@ -186,7 +186,6 @@ python3 .claude/scripts/scene-ratchet.py --list     # 每个场景的档和理�
 | `views/admin/AdminCreditsPage.vue` | 容器 | 画面在 `AdminCreditsPageView.vue`（A 级）；本页留着：经 `composables/useAdminCredits.ts` 取数 |
 | `views/admin/AdminFeaturePage.vue` | 容器 | 画面在 `AdminFeaturePageView.vue`（A 级）；本页留着：经 `views/admin/features/registry.ts` 取数 |
 | `views/admin/AdminFeatureStatsPage.vue` | D | 经 `views/admin/features/featureApi.ts` 取数；经 `views/admin/features/registry.ts` 取数；读路由；模板里画 `<RouterLink>` |
-| `views/admin/AdminIntegrationsPage.vue` | 容器 | 画面在 `AdminIntegrationsPageView.vue`（A 级）；本页留着：经 `api/feishu.ts` 取数 |
 | `views/admin/AdminLayout.vue` | D | 经 `composables/useAdminSections.ts` 取数；读路由；模板里画 `<RouterView>`；读 store（feedback） |
 | `views/admin/AdminMachinesPage.vue` | 容器 | 画面在 `AdminMachinesPageView.vue`（A 级）；本页留着：经 `views/admin/machinesApi.ts` 取数 |
 | `views/admin/AdminMembersPage.vue` | 容器 | 画面在 `AdminMembersPageView.vue`（A 级）；本页留着：直接取数（`api.ts`） |
@@ -210,7 +209,7 @@ python3 .claude/scripts/scene-ratchet.py --list     # 每个场景的档和理�
 | `views/question/DetailAnswer.vue` | 容器 | 画面在 `DetailAnswerView.vue`（A 级）；本页留着：经 `composables/useAnswerActions.ts` 取数；经 `composables/useChosenAvatar.ts` 取数；经 `api/answers.ts` 取数；读路由 |
 | `views/question/DetailAnswerList.vue` | 容器 | 画面在 `DetailAnswerListView.vue`（A 级）；本页留着：经 `composables/useAnswerActions.ts` 取数；经 `composables/useAnswerPaging.ts` 取数；经 `composables/useChosenAvatar.ts` 取数；`provide()` / `inject()` |
 | `views/spaces/Detail.vue` | D | 经 `composables/useSpaceData.ts` 取数；经 `components/common/ErrorBoundary.vue` 取数；读路由；模板里画 `<router-view>`；读 store（space） |
-| `views/spaces/Index.vue` | 容器 | 画面在 `IndexView.vue`（A 级）；本页留着：直接取数（`api.ts`）；经 `api/avatars.ts` 取数；经 `api/spaces.ts` 取数；经 `commands/copy.ts` 取数；直接取数（`services/account.ts`）；读路由 |
+| `views/spaces/Index.vue` | 容器 | 画面在 `IndexView.vue`（A 级）；本页留着：直接取数（`api.ts`）；经 `api/avatars.ts` 取数；经 `api/spaces.ts` 取数；经 `commands/pageLink.ts` 取数；直接取数（`services/account.ts`）；读路由 |
 | `views/spaces/detail/Announcements.vue` | 容器 | 画面在 `AnnouncementsView.vue`（A 级）；本页留着：经 `composables/useSpaceData.ts` 取数；经 `views/spaces/detail/useSpaceAnnouncements.ts` 取数；经 `api/spaces.ts` 取数；读路由；读 store（space） |
 | `views/spaces/detail/AuditTask.vue` | 容器 | 画面在 `AuditTaskView.vue`（A 级）；本页留着：经 `composables/useSpaceData.ts` 取数；经 `api/taskBoard.ts` 取数；读 store（space） |
 | `views/spaces/detail/ManageCategories.vue` | 容器 | 画面在 `ManageCategoriesView.vue`（A 级）；本页留着：经 `composables/useSpaceData.ts` 取数；读 store（space） |

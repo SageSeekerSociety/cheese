@@ -42,6 +42,7 @@ from starlette.websockets import WebSocketState
 from app.api.auth import ActorResolverDep, PresentedCredential
 from app.api.request_deps import DbSession
 from app.api.routes.connector.schemas import (
+    ConnectorSandboxOut,
     ConnectRequest,
     DevicePollRequest,
     DeviceStartRequest,
@@ -137,6 +138,10 @@ async def _check_sandbox(session_factory, device_id: str) -> None:
             device = await service.get_device(device_id)
             if device is None:
                 return
+            # Not held open while the machine answers: every machine connecting
+            # after a restart asks at once, and their reads overlapping on
+            # `device` kept a migration from ever getting its lock (#5507).
+            await session.commit()
             await sandbox.refresh(
                 service, device_hub, device, executor_launch.sandbox_check_script()
             )
@@ -213,10 +218,16 @@ async def device_start(
     request: Request,
     service: DeviceServiceDep,
     db: DbSession,
+    token: PresentedCredential,
 ) -> dict[str, Any]:
     """Begin a device flow. The ``approve_url`` is built from the public base so a
-    human can open it and approve this machine (fusion-design §5 device flow)."""
-    code = await service.start(body.device_name)
+    human can open it and approve this machine (fusion-design §5 device flow).
+
+    A connector already connected for subscription logins sends the token it
+    holds (``Authorization``), and is enrolled on that connection, keeping its
+    id and token (`DeviceService.start`); without one, or with any other
+    token, a new machine is enrolled."""
+    code = await service.start(body.device_name, token)
     # The CLI can present this code to a human as soon as the response arrives.
     # Commit it now so a separate /connector/connect request can find it.
     await db.commit()
@@ -238,12 +249,15 @@ async def device_poll(
     service: DeviceServiceDep,
     db: DbSession,
     response: Response,
+    token: PresentedCredential,
 ) -> dict[str, Any]:
     """Poll a pending flow: ``{status}`` until approved, then the durable token +
     device id the client persists. The token's digest is committed before the
     answer leaves: the cli dials in with it at once. No cache may keep the answer
-    (RFC 6749 §5.1)."""
-    polled = await service.poll(body.device_code)
+    (RFC 6749 §5.1). A machine enrolled on the connection it already had polls
+    with its token and is answered ``token_kept`` and no token
+    (`DeviceService.poll`)."""
+    polled = await service.poll(body.device_code, token)
     await db.commit()
     response.headers["Cache-Control"] = "no-store"
     return polled
@@ -319,6 +333,11 @@ class _WebSocketDeviceTransport:
             # to the hub both mean the same thing: no link.
             raise ConnectionError(str(exc)) from exc
 
+    async def close(self, code: int, reason: str) -> None:
+        # The same two say the socket is already closed, which is what was asked.
+        with contextlib.suppress(WebSocketDisconnect, RuntimeError):
+            await self._websocket.close(code=code, reason=reason)
+
 
 #: Where a connector built before credentials moved to ``Authorization`` puts
 #: its device token. Read on the control channel alone, and only to tell it to
@@ -345,16 +364,68 @@ async def _update_a_connector_too_old(websocket: WebSocket, db: DbSession) -> bo
     return True
 
 
-@router.get("/device/me")
-async def device_me(db: DbSession, token: PresentedCredential) -> dict[str, Any]:
+@router.get(
+    "/device/me",
+    response_model=None,
+    responses={410: {"description": "The platform revoked this credential."}},
+)
+async def device_me(
+    request: Request, db: DbSession, token: PresentedCredential
+) -> dict[str, Any] | Response:
     """Which device a machine's stored token still names. A machine unbound
     since its approval keeps the token on disk, and `link connect` asks here
     before trusting it, rather than installing a connector the server will
-    turn away on every dial."""
+    turn away on every dial.
+
+    410 when the platform revoked the token on purpose — a computer connected
+    only for subscription logins, the last of which its owner removed
+    (`device.credential_host`): its connector stops and removes its service on
+    that answer alone, never on a 401, which says only that the server does not
+    know the token. Only a connector that says it understands 410
+    (``REVOCABLE_HEADER``) is told it; one built before is answered 401, which
+    it already reads as an approval to make again.
+
+    ``enrolled`` says whether the machine is an execution machine: false for
+    a computer connected only for subscription logins, which `link connect`
+    then enrolls on this same connection (`DeviceService.start`)."""
+    device = await owner_reads.device_for_token(db, token)
+    if device is not None:
+        return {
+            "device_id": device.device_id,
+            "name": device.name,
+            "enrolled": await owner_reads.enrolled(db, device.device_id),
+        }
+    if request.headers.get(REVOCABLE_HEADER) and await owner_reads.credential_revoked(
+        db, token
+    ):
+        return Response(status_code=410, content=REVOKED_BODY)
+    raise UnauthorizedError("unknown or missing device token")
+
+
+@router.get(
+    "/device/sandbox",
+    response_model=None,
+    responses={200: {"model": ConnectorSandboxOut}},
+)
+async def device_sandbox(
+    db: DbSession, service: DeviceServiceDep, token: PresentedCredential
+) -> dict[str, Any] | None:
+    """What this machine last said about giving a session a sandbox, for
+    `cheesehost link connect` to print once the machine, connecting, has been
+    asked (`_check_sandbox`): in English, with the command that fixes it.
+    None until it has answered."""
     device = await owner_reads.device_for_token(db, token)
     if device is None:
-        raise UnauthorizedError("unknown or missing device token")
-    return {"device_id": device.device_id, "name": device.name}
+        raise UnauthorizedError(say("deviceCredentialUnknown"))
+    return sandbox.for_connector(await service.sandbox_check(device.device_id))
+
+
+#: Sent by a connector that tells a revoked credential from an unknown one
+#: (`auth.RevocableHeader`, `cli/internal/auth/auth.go`).
+REVOCABLE_HEADER = "x-cheese-revocable"
+#: What the 410 says; the connector acts only on these words
+#: (`auth.RevokedBody`), so a proxy's 410 page is not taken for it.
+REVOKED_BODY = "device credential revoked"
 
 
 @router.websocket("/agent")
@@ -387,18 +458,35 @@ async def agent_socket(
     noted_at = time.monotonic()
     await websocket.accept()
     transport = _WebSocketDeviceTransport(websocket)
-    await device_hub.attach_device(
-        device.device_id, transport, name=device.name
-    )  # sends welcome{v}
 
-    recovery = (
-        None
-        if settings.device_connection_owner
-        else asyncio.create_task(recover_business_state(device.device_id))
-    )
+    async def token_still_names_it() -> bool:
+        # Read again once the link is up (`DeviceHub.attach_device`): a
+        # machine removed while it dials in passed the read above before the
+        # removal committed, and the hang-up the removal sends after its
+        # commit (`device.disconnect`) found no link to end. Asking the
+        # database rather than having the hub remember revoked ids keeps a
+        # machine the token still names connected: a cloud machine enrolled
+        # again under the same id, or one whose subscription logins hold the
+        # token. Committed before the welcome goes out, so nothing of this
+        # request's database work is left once the machine hears it is in.
+        still = await owner_reads.device_for_token(db, token)
+        await db.commit()
+        return still is not None and still.device_id == device.device_id
+
+    recovery: asyncio.Task[None] | None = None
     opened_at = time.monotonic()
     close_code: int | None = None
     try:
+        # Sends welcome{v} once the token still names this machine.
+        if not await device_hub.attach_device(
+            device.device_id,
+            transport,
+            name=device.name,
+            admitted=token_still_names_it,
+        ):
+            return
+        if not settings.device_connection_owner:
+            recovery = asyncio.create_task(recover_business_state(device.device_id))
         while True:
             # A failed outbound send can disconnect an already accepted socket.
             if websocket.application_state is WebSocketState.DISCONNECTED:
@@ -407,7 +495,7 @@ async def agent_socket(
                 websocket.receive_json(),
                 device_hub.silence_allowed(device.device_id),
             )
-            await device_hub.on_device_message(device.device_id, message)
+            await device_hub.on_device_message(device.device_id, message, transport)
             if time.monotonic() - noted_at >= SEEN_EVERY_S:
                 await _note_seen(db, device.device_id)
                 noted_at = time.monotonic()

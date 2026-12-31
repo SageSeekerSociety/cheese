@@ -13,6 +13,9 @@ const api = vi.hoisted(() => ({
 }))
 vi.mock('@/api/teams', () => ({ TeamsApi: api }))
 vi.mock('@/api', () => ({ listMyInvitations: api.listProjects, respondToInvitation: api.respondToInvitation }))
+// 确认框里点了什么由这一格决定；拒绝之前先问。
+const sure = vi.hoisted(() => ({ answer: true }))
+vi.mock('@/plugins/dialog', () => ({ useDialog: () => ({ confirm: () => ({ wait: async () => sure.answer }) }) }))
 vi.mock('vuetify-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 import Pending from './Pending.vue'
@@ -55,6 +58,7 @@ function render() {
   renderComponent(Pending, { global: { stubs: { PendingView: Probe } } })
 }
 beforeEach(() => {
+  sure.answer = true
   vi.resetAllMocks()
   api.listMyJoinRequests.mockResolvedValue({ requests: PENDING_REQUESTS })
   api.listMyInvitations.mockResolvedValue({ invitations: PENDING_INVITATIONS })
@@ -120,6 +124,17 @@ describe('申请与邀请容器', () => {
     expect(api.acceptInvitation).toHaveBeenCalledWith(2)
     expect(api.declineInvitation).toHaveBeenCalledWith(3)
     expect(api.listMyInvitations).toHaveBeenCalledTimes(3)
+  })
+
+  it('拒绝邀请先问一句：没确认，团队和项目的邀请都还在', async () => {
+    sure.answer = false
+    render()
+    await flushPromises()
+    send('declineInvitation', PENDING_INVITATIONS[0].id)
+    send('answerProjectInvitation', PROJECT_INVITATIONS[0], false)
+    await flushPromises()
+    expect(api.declineInvitation).not.toHaveBeenCalled()
+    expect(api.respondToInvitation).not.toHaveBeenCalled()
   })
 
   it.each([true, false])('项目答复 %s 在答复和刷新期间保持 answering，并保留旧行', async (accept) => {

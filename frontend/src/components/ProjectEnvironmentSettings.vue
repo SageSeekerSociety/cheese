@@ -9,6 +9,8 @@ import type { EnvironmentStatus, ProjectEnvironmentInfo } from '../cx_types'
 
 import { computed, ref, watch } from 'vue'
 
+import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+
 import BaseButton from '@/components/base/BaseButton.vue'
 import SaveStatus from '@/components/base/SaveStatus.vue'
 import EnvironmentFailureCard from '@/components/environment/EnvironmentFailureCard.vue'
@@ -52,7 +54,8 @@ const emit = defineEmits<{
   (e: 'select-room', room: string | null): void
   (e: 'refresh-status'): void
   (e: 'save', draft: ConfigDraft): void
-  (e: 'apply', latest: boolean): void
+  /** `draft`：手上没存的改动，先存再应用。 */
+  (e: 'apply', latest: boolean, draft?: ConfigDraft): void
   (e: 'diagnose'): void
   (e: 'retry'): void
   (e: 'adopt', draft: ConfigDraft): void
@@ -88,8 +91,31 @@ function draft(): ConfigDraft {
   }
 }
 
+/** 手上的配置和存着的不一样；加了一行还没填的变量不算。 */
+const dirty = computed(() => {
+  const config = props.info?.config
+  if (!config || !props.info?.can_edit) return false
+  if (setup.value !== config.setup_script || startup.value !== config.startup_script) return true
+  const rows = variables.value.filter((row) => row.key || row.value)
+  return (
+    rows.length !== Object.keys(config.variables).length || rows.some((row) => config.variables[row.key] !== row.value)
+  )
+})
+useUnsavedChanges(() => dirty.value)
+
 function save() {
   emit('save', draft())
+}
+
+/** 重试按存着的那一版来，还会重读这一页：手上有没存的改动就先存，再重试。 */
+function retry() {
+  if (dirty.value) emit('adopt', draft())
+  else emit('retry')
+}
+
+function applyLatest() {
+  if (dirty.value) emit('apply', true, draft())
+  else emit('apply', true)
 }
 
 /** 采用芝士的改法：写进本地脚本，整份报上去（先保存，成了再重试，那一层接）。 */
@@ -125,7 +151,7 @@ function adopt() {
           :diagnosing="diagnosing"
           :retrying="applying || saving"
           @diagnose="emit('diagnose')"
-          @retry="emit('retry')"
+          @retry="retry"
           @adopt="adopt"
           @dismiss="emit('dismiss')"
         />
@@ -211,6 +237,7 @@ function adopt() {
         </details>
         <template v-if="info.rooms.length">
           <v-select
+            v-if="info.rooms.length > 1"
             :model-value="selectedRoom"
             autocomplete="off"
             :items="info.rooms"
@@ -275,7 +302,7 @@ function adopt() {
               kind="primary"
               :loading="applying"
               :disabled="saving || status?.busy || status?.state === 'preparing'"
-              @click="emit('apply', true)"
+              @click="applyLatest"
               >{{ t('work.projectSettings.environment.applyNext') }}</BaseButton
             >
             <BaseButton

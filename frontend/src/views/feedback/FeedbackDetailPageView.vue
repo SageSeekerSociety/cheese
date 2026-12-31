@@ -8,7 +8,9 @@
 import type { FeedbackClaimFlags } from '@/api/feedbackClaim'
 import type { FeedbackAttachment, FeedbackDetail, FeedbackStatus } from '@/cx_types'
 
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+
+import { useKeptDraft } from '@/composables/useKeptDraft'
 
 import AdminEmptyState from '@/components/admin/AdminEmptyState.vue'
 import BaseButton from '@/components/base/BaseButton.vue'
@@ -23,8 +25,10 @@ import { kindLabel, sourceLabel } from '@/components/feedback/feedbackLabels'
 import FeedbackPageShell from '@/components/feedback/FeedbackPageShell.vue'
 import FeedbackStatusChip from '@/components/feedback/FeedbackStatusChip.vue'
 import FeedbackStatusTimeline from '@/components/feedback/FeedbackStatusTimeline.vue'
+import RollingNumber from '@/components/motion/RollingNumber.vue'
 import { t } from '@/i18n'
 import { isClosed } from '@/lib/feedbackMeta'
+import { writeDraft } from '@/lib/keptDrafts'
 import { relTime } from '@/lib/relTime'
 
 // 公开反馈详情页 (/feedback/:id) 的画面那一半。分工、三种「看不见」合成同一个 404 的
@@ -124,8 +128,15 @@ function onLoadReplies(parentId: string) {
 
 // ── 评论框 ─────────────────────────────────────────────────────────────────
 // 草稿、展开收起、焦点都在这里：它们是这个文件里那几个元素的状态，页面碰不到。
-const commentDraft = ref('')
+// 写到一半的字按反馈记着：刷新、点到别处、换到另一条再回来，都还在，框也直接开着。
+const draftKeyOf = (feedbackId: string) => `feedback-comment:${feedbackId}`
+const commentDraft = useKeptDraft(() => (props.item ? draftKeyOf(props.item.id) : null))
 const composerOpen = ref(false)
+watch(
+  () => props.item?.id,
+  () => (composerOpen.value = !!commentDraft.value.trim()),
+  { immediate: true }
+)
 const composerToggle = ref<HTMLButtonElement | null>(null)
 const composerInput = ref<{ focus: () => void } | null>(null)
 
@@ -147,10 +158,13 @@ function onComposerBlur() {
 /** 发成功了才清空 —— 发失败还清掉，等于把刚写的两段话丢掉。请求那一头在页面里，
  *  `emit` 不能 await，所以结果用回调带回来（同上一条评论里那个 `done`）。 */
 function postComment() {
-  if (props.posting) return
+  const id = props.item?.id
+  if (props.posting || !id) return
   emit('post', commentDraft.value, (ok: boolean) => {
     if (!ok) return
-    commentDraft.value = ''
+    writeDraft(draftKeyOf(id), '')
+    // 等结果的时候已经换到另一条了：那一条的框和字不归这次发送管。
+    if (props.item?.id !== id) return
     // 发完把框收回去。焦点这一刻在按钮上，而那个按钮马上要跟着一起卸载 ——
     // 交给收起态那条，键盘用户不会掉到 body 上（下一个 Tab 从页头重来）。
     composerOpen.value = false
@@ -167,7 +181,7 @@ function postComment() {
     <!-- 返回那一条**只在真的有一条反馈时画**：加载中和「这条不存在」两态没有可返回
          的「上一页」这回事（这一页就是它们的落点）。 -->
     <template v-if="item" #head>
-      <button class="fb-back" @click="emit('back')">
+      <button class="fb-back pressable" @click="emit('back')">
         <v-icon size="15" aria-hidden="true">mdi-chevron-left</v-icon>{{ t('feedback.detail.back') }}
       </button>
     </template>
@@ -193,248 +207,258 @@ function postComment() {
     <template v-else>
       <!-- 断点走 CSS 媒体查询（≥1280 双栏），不再经 `useDisplay()`：同一档宽度在
            JS 和 CSS 里各写一遍，两边迟早会分家，而这一页的版式本来就全靠 CSS。 -->
-      <div class="fb-layout">
-        <!-- 页头（标题 / 状态与标签 / 作者）**单独成一块**，不在 `main` 里面。
-             这不是拆得更整齐，是为了手机上能把它排在「进展」前面：进展住在那张
-             `aside` 里，而纯 CSS 挪不动 aside —— 只要标题烙在 main 内部，`order` 就只能
-             把整块 aside 提到标题**之上**，那比不改还糟。
-             窄屏的顺序因此是「页头 → 进展/计数/来源 → 正文 → 评论区」，宽屏（≥1280）
-             用 grid-area 把 aside 拉回右栏，屏幕上和改动前一样。 -->
-        <div class="fb-head">
-          <!-- 标题那一行右侧挂删除。**只在服务端说 `can_delete` 时出现** —— 判据
-               （作者或平台管理员）和删那条路由共用一处，所以按钮画得出来就一定删得掉。 -->
-          <div v-if="item.can_delete" class="fb-head__row">
-            <h1 class="t-page-title fb-title">{{ item.title }}</h1>
-            <v-spacer />
-            <template v-if="!confirmingDelete">
-              <BaseButton size="sm" @click="confirmingDelete = true">
-                {{ t('feedback.detail.delete.label') }}
-              </BaseButton>
-            </template>
-            <template v-else>
-              <span class="fb-del__ask t-meta-read">{{ deleteAsk }}</span>
-              <BaseButton kind="danger" solid size="sm" :loading="deleting" @click="emit('delete-confirm')">
-                {{ t('feedback.detail.delete.confirm') }}
-              </BaseButton>
-              <BaseButton size="sm" @click="confirmingDelete = false">
-                {{ t('feedback.detail.delete.cancel') }}
-              </BaseButton>
-            </template>
-          </div>
-          <h1 v-else class="t-page-title fb-title">{{ item.title }}</h1>
-
-          <div class="d-flex align-center flex-wrap ga-2 mb-2">
-            <FeedbackStatusChip :status="item.status" />
-            <span class="chip-neutral">{{ kindLabel(item.kind) }}</span>
-            <!-- 私密在详情页比在列表里更要说清楚：读的人可能正是从别处点进来的，
-                 他需要一眼知道这条没有公开。中性色，和卡片上同一个呈现。 -->
-            <span v-if="isPrivate" class="chip-neutral" :title="t('feedback.privateHint')">
-              <v-icon size="12">mdi-lock-outline</v-icon>{{ t('feedback.private') }}
-            </span>
-            <span v-if="item.security" class="chip-neutral">
-              <v-icon size="12">mdi-shield-alert-outline</v-icon>{{ t('feedback.security') }}
-            </span>
-            <span v-if="item.author_is_agent" class="chip-neutral">
-              <v-icon size="12">mdi-robot-outline</v-icon>{{ sourceLabel('agent') }}
-            </span>
-            <span v-for="tag in item.tags" :key="tag" class="chip-neutral">{{ tag }}</span>
-          </div>
-          <!-- 编号和作者分两行：`FB-1042` 是给人念、给人粘的，作者名之后那一串
-               才是「什么时候提的」。挤在一行会让编号看着像作者名的一部分。
-               头像是这一页最大的一处（28px）：详情页是唯一一处读者真的会停下来看
-               「这是谁提的」的地方，列表里那个 18px 的在这里就太小了。 -->
-          <div class="t-meta-read t-num mb-1 d-flex align-center ga-2">
-            <FeedbackAuthorAvatar
-              :handle="item.author_handle"
-              :is-agent="item.author_is_agent"
-              :avatar-id="item.author_avatar_id"
-              :size="28"
-            />
-            <span
-              ><span class="fb-id">{{ item.display_id }}</span> · {{ item.author_handle }} ·
-              {{ relTime(item.created_at) }}</span
-            >
-          </div>
-          <!-- 提案卡发出来的那条有两个名字：agent 找出来的、人发出去的。两个都写，
-               因为「这是谁提的」在这条路径上有两个都对但不同的答案。 -->
-          <div v-if="item.submitted_by_handle" class="t-meta-read t-num">
-            <i18n-t keypath="feedback.detail.submittedBy" tag="span">
-              <template #handle><UserRef :handle="item.submitted_by_handle" /></template>
-            </i18n-t>
-          </div>
-        </div>
-
-        <main class="fb-main">
-          <p v-if="item.reward" class="fb-section">
-            {{ t('usage.offers.rewarded', { n: item.reward.credits }) }} · {{ t('usage.offers.rewardHint') }}
-          </p>
-          <section v-if="item.problem" class="fb-section">
-            <div class="t-eyebrow mb-1">{{ t('feedback.detail.problem') }}</div>
-            <p class="t-reading fb-text">{{ item.problem }}</p>
-          </section>
-
-          <section v-if="item.why" class="fb-section">
-            <div class="t-eyebrow mb-1">{{ t('feedback.detail.why') }}</div>
-            <p class="t-reading fb-text">{{ item.why }}</p>
-          </section>
-
-          <section v-if="item.expectation" class="fb-section">
-            <div class="t-eyebrow mb-1">{{ t('feedback.detail.expectation') }}</div>
-            <p class="t-reading fb-text">{{ item.expectation }}</p>
-          </section>
-
-          <!-- Agent 发现的那一类：现场三段。人提交的反馈没有这三段，整块不出现。
-               三段的小标题写中文，和界面其余部分一致：「REPRO」对第一次看的人来说
-               不是一个词（docs/design-system.md §8.0）。 -->
-          <section v-if="item.what_happened || item.repro || item.evidence" class="fb-section">
-            <div class="t-eyebrow mb-2">{{ t('feedback.detail.context') }}</div>
-            <div class="fb-evidence">
-              <div v-if="item.what_happened" class="fb-evidence__block">
-                <div class="t-eyebrow mb-1">{{ t('feedback.detail.whatHappened') }}</div>
-                <p class="t-reading fb-text">{{ item.what_happened }}</p>
-              </div>
-              <div v-if="item.repro" class="fb-evidence__block">
-                <div class="t-eyebrow mb-1">{{ t('feedback.detail.repro') }}</div>
-                <pre class="fb-pre">{{ item.repro }}</pre>
-              </div>
-              <div v-if="item.evidence" class="fb-evidence__block">
-                <div class="t-eyebrow mb-1">{{ t('feedback.detail.evidence') }}</div>
-                <p class="t-reading fb-text">{{ item.evidence }}</p>
-              </div>
-              <div v-if="item.session_id || item.environment" class="t-meta fb-evidence__block">
-                <template v-if="item.session_id">{{ t('feedback.sessionLine', { id: item.session_id }) }}</template>
-                <template v-if="item.session_id && item.environment"> · </template>
-                <template v-if="item.environment">{{ item.environment }}</template>
-              </div>
-            </div>
-          </section>
-
-          <!-- 附件。摆在评论之前、正文之后：它是这条反馈**自己的**内容，而评论是别人
-               添上去的。一份都没有时整块不出现（提交表单里那一栏是选填的）。 -->
-          <section v-if="item.attachments.length" class="fb-section">
-            <div class="t-eyebrow mb-2">{{ t('feedback.detail.attachments.title') }}</div>
-            <FeedbackAttachmentList
-              :attachments="item.attachments"
-              :urls="attachmentUrls"
-              :downloading="downloadingAttachment"
-              @download="(file) => emit('download-attachment', file)"
-            />
-          </section>
-
-          <section class="fb-section">
-            <div class="fb-comments-head">
-              <div class="t-eyebrow">{{ t('feedback.detail.commentsLabel', { n: item.comments }) }}</div>
-            </div>
-
-            <!-- 所有动作都走 store，和页面其余部分一样（评论条自己不发请求）。
-                 点赞不刷新任何 Tab 的计数，删除会同时把楼里的回复从本地摘掉 ——
-                 两件事的理由都写在 store 里那两条 action 上。
-
-                 `has-more` 问的是**服务端**那一页取完没有：本地还剩几条说明不了
-                 「后面还有没有」，两者是不同的东西。两个 `loading-*` 是这一页
-                 唯一的重入闸，理由写在 store 上那两条 action 里。 -->
-            <FeedbackCommentsThread
-              :comments="item.thread"
-              :has-more="!!item.thread_next_cursor"
-              :loading-more="moreCommentsLoading"
-              :loading-replies="moreRepliesLoading"
-              @reply="onReply"
-              @like="onLike"
-              @remove="onRemove"
-              @load-more="onLoadMore"
-              @load-replies="onLoadReplies"
-            />
-
-            <!-- 操作栏在的时候，评论框抬到它上面（见 `.fb-composer--raised`）。 -->
-            <div class="fb-composer" :class="{ 'fb-composer--raised': !restricted }">
-              <!-- 收起态是一条**真按钮**，不是一个带 @click 的 div：Tab 停得下、
-                  回车开得了、读屏念得出名字。这一批刚在卡片上付过这个学费
-                  （见 FeedbackCard.vue）。看着像输入框（连光标都是 text），
-                  但它此刻的职责是「点一下打开」。 -->
-              <button
-                v-if="!composerOpen"
-                ref="composerToggle"
-                type="button"
-                class="fb-composer__open"
-                @click="openComposer"
-              >
-                {{ t('feedback.detail.composer.open') }}
-              </button>
-              <template v-else>
-                <!-- max-rows：autoGrow 是全局默认，而这个框挂在视口底下 ——
-                     不封顶的话一段长评论会把整屏顶掉。 -->
-                <v-textarea
-                  ref="composerInput"
-                  v-model="commentDraft"
-                  autocomplete="off"
-                  :placeholder="t('feedback.detail.composer.placeholder')"
-                  rows="3"
-                  max-rows="8"
-                  hide-details
-                  @blur="onComposerBlur"
-                />
-                <div class="d-flex justify-end mt-2">
-                  <BaseButton
-                    kind="primary"
-                    size="sm"
-                    :disabled="!commentDraft.trim()"
-                    :loading="posting"
-                    @click="postComment"
-                  >
-                    {{ t('feedback.detail.composer.submit') }}
+      <Transition name="m-fade" appear>
+        <div class="fb-layout">
+          <!-- 页头（标题 / 状态与标签 / 作者）**单独成一块**，不在 `main` 里面。
+               这不是拆得更整齐，是为了手机上能把它排在「进展」前面：进展住在那张
+               `aside` 里，而纯 CSS 挪不动 aside —— 只要标题烙在 main 内部，`order` 就只能
+               把整块 aside 提到标题**之上**，那比不改还糟。
+               窄屏的顺序因此是「页头 → 进展/计数/来源 → 正文 → 评论区」，宽屏（≥1280）
+               用 grid-area 把 aside 拉回右栏，屏幕上和改动前一样。 -->
+          <div class="fb-head">
+            <!-- 标题那一行右侧挂删除。**只在服务端说 `can_delete` 时出现** —— 判据
+                 （作者或平台管理员）和删那条路由共用一处，所以按钮画得出来就一定删得掉。 -->
+            <div v-if="item.can_delete" class="fb-head__row">
+              <h1 class="t-page-title fb-title">{{ item.title }}</h1>
+              <v-spacer />
+              <template v-if="!confirmingDelete">
+                <BaseButton size="sm" @click="confirmingDelete = true">
+                  {{ t('feedback.detail.delete.label') }}
+                </BaseButton>
+              </template>
+              <Transition v-else name="m-fade" appear>
+                <div class="fb-del">
+                  <span class="fb-del__ask t-meta-read">{{ deleteAsk }}</span>
+                  <BaseButton kind="danger" solid size="sm" :loading="deleting" @click="emit('delete-confirm')">
+                    {{ t('feedback.detail.delete.confirm') }}
+                  </BaseButton>
+                  <BaseButton size="sm" @click="confirmingDelete = false">
+                    {{ t('feedback.detail.delete.cancel') }}
                   </BaseButton>
                 </div>
-              </template>
+              </Transition>
             </div>
-          </section>
-        </main>
+            <h1 v-else class="t-page-title fb-title">{{ item.title }}</h1>
 
-        <aside class="fb-aside">
-          <div class="fb-aside__card">
-            <div class="t-eyebrow mb-3">{{ t('feedback.detail.aside.progress') }}</div>
-            <FeedbackStatusTimeline :timeline="item.timeline" :status="item.status" :ladder="statusLadder" />
-          </div>
-
-          <!-- 谁领着这条。没人领、这个读者也领不了的时候不画：那一格对他只是一句
-               「还没人领取」，回答的不是他会问的问题。 -->
-          <div v-if="claim && (claim.assignee_handle || claim.can_claim)" class="fb-aside__card">
-            <FeedbackClaimCard
-              :holder="claim.assignee_handle"
-              :can-claim="claim.can_claim"
-              :can-release="claim.can_release"
-              :busy="claiming"
-              @claim="emit('change-claim', true)"
-              @release="emit('change-claim', false)"
-            />
-          </div>
-
-          <div class="fb-aside__card">
-            <!-- 私密反馈没有「支持人数」这一格：它恒为 0，摆在那里只会让人以为
-                 「还没人支持」，而不是「这件事对私密反馈不成立」。 -->
-            <div v-if="!restricted" class="fb-aside__stat">
-              <span class="t-meta-read t-num">{{ t('feedback.detail.aside.supports') }}</span
-              ><span class="fb-aside__num">{{ item.supports }}</span>
+            <div class="d-flex align-center flex-wrap ga-2 mb-2">
+              <FeedbackStatusChip :status="item.status" />
+              <span class="chip-neutral">{{ kindLabel(item.kind) }}</span>
+              <!-- 私密在详情页比在列表里更要说清楚：读的人可能正是从别处点进来的，
+                   他需要一眼知道这条没有公开。中性色，和卡片上同一个呈现。 -->
+              <span v-if="isPrivate" class="chip-neutral" :title="t('feedback.privateHint')">
+                <v-icon size="12">mdi-lock-outline</v-icon>{{ t('feedback.private') }}
+              </span>
+              <span v-if="item.security" class="chip-neutral">
+                <v-icon size="12">mdi-shield-alert-outline</v-icon>{{ t('feedback.security') }}
+              </span>
+              <span v-if="item.author_is_agent" class="chip-neutral">
+                <v-icon size="12">mdi-robot-outline</v-icon>{{ sourceLabel('agent') }}
+              </span>
+              <span v-for="tag in item.tags" :key="tag" class="chip-neutral">{{ tag }}</span>
             </div>
-            <div class="fb-aside__stat">
-              <span class="t-meta-read t-num">{{ t('feedback.detail.aside.comments') }}</span
-              ><span class="fb-aside__num">{{ item.comments }}</span>
+            <!-- 编号和作者分两行：`FB-1042` 是给人念、给人粘的，作者名之后那一串
+                 才是「什么时候提的」。挤在一行会让编号看着像作者名的一部分。
+                 头像是这一页最大的一处（28px）：详情页是唯一一处读者真的会停下来看
+                 「这是谁提的」的地方，列表里那个 18px 的在这里就太小了。 -->
+            <div class="t-meta-read t-num mb-1 d-flex align-center ga-2">
+              <FeedbackAuthorAvatar
+                :handle="item.author_handle"
+                :name="item.author_name ?? undefined"
+                :is-agent="item.author_is_agent"
+                :avatar-id="item.author_avatar_id"
+                :size="28"
+              />
+              <span
+                ><span class="fb-id">{{ item.display_id }}</span> · {{ item.author_name || item.author_handle }} ·
+                {{ relTime(item.created_at) }}</span
+              >
+            </div>
+            <!-- 提案卡发出来的那条有两个名字：agent 找出来的、人发出去的。两个都写，
+                 因为「这是谁提的」在这条路径上有两个都对但不同的答案。 -->
+            <div v-if="item.submitted_by_handle" class="t-meta-read t-num">
+              <i18n-t keypath="feedback.detail.submittedBy" tag="span">
+                <template #handle
+                  ><UserRef :handle="item.submitted_by_handle" :name="item.submitted_by_name"
+                /></template>
+              </i18n-t>
             </div>
           </div>
 
-          <!-- 这条反馈是从哪个话题来的。没有话题的那种（harness 在沙箱里撞的墙）
-               就没有这一格 —— 那正是它要报的那类问题。 -->
-          <div v-if="item.topic_id" class="fb-aside__card">
-            <div class="t-eyebrow mb-2">{{ t('feedback.detail.aside.source') }}</div>
-            <div class="t-meta-read t-num">{{ t('feedback.detail.aside.topic') }}</div>
-          </div>
-        </aside>
-      </div>
+          <main class="fb-main">
+            <p v-if="item.reward" class="fb-section">
+              {{ t('usage.offers.rewarded', { n: item.reward.credits }) }} · {{ t('usage.offers.rewardHint') }}
+            </p>
+            <section v-if="item.problem" class="fb-section">
+              <div class="t-eyebrow mb-1">{{ t('feedback.detail.problem') }}</div>
+              <p class="t-reading fb-text">{{ item.problem }}</p>
+            </section>
+
+            <section v-if="item.why" class="fb-section">
+              <div class="t-eyebrow mb-1">{{ t('feedback.detail.why') }}</div>
+              <p class="t-reading fb-text">{{ item.why }}</p>
+            </section>
+
+            <section v-if="item.expectation" class="fb-section">
+              <div class="t-eyebrow mb-1">{{ t('feedback.detail.expectation') }}</div>
+              <p class="t-reading fb-text">{{ item.expectation }}</p>
+            </section>
+
+            <!-- Agent 发现的那一类：现场三段。人提交的反馈没有这三段，整块不出现。
+                 三段的小标题写中文，和界面其余部分一致：「REPRO」对第一次看的人来说
+                 不是一个词（docs/design-system.md §8.0）。 -->
+            <section v-if="item.what_happened || item.repro || item.evidence" class="fb-section">
+              <div class="t-eyebrow mb-2">{{ t('feedback.detail.context') }}</div>
+              <div class="fb-evidence">
+                <div v-if="item.what_happened" class="fb-evidence__block">
+                  <div class="t-eyebrow mb-1">{{ t('feedback.detail.whatHappened') }}</div>
+                  <p class="t-reading fb-text">{{ item.what_happened }}</p>
+                </div>
+                <div v-if="item.repro" class="fb-evidence__block">
+                  <div class="t-eyebrow mb-1">{{ t('feedback.detail.repro') }}</div>
+                  <pre class="fb-pre">{{ item.repro }}</pre>
+                </div>
+                <div v-if="item.evidence" class="fb-evidence__block">
+                  <div class="t-eyebrow mb-1">{{ t('feedback.detail.evidence') }}</div>
+                  <p class="t-reading fb-text">{{ item.evidence }}</p>
+                </div>
+                <div v-if="item.session_id || item.environment" class="t-meta fb-evidence__block">
+                  <template v-if="item.session_id">{{ t('feedback.sessionLine', { id: item.session_id }) }}</template>
+                  <template v-if="item.session_id && item.environment"> · </template>
+                  <template v-if="item.environment">{{ item.environment }}</template>
+                </div>
+              </div>
+            </section>
+
+            <!-- 附件。摆在评论之前、正文之后：它是这条反馈**自己的**内容，而评论是别人
+                 添上去的。一份都没有时整块不出现（提交表单里那一栏是选填的）。 -->
+            <section v-if="item.attachments.length" class="fb-section">
+              <div class="t-eyebrow mb-2">{{ t('feedback.detail.attachments.title') }}</div>
+              <FeedbackAttachmentList
+                :attachments="item.attachments"
+                :urls="attachmentUrls"
+                :downloading="downloadingAttachment"
+                @download="(file) => emit('download-attachment', file)"
+              />
+            </section>
+
+            <section class="fb-section">
+              <div class="fb-comments-head">
+                <div class="t-eyebrow">{{ t('feedback.detail.commentsLabel', { n: item.comments }) }}</div>
+              </div>
+
+              <!-- 所有动作都走 store，和页面其余部分一样（评论条自己不发请求）。
+                   点赞不刷新任何 Tab 的计数，删除会同时把楼里的回复从本地摘掉 ——
+                   两件事的理由都写在 store 里那两条 action 上。
+
+                   `has-more` 问的是**服务端**那一页取完没有：本地还剩几条说明不了
+                   「后面还有没有」，两者是不同的东西。两个 `loading-*` 是这一页
+                   唯一的重入闸，理由写在 store 上那两条 action 里。 -->
+              <FeedbackCommentsThread
+                :comments="item.thread"
+                :has-more="!!item.thread_next_cursor"
+                :loading-more="moreCommentsLoading"
+                :loading-replies="moreRepliesLoading"
+                @reply="onReply"
+                @like="onLike"
+                @remove="onRemove"
+                @load-more="onLoadMore"
+                @load-replies="onLoadReplies"
+              />
+
+              <!-- 操作栏在的时候，评论框抬到它上面（见 `.fb-composer--raised`）。 -->
+              <div class="fb-composer" :class="{ 'fb-composer--raised': !restricted }">
+                <!-- 收起态是一条**真按钮**，不是一个带 @click 的 div：Tab 停得下、
+                    回车开得了、读屏念得出名字。这一批刚在卡片上付过这个学费
+                    （见 FeedbackCard.vue）。看着像输入框（连光标都是 text），
+                    但它此刻的职责是「点一下打开」。 -->
+                <button
+                  v-if="!composerOpen"
+                  ref="composerToggle"
+                  type="button"
+                  class="fb-composer__open"
+                  @click="openComposer"
+                >
+                  {{ t('feedback.detail.composer.open') }}
+                </button>
+                <Transition v-else name="m-fade" appear>
+                  <div>
+                    <!-- max-rows：autoGrow 是全局默认，而这个框挂在视口底下 ——
+                         不封顶的话一段长评论会把整屏顶掉。 -->
+                    <v-textarea
+                      ref="composerInput"
+                      v-model="commentDraft"
+                      autocomplete="off"
+                      :placeholder="t('feedback.detail.composer.placeholder')"
+                      rows="3"
+                      max-rows="8"
+                      hide-details
+                      @blur="onComposerBlur"
+                    />
+                    <div class="d-flex justify-end mt-2">
+                      <BaseButton
+                        kind="primary"
+                        size="sm"
+                        :disabled="!commentDraft.trim()"
+                        :loading="posting"
+                        @click="postComment"
+                      >
+                        {{ t('feedback.detail.composer.submit') }}
+                      </BaseButton>
+                    </div>
+                  </div>
+                </Transition>
+              </div>
+            </section>
+          </main>
+
+          <aside class="fb-aside">
+            <div class="fb-aside__card">
+              <div class="t-eyebrow mb-3">{{ t('feedback.detail.aside.progress') }}</div>
+              <FeedbackStatusTimeline :timeline="item.timeline" :status="item.status" :ladder="statusLadder" />
+            </div>
+
+            <!-- 谁领着这条。没人领、这个读者也领不了的时候不画：那一格对他只是一句
+                 「还没人领取」，回答的不是他会问的问题。 -->
+            <div v-if="claim && (claim.assignee_handle || claim.can_claim)" class="fb-aside__card">
+              <FeedbackClaimCard
+                :holder="claim.assignee_handle"
+                :holder-name="claim.assignee_name"
+                :can-claim="claim.can_claim"
+                :can-release="claim.can_release"
+                :busy="claiming"
+                @claim="emit('change-claim', true)"
+                @release="emit('change-claim', false)"
+              />
+            </div>
+
+            <div class="fb-aside__card">
+              <!-- 私密反馈没有「支持人数」这一格：它恒为 0，摆在那里只会让人以为
+                   「还没人支持」，而不是「这件事对私密反馈不成立」。 -->
+              <div v-if="!restricted" class="fb-aside__stat">
+                <span class="t-meta-read t-num">{{ t('feedback.detail.aside.supports') }}</span
+                ><span class="fb-aside__num"><RollingNumber :value="item.supports" /></span>
+              </div>
+              <div class="fb-aside__stat">
+                <span class="t-meta-read t-num">{{ t('feedback.detail.aside.comments') }}</span
+                ><span class="fb-aside__num"><RollingNumber :value="item.comments" /></span>
+              </div>
+            </div>
+
+            <!-- 这条反馈是从哪个话题来的。没有话题的那种（harness 在沙箱里撞的墙）
+                 就没有这一格 —— 那正是它要报的那类问题。 -->
+            <div v-if="item.topic_id" class="fb-aside__card">
+              <div class="t-eyebrow mb-2">{{ t('feedback.detail.aside.source') }}</div>
+              <div class="t-meta-read t-num">{{ t('feedback.detail.aside.topic') }}</div>
+            </div>
+          </aside>
+        </div>
+      </Transition>
 
       <!-- 服务端的原话（412 的「已经办完了，不再接受支持」也走这里）。
            可关：这一页上的失败大多是可重试的一次性失败（评论没发出去、下一页没
            取到），一句话挂在页面底部陪着你看完剩下三条评论，读的人只会以为页面
            坏了。关掉它不影响任何状态 —— 没成的操作本来就没改任何东西。 -->
-      <FeedbackErrorBanner v-if="error" class="mt-4" :message="error" @dismiss="emit('dismiss-error')" />
+      <FeedbackErrorBanner class="mt-4" :message="error || ''" @dismiss="emit('dismiss-error')" />
 
       <!-- 64px 粘底操作栏（§4.4）。用户侧这一栏里的主操作是**支持**，这一栏的
            琥珀。它原先是漂在正文中间的一颗按钮，滚过两屏就够不着了，而它是
@@ -453,7 +477,7 @@ function postComment() {
           @click="emit('toggle-support')"
         >
           {{ item.supported ? t('feedback.detail.action.supported') : t('feedback.detail.action.support') }}
-          <span class="fb-support-count">{{ item.supports }}</span>
+          <span class="fb-support-count"><RollingNumber :value="item.supports" /></span>
         </BaseButton>
         <BaseButton kind="secondary" prepend-icon="mdi-share-variant-outline" @click="emit('share')">
           {{ t('feedback.detail.action.share') }}
@@ -566,6 +590,13 @@ function postComment() {
   gap: 8px;
 }
 
+/* 顶替那颗「删除」站的位置，所以排法跟着那一行走。 */
+.fb-del {
+  display: flex;
+  flex-wrap: inherit;
+  align-items: inherit;
+  gap: inherit;
+}
 /* 确认那一句：和「删除」同一行、贴着按钮，读的人不用在屏幕上找它。 */
 .fb-del__ask {
   align-self: center;

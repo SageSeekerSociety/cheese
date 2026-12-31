@@ -10,7 +10,7 @@
   "acceptReady": "PR #{pr} 可以合并了，等 {reviewer} 采纳",
   "acceptReadyDetail": "这个 PR 满足项目的合并规则，采纳即当场合并。\n{url}",
   "acceptStoppedMergeStateUnread": "PR #{pr} 合并态读取失败：{error}",
-  "acceptStoppedMergeUnconfirmed": "PR #{pr} 的合并结果暂时无法确认，请重试以核对仓库状态",
+  "acceptStoppedMergeUnconfirmed": "PR #{pr} 的合并结果暂时无法确认，重试一次会重新核对",
   "acceptStoppedNoCommits": "采纳未完成：分支上没有提交",
   "acceptStoppedNoCommitsDetail": "这次审阅的改动是「{subject}」，但分支 {branch} 上没有任何提交，无法开 PR，也没有可合并的内容。改动可能在其他分支上，推送到 {branch} 后重新采纳。",
   "acceptStoppedNoCredentials": "无法取得平台合并 PR 用的授权（{why}）",

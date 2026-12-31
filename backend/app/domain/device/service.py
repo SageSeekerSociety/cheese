@@ -4,9 +4,9 @@ Endpoints map one-to-one to the frozen cli's expectations (the cli dials a
 ``base`` and hits ``base + /auth/device/{start,poll}`` and ``base + /agent``; we
 mount the connector router at ``/connector`` so ``base = …/connector``):
 
-* ``start(name)``                     → ``POST /connector/auth/device/start``
+* ``start(name, token)``              → ``POST /connector/auth/device/start``
 * ``approve(code, owner, agent)``     → ``POST /connector/connect`` (behind a login)
-* ``poll(code)``                      → ``POST /connector/auth/device/poll``
+* ``poll(code, token)``               → ``POST /connector/auth/device/poll``
 * ``verify_token``                    → the ``/connector/agent`` ws + hook auth
 
 The device's durable token exists once, in the hands of whoever holds the
@@ -72,18 +72,33 @@ class DeviceService:
         self._code_ttl = code_ttl
         self._now = now
 
-    async def start(self, device_name: str | None) -> str:
+    async def start(self, device_name: str | None, token: str = "") -> str:
         """Begin a flow; return the opaque ``device_code`` the client polls on. The
         route wraps this with the ``approve_url`` (built from its request base).
 
         The cli often sends no name (``cheesehost auth login`` posts none), so fall
         back to a readable generated default — never the literal "unnamed". The human
-        can still (re)name the node on the approval page or later."""
+        can still (re)name the node on the approval page or later.
+
+        ``token`` is the connector token the machine already holds, if any. A
+        computer connected only for subscription logins (its connection record
+        live, no device on it) is enrolled on that connection: the code names
+        the record from here on, and approving it makes the device with the
+        record's id, so the platform knows the execution machine and the
+        computer holding those logins are one. Any other token — unknown,
+        revoked, or already an execution machine's — is ignored, and the flow
+        enrolls a new machine as it does without one."""
+        connection = (
+            await self._repo.unenrolled_connection(digest_token(token))
+            if token
+            else None
+        )
         code = AuthCode(
             code=uuid.uuid4().hex,
             device_name=(device_name or "").strip() or f"设备-{uuid.uuid4().hex[:6]}",
             status=DeviceStatus.PENDING,
             created_at=self._now(),
+            device_id=connection,
         )
         await self._repo.save_code(code)
         return code.code
@@ -120,7 +135,12 @@ class DeviceService:
         ``self_hosted``, the MicroCloud sweep says ``cloud`` (入口决定待遇: never
         derived from what the machine looks like). A third entry point that forgets
         it is a pyright error, not a machine someone deletes by surprise a year
-        later."""
+        later.
+
+        A code started with a subscription-only computer's token (``start``)
+        enrolls that computer under its connection record's id, while the
+        record is still live and nothing enrolled it meanwhile; otherwise the
+        device is a new one, as for any code."""
         entry = await self._live_code(code_value)
         if entry.status == DeviceStatus.APPROVED and entry.device_id is not None:
             existing = await self._repo.get_device(entry.device_id)
@@ -132,8 +152,13 @@ class DeviceService:
                     raise ForbiddenError("Device code already approved")
                 return existing
         chosen = (name or "").strip() or entry.device_name
+        connection = entry.device_id
+        if connection is None or not await self._repo.lock_unenrolled_connection(
+            connection
+        ):
+            connection = None
         device = Device(
-            device_id=uuid.uuid4().hex[:12],
+            device_id=connection or uuid.uuid4().hex[:12],
             name=chosen,
             owner_user_id=owner_user_id,
             team_id=team_id,
@@ -146,24 +171,45 @@ class DeviceService:
         await self._repo.save_code(entry)
         return device
 
-    async def poll(self, code_value: str) -> dict[str, str | None]:
+    async def poll(self, code_value: str, token: str = "") -> dict[str, str | bool]:
         """What the polling client reads. ``{status}`` until approved; then the
         durable token + identity so the client can persist them. The token is
         handed out on that one poll and the code is spent: a later poll with the
-        same code finds nothing, as an expired one does."""
+        same code finds nothing, as an expired one does.
+
+        A machine enrolled on the connection it already had (``start``) keeps
+        the token it dials with: polling with that token, it is answered the
+        device's id and ``token_kept`` instead of a token. Only a poll that
+        shows that token is answered so — a connector that sent none (built
+        before this, or anyone else holding the code) is never left with an
+        approval and no working token: such a poll is refused, as a spent code
+        is."""
         entry = await self._live_code(code_value)
         if entry.status != DeviceStatus.APPROVED or entry.device_id is None:
             return {"status": entry.status}
         device = await self._repo.get_device(entry.device_id)
         if device is None:
             return {"status": DeviceStatus.PENDING}
-        token = await self.issue_token(device.device_id)
-        if token is None:
+        holder = (
+            await self._repo.get_device_by_token_digest(digest_token(token))
+            if token
+            else None
+        )
+        if holder is not None and holder.device_id == device.device_id:
+            await self._repo.delete_code(entry.code)
+            return {
+                "status": DeviceStatus.APPROVED,
+                "token_kept": True,
+                "device_id": device.device_id,
+                "device_name": device.name,
+            }
+        minted = await self.issue_token(device.device_id)
+        if minted is None:
             raise NotFoundError(say("deviceCodeSpent"))
         await self._repo.delete_code(entry.code)
         return {
             "status": DeviceStatus.APPROVED,
-            "token": token,
+            "token": minted,
             "device_id": device.device_id,
             "device_name": device.name,
         }
@@ -219,10 +265,19 @@ class DeviceService:
     async def list_enrolled_by(self, owner_user_id: int) -> list[Device]:
         return await self._repo.list_enrolled_by(owner_user_id)
 
-    async def remove(self, device_id: str, *, actor_user_id: int) -> None:
-        """The HUMAN's door: an owner removing their hosted machine."""
+    async def remove(self, device_id: str, *, actor_user_id: int) -> list[str]:
+        """The HUMAN's door: an owner removing their hosted machine.
+
+        Answers its connection record (`credential_hosts_sharing`) while that
+        holds a token. None: it has no token to stop, so its live link is to
+        end. Otherwise the subscription logins kept there may
+        still use the connection — an execution machine and the subscriptions
+        on it are removed apart — so once this is committed each host is
+        checked for whether anything still uses it (`credential_host`)."""
         await self._require_team_admin(device_id, actor_user_id)
+        hosts = await self._repo.credential_hosts_sharing(device_id)
         await self._repo.delete_device(device_id)
+        return hosts
 
     async def delete_platform_provisioned(
         self, device_id: str, *, actor_user_id: int | None
@@ -247,6 +302,10 @@ class DeviceService:
         if device.owner_user_id != actor_user_id:
             raise ForbiddenError("Only the device owner may manage this device")
         await self._repo.delete_device(device_id)
+        # Its connection record goes with it, so its token opens nothing: the
+        # platform is disposing of the machine, and nothing it carried is
+        # kept. The caller hangs up on it once this commits.
+        await self._repo.delete_connection(device_id)
 
     async def note_last_seen(self, device_id: str, at: datetime) -> None:
         """Keep when the machine was last heard from."""

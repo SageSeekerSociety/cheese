@@ -29,12 +29,14 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from app.core.device_failures import (
+    CONNECTOR_UPDATING_CODE,
     DeviceCallError,
     DeviceNotReady,
     DeviceOffline,
     LinkInterrupted,
     offline_headers,
 )
+from app.core.sentences import say
 
 __all__ = [
     "DeviceCallError",
@@ -110,3 +112,17 @@ class HubScreen:
     execution_target: dict | None = None
     closing: bool = False
     viewers: set[ViewerTransport] = field(default_factory=set)
+
+
+def still_updating() -> DeviceNotReady:
+    """What a call that needs the platform's Python is answered with on a
+    machine whose connector has not said it has one: it is being told to
+    update (``_update_if_stale``). Carried across the connection owner by its
+    code, and said in the room's language from it
+    (`platform_failure_catalog`)."""
+    return DeviceNotReady(
+        # The sentence itself, not its words: a page shows it in its reader's
+        # language from the key it carries (`errors`).
+        say("connectorStillUpdating"),
+        failure_code=CONNECTOR_UPDATING_CODE,
+    )

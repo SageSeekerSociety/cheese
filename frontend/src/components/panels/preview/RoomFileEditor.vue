@@ -147,13 +147,16 @@ onBeforeUnmount(() => props.editor.end())
           <div :id="mountId" />
         </div>
       </div>
-      <aside v-if="showHistory" class="rfe__side">
-        <RoomFileHistory
-          :file-history="props.fileHistory"
-          :project-id="props.projectId"
-          @mention-click="emit('mention-click', $event)"
-        />
-      </aside>
+      <!-- Only in: on the way out the canvas takes the room back at once. -->
+      <Transition name="m-reveal">
+        <aside v-if="showHistory" class="rfe__side">
+          <RoomFileHistory
+            :file-history="props.fileHistory"
+            :project-id="props.projectId"
+            @mention-click="emit('mention-click', $event)"
+          />
+        </aside>
+      </Transition>
     </div>
   </div>
 </template>

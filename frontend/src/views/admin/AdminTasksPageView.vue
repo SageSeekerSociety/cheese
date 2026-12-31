@@ -24,13 +24,15 @@ defineProps<{
   hasMore: boolean
   refreshing: boolean
   total: number
+  /** 正在交审核结果的那几道题的 id。 */
+  reviewing: number[]
 }>()
 
 const emit = defineEmits<{
   retry: []
   loadMore: []
-  approve: [taskId: number]
-  reject: [taskId: number]
+  approve: [task: Task]
+  reject: [task: Task]
 }>()
 
 const { t } = useI18n()
@@ -70,10 +72,11 @@ const toggleExpand = (taskId: number) => {
           :key="task.id"
           :task="task"
           :open="expandedTaskId === task.id"
+          :busy="reviewing.includes(task.id)"
           show-space
           @toggle="toggleExpand(task.id)"
-          @approve="emit('approve', task.id)"
-          @reject="emit('reject', task.id)"
+          @approve="emit('approve', task)"
+          @reject="emit('reject', task)"
         />
       </infinite-scroll>
     </div>

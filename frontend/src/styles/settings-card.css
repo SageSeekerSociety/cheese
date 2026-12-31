@@ -11,6 +11,14 @@
   padding: 24px 0 48px;
 }
 
+/* On phones the page's name is already in the overlay's top bar (design-system
+   §10.2). 959.98 is where the overlay turns into the phone's page stack. */
+@media (max-width: 959.98px) {
+  .settings-page h1.t-page-title {
+    display: none;
+  }
+}
+
 .settings-page__head {
   display: flex;
   flex-wrap: wrap;

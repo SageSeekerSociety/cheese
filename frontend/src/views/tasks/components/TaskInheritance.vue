@@ -105,10 +105,11 @@ const packPrompt = computed(() => props.inheritance?.packPrompt ?? null)
       </div>
 
       <!-- The pack's prompt: appended to the default teammate's persona when the project is built. -->
-      <div v-if="packPrompt" class="inheritance__body" data-testid="inheritance-pack-prompt">
-        <span class="inheritance__sublabel">{{ t('tasks.inheritance.packPrompt') }}</span>
+      <!-- Folded: it is written to the AI teammate and can run to a page. -->
+      <details v-if="packPrompt" class="inheritance__fold" data-testid="inheritance-pack-prompt">
+        <summary class="inheritance__sublabel">{{ t('tasks.inheritance.packPrompt') }}</summary>
         <p class="inheritance__prompt" data-user-content>{{ packPrompt }}</p>
-      </div>
+      </details>
 
       <!-- 指导：来源层写在标题旁边，是这块的重点。 -->
       <div class="inheritance__row">
@@ -153,9 +154,6 @@ const packPrompt = computed(() => props.inheritance?.packPrompt ?? null)
       <ul v-if="materials.length" class="inheritance__materials">
         <li v-for="material in materials" :key="material.id">{{ material.name }}</li>
       </ul>
-      <p v-else class="inheritance__value inheritance__value--none">
-        {{ t('tasks.inheritance.materialsNone') }}
-      </p>
     </template>
   </section>
 </template>
@@ -189,11 +187,24 @@ const packPrompt = computed(() => props.inheritance?.packPrompt ?? null)
 }
 
 .inheritance__value--none {
-  color: var(--faint);
+  color: var(--muted);
 }
 
 .inheritance__body {
   padding: 4px 0 6px 5em;
+  color: var(--text);
+}
+
+.inheritance__fold {
+  padding: 3px 0;
+  color: var(--text);
+}
+
+.inheritance__fold summary {
+  cursor: pointer;
+}
+
+.inheritance__fold summary:hover {
   color: var(--text);
 }
 

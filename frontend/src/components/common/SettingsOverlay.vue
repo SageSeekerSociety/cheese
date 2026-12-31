@@ -16,7 +16,7 @@
 // 是连设置一起关。
 import type { NavTarget } from '@/lib/navTarget'
 
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useDisplay } from 'vuetify'
 
 import { useFocusReturn } from '@/composables/useFocusReturn'
@@ -24,6 +24,7 @@ import { useFocusReturn } from '@/composables/useFocusReturn'
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 import NavLink from '@/components/common/NavLink.vue'
+import { animateWithTokens, useFadeOutOnUnmount } from '@/components/motion/tokenAnimation'
 import { t } from '@/i18n'
 
 export interface SettingsItem {
@@ -95,6 +96,16 @@ const showIndex = computed(() => !mdAndUp.value && !activeItem.value)
 
 const layer = ref<HTMLElement | null>(null)
 
+// 桌面上换一项：目录不动，右边这一页淡入（docs/design-system.md §10.7 的平级换页）。
+const content = ref<HTMLElement | null>(null)
+watch(
+  () => props.active,
+  () => {
+    if (mdAndUp.value) animateWithTokens(content.value, [{ opacity: 0 }, { opacity: 1 }], '--dur-quick', '--ease-out')
+  },
+  { flush: 'post' }
+)
+
 function onKeydown(event: KeyboardEvent) {
   if (event.key !== 'Escape' || event.defaultPrevented) return
   if (document.querySelector('.v-overlay--active')) return
@@ -120,6 +131,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
   appRoot?.removeAttribute('inert')
 })
+// 关掉时这一层随路由一起卸载：淡出，不是一下没了。
+useFadeOutOnUnmount(() => layer.value, '.so__side, .so__main, .so__phone')
 
 // 关掉（这一层卸载）时把焦点还回打开设置的那一处。放在最后注册：它的 onBeforeUnmount
 // 要在上面摘掉 inert 之后才跑，焦点才落得回被盖住的那一层里。
@@ -128,116 +141,126 @@ useFocusReturn(ref(true))
 
 <template>
   <Teleport to="body">
-    <div ref="layer" class="so" role="dialog" aria-modal="true" :aria-label="label" tabindex="-1">
-      <template v-if="mdAndUp">
-        <div class="so__side">
-          <nav class="so__nav" :aria-label="label">
-            <slot name="head" />
-            <!-- Search the settings index by item name (like VS Code settings); groups with no match hide. -->
-            <label class="so__search">
-              <v-icon icon="mdi-magnify" size="16" aria-hidden="true" />
-              <input
-                v-model="search"
-                type="search"
-                autocomplete="off"
-                :placeholder="t('global.settingsSearch.placeholder')"
-                :aria-label="t('global.settingsSearch.label')"
-                @keydown.esc="clearSearch"
+    <Transition name="m-fade" appear>
+      <div ref="layer" class="so" role="dialog" aria-modal="true" :aria-label="label" tabindex="-1">
+        <template v-if="mdAndUp">
+          <div class="so__side">
+            <nav class="so__nav" :aria-label="label">
+              <slot name="head" />
+              <!-- Search the settings index by item name (like VS Code settings); groups with no match hide. -->
+              <label class="so__search">
+                <v-icon icon="mdi-magnify" size="16" aria-hidden="true" />
+                <input
+                  v-model="search"
+                  type="search"
+                  autocomplete="off"
+                  :placeholder="t('global.settingsSearch.placeholder')"
+                  :aria-label="t('global.settingsSearch.label')"
+                  @keydown.esc="clearSearch"
+                />
+              </label>
+              <BaseEmptyState
+                v-if="!shownGroups.length"
+                size="inline"
+                class="so__search-none"
+                :title="t('global.settingsSearch.none', { text: search.trim() })"
               />
-            </label>
-            <BaseEmptyState
-              v-if="!shownGroups.length"
-              size="inline"
-              class="so__search-none"
-              :title="t('global.settingsSearch.none', { text: search.trim() })"
-            />
-            <div v-for="group in shownGroups" :key="group.key" class="so__group">
-              <div v-if="group.title" class="so__group-title">{{ group.title }}</div>
-              <NavLink
-                v-for="item in group.items"
-                :key="item.key"
-                :to="item.to"
-                replace
-                class="so__item"
-                :class="{ 'so__item--active': item.key === active, 'so__item--danger': item.danger }"
-                :aria-current="item.key === active ? 'page' : undefined"
-              >
-                <v-icon v-if="item.icon" :icon="item.icon" size="16" class="so__icon" />
-                {{ item.label }}
-              </NavLink>
-            </div>
-          </nav>
-        </div>
-        <BaseButton
-          class="so__close"
-          icon="mdi-arrow-left"
-          kind="ghost"
-          size="sm"
-          :aria-label="closeLabel"
-          :title="closeTitle"
-          @click="emit('close')"
-        />
-        <main class="so__main">
-          <div class="so__content">
-            <slot />
-          </div>
-        </main>
-      </template>
-
-      <template v-else>
-        <header class="so__bar">
-          <button v-if="showIndex" type="button" class="so__back" :aria-label="closeLabel" @click="emit('close')">
-            <v-icon icon="mdi-chevron-left" size="24" />
-          </button>
-          <NavLink v-else :to="indexTo" replace class="so__back" :aria-label="backLabel">
-            <v-icon icon="mdi-chevron-left" size="24" />
-          </NavLink>
-          <span class="so__bar-title">{{ showIndex ? label : activeItem?.label }}</span>
-        </header>
-        <div class="so__phone">
-          <nav v-if="showIndex" class="so__index" :aria-label="label">
-            <slot name="head" />
-            <!-- Search the settings index by item name (like VS Code settings); groups with no match hide. -->
-            <label class="so__search">
-              <v-icon icon="mdi-magnify" size="16" aria-hidden="true" />
-              <input
-                v-model="search"
-                type="search"
-                autocomplete="off"
-                :placeholder="t('global.settingsSearch.placeholder')"
-                :aria-label="t('global.settingsSearch.label')"
-                @keydown.esc="clearSearch"
-              />
-            </label>
-            <BaseEmptyState
-              v-if="!shownGroups.length"
-              size="inline"
-              class="so__search-none"
-              :title="t('global.settingsSearch.none', { text: search.trim() })"
-            />
-            <div v-for="group in shownGroups" :key="group.key" class="so__group">
-              <div v-if="group.title" class="so__group-title">{{ group.title }}</div>
-              <div class="so__index-card">
+              <div v-for="group in shownGroups" :key="group.key" class="so__group">
+                <div v-if="group.title" class="so__group-title">{{ group.title }}</div>
                 <NavLink
                   v-for="item in group.items"
                   :key="item.key"
                   :to="item.to"
                   replace
-                  class="so__index-row"
-                  :class="{ 'so__item--danger': item.danger }"
+                  class="so__item"
+                  :class="{ 'so__item--active': item.key === active, 'so__item--danger': item.danger }"
+                  :aria-current="item.key === active ? 'page' : undefined"
                 >
-                  <span>{{ item.label }}</span>
-                  <v-icon icon="mdi-chevron-right" size="18" class="so__chevron" />
+                  <v-icon v-if="item.icon" :icon="item.icon" size="16" class="so__icon" />
+                  {{ item.label }}
                 </NavLink>
               </div>
-            </div>
-          </nav>
-          <div v-else class="so__content">
-            <slot />
+            </nav>
           </div>
-        </div>
-      </template>
-    </div>
+          <BaseButton
+            class="so__close"
+            icon="mdi-arrow-left"
+            kind="ghost"
+            size="sm"
+            :aria-label="closeLabel"
+            :title="closeTitle"
+            @click="emit('close')"
+          />
+          <main class="so__main">
+            <div ref="content" class="so__content">
+              <slot />
+            </div>
+          </main>
+        </template>
+
+        <template v-else>
+          <header class="so__bar">
+            <button
+              v-if="showIndex"
+              type="button"
+              class="so__back pressable pressable--icon"
+              :aria-label="closeLabel"
+              @click="emit('close')"
+            >
+              <v-icon icon="mdi-chevron-left" size="24" />
+            </button>
+            <NavLink v-else :to="indexTo" replace class="so__back pressable pressable--icon" :aria-label="backLabel">
+              <v-icon icon="mdi-chevron-left" size="24" />
+            </NavLink>
+            <span class="so__bar-title">{{ showIndex ? label : activeItem?.label }}</span>
+          </header>
+          <div class="so__phone">
+            <Transition :name="showIndex ? 'so-back' : 'so-deeper'">
+              <nav v-if="showIndex" key="index" class="so__index" :aria-label="label">
+                <slot name="head" />
+                <!-- Search the settings index by item name (like VS Code settings); groups with no match hide. -->
+                <label class="so__search">
+                  <v-icon icon="mdi-magnify" size="16" aria-hidden="true" />
+                  <input
+                    v-model="search"
+                    type="search"
+                    autocomplete="off"
+                    :placeholder="t('global.settingsSearch.placeholder')"
+                    :aria-label="t('global.settingsSearch.label')"
+                    @keydown.esc="clearSearch"
+                  />
+                </label>
+                <BaseEmptyState
+                  v-if="!shownGroups.length"
+                  size="inline"
+                  class="so__search-none"
+                  :title="t('global.settingsSearch.none', { text: search.trim() })"
+                />
+                <div v-for="group in shownGroups" :key="group.key" class="so__group">
+                  <div v-if="group.title" class="so__group-title">{{ group.title }}</div>
+                  <div class="so__index-card">
+                    <NavLink
+                      v-for="item in group.items"
+                      :key="item.key"
+                      :to="item.to"
+                      replace
+                      class="so__index-row"
+                      :class="{ 'so__item--danger': item.danger }"
+                    >
+                      <span>{{ item.label }}</span>
+                      <v-icon icon="mdi-chevron-right" size="18" class="so__chevron" />
+                    </NavLink>
+                  </div>
+                </div>
+              </nav>
+              <div v-else key="page" class="so__content">
+                <slot />
+              </div>
+            </Transition>
+          </div>
+        </template>
+      </div>
+    </Transition>
   </Teleport>
 </template>
 
@@ -252,23 +275,36 @@ useFocusReturn(ref(true))
   z-index: var(--z-overlay-below-vuetify);
   display: flex;
   background: var(--surface);
-  animation: so-in var(--dur-base) var(--ease-out);
 }
 
 .so:focus {
   outline: none;
 }
 
-@keyframes so-in {
-  from {
-    opacity: 0;
-  }
+/* 手机上点进一项从右边进来，返回目录从左边进来；只有新来的那一页动（§10.7）。 */
+.so-deeper-enter-active,
+.so-back-enter-active {
+  transition:
+    opacity var(--dur-base) var(--ease-out),
+    transform var(--dur-base) var(--ease-out);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .so {
-    animation: none;
-  }
+.so-deeper-enter-from,
+.so-back-enter-from {
+  opacity: 0;
+}
+
+.so-deeper-enter-from {
+  transform: translateX(24px);
+}
+
+.so-back-enter-from {
+  transform: translateX(-24px);
+}
+
+.so__phone > .so-deeper-leave-active,
+.so__phone > .so-back-leave-active {
+  display: none;
 }
 
 /* 桌面：目录灰栏钉在窗口左缘、定宽 264（目录 216 + 两侧内距各 24），不随窗口变宽；
@@ -425,7 +461,7 @@ useFocusReturn(ref(true))
 .so__phone {
   position: absolute;
   inset: calc(52px + env(safe-area-inset-top, 0px)) 0 0;
-  overflow-y: auto;
+  overflow: hidden auto;
 }
 
 .so__index {
@@ -460,6 +496,11 @@ useFocusReturn(ref(true))
   font-size: 15px;
   line-height: var(--lh-15);
   text-decoration: none;
+  transition: background-color var(--dur-quick) var(--ease-standard);
+}
+
+.so__index-row:active {
+  background: var(--fill);
 }
 
 .so__index-row + .so__index-row {

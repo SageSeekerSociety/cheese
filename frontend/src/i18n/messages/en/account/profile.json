@@ -1,7 +1,7 @@
 {
   "avatar": "Avatar",
   "avatarFailed": "Could not change the avatar. Try again.",
-  "avatarHint": "JPG, PNG, WebP or GIF, up to 2 MB; applied as soon as you choose it",
+  "avatarHint": "JPG, PNG, WebP or GIF; applied as soon as you choose it",
   "avatarTooLarge": "An avatar must be 2 MB or smaller",
   "avatarWrongType": "An avatar must be a JPG, PNG, WebP or GIF image",
   "changeAvatar": "Change avatar",

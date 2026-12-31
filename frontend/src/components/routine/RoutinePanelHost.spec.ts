@@ -7,7 +7,7 @@
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/vue'
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/vue'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import i18n, { setLocale } from '@/i18n'
@@ -27,8 +27,15 @@ vi.mock('../../api/routines', () => ({
 
 import RoutinePanelHost from './RoutinePanelHost.vue'
 
-const { createRoutine, createRoutineTemplate, getRoutine, listProjectRoutines, listRoutineTemplates, updateRoutine } =
-  await import('../../api/routines')
+const {
+  createRoutine,
+  createRoutineTemplate,
+  deleteRoutineTemplate,
+  getRoutine,
+  listProjectRoutines,
+  listRoutineTemplates,
+  updateRoutine,
+} = await import('../../api/routines')
 
 const vuetify = createVuetify({ components, directives })
 
@@ -128,7 +135,7 @@ describe('房间右侧的「例行事务」', () => {
   it('还没有规则：写的是「点新建」，不是一个「暂无」', async () => {
     vi.mocked(listProjectRoutines).mockResolvedValue({ data: [], total: 0 })
     const { findByText } = mount()
-    await findByText('还没有例行事务')
+    await findByText('暂无例行事务')
   })
 
   it('一句话里那个名字点名了这一条（?routine=）：这一格开在它上面', async () => {
@@ -220,6 +227,42 @@ describe('房间右侧的「例行事务」', () => {
     )
     await waitFor(() => expect(document.body.textContent).toContain('项目里存的'))
     expect(document.body.textContent).toContain('把这个房间今天的进展写成一页')
+  })
+
+  it('删一条模板先问一句；没删掉时说出来，那一条还在', async () => {
+    vi.mocked(listRoutineTemplates).mockResolvedValue({
+      data: [
+        { id: 'tpl-1', project_id: 'p1', title: '组会纪要', goal: '写一页组会纪要', trigger: 'schedule', spec: {} },
+      ],
+      total: 1,
+    } as never)
+    vi.mocked(deleteRoutineTemplate)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue(undefined as never)
+    const { findByText, findAllByText, queryByText } = mount()
+    const askDelete = async () => {
+      await fireEvent.click((await findAllByText('删除')).at(-1)!)
+      const box = await waitFor(() => {
+        const found = document.querySelector<HTMLElement>('.v-overlay--active [role="alertdialog"]')
+        expect(found).not.toBeNull()
+        return found!
+      })
+      expect(box.textContent).toContain('组会纪要')
+      return within(box)
+    }
+    await fireEvent.click(await findByText('新建'))
+    await fireEvent.click(await findByText('模板'))
+
+    await fireEvent.click((await askDelete()).getByText('取消'))
+    expect(deleteRoutineTemplate).not.toHaveBeenCalled()
+
+    await fireEvent.click((await askDelete()).getByText('删除'))
+    expect(await findByText('未能删除')).toBeTruthy()
+    expect(await findByText('组会纪要')).toBeTruthy()
+
+    await fireEvent.click((await askDelete()).getByText('删除'))
+    await waitFor(() => expect(queryByText('组会纪要')).toBeNull())
+    expect(queryByText('未能删除')).toBeNull()
   })
 
   it('改一条每日分诊的钟点：它附带的反馈条数跟着留下，不被表单丢掉', async () => {

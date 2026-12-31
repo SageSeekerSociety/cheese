@@ -492,7 +492,6 @@ def test_nondefault_timer_reaches_the_named_agent_through_real_turn_assembly(
         chat._compute.report_to(
             room_reader(reports=observe_report, rest=room_reads.reader(chat)),
             unread=chat.oldest_unread_at,
-            memory=chat._memory.sync,
         )
         runner = AgentWorkRunner(InProcessBroker())
         try:

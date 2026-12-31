@@ -45,6 +45,7 @@ const percent = computed(() =>
     :label="name"
     :remove-label="t('work.room.composer.removeAttachment', { name })"
     :failed="failed"
+    :reason="failed ? attachment.reason : undefined"
     :retry-label="failed ? t('work.room.attachments.retry', { name }) : undefined"
     @remove="emit('remove')"
     @retry="emit('retry')"

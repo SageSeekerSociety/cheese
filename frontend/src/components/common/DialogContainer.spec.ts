@@ -75,6 +75,14 @@ describe('确认框的取消', () => {
     await expect(answer).resolves.toBe(false)
   })
 
+  it('按 Esc 就是不做', async () => {
+    const dialog = useDialog()
+    const { answer } = await open(() => dialog.confirm('要删掉吗？').wait())
+    await fireEvent.keyDown(button('取消')!, { key: 'Escape' })
+
+    await expect(answer).resolves.toBe(false)
+  })
+
   it('确认交回 true', async () => {
     const dialog = useDialog()
     const { answer } = await open(() => dialog.confirm('要删掉吗？').wait())

@@ -65,6 +65,7 @@ const review = computed<ReviewBundle | null>(() => {
     me: c.me,
     busy: c.busy.value,
     agentName: accept.agentName.value,
+    scope: props.taskId,
     add: c.add,
     edit: c.edit,
     remove: c.remove,

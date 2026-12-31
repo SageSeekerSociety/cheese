@@ -124,7 +124,7 @@ test('用户提一条反馈，能看见、能支持、能评论', async ({ page 
   await firstReply.getByText('回复', { exact: true }).click();
   await page.locator('.fb-ci__form').getByPlaceholder('回复 alice').fill(second);
   await page.locator('.fb-ci__form').getByRole('button', { name: '回复' }).click();
-  await expect(page.locator('.fb-ci', { hasText: second }).locator('.fb-ci__re')).toContainText('alice');
+  await expect(page.locator('.fb-ci', { hasText: second }).locator('.fb-ci__re')).toContainText('Alice');
 
   // 一栋楼超过两条回复就折起来：整栋楼一次铺开，会把下面所有评论推到屏幕外。前置
   // 数据走接口（这条用例验的是界面），断言留在屏幕上。
@@ -250,7 +250,7 @@ test('管理员把一条反馈走完四级，指派、优先级、内部备注�
   await expect(assignee).toHaveValue('alice');
   // 输入框会先更新自己的 model；详情摘要只在 PATCH 返回、store 收下服务端详情后更新。
   // 等这份服务端状态，再继续下一次管理写。
-  await expect(detail.locator('.qdet__main-who')).toContainText(/指派\s+alice/);
+  await expect(detail.locator('.qdet__main-who')).toContainText(/指派\s+Alice/);
 
   // 内部备注：空草稿时那颗提交按钮是禁用的，写完才点得动。
   const submitNote = detail.locator('.qdet__submit');
@@ -262,7 +262,7 @@ test('管理员把一条反馈走完四级，指派、优先级、内部备注�
   // 收工回队列（宽屏下是那颗「返回」，不是抽屉的关闭按钮）。指派跟着进了行——队列
   // 这一格读的是服务端那份数据，不是详情里那份本地状态。
   await detail.locator('.qdet__back').click();
-  await expect(row.locator('.qrow__assignee .qrow__avalue')).toHaveText('alice');
+  await expect(row.locator('.qrow__assignee .qrow__avalue')).toHaveText('Alice');
 
   // 用户侧跟着动：办完的条目仍然在「全部」里（2026-10-28 起「全部」真装全部，
   // 办完的 Bug 不再沉底），也进「已完成」。以前这里点的是「处理中」那一栏 ——

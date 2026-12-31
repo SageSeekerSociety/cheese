@@ -1,5 +1,6 @@
 import type { MemberActivityLine } from '@/lib/memberActivity'
 
+import { nextTick } from 'vue'
 import { render } from '@testing-library/vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -55,6 +56,15 @@ describe('AI now: the strip at the top of a channel', () => {
     expect(container.textContent).toContain('Working')
   })
 
+  it('the elapsed time walks every second, like the line above the composer', async () => {
+    const { container } = render(AgentNowStrip, { props: { lines: [line({ since: NOW_S - 5 })] } })
+    const shown = () => container.querySelector('.agent-now__meta')?.textContent
+    expect(shown()).toBe('5s')
+    vi.advanceTimersByTime(1_000)
+    await nextTick()
+    expect(shown()).toBe('6s')
+  })
+
   it('30 minutes without a new frame: the hollow ring with the amber dot, and the hover says so', () => {
     const { container } = render(AgentNowStrip, {
       props: { lines: [line({ since: NOW_S - 3600, lastFrameAt: (NOW_S - 2400) * 1000, step: 'running e2e' })] },
@@ -72,6 +82,7 @@ describe('AI now: the strip at the top of a channel', () => {
 
   it('a teammate stopped on an expired login: a red row with the reason and a sign-in button', async () => {
     const failure = {
+      id: 'f-1',
       handle: 'fir',
       name: 'Fir',
       code: 'login_expired',
@@ -90,6 +101,7 @@ describe('AI now: the strip at the top of a channel', () => {
 
   it('a model error is red too, but offers no sign-in button', () => {
     const failure = {
+      id: 'f-1',
       handle: 'fir',
       name: 'Fir',
       code: 'model_error',
@@ -99,5 +111,38 @@ describe('AI now: the strip at the top of a channel', () => {
     expect(container.querySelector('.agent-now__row--failed')).not.toBeNull()
     expect(container.querySelector('.mdi-alert-circle')).not.toBeNull()
     expect(container.querySelector('[data-testid="agent-now-relogin"]')).toBeNull()
+  })
+
+  it('every failure row ends in a close button that hands back that one failure', () => {
+    const failures = [
+      {
+        id: 'f-1',
+        handle: 'fir',
+        name: 'Fir',
+        code: 'model_error',
+        since: new Date(NOW_S * 1000 - 600_000).toISOString(),
+      },
+      {
+        id: 'f-2',
+        handle: 'oak',
+        name: 'Oak',
+        code: 'login_expired',
+        since: new Date(NOW_S * 1000 - 60_000).toISOString(),
+      },
+    ]
+    const { container, emitted } = render(AgentNowStrip, { props: { lines: [], failures } })
+    const buttons = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="agent-now-dismiss"]'))
+    expect(buttons).toHaveLength(2)
+    expect(buttons[0].getAttribute('aria-label')).toBe('Dismiss this one')
+    // 关闭按钮是行里最后一个：在「重新登录」之后。
+    expect(buttons[1].parentElement?.lastElementChild).toBe(buttons[1])
+    buttons[1].click()
+    expect(emitted().dismiss).toEqual([['f-2']])
+    expect(emitted().relogin).toBeUndefined()
+  })
+
+  it('working rows have no close button', () => {
+    const { container } = render(AgentNowStrip, { props: { lines: [line({})] } })
+    expect(container.querySelector('[data-testid="agent-now-dismiss"]')).toBeNull()
   })
 })

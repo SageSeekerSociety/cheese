@@ -15,7 +15,7 @@ import type { PanelPreviewProps } from './types'
 
 import { computed, ref, watch } from 'vue'
 
-import { type DocLiveSource, useDocCollab } from '../useDocCollab'
+import { type DocLiveSource, DocRefused, useDocCollab } from '../useDocCollab'
 
 import { openRoomFileLive } from '@/api/roomFileCollab'
 import { t } from '@/i18n'
@@ -71,21 +71,22 @@ export function usePanelPreviewLiveEdit(deps: LiveEditDeps): PanelPreviewLiveEdi
     watch: () => (pinned.value ? `${pinned.value.room}\u0000${pinned.value.path}` : null),
     // 每次开口都要一张新票（票只活两分钟，重连也要重新要）。开不成时把话记下来、
     // 把这一份收起来——一条连不上的会话不该继续挂在屏幕上。
-    open: async () => {
-      const target = pinned.value
-      if (!target) throw new Error(t('work.room.preview.fileReadFailed'))
-      const live = await openRoomFileLive(target.room, target.path)
+    // 认的是传进来的那一份，不是此刻开着的：断网时打了字再收起，那条连接留到字送到为止
+    // （`useDocCollab` 的 `leave`），联网后要的仍是它自己的票。
+    open: async (id) => {
+      const [room, path] = id.split('\u0000')
+      const live = await openRoomFileLive(room, path)
       if (!live.enabled || !live.document || live.ticket === undefined) {
         const said = refusalText(live.reason)
         // 要票这一段时间里读者可能已经切到别的文件、又点了「编辑」：这一句说的是
         // **上一次**那一份的事，不能把后来打开的一份收掉，也不该把理由摆到它头上。
         // 只在还开着同一份时收（`pinned` 换过了就说明不是它了）。
-        if (pinned.value === target) {
+        if (pinned.value?.room === room && pinned.value.path === path) {
           pinned.value = null
-          refusedPath.value = target.path
+          refusedPath.value = path
           refused.value = said
         }
-        throw new Error(said)
+        throw new DocRefused(said)
       }
       return { document: live.document, ticket: live.ticket, read_only: !!live.read_only, suggest_only: false }
     },

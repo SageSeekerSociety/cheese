@@ -3,6 +3,8 @@
   "closeTab": "关闭 {name}",
   "collapseAll": "全部收起",
   "deleteTitle": "删除 {name}？",
+  "discard": "丢弃",
+  "discardTitle": "丢弃你对 {name} 的修改？",
   "find": "按名称找文件",
   "findTitle": "按名称找文件（Ctrl+P）",
   "name": "名称",
@@ -13,5 +15,7 @@
   "openFiles": "打开的文件",
   "treeWidth": "文件树宽度",
   "switchFile": "换一份文件",
+  "stalled": "{n} 项文件操作未完成",
+  "waiting": "{n} 项文件操作待环境就绪后执行",
   "up": "上一级"
 }

@@ -163,5 +163,12 @@
   "cheeseSpaceAnnounce": "Announce",
   "cheeseSpaceCategory": "Manage categories",
   "cheeseSpaceLink": "Manage a space's join link",
-  "cheeseSpaceReview": "Review a problem"
+  "cheeseSpaceReview": "Review a problem",
+  "cheeseMemoryStep": "Memory",
+  "memoryStepCreate": "save {name}",
+  "memoryStepDelete": "delete {name}",
+  "memoryStepListPrivate": "list private memories",
+  "memoryStepListTeam": "list shared project memories",
+  "memoryStepRead": "read {name}",
+  "memoryStepUpdate": "update {name}"
 }

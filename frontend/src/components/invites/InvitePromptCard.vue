@@ -6,11 +6,14 @@
  */
 import type { NavTarget } from '@/lib/navTarget'
 
+import { ref } from 'vue'
+
 import BaseButton from '@/components/base/BaseButton.vue'
 import NavLink from '@/components/common/NavLink.vue'
+import { useFadeOutOnUnmount } from '@/components/motion/tokenAnimation'
 import { t } from '@/i18n'
 
-defineProps<{
+const props = defineProps<{
   open: boolean
   /** 邀请好友页；没有登录的人时为 null，不画链接。 */
   invitesTo: NavTarget | null
@@ -19,51 +22,58 @@ defineProps<{
 }>()
 
 const emit = defineEmits<{ copyLink: []; dismiss: [] }>()
+
+// 外壳关掉它时是整个组件一起卸载。
+const card = ref<HTMLElement | null>(null)
+useFadeOutOnUnmount(() => (props.inline ? null : card.value))
 </script>
 
 <template>
   <Teleport to="body" :disabled="inline">
-    <section
-      v-if="open"
-      class="invite-prompt"
-      :class="{ 'invite-prompt--inline': inline }"
-      role="dialog"
-      aria-labelledby="invite-prompt-title"
-    >
-      <div class="invite-prompt__head">
-        <v-icon icon="mdi-account-plus-outline" size="20" class="invite-prompt__icon" aria-hidden="true" />
-        <h2 id="invite-prompt-title" class="invite-prompt__title">{{ t('account.invitePrompt.title') }}</h2>
-        <BaseButton
-          class="invite-prompt__close"
-          size="sm"
-          icon="mdi-close"
-          :aria-label="t('account.invitePrompt.close')"
-          @click="emit('dismiss')"
-        />
-      </div>
-      <p class="invite-prompt__text">{{ t('account.invitePrompt.seats', { n: 3 }) }}</p>
-      <ul class="invite-prompt__gains">
-        <li>
-          <span>{{ t('account.invitePrompt.friend') }}</span>
-          <span class="t-num">{{ t('account.invitePrompt.friendGain') }}</span>
-        </li>
-        <li>
-          <span>{{ t('account.invitePrompt.you') }}</span>
-          <span class="t-num">{{ t('account.invitePrompt.youGain') }}</span>
-        </li>
-      </ul>
-      <div class="invite-prompt__foot">
-        <NavLink v-if="invitesTo" class="invite-prompt__link" :to="invitesTo" @click="emit('dismiss')">
-          {{ t('account.invitePrompt.more') }}
-        </NavLink>
-        <span class="invite-prompt__actions">
-          <BaseButton size="sm" @click="emit('dismiss')">{{ t('account.invitePrompt.later') }}</BaseButton>
-          <BaseButton kind="primary" size="sm" prepend-icon="mdi-link-variant" @click="emit('copyLink')">
-            {{ t('account.invitePrompt.copyLink') }}
-          </BaseButton>
-        </span>
-      </div>
-    </section>
+    <Transition name="invite-prompt" appear :css="!inline">
+      <section
+        v-if="open"
+        ref="card"
+        class="invite-prompt"
+        :class="{ 'invite-prompt--inline': inline }"
+        role="dialog"
+        aria-labelledby="invite-prompt-title"
+      >
+        <div class="invite-prompt__head">
+          <v-icon icon="mdi-account-plus-outline" size="20" class="invite-prompt__icon" aria-hidden="true" />
+          <h2 id="invite-prompt-title" class="invite-prompt__title">{{ t('account.invitePrompt.title') }}</h2>
+          <BaseButton
+            class="invite-prompt__close"
+            size="sm"
+            icon="mdi-close"
+            :aria-label="t('account.invitePrompt.close')"
+            @click="emit('dismiss')"
+          />
+        </div>
+        <p class="invite-prompt__text">{{ t('account.invitePrompt.seats', { n: 3 }) }}</p>
+        <ul class="invite-prompt__gains">
+          <li>
+            <span>{{ t('account.invitePrompt.friend') }}</span>
+            <span class="t-num">{{ t('account.invitePrompt.friendGain') }}</span>
+          </li>
+          <li>
+            <span>{{ t('account.invitePrompt.you') }}</span>
+            <span class="t-num">{{ t('account.invitePrompt.youGain') }}</span>
+          </li>
+        </ul>
+        <div class="invite-prompt__foot">
+          <NavLink v-if="invitesTo" class="invite-prompt__link" :to="invitesTo" @click="emit('dismiss')">
+            {{ t('account.invitePrompt.more') }}
+          </NavLink>
+          <span class="invite-prompt__actions">
+            <BaseButton size="sm" @click="emit('dismiss')">{{ t('account.invitePrompt.later') }}</BaseButton>
+            <BaseButton kind="primary" size="sm" prepend-icon="mdi-link-variant" @click="emit('copyLink')">
+              {{ t('account.invitePrompt.copyLink') }}
+            </BaseButton>
+          </span>
+        </div>
+      </section>
+    </Transition>
   </Teleport>
 </template>
 
@@ -82,12 +92,10 @@ const emit = defineEmits<{ copyLink: []; dismiss: [] }>()
   border-radius: var(--radius-lg);
   background: var(--raised);
   box-shadow: var(--shadow-2);
-  animation: invite-prompt-in var(--dur-base) var(--ease-out);
 }
 
 .invite-prompt--inline {
   position: static;
-  animation: none;
 }
 
 .invite-prompt__head {
@@ -163,11 +171,23 @@ const emit = defineEmits<{ copyLink: []; dismiss: [] }>()
   gap: 6px;
 }
 
-@keyframes invite-prompt-in {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
+.invite-prompt-enter-active {
+  transition:
+    opacity var(--dur-base) var(--ease-out),
+    transform var(--dur-base) var(--ease-out);
+}
+
+.invite-prompt-leave-active {
+  transition: opacity var(--dur-quick) var(--ease-in);
+}
+
+.invite-prompt-enter-from {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+.invite-prompt-leave-to {
+  opacity: 0;
 }
 
 @media (max-width: 767.98px) {

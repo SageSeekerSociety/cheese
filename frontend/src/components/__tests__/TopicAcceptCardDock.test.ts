@@ -254,14 +254,14 @@ describe('横条只说现在在等什么', () => {
     expect(emitted().review).toHaveLength(1)
   })
 
-  it('归档话题上那张已采纳的卡，按显示名写是谁采纳的，留一个撤回入口', async () => {
+  it('归档话题上那张已采纳的卡，按显示名写是谁采纳的；不是我采纳的，不给我撤回', async () => {
     withMembers([{ user_handle: 'bob', role: 'member', name: 'Bob Chen' }])
     const { container } = await mountWith([card({ status: 'accepted', decided_by: 'bob' })], {
       topicStatus: 'archived',
     })
     expect(bar(container)).toContain('@Bob Chen 已采纳')
     expect(bar(container)).not.toContain('@bob')
-    expect(buttonNamed(container, '撤回采纳')).toBeDefined()
+    expect(buttonNamed(container, '撤回采纳')).toBeUndefined()
     // 已采纳的卡没有去处，不画那颗去「改动」的箭头。
     expect(container.querySelector('.accept-bar__go')).toBeNull()
   })
@@ -306,6 +306,27 @@ describe('退回', () => {
     await flush()
 
     expect(rejectCard).toHaveBeenCalledWith(pending.id, 'alice', '待决提示的问题修复后再提交', [])
+  })
+
+  it('写到一半离开，回来再点退回，理由还在；退回之后不再留着', async () => {
+    const pending = card({})
+    rejectCard.mockResolvedValue({ ...pending, status: 'rejected' })
+    const note = (root: Element) => root.querySelector('.reject-form textarea') as HTMLTextAreaElement
+    const first = await mountWith([pending])
+    await fireEvent.click(buttonNamed(first.container.querySelector('.accept-bar')!, '退回')!)
+    await fireEvent.update(note(first.container), '缺少第三节的数据来源')
+    first.unmount()
+
+    const second = await mountWith([pending])
+    await fireEvent.click(buttonNamed(second.container.querySelector('.accept-bar')!, '退回')!)
+    expect(note(second.container).value).toBe('缺少第三节的数据来源')
+    await fireEvent.click(buttonNamed(second.container.querySelector('.reject-form')!, '退回')!)
+    await flush()
+    second.unmount()
+
+    const third = await mountWith([card({})])
+    await fireEvent.click(buttonNamed(third.container.querySelector('.accept-bar')!, '退回')!)
+    expect(note(third.container).value).toBe('')
   })
 
   it('取消退回，什么都不发，横条回来', async () => {

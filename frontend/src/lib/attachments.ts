@@ -1,11 +1,12 @@
 // 上传的文件进项目的资料库，消息里引用的是它自己的地址 {path, mime}，不是拷贝。
 import type { ChatAttachment } from '../cx_types'
 
-import { ref } from 'vue'
+import { computed, reactive, shallowReactive } from 'vue'
 
 import { attachLibraryFile, uploadAttachment } from '../api'
 import { t } from '../i18n'
 
+import { forgetWithDrafts, saveComposerAttachments } from './composerDrafts'
 import { videoMimeOf } from './fileKind'
 
 const MAX_PENDING = 9
@@ -34,6 +35,8 @@ export interface PendingAttachment extends ChatAttachment {
   progress?: number
   /** 上传失败: the slot stays with its name and File until 重试 or remove. */
   error?: boolean
+  /** Why it failed, in the server's words. */
+  reason?: string
   /** Placeholders have no worktree path to take a name from. */
   name?: string
   /** The picked File, kept on a failed slot so 重试 uploads the same bytes. */
@@ -108,53 +111,122 @@ function uploadLimitMb(file: File): number {
 
 let placeholderSeq = 0
 
+/** 一段对话待发的附件。 */
+interface Tray {
+  items: PendingAttachment[]
+  /** 还在路上的几件事：传文件、重试、从资料库取一份。几件可以同时在走（取着一份资料时又
+   *  拖进来一个文件），所以按件数，不是一个开关——一个开关会被先回来的那件关掉，而另一件
+   *  的占位还没换成真的附件，这时发出去，那一枚就被悄悄丢了。 */
+  inFlight: number
+}
+
+/**
+ * 每段对话各有一份待发条，不跟着屏幕走：人切到别的频道看一眼，正在传的继续往原来那段对话
+ * 里传，传完、传败都落在那里，回来还在。换人登录时全部清掉，还在路上的那几件落地时找不到
+ * 自己的占位，就此作罢。
+ */
+const trays = shallowReactive(new Map<string, Tray>())
+forgetWithDrafts(() => {
+  for (const tray of trays.values()) tray.items = []
+  trays.clear()
+})
+
+function trayOf(topicId: string): Tray {
+  const known = trays.get(topicId)
+  if (known) return known
+  const tray = reactive<Tray>({ items: [], inFlight: 0 })
+  trays.set(topicId, tray)
+  return tray
+}
+
+/** 刷新前已经传好的那几份：这一页里第一次打开这段对话时摆回来。 */
+export function restoreAttachments(topicId: string, atts: ChatAttachment[]): void {
+  if (!trays.has(topicId) && atts.length) trayOf(topicId).items = [...atts]
+}
+
+/** 这段对话待发的附件里已经传好的那几份。 */
+export function attachmentsOf(topicId: string): ChatAttachment[] {
+  return uploaded(trays.get(topicId)?.items ?? [])
+}
+
+const NOTHING: PendingAttachment[] = []
+
 export function usePendingAttachments(
   getTopicId: () => string | null | undefined,
   onError?: (message: string) => void
 ) {
-  const pending = ref<PendingAttachment[]>([])
-  const uploading = ref(false)
+  const pending = computed<PendingAttachment[]>(() => trays.get(getTopicId() ?? '')?.items ?? NOTHING)
+  /** 有一枚占位还在传或在取：这时不能发送。 */
+  const uploading = computed(() => (trays.get(getTopicId() ?? '')?.inFlight ?? 0) > 0)
 
-  function drop(slot: PendingAttachment) {
-    const at = pending.value.indexOf(slot)
-    if (at >= 0) pending.value.splice(at, 1)
+  /** 只对还看着这段对话的人说：切走了的那几枚失败，写在它自己的标签上。 */
+  function report(topicId: string, message: string) {
+    if (getTopicId() === topicId) onError?.(message)
+  }
+
+  async function track<T>(tray: Tray, work: () => Promise<T>): Promise<T> {
+    tray.inFlight++
+    try {
+      return await work()
+    } finally {
+      tray.inFlight--
+    }
+  }
+
+  /** The slot's place in its strip, wherever the person has gone meanwhile; -1 when they
+   *  removed it, and whatever comes back for it is dropped. */
+  const placeOf = (tray: Tray, slot: PendingAttachment) => tray.items.findIndex((a) => a.path === slot.path)
+
+  function land(topicId: string, tray: Tray, slot: PendingAttachment, attachment: ChatAttachment) {
+    const at = placeOf(tray, slot)
+    if (at < 0) return
+    tray.items.splice(at, 1, attachment)
+    saveComposerAttachments(topicId, uploaded(tray.items))
   }
 
   /** Put this file where the slot is, or mark that slot failed and keep it.
    *  Used both on the first try and on 重试: one upload, one place it lands. */
-  async function uploadInto(slot: PendingAttachment, file: File) {
-    const topicId = getTopicId()
-    if (!topicId) {
-      drop(slot)
-      return
-    }
+  async function uploadInto(topicId: string, tray: Tray, key: PendingAttachment, file: File) {
+    const slot = tray.items[placeOf(tray, key)]
+    if (!slot) return
     slot.error = false
+    slot.reason = undefined
     slot.uploading = true
     slot.progress = 0
-    let attachment: ChatAttachment
     try {
-      attachment = await uploadAttachment(topicId, file, (fraction) => {
+      const attachment = await uploadAttachment(topicId, file, (fraction) => {
         // Only while the slot is still on its way: once it lands it is replaced
         // by the finished attachment, and a late event must not resurrect it.
         if (slot.uploading) slot.progress = fraction
       })
-    } catch {
+      land(topicId, tray, slot, attachment)
+    } catch (e) {
+      if (placeOf(tray, slot) < 0) return
       // The slot keeps its place: 重试 repeats this same upload, and until it
       // does the strip itself says why this file is not going anywhere.
-      if (pending.value.includes(slot)) {
-        slot.error = true
-        slot.uploading = false
-      }
-      return
+      const reason = e instanceof Error ? e.message : t('work.room.attachments.addFailed')
+      slot.error = true
+      slot.uploading = false
+      slot.reason = reason
+      report(topicId, reason)
     }
-    if (getTopicId() !== topicId) {
-      drop(slot)
-      return
+  }
+
+  /** Take a place in the strip; null when it is full. */
+  function takeSlot(topicId: string, tray: Tray, name: string, mime: string, file?: File): PendingAttachment | null {
+    if (tray.items.length >= MAX_PENDING) {
+      report(topicId, t('work.room.attachments.tooMany'))
+      return null
     }
-    // Gone from the strip means the person removed it while it was going up; the
-    // finished upload is not put back.
-    const at = pending.value.indexOf(slot)
-    if (at >= 0) pending.value.splice(at, 1, attachment)
+    const slot: PendingAttachment = {
+      path: `uploading:${++placeholderSeq}:${name}`,
+      mime,
+      uploading: true,
+      name,
+      ...(file ? { file } : {}),
+    }
+    tray.items.push(slot)
+    return slot
   }
 
   async function addFiles(files: Iterable<File>) {
@@ -162,82 +234,52 @@ export function usePendingAttachments(
     if (!topicId) return
     const all = [...files]
     if (!all.length) return
-    uploading.value = true
-    try {
-      for (const f of all) {
-        if (pending.value.length >= MAX_PENDING) {
-          onError?.(t('work.room.attachments.tooMany'))
-          break
-        }
-        const limitMb = uploadLimitMb(f)
-        if (f.size > limitMb * 1024 * 1024) {
-          onError?.(t('work.room.attachments.tooLarge', { name: f.name, mb: limitMb }))
-          continue
-        }
-        // Take the slot BEFORE the upload, so the strip has a frame to draw
-        // for the whole wait instead of appearing only once it is over.
-        const slot: PendingAttachment = {
-          path: `uploading:${++placeholderSeq}:${f.name}`,
-          mime: f.type || 'application/octet-stream',
-          uploading: true,
-          name: f.name,
-          file: f,
-        }
-        pending.value.push(slot)
-        await uploadInto(slot, f)
+    const tray = trayOf(topicId)
+    // Every file takes its place BEFORE the first upload, so the strip shows the
+    // whole pick for the whole wait, not one more frame each time one is done.
+    const queued: { slot: PendingAttachment; file: File }[] = []
+    for (const f of all) {
+      const limitMb = uploadLimitMb(f)
+      if (f.size > limitMb * 1024 * 1024) {
+        report(topicId, t('work.room.attachments.tooLarge', { name: f.name, mb: limitMb }))
+        continue
       }
-    } finally {
-      uploading.value = false
+      const slot = takeSlot(topicId, tray, f.name, f.type || 'application/octet-stream', f)
+      if (!slot) break
+      queued.push({ slot, file: f })
     }
+    await track(tray, async () => {
+      for (const { slot, file } of queued) await uploadInto(topicId, tray, slot, file)
+    })
   }
 
   /** 重试 one failed upload: the same slot, the same bytes — no second frame. */
   async function retry(i: number) {
+    const topicId = getTopicId()
     const slot = pending.value[i]
-    if (!slot || slot.uploading || !slot.error || !slot.file) return
-    uploading.value = true
-    try {
-      await uploadInto(slot, slot.file)
-    } finally {
-      uploading.value = false
-    }
+    if (!topicId || !slot || slot.uploading || !slot.error || !slot.file) return
+    const tray = trayOf(topicId)
+    const file = slot.file
+    await track(tray, () => uploadInto(topicId, tray, slot, file))
   }
 
   /** 资料库里已经有的一份文件：不重新上传，取这个项目里那一份。 */
   async function addLibraryFile(libraryPath: string) {
     const topicId = getTopicId()
     if (!topicId) return
-    if (pending.value.length >= MAX_PENDING) {
-      onError?.(t('work.room.attachments.tooMany'))
-      return
-    }
-    const name = libraryPath.split('/').pop() || libraryPath
+    const tray = trayOf(topicId)
     // 同一个占位逻辑：这一步要等后端确认那份资料还在、有多大，所以它也有等待时间。
-    const slot: PendingAttachment = {
-      path: `uploading:${++placeholderSeq}:${name}`,
-      mime: 'application/octet-stream',
-      uploading: true,
-      name,
-    }
-    pending.value.push(slot)
-    const dropSlot = () => {
-      const at = pending.value.indexOf(slot)
-      if (at >= 0) pending.value.splice(at, 1)
-    }
-    let attachment
-    try {
-      attachment = await attachLibraryFile(topicId, libraryPath)
-    } catch (e) {
-      dropSlot()
-      onError?.(e instanceof Error ? e.message : t('work.room.attachments.addFailed'))
-      return
-    }
-    if (getTopicId() !== topicId) {
-      dropSlot()
-      return
-    }
-    const at = pending.value.indexOf(slot)
-    if (at >= 0) pending.value.splice(at, 1, attachment)
+    const slot = takeSlot(topicId, tray, libraryPath.split('/').pop() || libraryPath, 'application/octet-stream')
+    if (!slot) return
+    await track(tray, async () => {
+      try {
+        land(topicId, tray, slot, await attachLibraryFile(topicId, libraryPath))
+      } catch (e) {
+        const at = placeOf(tray, slot)
+        if (at >= 0) tray.items.splice(at, 1)
+        report(topicId, e instanceof Error ? e.message : t('work.room.attachments.addFailed'))
+      }
+    })
   }
 
   // Composer paste handler: pasted image data (e.g. a screenshot) uploads
@@ -268,13 +310,18 @@ export function usePendingAttachments(
     void addFiles(Array.from(files))
   }
 
+  /** 换掉整条待发条（发出去了、发送失败的那一条拿回来改）。 */
+  function put(items: PendingAttachment[]) {
+    const topicId = getTopicId()
+    if (!topicId) return
+    const tray = trayOf(topicId)
+    tray.items = [...items]
+    saveComposerAttachments(topicId, uploaded(tray.items))
+  }
+
   function removeAt(i: number) {
-    pending.value.splice(i, 1)
+    put(pending.value.filter((_, at) => at !== i))
   }
 
-  function clear() {
-    pending.value = []
-  }
-
-  return { pending, uploading, addFiles, addLibraryFile, onPaste, onDrop, removeAt, retry, clear }
+  return { pending, uploading, addFiles, addLibraryFile, onPaste, onDrop, removeAt, retry, put }
 }

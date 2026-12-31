@@ -61,45 +61,45 @@ const emit = defineEmits<{
      beside it. It comes before the diff because a .docx diff is the one line
      "binary file differs". -->
   <div v-if="props.openPath && props.openIsDocument" class="doc-view">
-    <div v-if="props.docLoading && !props.docBytes" class="file-blob">
-      <v-progress-circular indeterminate color="primary" size="24" />
-    </div>
-    <div v-else-if="props.docRendererMissing && !props.docBytes" class="file-blob">
-      <v-icon size="30" class="c-faint mb-2">mdi-eye-off-outline</v-icon>
-      <div class="file-blob__title">{{ t('work.room.changes.docPreviewDisabled') }}</div>
-      <BaseButton kind="secondary" size="sm" class="mt-3" @click="emit('download')">
-        <v-icon size="16" class="me-1">mdi-download-outline</v-icon>
-        {{ t('work.room.changes.downloadOriginal') }}
-      </BaseButton>
-    </div>
-    <div v-else-if="props.docError && !props.docBytes" class="file-blob">
-      <v-icon size="30" class="text-warning mb-2">mdi-file-alert-outline</v-icon>
-      <div class="file-blob__title">{{ t('work.room.changes.cantDisplay') }}</div>
-      <div class="file-blob__note">{{ props.docError }}</div>
-      <BaseButton kind="secondary" size="sm" class="mt-3" @click="emit('download')">
-        <v-icon size="16" class="me-1">mdi-download-outline</v-icon>
-        {{ t('work.room.changes.downloadOriginal') }}
-      </BaseButton>
-    </div>
-    <ReviewDocument
-      v-else
-      class="doc-view__body"
-      :path="props.openPath"
-      :document-type="props.openDocumentType"
-      :doc-bytes="props.docBytes"
-      :revs="props.revs"
-      :revision-path="props.revisionPath"
-      :review="props.review"
-      :can-compare="props.canCompare"
-      :comparing="props.comparing"
-      :comparison="props.comparison"
-      :comparison-loading="props.comparisonLoading"
-      :comparison-error="props.comparisonError"
-      @toggle-compare="emit('toggle-compare')"
-      @comment="(d) => void props.review?.add(d)"
-      @edit-comment="(id, b, s) => void props.review?.edit(id, b, s)"
-      @remove-comment="(id) => void props.review?.remove(id)"
-    />
+    <!-- The spinner goes at once and the content fades in: waiting for the spinner to fade would delay the read. -->
+    <Transition name="m-reveal">
+      <div v-if="props.docLoading && !props.docBytes" class="file-blob">
+        <v-progress-circular indeterminate color="primary" size="24" />
+      </div>
+      <div v-else-if="props.docRendererMissing && !props.docBytes" class="file-blob">
+        <v-icon size="30" class="c-faint mb-2">mdi-eye-off-outline</v-icon>
+        <div class="file-blob__title">{{ t('work.room.changes.docPreviewDisabled') }}</div>
+        <BaseButton kind="secondary" size="sm" class="mt-3" @click="emit('download')">
+          <v-icon size="16" class="me-1">mdi-download-outline</v-icon>
+          {{ t('work.room.changes.downloadOriginal') }}
+        </BaseButton>
+      </div>
+      <div v-else-if="props.docError && !props.docBytes" class="file-blob">
+        <v-icon size="30" class="text-warning mb-2">mdi-file-alert-outline</v-icon>
+        <div class="file-blob__title">{{ t('work.room.changes.cantDisplay') }}</div>
+        <div class="file-blob__note">{{ props.docError }}</div>
+        <BaseButton kind="secondary" size="sm" class="mt-3" @click="emit('download')">
+          <v-icon size="16" class="me-1">mdi-download-outline</v-icon>
+          {{ t('work.room.changes.downloadOriginal') }}
+        </BaseButton>
+      </div>
+      <ReviewDocument
+        v-else
+        class="doc-view__body"
+        :path="props.openPath"
+        :document-type="props.openDocumentType"
+        :doc-bytes="props.docBytes"
+        :revs="props.revs"
+        :revision-path="props.revisionPath"
+        :review="props.review"
+        :can-compare="props.canCompare"
+        :comparing="props.comparing"
+        :comparison="props.comparison"
+        :comparison-loading="props.comparisonLoading"
+        :comparison-error="props.comparisonError"
+        @toggle-compare="emit('toggle-compare')"
+      />
+    </Transition>
   </div>
   <!-- Per-file diff: one section per file, additions and deletions coloured.
      A single bare diff block cannot be read or located by file, which is why
@@ -118,7 +118,9 @@ const emit = defineEmits<{
     </BaseButton>
   </div>
   <div v-else-if="props.openPath && props.openIsImage" class="file-image-view">
-    <img v-if="props.openImageSrc" :src="props.openImageSrc" :alt="props.openPath" />
+    <Transition name="m-fade">
+      <img v-if="props.openImageSrc" :src="props.openImageSrc" :alt="props.openPath" />
+    </Transition>
   </div>
   <!-- Binary / oversized: no editor. Opening one in Monaco meant every
      byte utf-8 could not decode came back as U+FFFD, and the save button

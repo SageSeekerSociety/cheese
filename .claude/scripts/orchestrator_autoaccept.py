@@ -54,7 +54,7 @@ from orchestrator_sweep import API, REPO, get, login
 REASONS = {
     "ci_red": "CI required 在卡上的版本红了，先修绿再推。",
     "review_missing": "卡上的版本没有独立审查覆盖，跑 pr-review.sh 把结论写进卡。",
-    "review_major": "审查还有 blocker/major，修完跑增量审（--since 上一轮），结论写进卡。",
+    "review_major": "审查还有 blocker/major：只审过一轮的，修完跑增量审（--since 上一轮），结论写进卡。增量审过的不再审第三轮，由 PR 负责人决定合并还是再审。",
     "head_mismatch": "卡上的版本不是 PR 现在的 head，push-fix 刷新卡。",
     "conflicting": "PR 和主干冲突，合 main（不要 rebase）解冲突后 push-fix。",
     "high_risk": "碰了高风险文件（迁移、鉴权、部署链、用户可见文案），等总调度采纳前核对。",
@@ -67,7 +67,6 @@ REASONS = {
 }
 #: The production deploy chain (etrip and the shared docker deploy). Prefixes end in "/".
 PROD_DEPLOY = (
-    ".github/workflows/deploy-prod.yml",
     ".github/workflows/deploy.yml",
     "deploy/deploy.sh",
     "deploy/deploy-docker.sh",
@@ -87,7 +86,7 @@ HIGH_RISK = (
     ("部署链", "deploy/"),
     ("部署链", ".github/workflows/deploy"),
     ("部署链", "scripts/redeploy.sh"),
-    # The gates deploy-prod.yml runs (uses: test.yml) and check-auto-deploy.py reads by name.
+    # The workflows check-auto-deploy.py reads by name, and the suite required-ci.yml calls.
     ("部署链", ".github/workflows/test.yml"),
     ("部署链", ".github/workflows/build.yml"),
     ("部署链", ".github/workflows/required-ci.yml"),
@@ -634,7 +633,7 @@ def self_test():
         ("deploy/deploy.sh", "prod_deploy"), ("deploy/deploy-docker.sh", "prod_deploy"),
         ("deploy/docker-compose.prod.yml", "prod_deploy"), ("deploy/.env.prod.example", "prod_deploy"),
         ("deploy/compose/docker-compose.gateway.yml", "prod_deploy"),
-        (".github/workflows/deploy.yml", "prod_deploy"), (".github/workflows/deploy-prod.yml", "prod_deploy"),
+        (".github/workflows/deploy.yml", "prod_deploy"),
         ("deploy/gateway/config.yaml", "high_risk"), ("deploy/check-auto-deploy.py", "high_risk"),
         ("scripts/redeploy.sh", "high_risk"), (".github/workflows/deploy-drift.yml", "high_risk"),
         (".github/workflows/test.yml", "high_risk"), (".github/workflows/build.yml", "high_risk"),

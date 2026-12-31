@@ -2,7 +2,8 @@
   <v-list class="pa-4">
     <!-- 我发起的申请副标题 -->
     <v-list-subheader>
-      {{ t('teams.pending.myRequests') }} <span v-if="!loadingMyRequests">{{ myRequests.length }}</span>
+      {{ t('teams.pending.myRequests') }}
+      <span v-if="!loadingMyRequests"><RollingNumber :value="myRequests.length" /></span>
     </v-list-subheader>
 
     <!-- 我发起的申请 - 加载中 -->
@@ -28,49 +29,53 @@
     </div>
 
     <!-- 我发起的申请列表 -->
-    <v-list-item
-      v-for="request in myRequests"
-      :key="`request-${request.id}`"
-      rounded="lg"
-      class="mb-2 application-item"
-    >
-      <template #prepend>
-        <UserAvatar
-          kind="org"
-          :avatar="getAvatarUrl(request.team.avatarId)"
-          :name="request.team.name"
-          size="40"
-          class="mr-3"
-        />
-      </template>
-      <v-list-item-title class="d-flex align-center">
-        {{ request.team.name }}
-        <v-chip :color="getStatusColor(request.status)" size="x-small" class="ml-2" variant="tonal">
-          {{ getStatusText(request.status) }}
-        </v-chip>
-      </v-list-item-title>
-      <v-list-item-subtitle class="text-caption">
-        {{ t('teams.pending.requestedAt', { time: formatDate(request.createdAt) }) }}
-      </v-list-item-subtitle>
+    <TransitionGroup name="m-list" @before-leave="pinLeaving">
+      <v-list-item
+        v-for="request in myRequests"
+        :key="`request-${request.id}`"
+        rounded="lg"
+        class="mb-2 application-item"
+      >
+        <template #prepend>
+          <UserAvatar
+            kind="org"
+            :avatar="getAvatarUrl(request.team.avatarId)"
+            :name="request.team.name"
+            size="40"
+            class="mr-3"
+          />
+        </template>
+        <v-list-item-title class="d-flex align-center">
+          {{ request.team.name }}
+          <v-chip :color="getStatusColor(request.status)" size="x-small" class="ml-2" variant="tonal">
+            {{ getStatusText(request.status) }}
+          </v-chip>
+        </v-list-item-title>
+        <v-list-item-subtitle class="text-caption">
+          {{ t('teams.pending.requestedAt', { time: formatDate(request.createdAt) }) }}
+        </v-list-item-subtitle>
 
-      <template #append>
-        <BaseButton
-          v-if="request.status === 'PENDING'"
-          kind="ghost"
-          size="sm"
-          icon="mdi-close"
-          :aria-label="t('global.cancel')"
-          @click="emit('cancelRequest', request.id)"
-        />
-      </template>
-    </v-list-item>
+        <template #append>
+          <BaseButton
+            v-if="request.status === 'PENDING'"
+            kind="ghost"
+            size="sm"
+            icon="mdi-close"
+            :aria-label="t('global.cancel')"
+            :disabled="answering === `request-${request.id}`"
+            @click="emit('cancelRequest', request.id)"
+          />
+        </template>
+      </v-list-item>
+    </TransitionGroup>
 
     <!-- 分隔符 -->
     <v-divider v-if="myRequests.length || myInvitations.length" class="my-4"></v-divider>
 
     <!-- 收到的邀请副标题 -->
     <v-list-subheader>
-      {{ t('teams.pending.myInvitations') }} <span v-if="!loadingMyInvitations">{{ myInvitations.length }}</span>
+      {{ t('teams.pending.myInvitations') }}
+      <span v-if="!loadingMyInvitations"><RollingNumber :value="myInvitations.length" /></span>
     </v-list-subheader>
 
     <!-- 收到的邀请 - 加载中 -->
@@ -95,51 +100,55 @@
     />
 
     <!-- 收到的邀请列表 -->
-    <v-list-item
-      v-for="invitation in myInvitations"
-      :key="`invitation-${invitation.id}`"
-      rounded="lg"
-      class="mb-2 application-item"
-    >
-      <template #prepend>
-        <UserAvatar
-          kind="org"
-          :avatar="getAvatarUrl(invitation.team.avatarId)"
-          :name="invitation.team.name"
-          size="40"
-          class="mr-3"
-        />
-      </template>
-      <v-list-item-title class="d-flex align-center">
-        {{ invitation.team.name }}
-        <v-chip :color="getStatusColor(invitation.status)" size="x-small" class="ml-2" variant="tonal">
-          {{ getStatusText(invitation.status) }}
-        </v-chip>
-      </v-list-item-title>
-      <v-list-item-subtitle class="text-caption">
-        {{ t('teams.pending.invitedAt', { time: formatDate(invitation.createdAt) }) }}
-      </v-list-item-subtitle>
+    <TransitionGroup name="m-list" @before-leave="pinLeaving">
+      <v-list-item
+        v-for="invitation in myInvitations"
+        :key="`invitation-${invitation.id}`"
+        rounded="lg"
+        class="mb-2 application-item"
+      >
+        <template #prepend>
+          <UserAvatar
+            kind="org"
+            :avatar="getAvatarUrl(invitation.team.avatarId)"
+            :name="invitation.team.name"
+            size="40"
+            class="mr-3"
+          />
+        </template>
+        <v-list-item-title class="d-flex align-center">
+          {{ invitation.team.name }}
+          <v-chip :color="getStatusColor(invitation.status)" size="x-small" class="ml-2" variant="tonal">
+            {{ getStatusText(invitation.status) }}
+          </v-chip>
+        </v-list-item-title>
+        <v-list-item-subtitle class="text-caption">
+          {{ t('teams.pending.invitedAt', { time: formatDate(invitation.createdAt) }) }}
+        </v-list-item-subtitle>
 
-      <template #append>
-        <div v-if="invitation.status === 'PENDING'" class="d-flex">
-          <BaseButton
-            kind="primary"
-            size="sm"
-            icon="mdi-check"
-            :title="t('teams.pending.accept')"
-            class="mr-4"
-            @click="emit('acceptInvitation', invitation.id)"
-          />
-          <BaseButton
-            kind="danger"
-            size="sm"
-            icon="mdi-close"
-            :title="t('teams.pending.decline')"
-            @click="emit('declineInvitation', invitation.id)"
-          />
-        </div>
-      </template>
-    </v-list-item>
+        <template #append>
+          <div v-if="invitation.status === 'PENDING'" class="d-flex">
+            <BaseButton
+              kind="primary"
+              size="sm"
+              icon="mdi-check"
+              :title="t('teams.pending.accept')"
+              class="mr-4"
+              :disabled="answering === `invitation-${invitation.id}`"
+              @click="emit('acceptInvitation', invitation.id)"
+            />
+            <BaseButton
+              kind="danger"
+              size="sm"
+              icon="mdi-close"
+              :title="t('teams.pending.decline')"
+              :disabled="answering === `invitation-${invitation.id}`"
+              @click="emit('declineInvitation', invitation.id)"
+            />
+          </div>
+        </template>
+      </v-list-item>
+    </TransitionGroup>
 
     <v-divider class="my-4"></v-divider>
 
@@ -149,7 +158,7 @@
          漏了一半。 -->
     <v-list-subheader>
       {{ t('teams.pending.projectInvitations') }}
-      <span v-if="!loadingProjectInvitations">{{ projectInvitations.length }}</span>
+      <span v-if="!loadingProjectInvitations"><RollingNumber :value="projectInvitations.length" /></span>
     </v-list-subheader>
 
     <div v-if="loadingProjectInvitations" class="d-flex flex-column align-center py-4">
@@ -172,51 +181,53 @@
       <p class="text-caption text-center text-medium-emphasis">{{ t('teams.pending.noProjectInvitationsHint') }}</p>
     </div>
 
-    <v-list-item
-      v-for="invitation in projectInvitations"
-      :key="`project-invitation-${invitation.id}`"
-      rounded="lg"
-      class="mb-2 application-item"
-    >
-      <template #prepend>
-        <v-avatar size="40" class="mr-3 bg-surface-light">
-          <v-icon icon="mdi-folder-outline" color="on-surface-variant"></v-icon>
-        </v-avatar>
-      </template>
-      <v-list-item-title>{{ invitation.project_name || t('teams.pending.unnamedProject') }}</v-list-item-title>
-      <v-list-item-subtitle class="text-caption">
-        <i18n-t scope="global" keypath="teams.pending.projectInvitedBy" tag="span">
-          <template #inviter>
-            <i18n-t v-if="invitation.invited_by_assistant" scope="global" keypath="work.onBehalf.who" tag="span">
-              <template #name><UserRef :handle="invitation.inviter_handle" :project-id="null" /></template>
-            </i18n-t>
-            <UserRef v-else :handle="invitation.inviter_handle" :project-id="null" />
-          </template>
-        </i18n-t>
-      </v-list-item-subtitle>
+    <TransitionGroup name="m-list" @before-leave="pinLeaving">
+      <v-list-item
+        v-for="invitation in projectInvitations"
+        :key="`project-invitation-${invitation.id}`"
+        rounded="lg"
+        class="mb-2 application-item"
+      >
+        <template #prepend>
+          <v-avatar size="40" class="mr-3 bg-surface-light">
+            <v-icon icon="mdi-folder-outline" color="on-surface-variant"></v-icon>
+          </v-avatar>
+        </template>
+        <v-list-item-title>{{ invitation.project_name || t('teams.pending.unnamedProject') }}</v-list-item-title>
+        <v-list-item-subtitle class="text-caption">
+          <i18n-t scope="global" keypath="teams.pending.projectInvitedBy" tag="span">
+            <template #inviter>
+              <i18n-t v-if="invitation.invited_by_assistant" scope="global" keypath="work.onBehalf.who" tag="span">
+                <template #name><UserRef :handle="invitation.inviter_handle" :project-id="null" /></template>
+              </i18n-t>
+              <UserRef v-else :handle="invitation.inviter_handle" :project-id="null" />
+            </template>
+          </i18n-t>
+        </v-list-item-subtitle>
 
-      <template #append>
-        <div class="d-flex">
-          <BaseButton
-            kind="primary"
-            size="sm"
-            icon="mdi-check"
-            :title="t('teams.pending.accept')"
-            class="mr-4"
-            :disabled="answering === invitation.id"
-            @click="emit('answerProjectInvitation', invitation, true)"
-          />
-          <BaseButton
-            kind="danger"
-            size="sm"
-            icon="mdi-close"
-            :title="t('teams.pending.decline')"
-            :disabled="answering === invitation.id"
-            @click="emit('answerProjectInvitation', invitation, false)"
-          />
-        </div>
-      </template>
-    </v-list-item>
+        <template #append>
+          <div class="d-flex">
+            <BaseButton
+              kind="primary"
+              size="sm"
+              icon="mdi-check"
+              :title="t('teams.pending.accept')"
+              class="mr-4"
+              :disabled="answering === invitation.id"
+              @click="emit('answerProjectInvitation', invitation, true)"
+            />
+            <BaseButton
+              kind="danger"
+              size="sm"
+              icon="mdi-close"
+              :title="t('teams.pending.decline')"
+              :disabled="answering === invitation.id"
+              @click="emit('answerProjectInvitation', invitation, false)"
+            />
+          </div>
+        </template>
+      </v-list-item>
+    </TransitionGroup>
   </v-list>
 </template>
 
@@ -225,12 +236,14 @@ import type { ProjectInvitation } from '@/cx_types'
 import type { TeamMembershipApplication } from '@/types'
 
 import { getAvatarUrl } from '@/utils/materials'
+import { pinLeaving } from '@/utils/motion'
 
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 import BaseLoadError from '@/components/base/BaseLoadError.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 import UserRef from '@/components/common/UserRefLink.vue'
+import RollingNumber from '@/components/motion/RollingNumber.vue'
 import i18n, { t } from '@/i18n'
 
 defineProps<{
@@ -313,8 +326,8 @@ const getStatusText = (status: string) => {
 <style scoped>
 .application-item {
   transition:
-    background-color 0.2s ease,
-    border-color 0.2s ease;
+    background-color var(--dur-quick) var(--ease-standard),
+    border-color var(--dur-quick) var(--ease-standard);
   border: 1px solid transparent;
 }
 

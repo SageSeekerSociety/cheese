@@ -110,6 +110,12 @@ watch(
   { immediate: true }
 )
 
+/** 删一条模板（模板页上确认过了）。没删掉就在那一页上说一句。 */
+async function onDeleteTemplate(id: string) {
+  formError.value = ''
+  if (!(await removeTemplate(id))) formError.value = t('routines.deleteFailed')
+}
+
 /** 表单存下去。勾了「存成模板」就把这张表也收成一条 —— 存规则失败时那一条不留下，
  *  不然项目里会出现一条从没跑起来的表。模板和规则是两件事，两处各自会失败：规则
  *  存下了、模板没存上要说一句，那一条不会自己冒出来，人下次也找不到它。 */
@@ -175,6 +181,6 @@ useCommands(() => [
     @update:model-value="(open) => (open ? (formOpen = true) : closeForm())"
     @save="onSubmit"
     @update-template="(payload) => void onUpdateTemplate(payload)"
-    @delete-template="(tpl) => void removeTemplate(tpl.id)"
+    @delete-template="(tpl) => void onDeleteTemplate(tpl.id)"
   />
 </template>

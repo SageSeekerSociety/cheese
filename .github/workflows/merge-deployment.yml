@@ -6,7 +6,7 @@ name: Merge another deployment (dev box)
 # that an operator put there; nothing about it lives in the repository.
 #
 # A dry run changes nothing and needs no approval. An import or a revert waits
-# for a human approval first, the same gate deploy-prod.yml uses.
+# for a human approval first, the same gate the etrip deploy (deploy.yml) uses.
 
 on:
   workflow_dispatch:

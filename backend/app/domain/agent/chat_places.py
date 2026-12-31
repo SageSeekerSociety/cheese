@@ -23,6 +23,7 @@ from app.domain.agent.harness import harness_for
 from app.domain.agent.queries import agent_for_seat
 from app.domain.agent.room.system_prompt import place_kind
 from app.domain.agent.room_events import post_system_event
+from app.domain.agent_session.models import STARTED_CONVERSATION
 from app.domain.agent_session.models import AgentSession as _AS
 from app.domain.agent_session.services import AgentSessionService
 from app.domain.project.repositories import ProjectRepository
@@ -110,15 +111,40 @@ class ConversationPlaces:
                     # while it validates and mutates, so the two sides of
                     # a session change serialize on the row itself (FB-56 P2-1).
 
-                    await session.execute(
-                        select(_AS.id)
+                    row = await session.scalar(
+                        select(_AS)
                         .where(
                             _AS.conversation_id == place.conversation_id,
                             _AS.agent_handle == agent.handle,
                             _AS.harness == harness,
                         )
                         .with_for_update()
+                        .execution_options(populate_existing=True)
                     )
+                    location = (row.runtime_location if row else None) or {}
+                    started = location.get(STARTED_CONVERSATION)
+                    if (
+                        row is not None
+                        and location
+                        and session_id != row.resume_token
+                        and session_id != started
+                    ):
+                        # Not the runner the platform started at the session's
+                        # place: the computer it left going on with an old
+                        # conversation, or one left over from an earlier stay
+                        # replaying what it said. Until the start at a new
+                        # place has recorded its conversation, no runner's is
+                        # it. The room's conversation is the platform's to
+                        # name (`session_move`).
+                        logger.info(
+                            "session_pointer_not_the_started_runner topic=%s seat=%s"
+                            " session=%s started=%s",
+                            place.conversation_id,
+                            agent.handle,
+                            session_id,
+                            started,
+                        )
+                        return
                     self.live.dead_sessions.discard(
                         (place.conversation_id, agent.handle, session_id)
                     )

@@ -119,6 +119,40 @@ describe('服务端把正在用的登录结束了', () => {
     expect(localStorage.getItem('accessToken')).toBeNull()
   })
 
+  it('写到一半的字留给他自己：同一个人登录回来还在，换一个人就没有了', async () => {
+    const account = await signedIn()
+    const session = await import('@/lib/session')
+    const composer = await import('@/lib/composerDrafts')
+    const kept = await import('@/lib/keptDrafts')
+    const held = await import('@/lib/heldEdits')
+    const write = () => {
+      composer.saveComposerDraft('room', { draft: '写到一半', reply: null, atts: [] })
+      kept.writeDraft('note', '理由写到一半')
+      held.holdEdit('task', 'a.md', { content: '没保存的正文', version: null, base: '' })
+      held.holdChange('task', { operation: 'delete', path: 'b.md' })
+    }
+    const expire = async () => {
+      refresh.mockResolvedValue(answer(401))
+      await session.refreshSession()
+      await settle()
+    }
+    const token = jwtWithExp(Date.now() / 1000 + 900)
+
+    write()
+    await expire()
+    await account.login(token, USER as never)
+    expect(composer.loadComposerDraft('room')?.draft).toBe('写到一半')
+    expect(kept.readDraft('note')).toBe('理由写到一半')
+    expect(held.heldEdit('task', 'a.md')?.content).toBe('没保存的正文')
+
+    await expire()
+    await account.login(token, { ...USER, id: 2 } as never)
+    expect(composer.loadComposerDraft('room')).toBeNull()
+    expect(kept.readDraft('note')).toBe('')
+    expect(held.heldEdit('task', 'a.md')).toBeNull()
+    expect(held.heldChanges('task')).toEqual([])
+  })
+
   it('会话真的放下了才跳 —— 不然登录页的守卫会把这一跳弹回来', async () => {
     // `leaveSignInWhenSignedIn`：`loggedIn` 还是 true 的时候导航到登录页，它会把你
     // 送回原来的页面。人就看着红了一下又回到原地。
@@ -155,6 +189,8 @@ describe('服务端把正在用的登录结束了', () => {
     localStorage.setItem('accessToken', jwtWithExp(Date.now() / 1000 - 60))
     localStorage.setItem('user', JSON.stringify(USER))
     const { default: account } = await import('./account')
+    const kept = await import('@/lib/keptDrafts')
+    kept.writeDraft('note', '理由写到一半')
     refresh.mockResolvedValue(answer(401))
 
     await account.init()
@@ -164,5 +200,9 @@ describe('服务端把正在用的登录结束了', () => {
     expect(localStorage.getItem('accessToken')).toBeNull()
     expect(toast.error).not.toHaveBeenCalled()
     expect(replace).not.toHaveBeenCalled()
+
+    // 上次写到一半的字也留给他：同一个人登录回来还在。
+    await account.login(jwtWithExp(Date.now() / 1000 + 900), USER as never)
+    expect(kept.readDraft('note')).toBe('理由写到一半')
   })
 })

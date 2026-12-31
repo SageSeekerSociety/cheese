@@ -37,7 +37,13 @@ vi.mock('../../api', async () => {
   }
 })
 
-import { AcceptPage, chooseMore, dialogButton, stubOverlayGlobals } from './acceptHarness'
+vi.mock('@/api/invites', async (actual) => ({
+  ...(await actual<typeof import('@/api/invites')>()),
+  getMyInvites: vi.fn().mockResolvedValue({ unlocked: true }),
+}))
+vi.mock('@/me', () => ({ myHandle: () => 'alice', myId: () => null }))
+
+import { AcceptPage, chooseMore, dialogButton, moreItems, stubOverlayGlobals } from './acceptHarness'
 
 import i18n, { setLocale } from '@/i18n'
 
@@ -132,6 +138,12 @@ describe('作废一张停住的卡', () => {
     expect(voidCard).toHaveBeenCalledWith(card.id, '换到另一个房间做了')
     expect(rejectCard).not.toHaveBeenCalled()
     expect(container.textContent).not.toContain(STUCK_NOTE)
+  })
+
+  it('审阅人是别人、我又管不了这个项目时，不给作废：点了也只会被拒', async () => {
+    const { container } = await mountWith([stuckCard({ reviewer_handle: 'someone-else' })])
+    expect(container.textContent).toContain(STUCK_NOTE)
+    expect(await moreItems(container)).not.toContain('作废')
   })
 
   it('只点开不确认，什么都不发', async () => {

@@ -15,7 +15,7 @@ import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import { VApp } from 'vuetify/components'
 import * as directives from 'vuetify/directives'
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/vue'
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -89,11 +89,14 @@ function keep(row: Omit<Draft, 'id'> & { id?: number }): Draft {
 }
 /** 不为空时，建修改草稿的请求停在这里，等测试放行（量建的那一阵里人又改了什么）。 */
 let holdCreate: Promise<void> | null = null
+/** 不为空时，读这道题的修改失败，原因是它。 */
+let changesFailure: Error | null = null
 const editDraft = (taskId: number) => [...drafts.values()].find((d) => d.taskId === taskId)
 
 vi.mock('@/api/taskDrafts', () => ({
   TaskDraftsApi: {
     changes: async (taskId: number) => {
+      if (changesFailure) throw changesFailure
       const row = editDraft(taskId)
       return { draft: row ?? null, form: row?.fields ?? taskForm }
     },
@@ -157,6 +160,7 @@ vi.mock('@/components/common/Editor/TipTapEditor.vue', async () => {
 
 import TaskEdit from './Edit.vue'
 
+import DialogContainer from '@/components/common/DialogContainer.vue'
 import { askAgent, resetAgent } from '@/stores/agent'
 
 const SPACE_ID = 7
@@ -245,16 +249,16 @@ function draftOf(categoryId: number): Draft {
   }
 }
 
-async function mount() {
+async function mount({ form = true } = {}) {
   const router = makeRouter()
   await router.push(`/spaces/${SPACE_ID}/tasks/${TASK_ID}/edit`)
   await router.isReady()
   setActivePinia(createPinia())
-  const Page = defineComponent({ render: () => h(VApp, () => h(TaskEdit as Component)) })
+  const Page = defineComponent({ render: () => h(VApp, () => [h(TaskEdit as Component), h(DialogContainer)]) })
   const view = render(Page, {
     global: { plugins: [createVuetify({ components, directives }), router, i18n] },
   })
-  await waitFor(() => expect(view.container.querySelector('form')).not.toBeNull(), { timeout: 20_000 })
+  if (form) await waitFor(() => expect(view.container.querySelector('form')).not.toBeNull(), { timeout: 20_000 })
   return view
 }
 
@@ -285,6 +289,7 @@ afterEach(() => {
   nextDraftId = 61
   taskForm = {}
   holdCreate = null
+  changesFailure = null
   asked.length = 0
 })
 
@@ -341,9 +346,38 @@ describe('改题页：保存', () => {
     expect(await view.findByText(said)).toBeTruthy()
 
     await fireEvent.click(view.getByRole('button', { name: '放弃修改' }))
+    await fireEvent.click(within(await view.findByRole('dialog')).getByRole('button', { name: '放弃修改' }))
 
     await waitFor(() => expect(view.queryByRole('button', { name: '放弃修改' })).toBeNull())
     expect(view.queryByText(said)).toBeNull()
+  })
+
+  it('放弃修改先问一句：取消了，写的都还在', async () => {
+    taskDetail.mockResolvedValue({ task: task(CATEGORY_A.id) })
+    keep(draftOf(CATEGORY_A.id))
+    const view = await mount()
+
+    await fireEvent.click(view.getByRole('button', { name: '放弃修改' }))
+    await fireEvent.click(within(await view.findByRole('dialog')).getByRole('button', { name: '取消' }))
+
+    expect(editDraft(TASK_ID)).toBeTruthy()
+    expect(view.getByRole('button', { name: '放弃修改' })).toBeTruthy()
+  })
+})
+
+describe('改题页：打不开', () => {
+  it('修改没读出来：说清原因，不给空表单；重试读到了，表单照常打开', async () => {
+    taskDetail.mockResolvedValue({ task: task(CATEGORY_A.id) })
+    changesFailure = new ApiError(500, '服务暂时不可用', 'ServerError')
+    const view = await mount({ form: false })
+
+    expect(await view.findByText('服务暂时不可用')).toBeTruthy()
+    expect(view.container.querySelector('form')).toBeNull()
+
+    changesFailure = null
+    keep(draftOf(CATEGORY_A.id))
+    await fireEvent.click(view.getByRole('button', { name: '重试' }))
+    await waitFor(() => expect(view.container.querySelector('form')).not.toBeNull())
   })
 })
 

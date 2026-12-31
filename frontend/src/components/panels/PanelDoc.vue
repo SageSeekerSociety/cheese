@@ -110,6 +110,7 @@ const outsidePrompt = computed(() => {
   if (!asked) return null
   return {
     names: asked.handles.map((h) => people.names.value[h] ?? h).join(t('work.room.roster.listSeparator')),
+    count: asked.handles.length,
     membersOnly: asked.members_only,
     mayAdd: asked.may_add,
     adding: doc.mentionOutside.adding.value,
@@ -234,6 +235,7 @@ defineExpose({ pulse, highlightTurn, reviewEdits })
     :outdated="doc.outdated.value"
     :peers="doc.peers.value"
     :error-msg="doc.errorMsg.value"
+    :open-error="doc.openError.value"
     :comment-author="doc.commentAuthor"
     :send-comment="sendComment"
     :comment-outside="commentOutside"
@@ -265,6 +267,7 @@ defineExpose({ pulse, highlightTurn, reviewEdits })
     @open-topic="(id: string, block?: string) => emit('open-topic', id, block)"
     @mention-click="emit('mention-click', $event)"
     @open-file="emit('open-file', $event)"
+    @retry-open="doc.retryOpen"
     @rename="rename"
     @delete="emit('delete')"
     @move="emit('move')"

@@ -3,6 +3,8 @@
 // 四周留多少白归放它的那一格，这里只管一行长什么样。
 import type { TodoItem } from '../../cx_types'
 
+import SwapIcon from '@/components/motion/SwapIcon.vue'
+
 defineProps<{ items: TodoItem[] }>()
 
 // 三态用填充程度递进，一眼可分：空心圈 = 还没做，半填充 = 做到这里，带勾 = 做完了。
@@ -16,7 +18,7 @@ function icon(status: TodoItem['status']): string {
 <template>
   <ul class="todo-checklist">
     <li v-for="item in items" :key="item.id" class="progress-item" :class="`progress-item--${item.status}`">
-      <v-icon class="progress-item__mark" size="14">{{ icon(item.status) }}</v-icon>
+      <SwapIcon class="progress-item__mark" size="14" :icon="icon(item.status)" />
       <span>{{ item.subject }}</span>
     </li>
   </ul>
@@ -36,6 +38,7 @@ function icon(status: TodoItem['status']): string {
   color: var(--text);
   font-size: 13px;
   line-height: var(--lh-13);
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 /* 图标盒子没有文字基线，整行顶对齐，再把图标压到第一行文字的中线上。 */
 .progress-item__mark {

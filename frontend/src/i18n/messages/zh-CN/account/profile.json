@@ -1,7 +1,7 @@
 {
   "avatar": "头像",
   "avatarFailed": "头像更换失败，稍后重试",
-  "avatarHint": "JPG、PNG、WebP 或 GIF，不超过 2 MB，选好后立即生效",
+  "avatarHint": "JPG、PNG、WebP 或 GIF，选好后立即生效",
   "avatarTooLarge": "头像不能超过 2 MB",
   "avatarWrongType": "头像只能是 JPG、PNG、WebP 或 GIF 图片",
   "changeAvatar": "更换头像",

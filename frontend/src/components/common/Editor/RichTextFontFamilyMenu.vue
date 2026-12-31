@@ -15,7 +15,7 @@ const { state, open, pick } = useRichTextMenu(inject(RICH_TEXT_TOOLBAR))
       <button
         v-bind="menu"
         type="button"
-        class="rt-tb rt-tb--menu"
+        class="rt-tb rt-tb--menu pressable"
         :aria-label="label('fontFamily')"
         :title="label('fontFamily')"
         :disabled="!state.editable"

@@ -1,5 +1,7 @@
 import type { Notification } from '@/types/apiNotifications'
+import type { RenderedNotificationContent } from './NotificationRenderUtils'
 
+import { defineComponent, h, ref } from 'vue'
 import { render } from '@testing-library/vue'
 import { beforeAll, expect, it } from 'vitest'
 
@@ -52,4 +54,15 @@ it('an outcome this build does not know still reads as settled', () => {
   const view = open(notice('superseded'))
 
   expect(view.getByText('在「云端」，已办结')).toBeTruthy()
+})
+
+it('a notice about a task opens the task, not the channel it sits in', () => {
+  const about = notice()
+  about.contextMetadata.taskId = 'k1'
+  const shown = ref<{ content: RenderedNotificationContent } | null>(null)
+  render(defineComponent({ render: () => h(RenderRoomNoticeNotification, { ref: shown, notification: about }) }), {
+    global: { plugins: [i18n] },
+  })
+
+  expect(shown.value?.content.routerLink).toMatchObject({ name: 'workspace-task', params: { taskId: 'k1' } })
 })

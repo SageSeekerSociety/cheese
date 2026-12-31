@@ -10,9 +10,11 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strconv"
@@ -333,13 +335,63 @@ func Control(cfgPath, action string) error {
 	//
 	// Uninstall only AFTER the install refused, so a working unit is never
 	// removed on any path that was not already about to rewrite it.
-	if err := ksvc.Control(s, "install"); err == nil {
+	if ksvc.ChosenSystem().String() == "linux-systemd" {
+		if err := userManagerReachable(); err != nil {
+			return err
+		}
+	}
+	return reinstall(
+		func() error { return ksvc.Control(s, "install") },
+		func() error { return ksvc.Control(s, "uninstall") },
+	)
+}
+
+// reinstall installs, and when the install refuses, removes the old unit and
+// installs again. When the removal fails too, the error returned is the
+// install's: that is the one saying why the connector is not installed, and the
+// removal's own failure (often there was nothing to remove) rides along behind
+// it instead of standing in for it.
+func reinstall(install, uninstall func() error) error {
+	installErr := install()
+	if installErr == nil {
 		return nil
 	}
-	if err := ksvc.Control(s, "uninstall"); err != nil {
-		return err
+	if err := uninstall(); err != nil {
+		return fmt.Errorf("%w (removing the old unit to install again also failed: %v)", installErr, err)
 	}
-	return ksvc.Control(s, "install")
+	return install()
+}
+
+// userManagerReachable refuses an install that this account's systemd user
+// manager is not there to take. A user unit is enabled through the user
+// manager, which systemd starts with the account's first login session, so a
+// shell reached with `su` or `sudo -u` while linger is off has none and every
+// `systemctl --user` fails. kardianos keeps none of systemctl's words, so
+// without asking first the person would see only "exit status 1", after a
+// half-written unit file.
+func userManagerReachable() error {
+	out, err := exec.Command("systemctl", "--user", "show-environment").CombinedOutput()
+	if err == nil {
+		return nil
+	}
+	uid, name := serviceRunsAs()
+	said := strings.TrimSpace(string(out))
+	if said == "" {
+		said = err.Error()
+	}
+	runtimeDir := ""
+	if os.Getenv("XDG_RUNTIME_DIR") == "" {
+		runtimeDir = fmt.Sprintf("\n  export XDG_RUNTIME_DIR=/run/user/%d", uid)
+	}
+	return fmt.Errorf(
+		"cannot install the connector: %s has no running systemd user manager to "+
+			"install it into (systemctl --user said: %s).\n"+
+			"The user manager starts with a login session, and a shell opened with su "+
+			"or sudo -u has none. Either log in as %s directly (ssh or the console) and "+
+			"run this again, or keep the user manager running without a session and "+
+			"run this again from this shell:\n"+
+			"  loginctl enable-linger    # or, as an administrator: sudo loginctl enable-linger %s%s",
+		name, said, name, name, runtimeDir)
 }
 
 // RunForeground runs the host in the current process (used by `cheese run`).
@@ -359,8 +411,11 @@ func Status(cfgPath string) (string, error) {
 		return "unknown", nil
 	}
 	st, err := s.Status()
-	if err != nil {
+	if errors.Is(err, ksvc.ErrNotInstalled) {
 		return "not installed", nil
+	}
+	if err != nil {
+		return "unknown", nil
 	}
 	switch st {
 	case ksvc.StatusRunning:

@@ -39,6 +39,7 @@ import { siteStatusLabel } from '../../lib/siteStatusLabel'
 import AskFoldLine from '../ask/AskFoldLine.vue'
 import AskGroupCard from '../ask/AskGroupCard.vue'
 import LoadingSkeleton from '../common/LoadingSkeleton.vue'
+import FoldTransition from '../motion/FoldTransition.vue'
 import DeliveryActions from '../room/DeliveryActions.vue'
 import DeliveryCard from '../room/DeliveryCard.vue'
 import RoomHoverBar from '../room/RoomHoverBar.vue'
@@ -62,6 +63,8 @@ const props = defineProps<{
   askClosed?: boolean
   /** 私聊里的消息不能转为任务：不给「转为任务」。 */
   noUpgrade?: boolean
+  /** 这里此刻不能说话（没加入、已归档、已关闭）：不给「回复」。 */
+  noReply?: boolean
   /** 这是频道的主线：消息可以有支线，下面挂着支线那一行。 */
   threadable?: boolean
   /** 这条消息的支线里谁正在回复（还没有回复时）；没有人时为 null。 */
@@ -578,6 +581,7 @@ const rowLabels = computed(() =>
         :picker-open="!!barBlock && reactionPickerFor === barBlock.id"
         :editable="barEditable"
         :no-upgrade="noUpgrade"
+        :no-reply="noReply"
         :threadable="threadable"
         :processable="processable"
         :pinnable="pinnable"
@@ -636,7 +640,7 @@ const rowLabels = computed(() =>
            没有自己的盒子样式，排版和直接排在 .tl-content 里一样。 -->
       <div
         class="tl-feed"
-        :class="{ 'tl-feed--kbd': kbdNav }"
+        :class="{ 'tl-feed--kbd': kbdNav, 'tl-feed--loading': loadingHistory && !outbox.length && !typing.length }"
         data-chat-feed
         role="feed"
         :aria-label="t('work.room.chat.timelineLabel')"
@@ -674,6 +678,7 @@ const rowLabels = computed(() =>
               role="article"
               tabindex="-1"
               :aria-label="rowLabels[i]"
+              @animationend="settleRow"
               @open="emit('open-card', $event)"
             />
             <!-- Outside the main line, a task handed a version in for review is the platform's
@@ -688,6 +693,7 @@ const rowLabels = computed(() =>
               role="article"
               tabindex="-1"
               :aria-label="rowLabels[i]"
+              @animationend="settleRow"
             >
               <DeliveryCard
                 :task-id="deliveries[i]!.taskId"
@@ -736,6 +742,7 @@ const rowLabels = computed(() =>
               role="article"
               tabindex="-1"
               :aria-label="rowLabels[i]"
+              @animationend="settleRow"
             >
               <!-- 问的是别人：整组收成一行，点开才是那张卡。问到我了就照整张卡画。 -->
               <template v-if="askGroupForOthers(askGroups!.get(m.id)!)">
@@ -749,17 +756,18 @@ const rowLabels = computed(() =>
                   :viewer="viewer"
                   @toggle="toggleAskGroup(m.id)"
                 />
-                <AskGroupCard
-                  v-if="openAskGroups.has(m.id)"
-                  :blocks="askGroups!.get(m.id)!"
-                  :asker="displayName(m)"
-                  :names="refs.mentionNames"
-                  :viewer="viewer"
-                  :closed="askClosed"
-                  :busy="askGroupBusy"
-                  :failure="askGroupFailure"
-                  @submit="(payload) => emit('ask-group-submit', payload.questionId, payload.answers)"
-                />
+                <FoldTransition :open="openAskGroups.has(m.id)">
+                  <AskGroupCard
+                    :blocks="askGroups!.get(m.id)!"
+                    :asker="displayName(m)"
+                    :names="refs.mentionNames"
+                    :viewer="viewer"
+                    :closed="askClosed"
+                    :busy="askGroupBusy"
+                    :failure="askGroupFailure"
+                    @submit="(payload) => emit('ask-group-submit', payload.questionId, payload.answers)"
+                  />
+                </FoldTransition>
               </template>
               <AskGroupCard
                 v-else
@@ -1014,6 +1022,7 @@ const rowLabels = computed(() =>
   border-radius: var(--radius-lg);
   background: var(--surface);
   cursor: pointer;
+  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 .chat-start__card:hover {
   background: var(--fill);
@@ -1030,7 +1039,6 @@ const rowLabels = computed(() =>
      reply bar) below the pane edge, clipped. */
   min-height: 0;
 }
-/* 骨架到货时淡出。离场时它脱离文档流，下面已经排好的真行不会被它推一下。 */
 /* 支线那一行和消息正文对齐：行的左内边距 16 + 头像 28 + 间距 10。 */
 .tl-thread {
   margin-left: 54px;
@@ -1118,6 +1126,15 @@ const rowLabels = computed(() =>
   .tl-content {
     max-width: var(--page-w);
   }
+}
+/* 骨架到货时淡出，真的那几行同时淡入。离场时骨架脱离文档流，下面已经排好的真行不会被它
+   推一下；历史还在补的那一会儿真行先不露面，不和骨架叠在一屏里。 */
+.tl-feed {
+  transition: opacity var(--dur-base) var(--ease-out);
+}
+.tl-feed--loading {
+  opacity: 0;
+  transition: none;
 }
 .tl-skel-leave-active {
   position: absolute;

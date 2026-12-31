@@ -3,7 +3,7 @@
 读一条活的检出目录里的文件，要过 ``app.domain.agent.execution``（`forge_files.py`
 的 ``live()``）。`repository` 在第 3 层，`agent` 在第 5 层，够不着
 （`docs/manual/dev/architecture.md` 的层表），所以本包只写下自己要的那一次调用 ——
-和 `memory/ports.py` 的 `ExecutorCall`、`webhook/ports.py` 的 `Poster` 同一条规矩。
+和 `memory/ports.py` 的 `Announce`、`webhook/ports.py` 的 `Poster` 同一条规矩。
 
 问托管方「这个提交交付过没有」（`CompareStatus`）要过一个客户端，客户端住在第 4
 层，本包同样够不着；实现是 `review.forge_clients.compare_status`，由组装那条路由的

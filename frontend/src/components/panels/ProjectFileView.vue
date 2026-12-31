@@ -78,65 +78,73 @@ const { mdAndUp } = useDisplay()
         {{ t('work.library.projectFiles.openInLibrary') }}
       </BaseButton>
     </div>
-    <div v-if="props.loading" class="d-flex justify-center py-8">
-      <v-progress-circular indeterminate color="primary" size="28" />
-    </div>
-    <v-alert v-else-if="props.error" type="error" density="compact" class="ma-4">{{ props.error }}</v-alert>
-    <div v-else-if="props.missing" class="project-file__missing" data-testid="project-file-missing">
-      <p class="t-body">{{ t('work.room.projectFile.missing') }}</p>
-      <button
-        v-for="task in props.tasks"
-        :key="task.id"
-        type="button"
-        class="project-file__task"
-        @click="emit('open-task', task.id)"
-      >
-        <v-icon size="16">mdi-arrow-right</v-icon>
-        <span>{{ t('work.room.projectFile.inTask', { title: taskTitle(task) }) }}</span>
-      </button>
-    </div>
-    <div v-else-if="props.isDocument" class="project-file__body">
-      <div v-if="props.docLoading && !props.docBytes" class="file-blob">
-        <v-progress-circular indeterminate color="primary" size="24" />
+    <Transition name="m-reveal">
+      <div v-if="props.loading" class="d-flex justify-center py-8">
+        <v-progress-circular indeterminate color="primary" size="28" />
       </div>
-      <div v-else-if="(props.docRendererMissing || props.docError) && !props.docBytes" class="file-blob">
-        <v-icon size="30" class="c-faint mb-2">mdi-file-alert-outline</v-icon>
-        <div class="file-blob__title">
-          {{
-            props.docRendererMissing ? t('work.room.changes.docPreviewDisabled') : t('work.room.changes.cantDisplay')
-          }}
-        </div>
+      <v-alert v-else-if="props.error" type="error" density="compact" class="ma-4">{{ props.error }}</v-alert>
+      <div v-else-if="props.missing" class="project-file__missing" data-testid="project-file-missing">
+        <p class="t-body">{{ t('work.room.projectFile.missing') }}</p>
+        <button
+          v-for="task in props.tasks"
+          :key="task.id"
+          type="button"
+          class="project-file__task"
+          @click="emit('open-task', task.id)"
+        >
+          <v-icon size="16">mdi-arrow-right</v-icon>
+          <span>{{ t('work.room.projectFile.inTask', { title: taskTitle(task) }) }}</span>
+        </button>
+      </div>
+      <div v-else-if="props.isDocument" class="project-file__body">
+        <Transition name="m-reveal">
+          <div v-if="props.docLoading && !props.docBytes" class="file-blob">
+            <v-progress-circular indeterminate color="primary" size="24" />
+          </div>
+          <div v-else-if="(props.docRendererMissing || props.docError) && !props.docBytes" class="file-blob">
+            <v-icon size="30" class="c-faint mb-2">mdi-file-alert-outline</v-icon>
+            <div class="file-blob__title">
+              {{
+                props.docRendererMissing
+                  ? t('work.room.changes.docPreviewDisabled')
+                  : t('work.room.changes.cantDisplay')
+              }}
+            </div>
+            <BaseButton kind="secondary" size="sm" class="mt-3" @click="emit('download')">
+              {{ t('work.room.changes.downloadOriginal') }}
+            </BaseButton>
+          </div>
+          <PreviewPages v-else-if="props.documentType?.view === 'pages'" :data="props.docBytes" />
+          <PreviewSheet v-else :data="props.docBytes" :kind="props.documentType?.sheet ?? 'workbook'" />
+        </Transition>
+      </div>
+      <div v-else-if="props.isImage && props.imageError" class="file-blob">
+        <v-icon size="30" class="c-faint mb-2">mdi-image-broken-variant</v-icon>
+        <div class="file-blob__title">{{ t('work.room.changes.cantDisplay') }}</div>
+        <div class="file-blob__note">{{ props.path }} · {{ props.imageError }}</div>
         <BaseButton kind="secondary" size="sm" class="mt-3" @click="emit('download')">
           {{ t('work.room.changes.downloadOriginal') }}
         </BaseButton>
       </div>
-      <PreviewPages v-else-if="props.documentType?.view === 'pages'" :data="props.docBytes" />
-      <PreviewSheet v-else :data="props.docBytes" :kind="props.documentType?.sheet ?? 'workbook'" />
-    </div>
-    <div v-else-if="props.isImage && props.imageError" class="file-blob">
-      <v-icon size="30" class="c-faint mb-2">mdi-image-broken-variant</v-icon>
-      <div class="file-blob__title">{{ t('work.room.changes.cantDisplay') }}</div>
-      <div class="file-blob__note">{{ props.path }} · {{ props.imageError }}</div>
-      <BaseButton kind="secondary" size="sm" class="mt-3" @click="emit('download')">
-        {{ t('work.room.changes.downloadOriginal') }}
-      </BaseButton>
-    </div>
-    <div v-else-if="props.isImage" class="project-file__image">
-      <img v-if="props.imageSrc" :src="props.imageSrc" :alt="props.path" />
-    </div>
-    <div v-else-if="props.binary || props.tooLarge" class="file-blob">
-      <v-icon size="30" class="c-faint mb-2">{{ props.tooLarge ? 'mdi-weight' : 'mdi-file-code-outline' }}</v-icon>
-      <div class="file-blob__title">
-        {{ props.tooLarge ? t('work.room.changes.tooLarge') : t('work.room.changes.binary') }}
+      <div v-else-if="props.isImage" class="project-file__image">
+        <Transition name="m-fade">
+          <img v-if="props.imageSrc" :src="props.imageSrc" :alt="props.path" />
+        </Transition>
       </div>
-      <div class="file-blob__note">{{ props.path }} · {{ fmtBytes(props.bytes) }}</div>
-      <BaseButton kind="secondary" size="sm" class="mt-3" @click="emit('download')">
-        {{ t('work.room.changes.downloadOriginal') }}
-      </BaseButton>
-    </div>
-    <div v-else class="project-file__body">
-      <CodeEditor :model-value="props.content" :filename="props.path" :lines="props.lines" readonly />
-    </div>
+      <div v-else-if="props.binary || props.tooLarge" class="file-blob">
+        <v-icon size="30" class="c-faint mb-2">{{ props.tooLarge ? 'mdi-weight' : 'mdi-file-code-outline' }}</v-icon>
+        <div class="file-blob__title">
+          {{ props.tooLarge ? t('work.room.changes.tooLarge') : t('work.room.changes.binary') }}
+        </div>
+        <div class="file-blob__note">{{ props.path }} · {{ fmtBytes(props.bytes) }}</div>
+        <BaseButton kind="secondary" size="sm" class="mt-3" @click="emit('download')">
+          {{ t('work.room.changes.downloadOriginal') }}
+        </BaseButton>
+      </div>
+      <div v-else class="project-file__body">
+        <CodeEditor :model-value="props.content" :filename="props.path" :lines="props.lines" readonly />
+      </div>
+    </Transition>
   </div>
 </template>
 

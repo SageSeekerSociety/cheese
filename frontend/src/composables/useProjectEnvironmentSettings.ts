@@ -148,10 +148,11 @@ export function useProjectEnvironmentSettings(projectId: () => string, options: 
     return result !== undefined
   }
 
-  async function apply(latest: boolean) {
+  async function apply(latest: boolean, draft?: EnvironmentConfigDraft) {
     const room = selectedRoom.value
     const current = generation
     if (!room) return
+    if (draft && (!(await save(draft)) || current !== generation)) return
     await runApply(async () => {
       await applyRoomEnvironment(projectId(), room, latest)
       if (current === generation) await refreshStatus()

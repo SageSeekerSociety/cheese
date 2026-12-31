@@ -179,6 +179,27 @@ describe('一列消息只是一个 Tab 停靠点', () => {
     expect(tabStops().filter((el) => pane.contains(el))).toEqual([row('a3')])
   })
 
+  it('更早一页拼进来之后，那一页的按钮也不进 Tab 序列，停靠的还是原来那一条', async () => {
+    let arrive!: () => void
+    const older = new Promise((resolve) => {
+      arrive = () => resolve({ data: [message('a0', 0), message('a1', 1)], total: 4, has_more: false, oldest_id: 'a0' })
+    })
+    const newest = { data: [message('a2', 2), message('a3', 3)], total: 4, has_more: true, oldest_id: 'a2' }
+    listBlocks.mockImplementation((_id: string, opts?: { before?: string }) =>
+      opts?.before ? older : Promise.resolve(newest)
+    )
+    const { pane, row, before } = await mount()
+    before.focus()
+    press('Tab')
+    press('ArrowUp')
+    before.focus()
+    expect(row('a0')).toBeNull()
+    arrive()
+    await flush()
+    expect(row('a0')).not.toBeNull()
+    expect(tabStops().filter((el) => pane.contains(el))).toEqual([row('a2')])
+  })
+
   it('再 Tab 进来，停在上次离开时的那一条上', async () => {
     const { row, composer } = await mount()
     composer().focus()

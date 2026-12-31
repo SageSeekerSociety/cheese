@@ -34,6 +34,8 @@ vi.mock('@/api', async () => {
 
 import FeedbackDetailPage from './FeedbackDetailPage.vue'
 
+import { clearKeptDrafts } from '@/lib/keptDrafts'
+
 // 一条没有任何评论的反馈：这一组用例只关心那个框，评论列表空着就行。
 const DETAIL = {
   id: 'fb-1',
@@ -96,6 +98,7 @@ async function settled(baseElement: Element) {
 }
 
 beforeEach(() => {
+  clearKeptDrafts()
   getFeedback.mockReset()
   createFeedbackComment.mockReset()
   getFeedback.mockResolvedValue(DETAIL)
@@ -150,6 +153,20 @@ describe('详情页的评论框', () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(box()).toBeTruthy()
     expect(box()!.value).toBe('我还想接着说两句')
+  })
+
+  it('写到一半离开再回来：框直接开着，字还在', async () => {
+    const first = await mountPage()
+    const { toggle, box } = await settled(first.baseElement)
+    await fireEvent.click(toggle)
+    await waitFor(() => expect(box()).toBeTruthy())
+    await fireEvent.update(box()!, '写到一半')
+    first.unmount()
+
+    const { baseElement } = await mountPage()
+    await waitFor(() => {
+      expect(baseElement.querySelector<HTMLTextAreaElement>('.fb-composer textarea')?.value).toBe('写到一半')
+    })
   })
 
   it('发表成功之后收回去，焦点回到收起态那条按钮上', async () => {

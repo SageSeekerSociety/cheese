@@ -2656,6 +2656,53 @@ def test_every_face_the_detail_draws_is_resolved_the_same_way(client, as_admin):
     assert listed[0]["author_avatar_id"] == ids[REPORTER]
 
 
+def test_people_on_a_report_are_named_by_what_they_are_called(client, as_admin):
+    """反馈里写出来的人都带着昵称：提的人、评论的人、被回的人、写备注的人、推进的人。
+
+    用户名是登录用的，别处都不拿它称呼人；反馈里也一样。
+    """
+    _seed_profiles(client, {REPORTER: "default", ADMIN: "default"})
+    fid = _report(client, REPORTER, title="称呼")["id"]
+    reporter, admin = session_auth_headers(REPORTER), session_auth_headers(ADMIN)
+    first = client.post(
+        f"/feedback/{fid}/comments", json={"body": "补一句"}, headers=reporter
+    ).json()["data"]
+    assert first["author_name"] == REPORTER.upper()
+    reply = client.post(
+        f"/feedback/{fid}/comments",
+        json={"body": "收到", "parent_id": first["id"]},
+        headers=admin,
+    ).json()["data"]
+    nested = client.post(
+        f"/feedback/{fid}/comments",
+        json={"body": "谢谢", "parent_id": reply["id"]},
+        headers=reporter,
+    ).json()["data"]
+    assert nested["reply_to_name"] == ADMIN.upper()
+    client.post(f"/admin/feedback/{fid}/notes", json={"body": "备注"}, headers=admin)
+    client.patch(
+        f"/admin/feedback/{fid}", json={"assignee_handle": ADMIN}, headers=admin
+    )
+
+    detail = client.get(f"/admin/feedback/{fid}", headers=admin).json()["data"]
+    assert detail["author_name"] == REPORTER.upper()
+    assert detail["assignee_name"] == ADMIN.upper()
+    assert detail["notes"][0]["author_name"] == ADMIN.upper()
+    assert {step["by_name"] for step in detail["timeline"] if step["by_handle"]} <= {
+        REPORTER.upper(),
+        ADMIN.upper(),
+    }
+    for path, headers in (("/feedback", reporter), ("/admin/feedback", admin)):
+        card = client.get(path, headers=headers).json()["data"]["data"][0]
+        assert card["author_name"] == REPORTER.upper()
+
+
+def test_a_reporter_without_an_account_is_named_by_handle(client, as_admin):
+    """账号不在了（或从来没有档案）也得有个能叫的名字，不能是空的。"""
+    row = _report(client, REPORTER, title="没有档案的人")
+    assert row["author_name"] == REPORTER
+
+
 def test_a_search_reaches_the_body_and_the_author(client, as_admin):
     """搜索匹配的四列是**标题 + 摘要 + 正文 + 作者**，两个列表共用这一个判据。
 

@@ -25,6 +25,7 @@
   "cancel": "取消",
   "draft": {
     "discard": "丢弃草稿",
+    "discarded": "已丢弃草稿",
     "restored": "已恢复上次没写完的草稿"
   },
   "field": {

@@ -1,8 +1,9 @@
 {
   "applied": "Application sent — waiting for the publisher to approve it",
   "claimFailed": "Couldn't apply to this task",
+  "leave": "Leave",
   "leaveConfirm": "Leave this challenge?",
-  "leaveConfirmTitle": "Confirm withdrawal",
+  "leaveConfirmTitle": "Leave this task?",
   "leaveFailed": "Couldn't leave the challenge",
   "leaveTeamConfirm": "Withdraw team \"{name}\" from this challenge?",
   "left": "You left the challenge",

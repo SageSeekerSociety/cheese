@@ -65,8 +65,8 @@ def session_system_prompt(
             # 的会话有它；别的骨架读到这一段只会 `cd` 到不存在的目录。
             working_directory=harness == CLAUDE_CODE,
             has_doc=has_doc,
-            # 记忆那一段跟着这一轮跑的骨架走：写下来的文件同步不回平台的骨架，
-            # 读到它只会以为自己在写项目记忆。
+            # 记忆那一段跟着这一轮跑的骨架走：手里没有记忆工具的骨架读到它，
+            # 只会去找一个它没有的工具。
             memory_synced=keeps_memory(harness),
             name=name,
             role=role,
@@ -78,24 +78,20 @@ def session_system_prompt(
 
 
 #: What a session that holds fewer tools reads them from (`sandbox/cheese`
-#: `TOOLS_ENV`, Claude Code's launch for its own tools), and where one that
-#: writes only its memory is told so (`proxy.js`).
+#: `TOOLS_ENV`, Claude Code's launch for its own tools).
 TOOLS_ENV = "CHEESE_TOOLS"
-WRITES_ENV = "CHEESE_WRITES"
 
 
 def session_env(kind: Kind) -> dict[str, str]:
     """The launch's environment a session of ``kind`` differs by: the tools
-    it holds when it holds fewer, where it may write, and how a person's
-    message to it is answered. Part of the launch, so a session started
+    it holds when it holds fewer, and how a person's message to it is
+    answered. Part of the launch, so a session started
     before its kind's profile changed is replaced at the next boundary. A
     kind that holds the defaults adds nothing."""
     p = PROFILES[kind]
     env: dict[str, str] = {}
     if p.narrowed:
         env[TOOLS_ENV] = json.dumps(sorted(p.tools))
-    if p.writes is not None:
-        env[WRITES_ENV] = p.writes
     if tuple(p.reply_tools) != tuple(REPLY_TOOLS):
         env[REPLY_TOOLS_ENV] = ",".join(p.reply_tools)
     if not p.reply_held:

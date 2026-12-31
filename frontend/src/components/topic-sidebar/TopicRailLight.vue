@@ -34,6 +34,11 @@ defineProps<{ light: RowLight; label?: string }>()
   width: 8px;
   height: 8px;
   border-radius: var(--radius-pill);
+  /* 换了一盏：同一个点变色，不是灭了再亮。opacity 是进出用的（m-fade）。 */
+  transition:
+    background-color var(--dur-base) var(--ease-standard),
+    box-shadow var(--dur-base) var(--ease-standard),
+    opacity var(--dur-base) var(--ease-out);
 }
 /* 蓝：这条活归我。红黄绿说的是「这条现在怎么了」，蓝说的是「这条归谁」——所以它
    自己一个色相，不借红黄绿里的任何一个，也不和任务行右边别的蓝（链接、选中态）

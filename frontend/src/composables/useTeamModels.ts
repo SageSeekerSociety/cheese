@@ -3,6 +3,8 @@ import type { AccountConnection, ModelConnection } from '@/types/modelConnection
 
 import { computed, inject, onMounted, ref, watch } from 'vue'
 
+import { useSaveState } from '@/composables/useSaveState'
+
 import {
   addAccountConnection,
   checkAccountConnection,
@@ -75,6 +77,17 @@ export function useTeamModels() {
     }
   }
 
+  // 「保存模型」就在那份连接旁边说存好了没有。它不算表单，开着的表单不跟着关。
+  const modelsSave = useSaveState()
+  const modelsFor = ref('')
+  async function setModels(id: string, models: string[], onDevice: boolean) {
+    if (modelsSave.saving.value) return
+    modelsSave.reset()
+    modelsFor.value = id
+    await modelsSave.run(() => setConnectionModels(teamId.value, id, models, onDevice))
+    await load()
+  }
+
   async function login() {
     await act('login', async () => {
       const result = await startTeamClaudeLogin(teamId.value)
@@ -114,8 +127,20 @@ export function useTeamModels() {
     saved,
     loginCommand,
     login,
-    recheck: (id: string) => act(`${id}:check`, () => checkModelConnection(teamId.value, id)),
-    revoke: (id: string) => act(`${id}:revoke`, () => revokeModelConnection(teamId.value, id)),
+    recheck: (id: string) =>
+      act(`${id}:check`, async () => {
+        const before = connections.value.find((c) => c.id === id)?.checked_at
+        const after = await checkModelConnection(teamId.value, id)
+        // 电脑没答上来时，服务端回的是它上次说的那份：检查时间没动，就不算检查过。
+        if (after && !after.logged_in) toast.error(t('account.modelConnections.checkSignedOut'))
+        else if (!after || after.checked_at === before) toast.error(t('account.modelConnections.checkNoAnswer'))
+        else toast.success(t('account.modelConnections.checked'))
+      }),
+    revoke: (id: string) =>
+      act(`${id}:revoke`, async () => {
+        await revokeModelConnection(teamId.value, id)
+        toast.success(t('account.modelConnections.removed'))
+      }),
     addHeld: (input: AccountConnectionInput) => act('add', () => addAccountConnection(teamId.value, input)),
     checkHeld: (id: string) =>
       act(`${id}:check`, async () => {
@@ -124,11 +149,22 @@ export function useTeamModels() {
         else toast.success(t('account.modelConnections.checked'))
       }),
     renameHeld: (id: string, name: string) =>
-      act(`${id}:rename`, () => renameAccountConnection(teamId.value, id, name)),
+      act(`${id}:rename`, async () => {
+        await renameAccountConnection(teamId.value, id, name)
+        toast.success(t('account.modelConnections.renamed'))
+      }),
     renameDevice: (id: string, name: string) =>
-      act(`${id}:rename`, () => renameModelConnection(teamId.value, id, name)),
+      act(`${id}:rename`, async () => {
+        await renameModelConnection(teamId.value, id, name)
+        toast.success(t('account.modelConnections.renamed'))
+      }),
     removeHeld: (id: string) => act(`${id}:revoke`, () => removeAccountConnection(teamId.value, id)),
-    setModels: (id: string, models: string[], onDevice: boolean) =>
-      act(`${id}:models`, () => setConnectionModels(teamId.value, id, models, onDevice)),
+    setModels,
+    modelsSave: computed(() => ({
+      id: modelsFor.value,
+      saving: modelsSave.saving.value,
+      saved: modelsSave.saved.value,
+      error: modelsSave.error.value,
+    })),
   }
 }

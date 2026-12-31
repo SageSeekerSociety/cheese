@@ -14,8 +14,9 @@ const updateCategory = vi.fn()
 const createCategory = vi.fn()
 const fetchCategories = vi.fn()
 
+const archiveCategory = vi.fn()
 vi.mock('@/composables/useSpaceData', () => ({
-  useSpaceData: () => ({ updateCategory, createCategory, fetchCategories }),
+  useSpaceData: () => ({ updateCategory, createCategory, fetchCategories, archiveCategory }),
 }))
 
 const listAgentTypes = vi.fn()
@@ -144,5 +145,29 @@ describe('项目集设置：默认队友', () => {
 
     const [, data] = updateCategory.mock.calls[0] as [number, Record<string, unknown>]
     expect(data.defaultRole).toBe('')
+  })
+})
+
+describe('项目集的顺序和归档', () => {
+  it('编辑时看得到现在的顺序，改了就存改过的', async () => {
+    const view = mount([category({ displayOrder: 4 })])
+    await fireEvent.click(view.getByLabelText('编辑分类'))
+    const order = (await view.findByLabelText('显示顺序')) as HTMLInputElement
+    expect(order.value).toBe('4')
+
+    await fireEvent.update(order, '2')
+    await fireEvent.click(view.getByRole('button', { name: '确认' }))
+
+    await waitFor(() => expect(updateCategory).toHaveBeenCalledWith(5, expect.objectContaining({ displayOrder: 2 })))
+  })
+
+  // 归档收得回来（提示里有「撤销」），不拦着问。
+  it('归档一点就归档', async () => {
+    archiveCategory.mockResolvedValue(undefined)
+    const view = mount([category(), category({ id: 6, name: '进阶题' })])
+    await fireEvent.click(view.getAllByLabelText('更多操作')[1])
+    await fireEvent.click(await view.findByText('归档分类'))
+
+    await waitFor(() => expect(archiveCategory).toHaveBeenCalledWith(6))
   })
 })

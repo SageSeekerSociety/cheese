@@ -135,6 +135,7 @@ onBeforeUnmount(() => {
   height: 100%;
   object-fit: cover;
   opacity: 0;
+  transition: opacity var(--dur-base) var(--ease-out);
 }
 .doc-thumb__page--ready {
   opacity: 1;

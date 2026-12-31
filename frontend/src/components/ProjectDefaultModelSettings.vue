@@ -10,6 +10,8 @@ import type { ProjectDefaultModel } from '@/api'
 
 import { computed, ref, watch } from 'vue'
 
+import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+
 import { t } from '../i18n'
 import { modelChoiceProps, withSaved } from '../lib/modelChoices'
 
@@ -72,14 +74,16 @@ const dirty = computed(() => {
   if (!props.state) return false
   return draft.value !== undefined && draft.value !== (props.state.model ?? null)
 })
+useUnsavedChanges(() => dirty.value)
 
 function save() {
   emit('save', selected.value)
 }
 
-/** 改回自动：清掉项目主模型（发出去的是 null）。 */
+/** 改回自动：清掉项目主模型（发出去的是 null），按下去就生效。 */
 function resetToAutomatic() {
   draft.value = null
+  save()
 }
 </script>
 

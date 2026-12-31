@@ -33,6 +33,7 @@ vi.mock('@/api', async () => {
   const actual = await vi.importActual<typeof import('@/api')>('@/api')
   return {
     ...actual,
+    getAppVersion: () => Promise.resolve({ sha: '3f2a91c0', short: '3f2a91c', badge: false }),
     listFeedback: (...a: unknown[]) => listFeedback(...a),
     listMyFeedback: (...a: unknown[]) => listMyFeedback(...a),
     listAdminFeedback: (...a: unknown[]) => listAdminFeedback(...a),

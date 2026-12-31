@@ -24,7 +24,7 @@
           :statuses="progress?.mine?.stages"
           selectable
           :current="stage"
-          @select="stage = $event"
+          @select="pickedStage = $event"
         />
 
         <v-alert v-if="!taskData?.submittable" type="warning" class="mb-6" variant="tonal">
@@ -49,7 +49,11 @@
             <div class="mt-2">
               <BaseButton
                 kind="secondary"
-                :to="{ name: routeNames.submissions, params: { spaceId: taskData.space?.id, taskId: taskData.id } }"
+                :to="{
+                  name: routeNames.submissions,
+                  params: { spaceId: taskData.space?.id, taskId: taskData.id },
+                  query: listQuery,
+                }"
                 >{{ t('tasks.submit.viewMine') }}</BaseButton
               >
             </div>
@@ -117,45 +121,42 @@
                   }}</v-chip>
                 </div>
 
-                <v-fade-transition>
-                  <div>
-                    <template v-if="entry.type === 'TEXT'">
-                      <v-textarea
-                        v-model="submissionContent[index].contentText"
-                        autocomplete="off"
-                        :label="entry.prompt"
-                        :placeholder="t('tasks.submit.enterPlaceholder', { prompt: entry.prompt })"
-                        variant="outlined"
-                        :rules="[(v) => !!v || t('tasks.submit.required')]"
-                        hide-details="auto"
-                        class="submission-input"
-                      ></v-textarea>
-                    </template>
+                <div>
+                  <template v-if="entry.type === 'TEXT'">
+                    <v-textarea
+                      v-model="submissionContent[index].contentText"
+                      autocomplete="off"
+                      :label="entry.prompt"
+                      :placeholder="t('tasks.submit.enterPlaceholder', { prompt: entry.prompt })"
+                      variant="outlined"
+                      :rules="[(v) => !!v || t('tasks.submit.required')]"
+                      hide-details="auto"
+                      @update:model-value="writeDraft(answerKey(index), $event ?? '')"
+                    ></v-textarea>
+                  </template>
 
-                    <template v-else-if="entry.type === 'FILE'">
-                      <v-file-input
-                        v-model="submissionContent[index].contentAttachment"
-                        :label="entry.prompt"
-                        :placeholder="t('tasks.submit.uploadPlaceholder', { prompt: entry.prompt })"
-                        variant="outlined"
-                        :rules="[(v) => !!v || t('tasks.submit.required')]"
-                        hide-details="auto"
-                        prepend-icon=""
-                        class="submission-input"
-                      >
-                        <template #prepend>
-                          <v-icon color="primary" class="mr-2">mdi-paperclip</v-icon>
-                        </template>
-                        <template #selection="{ fileNames }">
-                          <v-chip color="primary" variant="outlined" label class="mt-1">
-                            <v-icon start>mdi-file</v-icon>
-                            {{ fileNames[0] }}
-                          </v-chip>
-                        </template>
-                      </v-file-input>
-                    </template>
-                  </div>
-                </v-fade-transition>
+                  <template v-else-if="entry.type === 'FILE'">
+                    <v-file-input
+                      v-model="submissionContent[index].contentAttachment"
+                      :label="entry.prompt"
+                      :placeholder="t('tasks.submit.uploadPlaceholder', { prompt: entry.prompt })"
+                      variant="outlined"
+                      :rules="[(v) => !!v || t('tasks.submit.required')]"
+                      hide-details="auto"
+                      prepend-icon=""
+                    >
+                      <template #prepend>
+                        <v-icon color="primary" class="mr-2">mdi-paperclip</v-icon>
+                      </template>
+                      <template #selection="{ fileNames }">
+                        <v-chip color="primary" variant="outlined" label class="mt-1">
+                          <v-icon start>mdi-file</v-icon>
+                          {{ fileNames[0] }}
+                        </v-chip>
+                      </template>
+                    </v-file-input>
+                  </template>
+                </div>
               </div>
             </template>
 
@@ -259,11 +260,14 @@
 <script setup lang="ts">
 import type { Task, TaskCodeVersion, TaskProgress } from '@/types'
 import type { TaskParticipationIdentity, TaskParticipationInfo } from '@/types/taskBoard'
+import type { ListQuery } from '@/views/spaces/detail/taskListFilters'
 
 import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { throttle } from 'lodash-es'
+
+import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 
 import { AttachmentsApi } from '@/api/attachments'
 import { TaskBoardApi } from '@/api/taskBoard'
@@ -272,6 +276,7 @@ import { DIALOG_WIDTH } from '@/components/base/dialogSize'
 import TaskCodeVersionCard from '@/components/tasks/TaskCodeVersionCard.vue'
 import TaskSelfTestCard from '@/components/tasks/TaskSelfTestCard.vue'
 import TaskStageTimeline from '@/components/tasks/TaskStageTimeline.vue'
+import { readDraft, writeDraft } from '@/lib/keptDrafts'
 import { TASK_ROUTE_NAMES } from '@/lib/spaceRouteNames'
 import { settledStage } from '@/lib/taskStages'
 import { toast } from '@/lib/toast'
@@ -291,23 +296,24 @@ const props = defineProps<{
   participationInfo?: TaskParticipationInfo
   /** 每个阶段上的进度，题目页取的那一份。 */
   progress?: TaskProgress | null
+  /** 从题目列表带过来的筛选（路由给的），去别的页接着带。 */
+  listQuery?: ListQuery
 }>()
 
 // 分了阶段的题：这一版交的是哪个阶段。默认第一个还没通过、也还没截止的阶段。
 const stages = computed(() => props.taskData?.stages ?? [])
-const stage = ref(0)
+/** 自己在时间轴上点的那个阶段。题目和进度会在背后重读，重读不能把人挪走。 */
+const pickedStage = ref<number | null>(null)
 const isPastDue = (index: number) => {
   const due = stages.value[index]?.dueAt
   return due != null && due < Date.now()
 }
-watch(
-  () => [stages.value.length, props.progress?.mine?.stages] as const,
-  ([, mine]) => {
-    const open = stages.value.findIndex((_, i) => mine?.[i] !== 'PASSED' && !isPastDue(i))
-    stage.value = open >= 0 ? open : 0
-  },
-  { immediate: true }
-)
+const stage = computed(() => {
+  if (pickedStage.value !== null && pickedStage.value < stages.value.length) return pickedStage.value
+  const mine = props.progress?.mine?.stages
+  const open = stages.value.findIndex((_, i) => mine?.[i] !== 'PASSED' && !isPastDue(i))
+  return open >= 0 ? open : 0
+})
 /** 这个阶段过了截止：不再收新的一版（服务端也这样拒）。 */
 const stagePastDue = computed(() => stages.value.length > 0 && isPastDue(stage.value))
 
@@ -398,20 +404,30 @@ const canSubmit = computed(() => {
   return props.taskData?.submittable && hasValidIdentity.value && !reachedSubmissionLimit.value && !stagePastDue.value
 })
 
-// 提交数据：这个阶段的那几项（不分阶段时就是全部）。换了阶段，填的内容重新开始。
+// 提交数据：这个阶段的那几项（不分阶段时就是全部）。写的字按题目、阶段、哪一项留着，离开、
+// 刷新都还在；选的文件浏览器不让留，离开前问一句。
 const submissionSchema = computed(() =>
   (props.taskData?.submissionSchema || []).filter(
     (entry) => settledStage(stages.value, entry.stage) === (stages.value[stage.value]?.id ?? null)
   )
 )
 const submissionContent = ref<{ contentText?: string; contentAttachment?: File }[]>([])
+const answerKey = (index: number) =>
+  ['task-answer', props.taskData?.id, stageId.value ?? '', index, submissionSchema.value[index]?.prompt].join(':')
+// 题目重读一次会换一份新的对象；要交的几项没变，填了的就不动。
 watch(
-  submissionSchema,
-  (schema) => {
-    submissionContent.value = schema.map(() => ({ contentText: '', contentAttachment: undefined }))
+  () => JSON.stringify([props.taskData?.id, stageId.value, submissionSchema.value]),
+  () => {
+    submissionContent.value = submissionSchema.value.map((entry, index) => ({
+      contentText: entry.type === 'TEXT' ? readDraft(answerKey(index)) : '',
+      contentAttachment: undefined,
+    }))
   },
   { immediate: true }
 )
+const handedIn = ref(false)
+const hasFiles = computed(() => submissionContent.value.some((item) => item.contentAttachment))
+useUnsavedChanges(() => hasFiles.value && !handedIn.value)
 
 // 用户截止时间
 const userDeadline = computed(() => currentIdentity.value?.deadline ?? null)
@@ -502,6 +518,7 @@ onMounted(() => {
 watch(
   () => props.participationInfo,
   (newVal) => {
+    if (submissionIdentities.value.some((id) => id.id === selectedIdentityId.value)) return
     if (newVal?.identities && newVal.identities.length > 0) {
       // 尝试查找有效的提交身份
       const validIdentity = newVal.identities.find((id) => id.approved === 'APPROVED' && id.canSubmit)
@@ -560,7 +577,7 @@ const submitTask = async () => {
   }
 
   submitting.value = true
-  progressDialog.value = true
+  progressDialog.value = hasFiles.value
   uploadProgress.value = 0
 
   try {
@@ -623,6 +640,8 @@ const submitTask = async () => {
     } else {
       await TaskBoardApi.createSubmission(props.taskData.id, currentIdentity.value.id, finalSubmissionContent, stageRef)
     }
+    handedIn.value = true
+    submissionSchema.value.forEach((_, index) => writeDraft(answerKey(index), ''))
     toast.success(t('tasks.submit.submitted'))
     // 题目页外框只在打开时读一次我的最新一版；不说一声，「我的进度」和「我的提交」上的数要等刷新才变。
     events.emit('participation-changed')
@@ -631,6 +650,7 @@ const submitTask = async () => {
     router.push({
       name: routeNames.submissions,
       params: { spaceId: props.taskData.space?.id, taskId: props.taskData.id },
+      query: props.listQuery,
     })
   } catch (error) {
     toast.error(
@@ -646,14 +666,6 @@ const submitTask = async () => {
 </script>
 
 <style scoped>
-.submission-input {
-  transition: transform 0.2s ease;
-}
-
-.submission-input:focus-within {
-  transform: translateY(-2px);
-}
-
 .border-bottom {
   border-bottom: 1px solid rgba(var(--v-border-opacity), var(--v-border-opacity-variant));
 }

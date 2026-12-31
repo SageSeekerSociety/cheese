@@ -4,6 +4,7 @@ import type { FeedbackDetail } from '@/cx_types'
 import { useI18n } from 'vue-i18n'
 
 import FeedbackAuthorAvatar from '@/components/feedback/FeedbackAuthorAvatar.vue'
+import FoldAlert from '@/components/motion/FoldAlert.vue'
 import { relTime } from '@/lib/relTime'
 
 /**
@@ -71,121 +72,127 @@ function onSecurity(v: unknown) {
   <div class="qdet__main">
     <div class="qdet__main-head">
       <span v-if="item" class="qdet__main-who">
-        {{ item.author_handle }} · {{ relTime(item.created_at) }} ·
+        {{ item.author_name || item.author_handle }} · {{ relTime(item.created_at) }} ·
         {{ t('feedback.queue.supports', { n: item.supports }) }} · {{ t('feedback.queueDetail.comments') }}
         {{ item.comments }} · {{ t('feedback.queueDetail.assign') }}
-        {{ item.assignee_handle ?? t('feedback.queueDetail.unassigned') }}
+        {{ item.assignee_name ?? item.assignee_handle ?? t('feedback.queueDetail.unassigned') }}
       </span>
     </div>
 
     <div class="qdet__body">
-      <template v-if="item">
-        <section class="qdet__section">
-          <div class="t-eyebrow-read qdet__label">{{ t('feedback.queueDetail.problem') }}</div>
-          <p class="t-body-readable qdet__text">{{ item.problem }}</p>
-          <template v-if="item.why">
-            <div class="t-eyebrow-read qdet__label qdet__label--sub">{{ t('feedback.queueDetail.why') }}</div>
-            <p class="t-body-readable qdet__text">{{ item.why }}</p>
-          </template>
-          <template v-if="item.expectation">
-            <div class="t-eyebrow-read qdet__label qdet__label--sub">
-              {{ t('feedback.queueDetail.expectation') }}
+      <Transition v-if="item" name="m-fade" appear>
+        <div>
+          <section class="qdet__section">
+            <div class="t-eyebrow-read qdet__label">{{ t('feedback.queueDetail.problem') }}</div>
+            <p class="t-body-readable qdet__text">{{ item.problem }}</p>
+            <template v-if="item.why">
+              <div class="t-eyebrow-read qdet__label qdet__label--sub">{{ t('feedback.queueDetail.why') }}</div>
+              <p class="t-body-readable qdet__text">{{ item.why }}</p>
+            </template>
+            <template v-if="item.expectation">
+              <div class="t-eyebrow-read qdet__label qdet__label--sub">
+                {{ t('feedback.queueDetail.expectation') }}
+              </div>
+              <p class="t-body-readable qdet__text">{{ item.expectation }}</p>
+            </template>
+          </section>
+
+          <section v-if="item.what_happened || item.repro || item.evidence || item.logs" class="qdet__section">
+            <div class="t-eyebrow-read qdet__label">{{ t('feedback.queueDetail.context') }}</div>
+            <template v-if="item.what_happened">
+              <p class="t-body-readable qdet__text">{{ item.what_happened }}</p>
+            </template>
+            <template v-if="item.repro">
+              <div class="t-meta-read qdet__label--sub">{{ t('feedback.queueDetail.repro') }}</div>
+              <pre class="qdet__pre">{{ item.repro }}</pre>
+            </template>
+            <template v-if="item.evidence">
+              <div class="t-meta-read qdet__label--sub">{{ t('feedback.queueDetail.evidence') }}</div>
+              <p class="t-body-readable qdet__text">{{ item.evidence }}</p>
+            </template>
+            <template v-if="item.logs">
+              <div class="t-meta-read qdet__label--sub">{{ t('feedback.queueDetail.logs') }}</div>
+              <pre class="qdet__pre">{{ item.logs }}</pre>
+            </template>
+          </section>
+
+          <section v-if="item.session_id || item.environment" class="qdet__section">
+            <div class="t-eyebrow-read qdet__label">{{ t('feedback.queueDetail.sessionInfo') }}</div>
+            <div v-if="item.session_id" class="qdet__kv">
+              <span class="t-meta-read">{{ t('feedback.queueDetail.session') }}</span>
+              <code class="qdet__code">{{ item.session_id }}</code>
             </div>
-            <p class="t-body-readable qdet__text">{{ item.expectation }}</p>
-          </template>
-        </section>
-
-        <section v-if="item.what_happened || item.repro || item.evidence || item.logs" class="qdet__section">
-          <div class="t-eyebrow-read qdet__label">{{ t('feedback.queueDetail.context') }}</div>
-          <template v-if="item.what_happened">
-            <p class="t-body-readable qdet__text">{{ item.what_happened }}</p>
-          </template>
-          <template v-if="item.repro">
-            <div class="t-meta-read qdet__label--sub">{{ t('feedback.queueDetail.repro') }}</div>
-            <pre class="qdet__pre">{{ item.repro }}</pre>
-          </template>
-          <template v-if="item.evidence">
-            <div class="t-meta-read qdet__label--sub">{{ t('feedback.queueDetail.evidence') }}</div>
-            <p class="t-body-readable qdet__text">{{ item.evidence }}</p>
-          </template>
-          <template v-if="item.logs">
-            <div class="t-meta-read qdet__label--sub">{{ t('feedback.queueDetail.logs') }}</div>
-            <pre class="qdet__pre">{{ item.logs }}</pre>
-          </template>
-        </section>
-
-        <section v-if="item.session_id || item.environment" class="qdet__section">
-          <div class="t-eyebrow-read qdet__label">{{ t('feedback.queueDetail.sessionInfo') }}</div>
-          <div v-if="item.session_id" class="qdet__kv">
-            <span class="t-meta-read">{{ t('feedback.queueDetail.session') }}</span>
-            <code class="qdet__code">{{ item.session_id }}</code>
-          </div>
-          <div v-if="item.environment" class="qdet__kv">
-            <span class="t-meta-read">{{ t('feedback.queueDetail.environment') }}</span>
-            <span class="t-body-readable">{{ item.environment }}</span>
-          </div>
-        </section>
-
-        <section class="qdet__section">
-          <div class="t-eyebrow-read qdet__label">{{ t('feedback.queueDetail.discussion') }} {{ item.comments }}</div>
-          <p v-if="!item.thread.length" class="t-meta-read">{{ t('feedback.queueDetail.noReplies') }}</p>
-          <div v-for="comment in item.thread" :key="comment.id" class="qdet__comment">
-            <div class="t-meta-read qdet__comment-head">
-              <FeedbackAuthorAvatar
-                :handle="comment.author_handle"
-                :is-agent="comment.author_is_agent"
-                :avatar-id="comment.author_avatar_id"
-                :size="20"
-              />
-              <span>{{ comment.author_handle }} · {{ relTime(comment.created_at) }}</span>
+            <div v-if="item.environment" class="qdet__kv">
+              <span class="t-meta-read">{{ t('feedback.queueDetail.environment') }}</span>
+              <span class="t-body-readable">{{ item.environment }}</span>
             </div>
-            <p class="t-body-readable qdet__text">{{ comment.body }}</p>
-          </div>
-        </section>
+          </section>
 
-        <section class="qdet__section">
-          <div class="t-eyebrow-read qdet__label">{{ t('feedback.queueDetail.security') }}</div>
-          <p class="t-meta-read qdet__label--sub">
-            {{ t('feedback.queueDetail.securityHint') }}
-          </p>
-          <v-switch
-            :model-value="item.security"
-            color="primary"
-            density="compact"
-            hide-details
-            :label="t('feedback.queueDetail.securityMark')"
-            @update:model-value="onSecurity"
-          />
-        </section>
-
-        <section class="qdet__section">
-          <div class="t-eyebrow-read qdet__label">{{ t('feedback.queueDetail.notes') }}</div>
-          <p class="t-meta-read qdet__label--sub">{{ t('feedback.queueDetail.notesHint') }}</p>
-
-          <div v-for="note in item.notes" :key="note.id" class="qdet__note">
-            <div class="t-meta-read qdet__comment-head">
-              <FeedbackAuthorAvatar :handle="note.author_handle" :avatar-id="note.author_avatar_id" :size="20" />
-              <span>{{ note.author_handle }} · {{ relTime(note.created_at) }}</span>
+          <section class="qdet__section">
+            <div class="t-eyebrow-read qdet__label">{{ t('feedback.queueDetail.discussion') }} {{ item.comments }}</div>
+            <p v-if="!item.thread.length" class="t-meta-read">{{ t('feedback.queueDetail.noReplies') }}</p>
+            <div v-for="comment in item.thread" :key="comment.id" class="qdet__comment">
+              <div class="t-meta-read qdet__comment-head">
+                <FeedbackAuthorAvatar
+                  :handle="comment.author_handle"
+                  :name="comment.author_name ?? undefined"
+                  :is-agent="comment.author_is_agent"
+                  :avatar-id="comment.author_avatar_id"
+                  :size="20"
+                />
+                <span>{{ comment.author_name || comment.author_handle }} · {{ relTime(comment.created_at) }}</span>
+              </div>
+              <p class="t-body-readable qdet__text">{{ comment.body }}</p>
             </div>
-            <p class="t-body-readable qdet__text">{{ note.body }}</p>
-          </div>
-          <p v-if="!item.notes.length" class="t-meta-read">{{ t('feedback.queueDetail.noNotes') }}</p>
+          </section>
 
-          <v-textarea
-            v-model="noteDraft"
-            class="qdet__note-input"
-            autocomplete="off"
-            density="compact"
-            rows="3"
-            hide-details
-            :placeholder="t('feedback.queueDetail.notePlaceholder')"
-          />
-        </section>
+          <section class="qdet__section">
+            <div class="t-eyebrow-read qdet__label">{{ t('feedback.queueDetail.security') }}</div>
+            <p class="t-meta-read qdet__label--sub">
+              {{ t('feedback.queueDetail.securityHint') }}
+            </p>
+            <v-switch
+              :model-value="item.security"
+              color="primary"
+              density="compact"
+              hide-details
+              :label="t('feedback.queueDetail.securityMark')"
+              @update:model-value="onSecurity"
+            />
+          </section>
 
-        <v-alert v-if="writeError" type="error" density="compact" variant="tonal" class="qdet__alert">
-          {{ writeError }}
-        </v-alert>
-      </template>
+          <section class="qdet__section">
+            <div class="t-eyebrow-read qdet__label">{{ t('feedback.queueDetail.notes') }}</div>
+            <p class="t-meta-read qdet__label--sub">{{ t('feedback.queueDetail.notesHint') }}</p>
+
+            <div v-for="note in item.notes" :key="note.id" class="qdet__note">
+              <div class="t-meta-read qdet__comment-head">
+                <FeedbackAuthorAvatar
+                  :handle="note.author_handle"
+                  :name="note.author_name ?? undefined"
+                  :avatar-id="note.author_avatar_id"
+                  :size="20"
+                />
+                <span>{{ note.author_name || note.author_handle }} · {{ relTime(note.created_at) }}</span>
+              </div>
+              <p class="t-body-readable qdet__text">{{ note.body }}</p>
+            </div>
+            <p v-if="!item.notes.length" class="t-meta-read">{{ t('feedback.queueDetail.noNotes') }}</p>
+
+            <v-textarea
+              v-model="noteDraft"
+              class="qdet__note-input"
+              autocomplete="off"
+              density="compact"
+              rows="3"
+              hide-details
+              :placeholder="t('feedback.queueDetail.notePlaceholder')"
+            />
+          </section>
+
+          <FoldAlert :text="writeError" density="compact" class="mt-6" />
+        </div>
+      </Transition>
 
       <template v-else-if="loading">
         <div v-for="i in 4" :key="`skel-${i}`" class="qdet__skel">
@@ -366,9 +373,5 @@ function onSecurity(v: unknown) {
 .qdet__none-raw {
   margin: 8px 0 0;
   word-break: break-word;
-}
-
-.qdet__alert {
-  margin-top: 24px;
 }
 </style>

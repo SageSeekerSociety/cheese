@@ -57,7 +57,7 @@
   "submitCodeOnly": "代码",
   "submitCodeHint": "在新建的任务里写代码并自测；交的时候，平台拿项目默认分支的代码跑测试点",
   "submitLatest": "最近交了第 {version} 版（{when}）",
-  "submitNone": "还没有交过",
+  "submitNone": "暂无提交",
   "submitTestsRunning": "测试点评测中",
   "submitTestsFailed": "评测没跑成",
   "submitTestsDone": "测试点通过 {passed}/{total}",

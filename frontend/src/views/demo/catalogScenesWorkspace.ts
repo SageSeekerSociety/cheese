@@ -13,6 +13,7 @@
  */
 import type { CatalogEntry, CatalogNeed } from './catalog'
 
+import { deviceSandbox } from './catalogScenesMiscFixtures'
 import {
   allSections,
   archivedProject,
@@ -87,9 +88,39 @@ export const SCENES_WORKSPACE_ENTRIES: CatalogEntry[] = [
       },
       {
         name: '已批准',
-        note: '批完了：一颗勾，说清设备「叫什么」已接入所选团队，剩下的交给命令行的 `link connect` 去完成。',
+        note: '批完了：一颗勾，说清设备「叫什么」已接入所选团队，剩下的交给命令行的 `link connect` 去完成。设备还没答能不能放沙箱，或答了能放，都不多加东西。',
         props: { code: 'ABCD-1234', loggedIn: true, approved: deviceApproval() },
-        expect: '设备已连接',
+        expect: '已接入团队',
+      },
+      {
+        name: '已批准 · 沙箱不可用',
+        note: '设备连上后答了不能放沙箱：勾下面一块黄底，写标题、后果、原因和要运行的命令，右下「复制命令」「重新检查」。',
+        props: { code: 'ABCD-1234', loggedIn: true, approved: deviceApproval(), sandbox: deviceSandbox() },
+        expect: '无法以沙箱模式使用这台设备',
+      },
+      {
+        name: '重新检查中',
+        note: '点了「重新检查」：按钮换成「检查中…」，答完在原地换上结果。',
+        props: {
+          code: 'ABCD-1234',
+          loggedIn: true,
+          approved: deviceApproval(),
+          sandbox: deviceSandbox(),
+          sandboxChecking: true,
+        },
+        expect: '检查中…',
+      },
+      {
+        name: '重新检查后可用',
+        note: '照命令补上、重新检查后设备答能放沙箱：黄底那块换成一行绿勾「沙箱模式可用」。',
+        props: {
+          code: 'ABCD-1234',
+          loggedIn: true,
+          approved: deviceApproval(),
+          sandbox: deviceSandbox({ isolates: true, reason: null, command: null }),
+          sandboxFixed: true,
+        },
+        expect: '沙箱模式可用',
       },
     ],
   },
@@ -147,7 +178,7 @@ export const SCENES_WORKSPACE_ENTRIES: CatalogEntry[] = [
         name: '要登录',
         note: '预览只给项目成员看：没登录时先说这一句，再给一颗去登录的按钮。',
         props: { loading: false, error: '', needsLogin: true },
-        expect: '这个预览仅项目成员可访问，请先登录',
+        expect: '这个预览只有项目成员能看，登录后继续',
       },
       {
         name: '打开失败',
@@ -176,7 +207,7 @@ export const SCENES_WORKSPACE_ENTRIES: CatalogEntry[] = [
         name: '要登录',
         note: '网站只给项目成员看：没登录时先说这一句，再给一颗去登录的按钮。',
         props: { loading: false, error: '', needsLogin: true },
-        expect: '这个网站仅项目成员可访问，请先登录',
+        expect: '这个网站只有项目成员能看，登录后继续',
       },
       {
         name: '打开失败',
@@ -219,9 +250,9 @@ export const SCENES_WORKSPACE_ENTRIES: CatalogEntry[] = [
     states: [
       {
         name: '还没有规则',
-        note: '一条规则都没有：就地说一句「还没有例行事务」，并告诉他怎么来一条。',
+        note: '一条规则都没有：就地说一句「暂无例行事务」，并告诉他怎么来一条。',
         props: { routines: [] },
-        expect: '还没有例行事务',
+        expect: '暂无例行事务',
       },
       {
         name: '一条在跑、一条没能执行、一条暂停',

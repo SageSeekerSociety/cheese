@@ -4,5 +4,9 @@
   "connect": "去授权",
   "removeTitle": "删除 {name}？",
   "removeBody": "删除后{agent}不能再调用它，它的连接和请求头一并清除。",
-  "remove": "删除"
+  "remove": "删除",
+  "disconnectTitle": "断开 {name}？",
+  "disconnectBody": "断开后{agent}不能再调用它，要用需重新授权。",
+  "clearTitle": "清除 {name}？",
+  "clearBody": "清除后找不回原来的值，用到它的服务器要重新填写才能用。"
 }

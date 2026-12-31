@@ -33,6 +33,7 @@ import TaskDraftStrip from './TaskDraftStrip.vue'
 
 import AgentEntryButton from '@/components/assistant/AgentEntryButton.vue'
 import BaseButton from '@/components/base/BaseButton.vue'
+import BaseLoadError from '@/components/base/BaseLoadError.vue'
 import DefaultTeammatePicker from '@/components/common/DefaultTeammatePicker.vue'
 import NavLink from '@/components/common/NavLink.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
@@ -46,6 +47,8 @@ const props = withDefaults(
   defineProps<{
     /** 空间和草稿装好之前不挂表单（分类、域名组都挂在空间上）。 */
     ready: boolean
+    /** 空间或这份草稿没读到：表单那一块换成读失败。 */
+    loadError?: { title: string; reason: string | null; forbidden: boolean } | null
     listTo: NavTarget
     formKey: number
     initialData: Partial<TaskFormSubmitData>
@@ -116,6 +119,7 @@ const props = withDefaults(
     knowledgeCanSuggest?: boolean
   }>(),
   {
+    loadError: null,
     selectedCategoryId: undefined,
     uploadPercent: null,
     starter: null,
@@ -160,6 +164,7 @@ const agentOpen = defineModel<boolean>('agentOpen', { default: false })
 
 const emit = defineEmits<{
   cancel: []
+  retry: []
   'use-template': [index: number]
   /** 「从文件导入」选好了文件：交给芝士去读、去填。 */
   'import-files': [files: File[]]
@@ -304,8 +309,15 @@ defineExpose({
             @remove="emit('remove-draft', $event)"
             @publish-all="emit('publish-all')"
           />
+          <BaseLoadError
+            v-if="loadError"
+            :title="loadError.title"
+            :error="loadError.reason"
+            :forbidden="loadError.forbidden"
+            @retry="emit('retry')"
+          />
           <TaskForm
-            v-if="ready"
+            v-else-if="ready"
             ref="form"
             :key="formKey"
             :initial-data="initialData"

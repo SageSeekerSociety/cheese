@@ -39,7 +39,8 @@ services:
       # cannot use the app network alias; loopback is unreachable from any
       # container. Binding the bridge address reaches every container on the box
       # while staying off the LAN, which matters because this port carries the
-      # admin API and spends the upstream keys.
+      # admin API and spends the upstream keys. What arrives here may call
+      # models and read, never write (gateway-proxy.cfg).
       - "172.17.0.1:4000:4000"
     networks:
       # Its published port.
@@ -64,6 +65,11 @@ services:
       # gateway-proxy.cfg reads the colors' addresses from these.
       - GATEWAY_BLUE_ADDR=10.213.47.2
       - GATEWAY_GREEN_ADDR=10.213.47.3
+      # The app network's subnet and the host's own address on it: only a
+      # request from that subnet, and not from the host, may write
+      # (gateway-proxy.cfg). The release reads both from Docker.
+      - GATEWAY_APP_SUBNET=${GATEWAY_APP_SUBNET:?set the app network subnet}
+      - GATEWAY_APP_HOST=${GATEWAY_APP_HOST:?set the host address on the app network}
     volumes:
       # A directory, not the file: the release replaces haproxy.cfg in it by
       # rename (deploy/compose/gateway-proxy.cfg), and a file mount would keep

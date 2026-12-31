@@ -30,6 +30,11 @@ from pathlib import Path
 
 IMAGE = "cheese-private-executor:2.1.316"
 LABEL = "com.cheese.private-chat"
+#: The member a private chat's container is kept for when that member's own
+#: Claude Code runs on their computer and reaches it through the platform
+#: (`private_chat.relay_targets`): how many such containers one member holds
+#: on a host is bounded (`make_room`).
+MEMBER_LABEL = "com.cheese.private-member"
 SCRATCH_BYTES = 64 * 1024 * 1024
 RUNTIME = "/opt/cheese/runtime.py"
 STATE = "/work/.runtime"
@@ -72,6 +77,11 @@ def run_command(config):
         container_name(config["topic"]),
         "--label",
         f"{LABEL}={config['topic']}",
+        *(
+            ["--label", f"{MEMBER_LABEL}={config['member']}"]
+            if config.get("member")
+            else []
+        ),
         "--read-only",
         "--user",
         "1000:1000",
@@ -405,8 +415,48 @@ def ensure(config, directory, environ):
         return json.loads(result.stdout)
 
 
+def make_room(config, cap):
+    """Before a member's chat gets a container of its own, the oldest of that
+    member's others go until it is one of at most ``cap``. A chat whose
+    container is taken is given a new, empty one the next time it runs a
+    command (`routes/execution.py`): the scratch is disposable, and a bound on
+    what one member holds on the host is what keeps it shared. Containers
+    kept for no member (the session host's own private chats) are never
+    counted or taken."""
+    member = config.get("member")
+    if not member or inspect(config) is not None:
+        return []
+    found = _docker(
+        "ps",
+        "--all",
+        "--filter",
+        f"label={MEMBER_LABEL}={member}",
+        "--format",
+        "{{.CreatedAt}}\t{{.Names}}",
+    )
+    if found.returncode:
+        # i18n-exempt: a startup-log diagnostic, never shown to a person
+        raise _failed("ps", found)
+    own = container_name(config["topic"])
+    others = sorted(
+        line.split("\t", 1)
+        for line in found.stdout.splitlines()
+        if "\t" in line and line.split("\t", 1)[1] != own
+    )
+    taken = [name for _, name in others[: max(0, len(others) - (cap - 1))]]
+    for name in taken:
+        removed = _docker("rm", "--force", name)
+        if removed.returncode and "No such container" not in removed.stderr:
+            # i18n-exempt: a startup-log diagnostic, never shown to a person
+            raise _failed(f"rm {name}", removed)
+    return taken
+
+
 def release(config):
-    if config.get("kind") != "private":
+    # A chat whose container is on the platform's session host while its
+    # Claude Code runs on a member's computer (`relayed`) has nothing here: the
+    # session host's own copy of the target releases it there.
+    if config.get("kind") != "private" or config.get("relayed"):
         return
     if inspect(config) is not None:
         subprocess.run(

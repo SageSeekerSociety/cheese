@@ -462,14 +462,18 @@ function read(file: LibraryFile) {
           :error="loadReason || null"
           @retry="pages.reset()"
         />
-        <p v-if="actionError" role="alert" class="t-body c-danger">{{ actionError }}</p>
-        <p v-if="uploadProgress" role="status" class="t-body c-muted">
-          {{
-            uploadProgress.percent >= 100
-              ? t('work.library.uploadProcessing', uploadProgress)
-              : t('work.library.uploadProgress', uploadProgress)
-          }}
-        </p>
+        <Transition name="m-fade">
+          <p v-if="actionError" role="alert" class="t-body c-danger">{{ actionError }}</p>
+        </Transition>
+        <Transition name="m-fade">
+          <p v-if="uploadProgress" role="status" class="t-body c-muted">
+            {{
+              uploadProgress.percent >= 100
+                ? t('work.library.uploadProcessing', uploadProgress)
+                : t('work.library.uploadProgress', uploadProgress)
+            }}
+          </p>
+        </Transition>
 
         <div v-if="anything" class="library__tools">
           <v-text-field
@@ -558,56 +562,58 @@ function read(file: LibraryFile) {
           :latest="projectFilesLatest"
           @open="openProjectFiles"
         />
-        <LibraryRows
-          v-if="entries.length"
-          :rows="entries"
-          :scroller="listEl"
-          :selected-path="selectedPath"
-          :busy="busy"
-          :browsing="browsing"
-          :members="workspace.members"
-          :agent-name="workspace.agentName"
-          @open-file="open"
-          @open-folder="goTo"
-          @open-doc="openDoc"
-          @download="download"
-          @replace="pickReplacement"
-          @rename="startRename"
-          @versions="showVersions"
-          @delete="askRemove"
-          @delete-doc="askRemoveDoc"
-        />
+        <Transition name="m-reveal">
+          <LibraryRows
+            v-if="entries.length"
+            :rows="entries"
+            :scroller="listEl"
+            :selected-path="selectedPath"
+            :busy="busy"
+            :browsing="browsing"
+            :members="workspace.members"
+            :agent-name="workspace.agentName"
+            @open-file="open"
+            @open-folder="goTo"
+            @open-doc="openDoc"
+            @download="download"
+            @replace="pickReplacement"
+            @rename="startRename"
+            @versions="showVersions"
+            @delete="askRemove"
+            @delete-doc="askRemoveDoc"
+          />
 
-        <BaseEmptyState
-          v-else-if="inFolder && !loading"
-          size="inline"
-          align="center"
-          class="library__empty"
-          :title="t('work.library.folderEmpty')"
-        />
-        <!-- Files exist but the search/type filter hid them: say "filtered out",
+          <BaseEmptyState
+            v-else-if="inFolder && !loading"
+            size="inline"
+            align="center"
+            class="library__empty"
+            :title="t('work.library.folderEmpty')"
+          />
+          <!-- Files exist but the search/type filter hid them: say "filtered out",
              distinct from "no files yet", and offer one-click clear (§8.1). -->
-        <BaseEmptyState
-          v-else-if="
-            !browsing &&
-            !loading &&
-            !(searching && docs.searching.value) &&
-            !(searching && (docs.found.value?.library.length || docs.found.value?.rooms.length))
-          "
-          size="inline"
-          align="center"
-          class="library__empty"
-          :title="t('work.library.noMatch')"
-          :action="t('work.library.clearFilters')"
-          @action="clearFilters"
-        />
-        <BaseEmptyState
-          v-else-if="!loadFailed && !loading"
-          size="inline"
-          align="center"
-          class="library__empty"
-          :title="t('work.library.empty')"
-        />
+          <BaseEmptyState
+            v-else-if="
+              !browsing &&
+              !loading &&
+              !(searching && docs.searching.value) &&
+              !(searching && (docs.found.value?.library.length || docs.found.value?.rooms.length))
+            "
+            size="inline"
+            align="center"
+            class="library__empty"
+            :title="t('work.library.noMatch')"
+            :action="t('work.library.clearFilters')"
+            @action="clearFilters"
+          />
+          <BaseEmptyState
+            v-else-if="!loadFailed && !loading"
+            size="inline"
+            align="center"
+            class="library__empty"
+            :title="t('work.library.empty')"
+          />
+        </Transition>
         <div
           v-if="loading && entries.length"
           class="py-4 text-center"
@@ -619,18 +625,20 @@ function read(file: LibraryFile) {
       </section>
 
       <!-- 这一份：桌面上在右边一栏，手机上是整一页。 -->
-      <LibraryFileDetail
-        v-if="selected"
-        :shelf="projectId"
-        :file="selected"
-        :wide="mdAndUp"
-        :revision="revision"
-        :busy="busy === selected.path"
-        :read="read(selected)"
-        @download="download(selected)"
-        @replace="pickReplacement(selected)"
-        @close="close"
-      />
+      <Transition name="m-reveal">
+        <LibraryFileDetail
+          v-if="selected"
+          :shelf="projectId"
+          :file="selected"
+          :wide="mdAndUp"
+          :revision="revision"
+          :busy="busy === selected.path"
+          :read="read(selected)"
+          @download="download(selected)"
+          @replace="pickReplacement(selected)"
+          @close="close"
+        />
+      </Transition>
     </div>
 
     <LibraryVersionsDialog
@@ -799,6 +807,7 @@ function read(file: LibraryFile) {
   flex: none;
   transition:
     background-color var(--dur-quick) var(--ease-standard),
+    border-color var(--dur-quick) var(--ease-standard),
     color var(--dur-quick) var(--ease-standard);
 }
 

@@ -96,7 +96,7 @@ describe('文档大纲', () => {
   it('没有标题的文档给一句空态', async () => {
     await mountDoc('只有一段普通的话。')
     await fireEvent.click(screen.getByRole('button', { name: '大纲' }))
-    expect(await screen.findByText('这篇文档还没有标题')).toBeTruthy()
+    expect(await screen.findByText('暂无标题')).toBeTruthy()
   })
 })
 
@@ -114,7 +114,7 @@ describe('文档内查找', () => {
     expect(view.container.querySelector('.doc-find__count')?.textContent?.trim()).toBe('1/3')
 
     await fireEvent.keyDown(input, { key: 'Escape' })
-    expect(view.container.querySelector('.doc-find')).toBeNull()
+    await waitFor(() => expect(view.container.querySelector('.doc-find')).toBeNull())
   })
 
   it('查不到时说明没有结果', async () => {

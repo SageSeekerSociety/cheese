@@ -2,7 +2,7 @@
   "cancel": "取消",
   "current": "当前",
   "downloadVersion": "下载这一版",
-  "empty": "还没有保存记录。下一次保存起，这里会留下每一版。",
+  "empty": "暂无保存记录",
   "hint": "每次保存留一版，可以取回任何一版",
   "loadFailed": "历史加载失败",
   "loading": "正在读取…",

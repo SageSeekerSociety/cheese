@@ -10,11 +10,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const detail = vi.fn()
 const join = vi.fn()
 const push = vi.fn()
-let token = 'signed-in'
-vi.mock('@/api', async () => ({
-  ...(await vi.importActual<typeof import('@/api')>('@/api')),
-  authToken: () => token,
-}))
 vi.mock('@/api/teams', () => ({
   TeamsApi: {
     detailByJoinLink: (...args: unknown[]) => detail(...args),
@@ -22,7 +17,6 @@ vi.mock('@/api/teams', () => ({
   },
 }))
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ params: { token: 'team-link' }, fullPath: '/team-invites/team-link' }),
   useRouter: () => ({ push }),
 }))
 
@@ -58,7 +52,6 @@ function mount() {
 
 beforeEach(() => {
   setLocale('zh-CN')
-  token = 'signed-in'
   push.mockReset()
   detail.mockReset().mockResolvedValue({ team: team() })
   join.mockReset().mockResolvedValue({ team: team({ joinStatus: 'pending' }) })
@@ -84,6 +77,7 @@ describe('opening a team link', () => {
     await fireEvent.click(screen.getByRole('button', { name: '申请加入' }))
     await screen.findByText('已提交申请，等待团队管理员审批')
     expect(join).toHaveBeenCalledWith('team-link', { message: '我是新来的' })
+    expect(push).not.toHaveBeenCalled()
     expect(screen.queryByRole('button', { name: '申请加入' })).toBeNull()
   })
 
@@ -94,9 +88,11 @@ describe('opening a team link', () => {
     await screen.findByText('确认后你将成为团队成员，可以使用团队的项目和设备')
     expect(screen.queryByLabelText('申请理由（选填）')).toBeNull()
     await fireEvent.click(screen.getByRole('button', { name: '加入团队' }))
-    await screen.findByText('你已经在这个团队里')
+    // 加入了就直接进去，不用再点一次「进入团队」。
+    await waitFor(() =>
+      expect(push).toHaveBeenCalledWith({ name: 'TeamsDetailDefault', params: { handle: 'cheese-core' } })
+    )
     expect(join).toHaveBeenCalledWith('team-link', { message: undefined })
-    screen.getByText('进入团队')
   })
 
   it('does not offer to apply again while a request is pending', async () => {
@@ -116,23 +112,15 @@ describe('opening a team link', () => {
   it('says the link no longer works after it was reset', async () => {
     detail.mockRejectedValue(new ApiError(404, 'not found'))
     mount()
-    await screen.findByText('团队链接已失效，请向团队管理员索取新链接')
+    await screen.findByText('团队链接已失效，向团队管理员要一个新链接')
     expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
-  })
-
-  it('keeps the link through sign-in', async () => {
-    token = ''
-    mount()
-    await fireEvent.click(screen.getByRole('button', { name: '登录并继续' }))
-    expect(push).toHaveBeenCalledWith({ name: 'SignIn', query: { redirect: '/team-invites/team-link' } })
-    expect(detail).not.toHaveBeenCalled()
   })
 
   it('keeps the form when the request fails', async () => {
     join.mockRejectedValue(new ApiError(500, 'boom'))
     mount()
     await fireEvent.click(await screen.findByRole('button', { name: '申请加入' }))
-    await screen.findByText('操作失败，请重试')
+    await screen.findByText('无法加入，稍后重试')
     await waitFor(() => screen.getByRole('button', { name: '申请加入' }))
   })
 })

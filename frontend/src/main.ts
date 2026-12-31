@@ -29,6 +29,7 @@ dayjs.extend(relativeTime)
 // Load our stylesheet, and bridge the logged-in product account -> a cheesex
 // identity so our views have a handle (= username) when embedded here.
 import './style.css'
+import '@/styles/motion.css'
 
 import { createApp, createSSRApp, watch } from 'vue'
 
@@ -46,6 +47,7 @@ import { firstPageReady, stylesheetsLoaded } from '@/lib/bootReady'
 import { markTitleBarOverlay } from '@/lib/desktopApp'
 import { behaveAsDesktopApp } from '@/lib/desktopNative'
 import { answerDocAppsWith } from '@/lib/docApps'
+import { installImeEnterGuard } from '@/lib/imeEnter'
 import { watchInstallPrompt } from '@/lib/pwaInstall'
 import { installRefChipKeys } from '@/lib/refChip'
 import { answerRefsWith } from '@/lib/refDirectory'
@@ -140,4 +142,5 @@ void Promise.all([
 registerPwa(router)
 // 安装机会（beforeinstallprompt）来得比任何页面都早——早到用户还没来得及打开
 // 下载页。所以在启动时就把它接住，下载页上的「添加到主屏幕」才有得用。
+installImeEnterGuard()
 watchInstallPrompt()

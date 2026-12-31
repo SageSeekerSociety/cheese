@@ -1,13 +1,14 @@
 // 「芝士」：勾选一类、添加或删除一条都立即保存；例行事务列出何时运行、最近一次的结果，
-// 暂停立即生效，删除先确认。
+// 暂停立即生效，删除先确认；一次自动整理可以整个撤销，撤不了时说原因。
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/vue'
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import Assistant from './Assistant.vue'
 
+import { ApiError } from '@/api/http'
 import i18n, { setLocale } from '@/i18n'
 
 const {
@@ -19,6 +20,10 @@ const {
   memoryMock,
   editMemoryMock,
   deleteMemoryMock,
+  tidiesMock,
+  undoTidyMock,
+  clearMemoryMock,
+  createRoutineMock,
 } = vi.hoisted(() => ({
   rulesMock: vi.fn(),
   saveMock: vi.fn(),
@@ -28,6 +33,10 @@ const {
   memoryMock: vi.fn(),
   editMemoryMock: vi.fn(),
   deleteMemoryMock: vi.fn(),
+  tidiesMock: vi.fn(),
+  undoTidyMock: vi.fn(),
+  clearMemoryMock: vi.fn(),
+  createRoutineMock: vi.fn(),
 }))
 
 vi.mock('@/api', () => ({
@@ -36,12 +45,25 @@ vi.mock('@/api', () => ({
   getAssistantActivity: activityMock,
   getAssistantRoutines: routinesMock,
   setAssistantRoutine: setRoutineMock,
+  createAssistantRoutine: createRoutineMock,
+  updateAssistantRoutine: vi.fn(),
   getAssistantMemory: memoryMock,
   saveAssistantMemoryItem: editMemoryMock,
   deleteAssistantMemoryItem: deleteMemoryMock,
   setAssistantMemoryEnabled: vi.fn(),
-  clearAssistantMemory: vi.fn(),
+  clearAssistantMemory: clearMemoryMock,
+  getAssistantMemoryTidies: tidiesMock,
+  undoAssistantMemoryTidy: undoTidyMock,
 }))
+
+const TIDY = {
+  id: 't1',
+  at: new Date().toISOString(),
+  created: ['zotero'],
+  updated: ['formal-to-teachers'],
+  deleted: ['defense-date'],
+  undone: false,
+}
 
 const MEMORY = {
   name: 'formal-to-teachers',
@@ -102,6 +124,7 @@ beforeEach(() => {
     items: [{ ...MEMORY, name, description, text }],
   }))
   deleteMemoryMock.mockResolvedValue({ enabled: true, items: [] })
+  tidiesMock.mockResolvedValue({ items: [TIDY] })
   setRoutineMock.mockImplementation(async (_id: string, action: string) => ({
     routines: action === 'delete' ? [] : [{ ...ROUTINE, state: 'paused', paused: 'person' }],
     limit: 20,
@@ -174,7 +197,7 @@ describe('芝士 settings', () => {
     const confirm = view.getAllByRole('button', { name: '删除' })
     await fireEvent.click(confirm[confirm.length - 1])
     await waitFor(() => expect(setRoutineMock).toHaveBeenCalledWith('r1', 'delete'))
-    await waitFor(() => expect(view.getByText('还没有例行事务')).toBeTruthy())
+    await waitFor(() => expect(view.getByText('暂无例行事务')).toBeTruthy())
   })
 
   it('what 芝士 remembers is edited and deleted from the page', async () => {
@@ -195,8 +218,99 @@ describe('芝士 settings', () => {
       .getAllByRole('button', { name: '删除' })
       .filter((b) => b.closest('li')?.textContent?.includes('给老师写东西要正式'))
     await fireEvent.click(removeMemory)
+    await waitFor(() => expect(view.getByText('删除记忆「给老师写东西要正式」？')).toBeTruthy())
+    expect(deleteMemoryMock).not.toHaveBeenCalled()
+    const asking = view.getByText('删除记忆「给老师写东西要正式」？').parentElement as HTMLElement
+    await fireEvent.click(within(asking).getByRole('button', { name: '删除' }))
     await waitFor(() => expect(view.getByText('暂无记忆')).toBeTruthy())
     expect(deleteMemoryMock).toHaveBeenCalledWith('formal-to-teachers')
+  })
+
+  it('a tidy is undone whole, and what it changed is read again', async () => {
+    undoTidyMock.mockResolvedValue({ items: [{ ...TIDY, undone: true }] })
+    const view = mount()
+    await waitFor(() => expect(view.getByText('新记 1 条，改写 1 条，删除 1 条')).toBeTruthy())
+    memoryMock.mockResolvedValue({
+      enabled: true,
+      items: [MEMORY, { ...MEMORY, name: 'defense-date', description: '答辩日期' }],
+    })
+
+    await fireEvent.click(view.getByRole('button', { name: '撤销这次整理' }))
+
+    await waitFor(() => expect(view.getByText('已撤销')).toBeTruthy())
+    expect(undoTidyMock).toHaveBeenCalledWith('t1')
+    expect(view.getByText('答辩日期')).toBeTruthy()
+    expect(view.queryByRole('button', { name: '撤销这次整理' })).toBeNull()
+  })
+
+  it('clearing everything takes the tidies with it', async () => {
+    clearMemoryMock.mockResolvedValue({ enabled: true, items: [] })
+    const view = mount()
+    await waitFor(() => expect(view.getByRole('button', { name: '撤销这次整理' })).toBeTruthy())
+    tidiesMock.mockResolvedValue({ items: [] })
+
+    await fireEvent.click(view.getByRole('button', { name: '全部清除' }))
+    const [confirm] = view.getAllByRole('button', { name: '全部清除' }).slice(-1)
+    await fireEvent.click(confirm)
+
+    await waitFor(() => expect(view.queryByRole('button', { name: '撤销这次整理' })).toBeNull())
+    expect(clearMemoryMock).toHaveBeenCalled()
+  })
+
+  it('a tidy that cannot be undone says why and stays undoable', async () => {
+    undoTidyMock.mockRejectedValue(new Error('「zotero」在这次整理之后又改过，这次整理不能整个撤销了'))
+    const view = mount()
+    await waitFor(() => expect(view.getByRole('button', { name: '撤销这次整理' })).toBeTruthy())
+
+    await fireEvent.click(view.getByRole('button', { name: '撤销这次整理' }))
+
+    await waitFor(() => expect(view.getByRole('alert').textContent).toContain('又改过'))
+    expect(view.getByRole('button', { name: '撤销这次整理' })).toBeTruthy()
+  })
+
+  it('a memory edit the server refuses stays open with the edited text and says why', async () => {
+    editMemoryMock.mockRejectedValue(new ApiError(409, '这条记忆已被删除'))
+    const view = mount()
+    await waitFor(() => expect(view.getByText('给老师写东西用书面语')).toBeTruthy())
+
+    await fireEvent.click(view.getByRole('button', { name: '编辑' }))
+    await fireEvent.update(view.getByRole('textbox', { name: '描述' }), '给老师写东西要正式')
+    await fireEvent.submit(view.getByRole('textbox', { name: '描述' }).closest('form') as HTMLFormElement)
+
+    await waitFor(() =>
+      expect(
+        view
+          .getAllByRole('alert')
+          .map((a) => a.textContent)
+          .join()
+      ).toContain('这条记忆已被删除')
+    )
+    expect((view.getByRole('textbox', { name: '描述' }) as HTMLInputElement).value).toBe('给老师写东西要正式')
+  })
+
+  it('a routine the server refuses keeps the form and what was typed, and says why', async () => {
+    createRoutineMock.mockRejectedValue(new ApiError(409, '例行事务已达上限'))
+    const view = mount()
+    const create = await waitFor(() =>
+      view.getByRole('button', { name: i18n.global.t('account.assistant.routines.actionNew') })
+    )
+
+    await fireEvent.click(create)
+    const goal = view.container.querySelector('.ast__form textarea') as HTMLTextAreaElement
+    await fireEvent.update(goal, '每周一提醒我交周报')
+    await fireEvent.submit(goal.closest('form') as HTMLFormElement)
+
+    await waitFor(() =>
+      expect(
+        view
+          .getAllByRole('alert')
+          .map((a) => a.textContent)
+          .join()
+      ).toContain('例行事务已达上限')
+    )
+    expect((view.container.querySelector('.ast__form textarea') as HTMLTextAreaElement | null)?.value).toBe(
+      '每周一提醒我交周报'
+    )
   })
 
   it('a one-off waits with a way to call it off, and once it has run it leaves the list', async () => {
@@ -221,7 +335,10 @@ describe('芝士 settings', () => {
     expect(view.queryByText('提醒交报告')).toBeNull()
     expect(view.queryByRole('button', { name: '暂停' })).toBeNull()
 
-    await fireEvent.click(view.getByRole('button', { name: '取消' }))
+    await fireEvent.click(view.getAllByRole('button', { name: '删除' }).at(-1)!)
+    await waitFor(() => expect(view.getByText(/^删除例行事务「/)).toBeTruthy())
+    expect(setRoutineMock).not.toHaveBeenCalled()
+    await fireEvent.click(view.getAllByRole('button', { name: '删除' }).at(-1)!)
     await waitFor(() => expect(setRoutineMock).toHaveBeenCalledWith('w', 'delete'))
   })
 })

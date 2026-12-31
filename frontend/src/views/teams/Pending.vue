@@ -35,6 +35,7 @@ import { listMyInvitations, respondToInvitation } from '@/api'
 import { TeamsApi } from '@/api/teams'
 import { t } from '@/i18n'
 import { toast } from '@/lib/toast'
+import { useDialog } from '@/plugins/dialog'
 
 // 申请和邀请的状态
 const myRequests = ref<TeamMembershipApplication[]>([])
@@ -52,7 +53,19 @@ const projectInvitations = ref<ProjectInvitation[]>([])
 const loadingProjectInvitations = ref(false)
 const failedProjectInvitations = ref(false)
 const projectInvitationsError = ref<string | null>(null)
+/** 正在答复的那一条：项目邀请是它的 id，团队邀请是 `invitation-<id>`，我的申请是 `request-<id>`。 */
 const answering = ref<string | null>(null)
+
+const dialog = useDialog()
+/** 拒绝了要对方重新邀请，自己收不回来：先问一句，写清是哪一个。 */
+const sureToDecline = (name: string) =>
+  dialog
+    .confirm(t('teams.pending.declineBody'), {
+      title: t('teams.pending.declineTitle', { name }),
+      confirmLabel: t('teams.pending.decline'),
+      danger: true,
+    })
+    .wait()
 
 const fetchProjectInvitations = async () => {
   loadingProjectInvitations.value = true
@@ -70,6 +83,7 @@ const fetchProjectInvitations = async () => {
 }
 
 const answerProjectInvitation = async (invitation: ProjectInvitation, accept: boolean) => {
+  if (!accept && !(await sureToDecline(invitation.project_name || t('teams.pending.unnamedProject')))) return
   answering.value = invitation.id
   try {
     await respondToInvitation(invitation.id, accept)
@@ -119,6 +133,7 @@ const fetchMyInvitations = async () => {
 
 // 取消申请
 const cancelRequest = async (requestId: number) => {
+  answering.value = `request-${requestId}`
   try {
     await TeamsApi.cancelMyJoinRequest(requestId)
     toast.success(t('teams.pending.cancelDone'))
@@ -126,11 +141,14 @@ const cancelRequest = async (requestId: number) => {
   } catch (error) {
     console.error('Failed to cancel the join request', error)
     toast.error(t('teams.pending.cancelFailed'))
+  } finally {
+    answering.value = null
   }
 }
 
 // 接受邀请
 const acceptInvitation = async (invitationId: number) => {
+  answering.value = `invitation-${invitationId}`
   try {
     await TeamsApi.acceptInvitation(invitationId)
     toast.success(t('teams.pending.acceptDone'))
@@ -138,11 +156,16 @@ const acceptInvitation = async (invitationId: number) => {
   } catch (error) {
     console.error('Failed to accept the invitation', error)
     toast.error(t('teams.pending.acceptFailed'))
+  } finally {
+    answering.value = null
   }
 }
 
 // 拒绝邀请
 const declineInvitation = async (invitationId: number) => {
+  const team = myInvitations.value.find(({ id }) => id === invitationId)?.team
+  if (!(await sureToDecline(team?.name ?? ''))) return
+  answering.value = `invitation-${invitationId}`
   try {
     await TeamsApi.declineInvitation(invitationId)
     toast.success(t('teams.pending.declineDone'))
@@ -150,6 +173,8 @@ const declineInvitation = async (invitationId: number) => {
   } catch (error) {
     console.error('Failed to decline the invitation', error)
     toast.error(t('teams.pending.declineFailed'))
+  } finally {
+    answering.value = null
   }
 }
 

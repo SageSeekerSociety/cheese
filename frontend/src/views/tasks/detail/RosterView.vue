@@ -14,8 +14,9 @@
           :aria-selected="filter === f.key"
           @click="filter = f.key"
         >
-          {{ f.label }}<span class="t-num">{{ f.count }}</span>
+          {{ f.label }}<RollingNumber :value="f.count" class="t-num" />
         </button>
+        <SlidingMark kind="pill" class="rs__mark" />
       </div>
       <label class="rs__search">
         <v-icon size="16">mdi-magnify</v-icon>
@@ -99,9 +100,13 @@
               />
               <span class="rs__name">{{ row.name }}</span>
               <small v-if="row.teamSize" class="rs__small">{{ t('tasks.roster.teamSize', { n: row.teamSize }) }}</small>
-              <v-icon v-if="row.hasDetails" size="14" class="rs__chev">
-                {{ expanded === row.id ? 'mdi-chevron-up' : 'mdi-chevron-down' }}
-              </v-icon>
+              <FoldChevron
+                v-if="row.hasDetails"
+                :open="expanded === row.id"
+                closed="down"
+                :size="14"
+                class="rs__chev"
+              />
             </button>
           </td>
           <td class="rs__meta t-num">{{ day(row.claimedAt) }}</td>
@@ -147,20 +152,10 @@
                 </BaseButton>
                 <BaseButton kind="ghost" size="sm" @click="openReject(row)">{{ t('tasks.roster.reject') }}</BaseButton>
               </template>
-              <BaseButton
-                v-else-if="row.status === 'REVIEW_PENDING'"
-                kind="primary"
-                size="sm"
-                @click="emit('review', { id: row.id, name: row.name })"
-              >
+              <BaseButton v-else-if="row.status === 'REVIEW_PENDING'" kind="primary" size="sm" @click="openReview(row)">
                 {{ t('tasks.roster.review') }}
               </BaseButton>
-              <BaseButton
-                v-else-if="row.latest"
-                kind="ghost"
-                size="sm"
-                @click="emit('review', { id: row.id, name: row.name })"
-              >
+              <BaseButton v-else-if="row.latest" kind="ghost" size="sm" @click="openReview(row)">
                 {{ t('tasks.roster.view') }}
               </BaseButton>
               <AdaptiveMenu v-if="row.approved === 'APPROVED'" v-bind="rowMenu.bind(row.id)" :actions="rowActions(row)">
@@ -171,48 +166,42 @@
             </div>
           </td>
         </tr>
-        <tr v-if="expanded === row.id" class="rs__detail">
-          <td :colspan="cols.length">
-            <dl>
-              <div v-if="row.m.realNameInfo?.realName">
-                <dt>{{ t('tasks.roster.detail.realName') }}</dt>
-                <dd>{{ realNameLine(row.m.realNameInfo) }}</dd>
-              </div>
-              <div v-if="row.m.teamMembers?.length">
-                <dt>{{ t('tasks.roster.detail.teamMembers') }}</dt>
-                <dd>
-                  <span v-for="(member, i) in row.m.teamMembers" :key="i" class="rs__member">
-                    {{
-                      member.isLeader
-                        ? t('tasks.roster.detail.leader', { name: memberName(member) })
-                        : memberName(member)
-                    }}
-                  </span>
-                </dd>
-              </div>
-              <div v-if="row.m.phone">
-                <dt>{{ t('tasks.roster.detail.phone') }}</dt>
-                <dd>{{ row.m.phone }}</dd>
-              </div>
-              <div v-if="row.m.email">
-                <dt>{{ t('tasks.roster.detail.email') }}</dt>
-                <dd>{{ row.m.email }}</dd>
-              </div>
-              <div v-if="row.m.applyReason">
-                <dt>{{ t('tasks.roster.detail.applyReason') }}</dt>
-                <dd>{{ row.m.applyReason }}</dd>
-              </div>
-              <div v-if="row.m.personalAdvantage">
-                <dt>
+        <FoldRow :open="expanded === row.id" :colspan="cols.length" class="rs__detail">
+          <dl>
+            <div v-if="row.m.realNameInfo?.realName">
+              <dt>{{ t('tasks.roster.detail.realName') }}</dt>
+              <dd>{{ realNameLine(row.m.realNameInfo) }}</dd>
+            </div>
+            <div v-if="row.m.teamMembers?.length">
+              <dt>{{ t('tasks.roster.detail.teamMembers') }}</dt>
+              <dd>
+                <span v-for="(member, i) in row.m.teamMembers" :key="i" class="rs__member">
                   {{
-                    row.teamSize ? t('tasks.roster.detail.teamAdvantage') : t('tasks.roster.detail.personalAdvantage')
+                    member.isLeader ? t('tasks.roster.detail.leader', { name: memberName(member) }) : memberName(member)
                   }}
-                </dt>
-                <dd>{{ row.m.personalAdvantage }}</dd>
-              </div>
-            </dl>
-          </td>
-        </tr>
+                </span>
+              </dd>
+            </div>
+            <div v-if="row.m.phone">
+              <dt>{{ t('tasks.roster.detail.phone') }}</dt>
+              <dd>{{ row.m.phone }}</dd>
+            </div>
+            <div v-if="row.m.email">
+              <dt>{{ t('tasks.roster.detail.email') }}</dt>
+              <dd>{{ row.m.email }}</dd>
+            </div>
+            <div v-if="row.m.applyReason">
+              <dt>{{ t('tasks.roster.detail.applyReason') }}</dt>
+              <dd>{{ row.m.applyReason }}</dd>
+            </div>
+            <div v-if="row.m.personalAdvantage">
+              <dt>
+                {{ row.teamSize ? t('tasks.roster.detail.teamAdvantage') : t('tasks.roster.detail.personalAdvantage') }}
+              </dt>
+              <dd>{{ row.m.personalAdvantage }}</dd>
+            </div>
+          </dl>
+        </FoldRow>
       </template>
     </BaseTable>
     <!-- 「额度用量」这几个字第一次出现在这里（评分要点那一页才有它的定义），所以表下
@@ -246,7 +235,9 @@
       v-model="deadlineOpen"
       :title="t('tasks.roster.deadlineTitle')"
       :primary-label="t('tasks.roster.save')"
-      :primary-disabled="!deadlineValue"
+      :primary-disabled="!deadlineValue || saving"
+      :primary-loading="saving"
+      :close-disabled="saving"
       size="sm"
       @primary="saveDeadline"
     >
@@ -259,6 +250,7 @@
         :min="minDeadline"
         hide-details
       />
+      <p v-if="saveError" role="alert" class="t-body c-danger rs__dialog-error">{{ saveError }}</p>
     </AdaptiveDialog>
 
     <AdaptiveDialog
@@ -266,6 +258,9 @@
       :title="t('tasks.roster.rejectTitle')"
       :primary-label="t('tasks.roster.reject')"
       primary-danger
+      :primary-loading="saving"
+      :primary-disabled="saving"
+      :close-disabled="saving"
       size="sm"
       @primary="confirmReject"
     >
@@ -279,6 +274,7 @@
         counter="200"
         maxlength="200"
       />
+      <p v-if="saveError" role="alert" class="t-body c-danger rs__dialog-error">{{ saveError }}</p>
     </AdaptiveDialog>
   </div>
 </template>
@@ -296,6 +292,7 @@ import type {
   TaskTeamParticipantMemberSummary,
   TaskUsage,
 } from '@/types'
+import type { ReviewTarget } from '@/views/tasks/events'
 
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -315,6 +312,10 @@ import { compareBy } from '@/components/base/tableSort'
 import AdaptiveDialog from '@/components/common/AdaptiveDialog.vue'
 import AdaptiveMenu from '@/components/common/AdaptiveMenu.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
+import FoldChevron from '@/components/motion/FoldChevron.vue'
+import FoldRow from '@/components/motion/FoldRow.vue'
+import RollingNumber from '@/components/motion/RollingNumber.vue'
+import SlidingMark from '@/components/motion/SlidingMark.vue'
 import { memberName as rosterName } from '@/lib/agentNames'
 import { calendarDaysAgo, clockTime, dayTimeText } from '@/lib/dateText'
 import { vRovingTabs } from '@/lib/rovingTabs'
@@ -345,7 +346,13 @@ const STATUS: Record<Status, { label: string; tone: string }> = {
   FAILED: { label: 'tasks.roster.failed', tone: 'danger' },
 }
 
-export type Latest = { submissionId: number; version: number; createdAt: number; review?: TaskSubmissionReview }
+export type Latest = {
+  submissionId: number
+  version: number
+  createdAt: number
+  stage?: string | null
+  review?: TaskSubmissionReview
+}
 
 type Row = {
   id: number
@@ -384,16 +391,25 @@ const props = defineProps<{
   busyId: number | null
   /** 正在排「重新评测全部最新提交」。 */
   rejudging?: boolean
+  /** 拒绝一份领取、设截止：返回 null 是成了，否则是没成的原因。对话框等它回来，
+   *  成了才关，没成留着填的东西、把原因写在框里。 */
+  reject: (id: number, reason: string) => Promise<string | null>
+  deadline: (id: number, at: number) => Promise<string | null>
 }>()
 
 const emit = defineEmits<{
   approve: [id: number]
-  reject: [id: number, reason: string]
-  deadline: [id: number, at: number]
-  review: [who: { id: number; name: string }]
+  /** 看谁的提交，以及这张表上还等着评审的那些人（照现在的筛选和排序）。 */
+  review: [who: ReviewTarget & { waiting: ReviewTarget[] }]
   retry: []
   rejudge: []
 }>()
+
+const reviewTarget = (row: Row): ReviewTarget => ({ id: row.id, name: row.name, stage: row.latest?.stage })
+function openReview(row: Row) {
+  const waiting = sorted.value.filter((r) => r.status === 'REVIEW_PENDING').map(reviewTarget)
+  emit('review', { ...reviewTarget(row), waiting })
+}
 
 const rejudgeOpen = ref(false)
 /** 确认了就往上报、关掉确认框；排的时候表下那颗按钮转圈。 */
@@ -583,16 +599,34 @@ const selected = ref<Row | null>(null)
 const rejectOpen = ref(false)
 const rejectReason = ref('')
 
+/** 拒绝或设截止的请求在路上；没成时的原因。两张框不会同时开着，共用这一份。 */
+const saving = ref(false)
+const saveError = ref('')
+
+/** 等请求回来：成了返回 true（由调用的一方关框），没成把原因留在框里。 */
+async function settle(send: () => Promise<string | null>): Promise<boolean> {
+  saving.value = true
+  saveError.value = ''
+  try {
+    const failed = await send()
+    saveError.value = failed ?? ''
+    return !failed
+  } finally {
+    saving.value = false
+  }
+}
+
 function openReject(row: Row) {
   selected.value = row
   rejectReason.value = ''
+  saveError.value = ''
   rejectOpen.value = true
 }
 
-function confirmReject() {
-  if (!selected.value) return
-  emit('reject', selected.value.id, rejectReason.value)
-  rejectOpen.value = false
+async function confirmReject() {
+  const row = selected.value
+  if (!row || saving.value) return
+  if (await settle(() => props.reject(row.id, rejectReason.value))) rejectOpen.value = false
 }
 
 const deadlineOpen = ref(false)
@@ -613,13 +647,15 @@ function rowActions(row: Row): MenuAction[] {
 function openDeadline(row: Row) {
   selected.value = row
   deadlineValue.value = dayjs(row.deadline ?? dayjs().add(1, 'day').hour(23).minute(59)).format('YYYY-MM-DDTHH:mm')
+  saveError.value = ''
   deadlineOpen.value = true
 }
 
-function saveDeadline() {
-  if (!selected.value || !deadlineValue.value) return
-  emit('deadline', selected.value.id, dayjs(deadlineValue.value).valueOf())
-  deadlineOpen.value = false
+async function saveDeadline() {
+  const row = selected.value
+  if (!row || !deadlineValue.value || saving.value) return
+  const at = dayjs(deadlineValue.value).valueOf()
+  if (await settle(() => props.deadline(row.id, at))) deadlineOpen.value = false
 }
 </script>
 
@@ -633,6 +669,7 @@ function saveDeadline() {
 }
 
 .rs__seg {
+  position: relative;
   display: inline-flex;
   flex-wrap: wrap;
   padding: 2px;
@@ -641,6 +678,8 @@ function saveDeadline() {
 }
 
 .rs__seg-item {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   gap: 6px;
   align-items: center;
@@ -648,16 +687,19 @@ function saveDeadline() {
   border-radius: var(--radius-sm);
   color: var(--muted);
   font-size: 13px;
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 
-.rs__seg-item span {
+.rs__seg-item > .t-num {
   color: var(--faint);
   font-size: 12px;
 }
 
-.rs__seg-item--on {
-  background: var(--surface);
+.rs__mark {
   box-shadow: 0 0 0 1px var(--line);
+}
+
+.rs__seg-item--on {
   color: var(--ink);
   font-weight: 600;
 }
@@ -798,7 +840,7 @@ function saveDeadline() {
   justify-content: flex-end;
 }
 
-.rs__grid .rs__detail td {
+.rs__detail {
   padding: 4px 8px 12px 38px;
   background: var(--fill);
   white-space: normal;
@@ -845,6 +887,9 @@ function saveDeadline() {
 .rs__dialog-lead {
   margin: 0 0 12px;
   color: var(--text);
+}
+.rs__dialog-error {
+  margin: 12px 0 0;
 }
 .rs__rejudge {
   display: flex;

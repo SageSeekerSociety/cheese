@@ -1,7 +1,7 @@
 import { defineComponent, h } from 'vue'
 import { createVuetify } from 'vuetify'
-import { fireEvent, render, waitFor } from '@testing-library/vue'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, waitFor, within } from '@testing-library/vue'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // 附件那一格上的上限问的是 `GET /attachments/limits`：与上传同一道门。
 const mocks = vi.hoisted(() => ({ limits: vi.fn(), toastError: vi.fn() }))
@@ -48,6 +48,37 @@ function mount<Id extends number | string>(target: Parameters<typeof useAttachme
   const input = view.getByTestId('attachment-input') as HTMLInputElement
   return { view, input, ids: () => ids(), sizes: () => sizes(), uploading: () => uploading() }
 }
+
+describe('移除当场生效的地方', () => {
+  beforeAll(() => vi.stubGlobal('visualViewport', new EventTarget()))
+  afterAll(() => vi.unstubAllGlobals())
+
+  it('先问是不是要移除这一份：取消就还在，确认才报出去', async () => {
+    setLocale('zh-CN')
+    const onRemove = vi.fn()
+    const view = render(TaskAttachmentPicker, {
+      props: {
+        files: [{ id: 'ease-讲义.pdf', name: 'ease-讲义.pdf', size: 2048 }],
+        uploading: false,
+        maxFileBytes: null,
+        confirmRemove: true,
+        onRemove,
+      },
+      global: { plugins: [createVuetify(), i18n] },
+    })
+    const ask = async () => {
+      await fireEvent.click(view.getByRole('button', { name: '移除 ease-讲义.pdf' }))
+      return within(await view.findByRole('alertdialog', { name: /ease-讲义\.pdf/ }))
+    }
+
+    await fireEvent.click((await ask()).getByRole('button', { name: '取消' }))
+    expect(onRemove).not.toHaveBeenCalled()
+
+    await fireEvent.click((await ask()).getByRole('button', { name: '移除' }))
+    expect(onRemove).toHaveBeenCalledWith('ease-讲义.pdf')
+    view.unmount()
+  })
+})
 
 describe('题目带的材料', () => {
   beforeEach(() => {

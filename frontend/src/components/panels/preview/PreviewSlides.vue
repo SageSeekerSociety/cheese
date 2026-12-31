@@ -17,6 +17,7 @@ import { useSlidePresenterLink } from './useSlidePresenterLink'
 import { useSlideWheel } from './useSlideWheel'
 
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
+import { animateWithTokens } from '@/components/motion/tokenAnimation'
 import { t } from '@/i18n'
 import { storageGet, storageSet } from '@/lib/browserStorage'
 import { alignSlideNotes, hasNoteText, NOTES_MIN_PX } from '@/lib/slideNotes'
@@ -203,10 +204,69 @@ function jumpTo() {
   go(Number(jump.value))
   jump.value = String(current.value)
 }
+// 进出放映：整层黑场淡入淡出。这一层要在面板里和 body 下之间搬家，Vue 的过渡跟不过去。
+let closing = false
+function fade(from: number, to: number): Animation | null {
+  const frames = [{ opacity: from }, { opacity: to }]
+  return to
+    ? animateWithTokens(root.value, frames, '--dur-base', '--ease-out')
+    : animateWithTokens(root.value, frames, '--dur-quick', '--ease-in', 'forwards')
+}
+
+// ---- 翻页 ----
+//
+// 画新的一页要几十毫秒，这段时间纸是空白的：一翻就闪一下白。所以上一页留在原处盖着，等
+// 新的画好了再淡掉。连着翻时一直盖着最后画好的那一页，不排队。
+const turning = ref<HTMLElement | null>(null)
+let shownPage = 0
+let covering: { settled: boolean; fading: Animation | null } | null = null
+function uncover() {
+  covering?.fading?.cancel()
+  covering = null
+  turning.value?.replaceChildren()
+}
+/** 把屏上这一页盖在原处；回来的函数在新的一页画好之后调用。 */
+function coverTurn(host: HTMLElement): () => void {
+  const layer = turning.value
+  const page = current.value
+  const old = host.querySelector('canvas')
+  const pending = !!covering && !covering.settled
+  if (!layer || !shownPage || (!old && !pending) || (page === shownPage && !pending)) {
+    // 同一页重画（改大小、缩放）：盖着的那张尺寸不对了。
+    uncover()
+    return () => (shownPage = page)
+  }
+  // 上一次还没画完又翻了：盖着的还是最后画好的那一页，不动它。
+  if (!pending && old) {
+    uncover()
+    layer.style.left = `${host.offsetLeft}px`
+    layer.style.top = `${host.offsetTop}px`
+    layer.replaceChildren(old)
+  }
+  const mine = { settled: false, fading: null as Animation | null }
+  covering = mine
+  return () => {
+    if (covering !== mine) return
+    shownPage = page
+    mine.settled = true
+    mine.fading = animateWithTokens(layer, [{ opacity: 1 }, { opacity: 0 }], '--dur-quick', '--ease-out', 'forwards')
+    if (!mine.fading) return uncover()
+    mine.fading.onfinish = () => {
+      if (covering === mine) uncover()
+    }
+  }
+}
 async function presentation() {
   if (presenting.value) {
+    if (closing) return
+    closing = true
+    // 刚进放映就退：从此刻的明暗接着走。
+    const fading = fade(root.value ? Number(getComputedStyle(root.value).opacity) : 1, 0)
+    if (fading) await fading.finished.catch(() => {})
+    closing = false
     presenting.value = false
     await nextTick()
+    fading?.cancel()
     if (restoreFocus?.isConnected) restoreFocus.focus()
     else if (presentButton.value) presentButton.value.focus()
     else root.value?.focus()
@@ -214,6 +274,7 @@ async function presentation() {
     restoreFocus = window.document.activeElement instanceof HTMLElement ? window.document.activeElement : null
     presenting.value = true
     await nextTick()
+    fade(0, 1)
     root.value?.focus()
   }
 }
@@ -352,6 +413,7 @@ watch(
     if (!host || !ready.value) return
     const pad = frame.value
     const scale = presenting.value ? 1 : zoom.value
+    const painted = coverTurn(host)
     await paint(current.value, host, {
       // 少算 1px：页宽是小数，四舍五入后可能比舞台多出一点点，于是冒出滚动条；Windows 上的
       // 滚动条占地方，一条竖的又把宽度挤小，接着横的也出来。
@@ -363,6 +425,7 @@ watch(
       text: true,
       maxScale: 8,
     })
+    painted()
     // 缩放后把指针下那一点放回指针下（页的尺寸在 paint 里定下来，所以等它画完）。
     const el = stage.value
     if (anchor && el) {
@@ -380,6 +443,9 @@ watch(
     current.value = 1
     jump.value = '1'
     zoom.value = 1
+    // 换了一份：上一份的画面不盖在新的第一页上。
+    shownPage = 0
+    uncover()
     notesAsked.value = false
   },
   { flush: 'sync' }
@@ -501,7 +567,7 @@ onBeforeUnmount(() => {
         <div v-if="ready && !narrow" class="slides__zoom" role="group" :aria-label="t('slides.zoomReset')">
           <button
             type="button"
-            class="slides__tool"
+            class="slides__tool pressable"
             :aria-label="t('slides.zoomOut')"
             :title="t('slides.zoomOut')"
             @click="zoomBy(0.8)"
@@ -510,7 +576,7 @@ onBeforeUnmount(() => {
           </button>
           <button
             type="button"
-            class="slides__tool slides__zoom-level"
+            class="slides__tool slides__zoom-level pressable"
             :title="t('slides.zoomReset')"
             data-testid="slides-zoom"
             @click="resetZoom"
@@ -519,7 +585,7 @@ onBeforeUnmount(() => {
           </button>
           <button
             type="button"
-            class="slides__tool"
+            class="slides__tool pressable"
             :aria-label="t('slides.zoomIn')"
             :title="t('slides.zoomIn')"
             @click="zoomBy(1.25)"
@@ -530,7 +596,7 @@ onBeforeUnmount(() => {
         <button
           v-if="ready"
           type="button"
-          class="slides__tool"
+          class="slides__tool pressable"
           :aria-pressed="showNotes"
           data-testid="slides-notes-toggle"
           @click="toggleNotes"
@@ -540,7 +606,7 @@ onBeforeUnmount(() => {
         <button
           v-if="ready && !narrow"
           type="button"
-          class="slides__tool"
+          class="slides__tool pressable"
           :aria-pressed="showRail"
           @click="railOverride = !showRail"
         >
@@ -549,7 +615,7 @@ onBeforeUnmount(() => {
         <button
           v-if="!narrow"
           type="button"
-          class="slides__tool"
+          class="slides__tool pressable"
           :disabled="!ready"
           :aria-pressed="fit"
           @click="fit = !fit"
@@ -559,14 +625,14 @@ onBeforeUnmount(() => {
         <button
           v-if="context && marking"
           type="button"
-          class="slides__tool"
+          class="slides__tool pressable"
           :disabled="!canAskPage || pageBusy"
           :title="t('slides.wholePageHint')"
           @click="askPage"
         >
           {{ t('slides.askPage') }}
         </button>
-        <button v-if="canDownload" type="button" class="slides__tool" @click="emit('download')">
+        <button v-if="canDownload" type="button" class="slides__tool pressable" @click="emit('download')">
           {{ t('slides.download') }}
         </button>
       </header>
@@ -599,7 +665,7 @@ onBeforeUnmount(() => {
           <div class="slides__bar" :class="{ 'slides__bar--present': presenting }">
             <button
               type="button"
-              class="slides__chev"
+              class="slides__chev pressable pressable--icon"
               :aria-label="t('slides.previous')"
               :title="t('slides.previous')"
               :disabled="!ready || current <= 1"
@@ -629,7 +695,7 @@ onBeforeUnmount(() => {
             >
             <button
               type="button"
-              class="slides__chev"
+              class="slides__chev pressable pressable--icon"
               :aria-label="t('slides.next')"
               :title="t('slides.next')"
               :disabled="!ready || current >= count"
@@ -642,7 +708,7 @@ onBeforeUnmount(() => {
             <button
               v-if="!presenting && !narrow"
               type="button"
-              class="slides__present slides__present--quiet"
+              class="slides__present slides__present--quiet pressable"
               :disabled="!ready"
               :title="t('slides.presenterHint')"
               data-testid="slides-presenter"
@@ -654,7 +720,7 @@ onBeforeUnmount(() => {
               v-if="!presenting"
               ref="presentButton"
               type="button"
-              class="slides__present"
+              class="slides__present pressable"
               :disabled="!ready"
               @click="presentation"
             >
@@ -681,6 +747,7 @@ onBeforeUnmount(() => {
               :class="{ 'is-hidden-slide': isHidden(current) && !presenting }"
               :data-page="current"
             />
+            <div ref="turning" class="slides__turning" aria-hidden="true" />
           </div>
           <SlideNotesDock
             v-if="showNotes"
@@ -699,7 +766,7 @@ onBeforeUnmount(() => {
         v-if="presenting"
         ref="exitButton"
         type="button"
-        class="slides__exit"
+        class="slides__exit pressable pressable--icon"
         :aria-label="t('slides.exit')"
         :title="t('slides.exit')"
         @click="presentation"
@@ -890,6 +957,7 @@ onBeforeUnmount(() => {
   outline: 2px solid var(--accent);
 }
 .slides__stage {
+  position: relative;
   display: flex;
   flex: 1;
   min-width: 0;
@@ -915,6 +983,16 @@ onBeforeUnmount(() => {
   background: var(--surface);
   border-radius: 8px;
   box-shadow: var(--shadow-2);
+}
+/* 翻页时上一页盖在这里（见 coverTurn）。 */
+.slides__turning {
+  position: absolute;
+  overflow: hidden;
+  border-radius: 8px;
+  pointer-events: none;
+}
+.slides__turning :deep(canvas) {
+  display: block;
 }
 /* 隐藏页照常看得到（和 PowerPoint 的编辑视图一样），压暗一点，页码旁标着「隐藏」。 */
 .slides__sheet.is-hidden-slide {

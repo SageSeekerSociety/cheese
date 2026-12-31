@@ -2,6 +2,7 @@
 // 频道名前的任务折叠箭头；收起后的状态由频道行统一合并成一盏灯。
 import { computed } from 'vue'
 
+import FoldChevron from '@/components/motion/FoldChevron.vue'
 import { t } from '@/i18n'
 
 const props = defineProps<{
@@ -22,7 +23,7 @@ const title = computed(() => t(props.collapsed ? 'work.sidebar.expandTasks' : 'w
     :aria-expanded="!collapsed"
     @click.stop="emit('toggle')"
   >
-    <v-icon size="15">{{ collapsed ? 'mdi-chevron-right' : 'mdi-chevron-down' }}</v-icon>
+    <FoldChevron :open="!collapsed" :size="15" />
   </button>
 </template>
 

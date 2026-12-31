@@ -27,6 +27,7 @@ import BaseLoadError from '@/components/base/BaseLoadError.vue'
 import AppPage from '@/components/common/AppPage.vue'
 import MarkdownView from '@/components/common/MarkdownView.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import LearningPracticeCard from '@/components/overview/LearningPracticeCard.vue'
 import OverviewDraftForm from '@/components/overview/OverviewDraftForm.vue'
 import SituationCard from '@/components/overview/SituationCard.vue'
@@ -341,14 +342,15 @@ function stateOf(task: RoomTask): TaskState {
                 </button>
               </div>
             </div>
-            <OverviewDraftForm
-              v-if="draftOpen && agentName"
-              :agent-name="agentName"
-              :busy="!!drafting"
-              :error="draftError ?? null"
-              @start="emit('draft-overview', $event)"
-              @cancel="draftOpen = false"
-            />
+            <FoldTransition :open="draftOpen && !!agentName">
+              <OverviewDraftForm
+                :agent-name="agentName ?? ''"
+                :busy="!!drafting"
+                :error="draftError ?? null"
+                @start="emit('draft-overview', $event)"
+                @cancel="draftOpen = false"
+              />
+            </FoldTransition>
           </template>
         </section>
 
@@ -357,53 +359,57 @@ function stateOf(task: RoomTask): TaskState {
           <div class="ov-head">
             <h2 class="ov-title">{{ t('work.overview.progress') }}</h2>
           </div>
-          <BaseLoadError
-            v-if="progressFailed"
-            :title="t('work.overview.progressFailed')"
-            @retry="emit('retry-progress')"
-          />
-          <p v-else-if="progress?.length === 0" class="ov-empty t-body c-muted">{{ t('work.overview.noProgress') }}</p>
-          <template v-else-if="progress">
-            <div v-for="group in progressDays" :key="group.day" class="ov-day">
-              <h3 class="ov-day__label t-meta c-faint">{{ group.day }}</h3>
-              <ul class="ov-events">
-                <li v-for="item in group.items" :key="`${item.kind}:${item.taskId ?? item.artifactId}:${item.at}`">
-                  <!-- A 题目更新 row the reader cannot open is plain text, not a dead button. -->
-                  <component
-                    :is="opensNothing(item) ? 'div' : 'button'"
-                    :type="opensNothing(item) ? undefined : 'button'"
-                    class="ov-event"
-                    :class="{ 'ov-event--still': opensNothing(item) }"
-                    @click="opensNothing(item) || openProgress(item)"
-                  >
-                    <span class="ov-event__kind" :class="`ov-event__kind--${item.kind}`">
-                      {{ t(`work.overview.kind.${item.kind}`) }}
-                    </span>
-                    <span class="ov-event__what t-body">
-                      <!-- 写的人起的名字不翻译；版本那一句只有文件名是人写的。 -->
-                      <span
-                        class="ov-event__title"
-                        :data-user-content="item.kind === 'version' ? item.artifactName : ''"
-                        >{{ progressTitle(item) }}</span
-                      >
-                      <span v-if="item.by" class="c-faint">
-                        · <span data-user-content>{{ item.byGithub ? item.by : nameOf(item.by) }}</span></span
-                      >
-                    </span>
-                    <span class="ov-event__when t-meta c-faint">{{ relTime(item.at) }}</span>
-                  </component>
-                </li>
-              </ul>
+          <Transition name="m-reveal">
+            <BaseLoadError
+              v-if="progressFailed"
+              :title="t('work.overview.progressFailed')"
+              @retry="emit('retry-progress')"
+            />
+            <p v-else-if="progress?.length === 0" class="ov-empty t-body c-muted">
+              {{ t('work.overview.noProgress') }}
+            </p>
+            <div v-else-if="progress" class="ov-days">
+              <div v-for="group in progressDays" :key="group.day" class="ov-day">
+                <h3 class="ov-day__label t-meta c-faint">{{ group.day }}</h3>
+                <ul class="ov-events">
+                  <li v-for="item in group.items" :key="`${item.kind}:${item.taskId ?? item.artifactId}:${item.at}`">
+                    <!-- A 题目更新 row the reader cannot open is plain text, not a dead button. -->
+                    <component
+                      :is="opensNothing(item) ? 'div' : 'button'"
+                      :type="opensNothing(item) ? undefined : 'button'"
+                      class="ov-event"
+                      :class="{ 'ov-event--still': opensNothing(item) }"
+                      @click="opensNothing(item) || openProgress(item)"
+                    >
+                      <span class="ov-event__kind" :class="`ov-event__kind--${item.kind}`">
+                        {{ t(`work.overview.kind.${item.kind}`) }}
+                      </span>
+                      <span class="ov-event__what t-body">
+                        <!-- 写的人起的名字不翻译；版本那一句只有文件名是人写的。 -->
+                        <span
+                          class="ov-event__title"
+                          :data-user-content="item.kind === 'version' ? item.artifactName : ''"
+                          >{{ progressTitle(item) }}</span
+                        >
+                        <span v-if="item.by" class="c-faint">
+                          · <span data-user-content>{{ item.byGithub ? item.by : nameOf(item.by) }}</span></span
+                        >
+                      </span>
+                      <span class="ov-event__when t-meta c-faint">{{ relTime(item.at) }}</span>
+                    </component>
+                  </li>
+                </ul>
+              </div>
+              <button
+                v-if="progress.length > PROGRESS_FIRST && !progressAll"
+                type="button"
+                class="ov-link ov-more"
+                @click="progressAll = true"
+              >
+                {{ t('work.overview.earlier') }}
+              </button>
             </div>
-            <button
-              v-if="progress.length > PROGRESS_FIRST && !progressAll"
-              type="button"
-              class="ov-link ov-more"
-              @click="progressAll = true"
-            >
-              {{ t('work.overview.earlier') }}
-            </button>
-          </template>
+          </Transition>
         </section>
       </div>
 
@@ -584,6 +590,10 @@ function stateOf(task: RoomTask): TaskState {
   height: 56px;
   background: linear-gradient(transparent, var(--surface));
 }
+.ov-days {
+  display: flex;
+  flex-direction: column;
+}
 .ov-day__label {
   margin: 0;
   padding: 16px 0 4px;
@@ -610,6 +620,7 @@ function stateOf(task: RoomTask): TaskState {
   font: inherit;
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 .ov-event:hover {
   background: var(--fill);
@@ -695,6 +706,7 @@ function stateOf(task: RoomTask): TaskState {
   font: inherit;
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 .ov-task:hover {
   background: var(--fill);

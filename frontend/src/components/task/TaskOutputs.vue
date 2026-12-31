@@ -17,7 +17,10 @@ import { useRowMenu } from '@/composables/useRowMenu'
 import { useTaskOutputs } from '@/composables/useTaskOutputs'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import BaseLoadError from '@/components/base/BaseLoadError.vue'
 import AdaptiveMenu from '@/components/common/AdaptiveMenu.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
+import RollingNumber from '@/components/motion/RollingNumber.vue'
 import { t } from '@/i18n'
 import { relTime } from '@/lib/relTime'
 
@@ -29,7 +32,7 @@ const emit = defineEmits<{
 
 const io = useTaskOutputs(() => props.topicId)
 const outputs = io.outputs
-const templates = io.templates
+const { listed, loadError, templates, templatesListed, templatesError } = io
 const saving = ref('')
 const error = ref('')
 const saved = ref<Record<string, string>>({})
@@ -118,7 +121,7 @@ defineExpose({ reload: io.load })
     <div class="outs__head">
       <h3 class="outs__title">
         {{ t('work.task.outputs') }}
-        <span v-if="files.length" class="outs__count t-meta">· {{ files.length }}</span>
+        <span v-if="files.length" class="outs__count t-meta">· <RollingNumber :value="files.length" /></span>
       </h3>
       <BaseButton
         kind="ghost"
@@ -130,17 +133,26 @@ defineExpose({ reload: io.load })
         {{ t('tasks.preview.roomOutputs.newFromTemplate') }}
       </BaseButton>
     </div>
-    <ul v-if="choosing && !picking" class="outs__templates">
-      <li v-if="!templates.length" class="t-meta c-faint">
-        {{ t('tasks.preview.roomOutputs.readingTemplates') }}
-      </li>
-      <li v-for="tpl in templates" :key="tpl.id">
-        <button type="button" class="outs__template" @click="pick(tpl)">
-          <span class="t-body">{{ t('work.room.outputs.templateName', { name: tpl.name, suffix: tpl.suffix }) }}</span>
-          <span class="t-meta c-faint">{{ tpl.about }}</span>
-        </button>
-      </li>
-    </ul>
+    <FoldTransition :open="choosing && !picking">
+      <BaseLoadError v-if="templatesError !== null" class="mb-2" :error="templatesError" @retry="io.loadTemplates()" />
+      <ul v-else class="outs__templates">
+        <li v-if="!templates.length" class="t-meta c-faint">
+          {{
+            templatesListed
+              ? t('tasks.preview.roomOutputs.noTemplates')
+              : t('tasks.preview.roomOutputs.readingTemplates')
+          }}
+        </li>
+        <li v-for="tpl in templates" :key="tpl.id">
+          <button type="button" class="outs__template" @click="pick(tpl)">
+            <span class="t-body">{{
+              t('work.room.outputs.templateName', { name: tpl.name, suffix: tpl.suffix })
+            }}</span>
+            <span class="t-meta c-faint">{{ tpl.about }}</span>
+          </button>
+        </li>
+      </ul>
+    </FoldTransition>
     <div v-if="picking" class="outs__new">
       <v-text-field
         v-model="newPath"
@@ -157,8 +169,9 @@ defineExpose({ reload: io.load })
       </BaseButton>
     </div>
     <p v-if="error" role="alert" class="outs__error t-meta">{{ error }}</p>
-    <p v-if="!files.length" class="t-meta c-faint">{{ t('work.task.noOutputs') }}</p>
-    <ul v-else class="outs__list">
+    <BaseLoadError v-if="loadError !== null" :error="loadError" @retry="io.load()" />
+    <p v-else-if="listed && !files.length" class="t-meta c-faint">{{ t('work.task.noOutputs') }}</p>
+    <ul v-else-if="files.length" class="outs__list">
       <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- contextmenu bubbles here from the row's focused buttons (the keyboard's Menu key fires it too) -->
       <li v-for="output in files" :key="output.path" class="outs-row" @contextmenu="rowMenu.open(output.path, $event)">
         <AdaptiveMenu v-bind="rowMenu.bind(output.path)" :actions="outputActions(output)" :title="name(output.path)">
@@ -173,10 +186,12 @@ defineExpose({ reload: io.load })
           {{ name(output.path) }}
         </button>
         <span class="outs-row__when t-meta c-faint">{{ relTime(output.shown_at) }}</span>
-        <span v-if="saved[output.path]" class="t-meta c-faint">{{ saved[output.path] }}</span>
-        <BaseButton v-else kind="ghost" size="sm" :loading="saving === output.path" @click="save(output)">
-          {{ t('tasks.preview.roomOutputs.saveToLibrary') }}
-        </BaseButton>
+        <Transition name="m-reveal">
+          <span v-if="saved[output.path]" class="t-meta c-faint">{{ saved[output.path] }}</span>
+          <BaseButton v-else kind="ghost" size="sm" :loading="saving === output.path" @click="save(output)">
+            {{ t('tasks.preview.roomOutputs.saveToLibrary') }}
+          </BaseButton>
+        </Transition>
       </li>
     </ul>
   </section>

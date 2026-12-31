@@ -29,6 +29,7 @@ import PublishedSite from './PublishedSite.vue'
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 import ConfirmDialog from '@/components/base/ConfirmDialog.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 
 /** 清单的读写由页面给：组件自己不碰接口层（`docs/manual/dev/scenes.md`）。 */
 export interface ArtifactApi {
@@ -56,6 +57,7 @@ const rowMenu = useRowMenu<string>()
 // 全列出来会把那一栏拉得很长。
 const FOLDED = 3
 const expanded = ref(false)
+const parts = computed(() => [rows.value.slice(0, FOLDED), rows.value.slice(FOLDED)].filter((part) => part.length))
 
 const renaming = ref<ProjectArtifact | null>(null)
 const newName = ref('')
@@ -177,55 +179,56 @@ watch(
 </script>
 
 <template>
-  <div class="made" :class="{ 'made--expanded': expanded }">
+  <div class="made">
     <!-- 网站钉在最上面：它也是交出去的东西，但只有一个，所以不排进下面那张清单。 -->
     <PublishedSite :project-id="projectId" :api="api.site" :names="names" />
-    <p v-if="actionError" role="alert" class="made__error t-meta">{{ actionError }}</p>
-    <ul class="made__list">
-      <li v-if="!rows.length" class="made__empty">
+    <Transition name="m-fade">
+      <p v-if="actionError" role="alert" class="made__error t-meta">{{ actionError }}</p>
+    </Transition>
+    <div class="made__list">
+      <div v-if="!rows.length" class="made__empty">
         <BaseEmptyState size="inline" :title="t('project.artifacts.empty')" />
-      </li>
-      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- contextmenu bubbles here from the row's focused link or button (the keyboard's Menu key fires it too); the ⋯ button opens the same menu -->
-      <li
-        v-for="(row, index) in rows"
-        :key="row.id"
-        class="made-row"
-        :class="{ 'made-row--folded': index >= FOLDED }"
-        @contextmenu="rowMenu.open(row.id, $event)"
-      >
-        <!-- 点进去是这一项自己那一页：版本历史、下载当时交出去的那一份。 -->
-        <div class="made-row__what">
-          <NavLink
-            class="made-row__name t-body"
-            :to="{ name: 'project-artifact', params: { projectId, artifactId: row.id } }"
-          >
-            {{ row.name }}
-          </NavLink>
-          <!-- 这是什么东西、给谁的。判断「这两项是不是同一个东西」要的正是它：
+      </div>
+      <!-- The first few, and the rest behind the button: two lists, so the rest folds as one piece. -->
+      <FoldTransition v-for="(group, part) in parts" :key="part" :open="part === 0 || expanded">
+        <ul class="made__rows">
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- contextmenu bubbles here from the row's focused link or button (the keyboard's Menu key fires it too); the ⋯ button opens the same menu -->
+          <li v-for="row in group" :key="row.id" class="made-row" @contextmenu="rowMenu.open(row.id, $event)">
+            <!-- 点进去是这一项自己那一页：版本历史、下载当时交出去的那一份。 -->
+            <div class="made-row__what">
+              <NavLink
+                class="made-row__name t-body"
+                :to="{ name: 'project-artifact', params: { projectId, artifactId: row.id } }"
+              >
+                {{ row.name }}
+              </NavLink>
+              <!-- 这是什么东西、给谁的。判断「这两项是不是同一个东西」要的正是它：
                两个名字并排摆着，人也看不出什么。没人写过的就不占一行。 -->
-          <span v-if="row.about" class="made-row__about t-meta c-faint">{{ row.about }}</span>
-          <span class="made-row__when t-meta c-faint">{{ version(row) }}</span>
-        </div>
-        <AdaptiveMenu v-bind="rowMenu.bind(row.id)" :actions="rowActions(row)" :title="row.name">
-          <template #activator="{ props: menu }">
-            <BaseButton
-              v-bind="menu"
-              icon="mdi-dots-horizontal"
-              size="sm"
-              :loading="busy === row.id"
-              :aria-label="t('project.artifacts.actionsOf', { name: row.name })"
-            />
-          </template>
-        </AdaptiveMenu>
-      </li>
-      <li v-if="rows.length > FOLDED" class="made__fold t-meta">
+              <span v-if="row.about" class="made-row__about t-meta c-faint">{{ row.about }}</span>
+              <span class="made-row__when t-meta c-faint">{{ version(row) }}</span>
+            </div>
+            <AdaptiveMenu v-bind="rowMenu.bind(row.id)" :actions="rowActions(row)" :title="row.name">
+              <template #activator="{ props: menu }">
+                <BaseButton
+                  v-bind="menu"
+                  icon="mdi-dots-horizontal"
+                  size="sm"
+                  :loading="busy === row.id"
+                  :aria-label="t('project.artifacts.actionsOf', { name: row.name })"
+                />
+              </template>
+            </AdaptiveMenu>
+          </li>
+        </ul>
+      </FoldTransition>
+      <div v-if="rows.length > FOLDED" class="made__fold t-meta">
         <button type="button" class="made__fold-btn tap-target" :aria-expanded="expanded" @click="expanded = !expanded">
           {{
             expanded ? t('project.artifacts.collapse') : t('project.artifacts.expand', { count: rows.length - FOLDED })
           }}
         </button>
-      </li>
-    </ul>
+      </div>
+    </div>
 
     <!-- Rename: the card points at this item, not the name, so already-delivered versions still count as its own. -->
     <AdaptiveDialog
@@ -312,9 +315,12 @@ watch(
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  padding: 8px;
+}
+.made__rows {
   list-style: none;
   margin: 0;
-  padding: 8px;
+  padding: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -363,6 +369,9 @@ watch(
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+.made__fold {
+  margin-top: 2px;
+}
 .made__fold-btn {
   position: relative;
   padding: 4px;
@@ -375,8 +384,9 @@ watch(
 .made__fold-btn:hover {
   color: var(--ink);
 }
-.made:not(.made--expanded) .made-row--folded {
-  display: none;
+/* 行距 2px 接过两段之间，由后一段自己带着。 */
+.made__list > .m-fold + .m-fold .made__rows {
+  padding-top: 2px;
 }
 /* 空的时候自己说它空。 */
 .made__empty {

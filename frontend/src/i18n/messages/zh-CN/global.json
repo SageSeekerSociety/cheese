@@ -14,6 +14,7 @@
     "forbidden": "你没有权限查看"
   },
   "cancel": "取消",
+  "close": "关闭",
   "cheese": "知是",
   "copyright": "© {year} 知是",
   "confirm": "确认",
@@ -26,8 +27,8 @@
     "unsaved": "有未保存的改动",
     "revert": "撤销"
   },
-  "transportReadFailure": "服务暂时不可达，请稍后重试（HTTP {status}）",
-  "transportWriteFailure": "服务暂时不可达，无法确认操作是否完成，请刷新查看后再重试（HTTP {status}）",
+  "transportReadFailure": "暂时连不上服务，稍后重试（HTTP {status}）",
+  "transportWriteFailure": "暂时连不上服务，无法确认是否已完成，刷新查看后再重试（HTTP {status}）",
   "updateFailed": "更新失败",
   "outdatedClient": {
     "message": "页面已有新版本，当前版本无法继续使用。刷新前先把还没保存或没发出的内容复制下来",
@@ -43,9 +44,9 @@
     "windows": "Windows"
   },
   "request": {
-    "timeout": "请求等待超时，请重试",
+    "timeout": "等待超时，再试一次",
     "canceled": "请求已取消",
-    "rateLimited": "请求太频繁，请 {seconds} 秒后再试",
+    "rateLimited": "操作太频繁，{seconds} 秒后再试",
     "failed": "请求失败（HTTP {status}）",
     "versionReadFailed": "未能读取这一版（HTTP {status}）",
     "addFailed": "添加失败（HTTP {status}）",
@@ -95,7 +96,7 @@
     "enterMessage": "进到这条消息的按钮里",
     "leaveMessage": "回到这条消息",
     "focusComposer": "转到输入框",
-    "inRoom": "房间里任何地方都行",
+    "inRoom": "频道里任何地方",
     "send": "发送",
     "newline": "换行",
     "summon": "发送并交给{name}",
@@ -105,5 +106,10 @@
     "markAllRead": "全部标为已读",
     "voice": "语音输入：开始，再按一次说完",
     "voiceCancel": "录音时不要了"
+  },
+  "unsaved": {
+    "title": "放弃未保存的改动？",
+    "body": "离开后，这一页的改动不会保留。",
+    "discard": "放弃改动"
   }
 }

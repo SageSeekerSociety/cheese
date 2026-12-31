@@ -13,6 +13,7 @@ import BaseButton from '@/components/base/BaseButton.vue'
 import FileBytesPreview from '@/components/common/FileBytesPreview.vue'
 import NavLink from '@/components/common/NavLink.vue'
 import PaneHandle from '@/components/common/PaneHandle.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 import { fmtBytes } from '@/lib/changesTree'
 import { PREVIEW_MAX_MB, tooLargeToPreview } from '@/lib/fileKind'
@@ -126,15 +127,17 @@ const pane = usePaneWidth('cheese.library.previewShare', root)
       />
     </div>
     <!-- One note for both layouts; CSS order puts it under the header on desktop and right above the bar on a phone. -->
-    <p v-if="commentsOpen" :id="noteId" class="t-meta c-muted library-detail__comments" role="note">
-      <template v-if="fromRoom && typeof props.shelf === 'string'">
-        {{ t('work.library.commentsInRoom') }}
-        <NavLink :to="{ name: 'workspace-topic', params: { projectId: props.shelf, topicId: fromRoom.id } }">{{
-          t('work.library.commentsGo', { title: topicTitle(fromRoom) })
-        }}</NavLink>
-      </template>
-      <template v-else>{{ t('work.library.commentsNone') }}</template>
-    </p>
+    <FoldTransition :open="commentsOpen">
+      <p :id="noteId" class="t-meta c-muted library-detail__comments" role="note">
+        <template v-if="fromRoom && typeof props.shelf === 'string'">
+          {{ t('work.library.commentsInRoom') }}
+          <NavLink :to="{ name: 'workspace-topic', params: { projectId: props.shelf, topicId: fromRoom.id } }">{{
+            t('work.library.commentsGo', { title: topicTitle(fromRoom) })
+          }}</NavLink>
+        </template>
+        <template v-else>{{ t('work.library.commentsNone') }}</template>
+      </p>
+    </FoldTransition>
     <div v-if="!props.wide" class="library-detail__bar">
       <BaseButton kind="primary" block @click="emit('download')">{{ t('work.library.download') }}</BaseButton>
       <BaseButton
@@ -152,16 +155,20 @@ const pane = usePaneWidth('cheese.library.previewShare', root)
 </template>
 
 <style scoped>
-.library-detail__comments {
+.library-detail > .m-fold {
   order: 1;
+}
+.library-detail__comments {
   margin: 0;
   padding: 0 16px 8px;
 }
 .library-detail__preview {
   order: 2;
 }
-.library-detail--phone .library-detail__comments {
+.library-detail--phone > .m-fold {
   order: 3;
+}
+.library-detail--phone .library-detail__comments {
   padding: 8px 16px;
   border-top: 1px solid var(--line);
 }

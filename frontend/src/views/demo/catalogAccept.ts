@@ -160,7 +160,7 @@ export const ACCEPT_ENTRIES: CatalogEntry[] = [
       },
       {
         name: '采纳现在点不了',
-        note: '轮到人了但合不进去（比如还差一个批准）：按钮灰着，为什么灰写在 title 里。',
+        note: '轮到人了但合不进去（比如还差一个批准）：按钮灰着，为什么灰写在 title 里，触屏上写在下面。',
         props: {
           ...BAR_PENDING,
           decide: true,
@@ -178,7 +178,13 @@ export const ACCEPT_ENTRIES: CatalogEntry[] = [
       {
         name: '已采纳',
         note: '归档话题上那张已采纳的卡：存在的理由只有一个，给一次反悔留个入口。',
-        props: { icon: 'mdi-check-circle-outline', color: 'success', title: '@王长鑫 已采纳', revoke: true },
+        props: {
+          icon: 'mdi-check-circle-outline',
+          color: 'success',
+          title: '@王长鑫 已采纳',
+          settled: true,
+          revoke: true,
+        },
         expect: '撤回采纳',
       },
       {
@@ -201,7 +207,7 @@ export const ACCEPT_ENTRIES: CatalogEntry[] = [
         name: '刚点开',
         note: '理由可以不写，空着也能退回。',
         props: { busy: false, note: '' },
-        expectSelector: 'textarea[placeholder="退回理由（可选）"]',
+        expectSelector: 'textarea[placeholder="退回理由（选填）"]',
       },
       {
         name: '正在退回',
@@ -252,7 +258,7 @@ export const ACCEPT_ENTRIES: CatalogEntry[] = [
         name: '只是没合完',
         note: '采纳即合并（#718）之后这个状态也不会再有新卡进来（存量已经迁回待采纳），所以这里一个动作都不给：它只说明卡停在哪。',
         props: { card: ACCEPT_DELIVERING_ONE, checks: ACCEPT_CHECKS, note: null },
-        expect: '采纳的这一版没合并进主线',
+        expect: '这一版没有合并进主线',
       },
       {
         name: '后端还写了句故障',

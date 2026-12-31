@@ -252,7 +252,7 @@ describe('一项产物', () => {
       files: [{ path: '结题报告.pdf', diff: null, note: 'binary' }],
     })
     const { container } = await mount('/projects/p1/artifacts/a1?before=c1&after=c2')
-    await waitFor(() => expect(container.textContent).toContain('此格式不提供逐行差异'))
+    await waitFor(() => expect(container.textContent).toContain('这种格式不能逐行比较'))
     await waitFor(() => expect(artifactVersionBytes).toHaveBeenCalledWith('p1', 'a1', 'c1', false))
     expect(artifactVersionBytes).toHaveBeenCalledWith('p1', 'a1', 'c2', false)
   })

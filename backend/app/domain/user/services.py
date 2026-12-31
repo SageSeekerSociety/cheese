@@ -755,6 +755,8 @@ class UserAuthService:
             # Only the owner is told: an account without an address of its own
             # must add one before it can be recovered.
             base["emailMissing"] = is_placeholder_email(user.email)
+            # Filled in for them wherever a form asks how to reach them.
+            base["email"] = None if base["emailMissing"] else user.email
             # Their own pick only: the page adopts it wherever they sign in.
             base["language"] = user.language
             # The page compares it with the browser's and reports a change.

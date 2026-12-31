@@ -17,6 +17,8 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDisplay } from 'vuetify'
 
+import { useUserRef } from '@/composables/useUserRef'
+
 import { artifactVersionFileUrl, compareArtifactVersions, downloadFile, getProjectArtifact } from '../api'
 import ArtifactVersionPreview from '../components/ArtifactVersionPreview.vue'
 import { t } from '../i18n'
@@ -28,11 +30,12 @@ import ArtifactCompare from './artifact/ArtifactCompare.vue'
 import ArtifactVersionList from './artifact/ArtifactVersionList.vue'
 
 import { useCommands } from '@/commands'
-import { copyLink, linkOf } from '@/commands/copy'
+import { linkOf } from '@/commands/pageLink'
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 import AppPage from '@/components/common/AppPage.vue'
 import MobileActionSheet from '@/components/common/MobileActionSheet.vue'
+import { copyLink } from '@/lib/copy'
 import { keys } from '@/query/keys'
 import { fromSnapshot } from '@/query/snapshot'
 import { usePageTitleStore } from '@/stores/title'
@@ -211,6 +214,12 @@ const parent = computed(() =>
 const titles = usePageTitleStore()
 watch(title, (value) => titles.setDynamicTitle(value, 'project-artifact'), { immediate: true })
 
+// 采纳人写名字，不写登录名。
+const { label: accepter } = useUserRef(
+  () => current.value?.decided_by,
+  () => props.projectId
+)
+
 /** 这一版是什么：第几版、什么时候交的、谁认的、是哪一份。 */
 const facts = computed(() => {
   const now = current.value
@@ -218,7 +227,7 @@ const facts = computed(() => {
   return [
     t('tasks.artifactComparison.version', { number: now.number }),
     now.delivered_at ? t('tasks.artifact.deliveredAt', { when: relTime(now.delivered_at) }) : '',
-    now.decided_by ? t('tasks.artifact.acceptedBy', { who: now.decided_by }) : '',
+    now.decided_by ? t('tasks.artifact.acceptedBy', { who: accepter.value }) : '',
     now.filename ?? '',
     now.bytes !== null && now.bytes !== undefined ? fmtFileSize(now.bytes, 1) : '',
   ]
@@ -236,111 +245,104 @@ const facts = computed(() => {
 
     <p v-if="loadError" role="alert" class="t-body c-danger pa-4">{{ loadError }}</p>
 
-    <div v-if="loading && !artifact" class="py-8 text-center" role="status" :aria-label="t('tasks.artifact.loading')">
-      <v-progress-circular indeterminate size="28" color="primary" />
-    </div>
+    <Transition name="m-reveal">
+      <div v-if="loading && !artifact" class="py-8 text-center" role="status" :aria-label="t('tasks.artifact.loading')">
+        <v-progress-circular indeterminate size="28" color="primary" />
+      </div>
 
-    <!-- 比较两版 -->
-    <div v-else-if="artifact && comparing" class="artifact-compare" :class="{ 'artifact-compare--phone': !mdAndUp }">
-      <ArtifactCompare
-        :project-id="projectId"
-        :artifact-id="artifactId"
-        :versions="versions"
-        :before="before"
-        :after="after"
-        @update:before="pickBefore"
-      />
-    </div>
-
-    <div v-else-if="artifact" class="artifact" :class="{ 'artifact--phone': !mdAndUp }">
-      <section class="artifact__main">
-        <div class="artifact__facts">
-          <p v-if="artifact.about" class="t-body c-muted artifact__about">{{ artifact.about }}</p>
-          <p class="t-meta c-faint artifact__line">{{ current ? facts : t('tasks.artifact.notDelivered') }}</p>
-          <p v-if="actionError" role="alert" class="t-meta c-danger artifact__line">{{ actionError }}</p>
-        </div>
-
-        <!-- 这一版本身 -->
-        <div class="artifact__view">
-          <BaseEmptyState
-            v-if="!current"
-            size="inline"
-            align="center"
-            class="artifact__empty"
-            :title="t('tasks.artifact.noVersions')"
-          />
-          <ArtifactVersionPreview
-            v-else-if="current.kind === 'file'"
-            bare
-            :project-id="projectId"
-            :artifact-id="artifactId"
-            :version="current"
-          />
-          <div v-else-if="current.kind === 'link' && current.url" class="artifact__link">
-            <p class="t-meta c-faint">{{ t('tasks.artifact.linkDelivered') }}</p>
-            <a :href="current.url" target="_blank" rel="noopener noreferrer" class="t-body">{{ current.url }}</a>
-          </div>
-          <div v-else-if="current.kind === 'merge'" class="artifact__merge">
-            <h2 class="t-title">{{ t('tasks.artifact.thisVersion') }}</h2>
-            <p class="t-body">{{ current.subject || t('tasks.artifact.noSubject') }}</p>
-            <p v-if="!previous" class="t-meta c-faint">{{ t('tasks.artifact.firstVersion') }}</p>
-            <p v-else-if="changesError" class="t-meta c-danger" role="alert">{{ changesError }}</p>
-            <p v-else-if="!changes" class="t-meta c-faint" role="status">{{ t('tasks.artifactComparison.loading') }}</p>
-            <ArtifactChanges v-else :files="changes.files" />
-          </div>
-          <BaseEmptyState
-            v-else
-            size="inline"
-            align="center"
-            class="artifact__empty"
-            :title="t('tasks.artifact.notRetained')"
-          />
-        </div>
-
-        <!-- 手机上：版本历史从底下升起来，拿走这一版的那颗按钮贴着底边。 -->
-        <div v-if="!mdAndUp && current" class="artifact__bar">
-          <BaseButton kind="secondary" class="flex-grow-1" @click="historyOpen = true">
-            {{ t('tasks.artifact.historyCount', { n: versions.length }) }}
-          </BaseButton>
-          <BaseButton
-            v-if="current.kind === 'file'"
-            kind="primary"
-            class="flex-grow-1"
-            :loading="downloading === current.card_id"
-            @click="download(current)"
-          >
-            {{ t('tasks.artifact.download') }}
-          </BaseButton>
-          <BaseButton
-            v-else-if="current.kind === 'link' && current.url"
-            kind="primary"
-            class="flex-grow-1"
-            :href="current.url"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            {{ t('tasks.artifact.open') }}
-          </BaseButton>
-        </div>
-      </section>
-
-      <aside v-if="mdAndUp" class="artifact__history">
-        <h2 class="t-title artifact__history-title">
-          {{ t('tasks.artifact.history') }}
-          <span v-if="versions.length" class="t-meta c-faint"
-            >· {{ t('tasks.artifact.total', { n: versions.length }) }}</span
-          >
-        </h2>
-        <ArtifactVersionList
+      <!-- 比较两版 -->
+      <div v-else-if="artifact && comparing" class="artifact-compare" :class="{ 'artifact-compare--phone': !mdAndUp }">
+        <ArtifactCompare
           :project-id="projectId"
+          :artifact-id="artifactId"
           :versions="versions"
-          :downloading="downloading"
-          @download="download"
-          @compare="compare"
+          :before="before"
+          :after="after"
+          @update:before="pickBefore"
         />
-      </aside>
-      <MobileActionSheet v-else v-model="historyOpen" :title="t('tasks.artifact.history')">
-        <div class="artifact__sheet">
+      </div>
+
+      <div v-else-if="artifact" class="artifact" :class="{ 'artifact--phone': !mdAndUp }">
+        <section class="artifact__main">
+          <div class="artifact__facts">
+            <p v-if="artifact.about" class="t-body c-muted artifact__about">{{ artifact.about }}</p>
+            <p class="t-meta c-faint artifact__line">{{ current ? facts : t('tasks.artifact.notDelivered') }}</p>
+            <p v-if="actionError" role="alert" class="t-meta c-danger artifact__line">{{ actionError }}</p>
+          </div>
+
+          <!-- 这一版本身 -->
+          <div class="artifact__view">
+            <BaseEmptyState
+              v-if="!current"
+              size="inline"
+              align="center"
+              class="artifact__empty"
+              :title="t('tasks.artifact.noVersions')"
+            />
+            <ArtifactVersionPreview
+              v-else-if="current.kind === 'file'"
+              bare
+              :project-id="projectId"
+              :artifact-id="artifactId"
+              :version="current"
+            />
+            <div v-else-if="current.kind === 'link' && current.url" class="artifact__link">
+              <p class="t-meta c-faint">{{ t('tasks.artifact.linkDelivered') }}</p>
+              <a :href="current.url" target="_blank" rel="noopener noreferrer" class="t-body">{{ current.url }}</a>
+            </div>
+            <div v-else-if="current.kind === 'merge'" class="artifact__merge">
+              <h2 class="t-title">{{ t('tasks.artifact.thisVersion') }}</h2>
+              <p class="t-body">{{ current.subject || t('tasks.artifact.noSubject') }}</p>
+              <p v-if="!previous" class="t-meta c-faint">{{ t('tasks.artifact.firstVersion') }}</p>
+              <p v-else-if="changesError" class="t-meta c-danger" role="alert">{{ changesError }}</p>
+              <p v-else-if="!changes" class="t-meta c-faint" role="status">
+                {{ t('tasks.artifactComparison.loading') }}
+              </p>
+              <ArtifactChanges v-else :files="changes.files" />
+            </div>
+            <BaseEmptyState
+              v-else
+              size="inline"
+              align="center"
+              class="artifact__empty"
+              :title="t('tasks.artifact.notRetained')"
+            />
+          </div>
+
+          <!-- 手机上：版本历史从底下升起来，拿走这一版的那颗按钮贴着底边。 -->
+          <div v-if="!mdAndUp && current" class="artifact__bar">
+            <BaseButton kind="secondary" class="flex-grow-1" @click="historyOpen = true">
+              {{ t('tasks.artifact.historyCount', { n: versions.length }) }}
+            </BaseButton>
+            <BaseButton
+              v-if="current.kind === 'file'"
+              kind="primary"
+              class="flex-grow-1"
+              :loading="downloading === current.card_id"
+              @click="download(current)"
+            >
+              {{ t('tasks.artifact.download') }}
+            </BaseButton>
+            <BaseButton
+              v-else-if="current.kind === 'link' && current.url"
+              kind="primary"
+              class="flex-grow-1"
+              :href="current.url"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {{ t('tasks.artifact.open') }}
+            </BaseButton>
+          </div>
+        </section>
+
+        <aside v-if="mdAndUp" class="artifact__history">
+          <h2 class="t-title artifact__history-title">
+            {{ t('tasks.artifact.history') }}
+            <span v-if="versions.length" class="t-meta c-faint"
+              >· {{ t('tasks.artifact.total', { n: versions.length }) }}</span
+            >
+          </h2>
           <ArtifactVersionList
             :project-id="projectId"
             :versions="versions"
@@ -348,9 +350,20 @@ const facts = computed(() => {
             @download="download"
             @compare="compare"
           />
-        </div>
-      </MobileActionSheet>
-    </div>
+        </aside>
+        <MobileActionSheet v-else v-model="historyOpen" :title="t('tasks.artifact.history')">
+          <div class="artifact__sheet">
+            <ArtifactVersionList
+              :project-id="projectId"
+              :versions="versions"
+              :downloading="downloading"
+              @download="download"
+              @compare="compare"
+            />
+          </div>
+        </MobileActionSheet>
+      </div>
+    </Transition>
   </AppPage>
 </template>
 

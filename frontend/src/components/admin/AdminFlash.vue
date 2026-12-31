@@ -8,13 +8,18 @@
 // 配色按 `docs/design-system.md` 的「状态色三件套」：`--x` 是标记（左边那道色条和图标）、
 // `--x-ink` 是文字、`--x-wash` 是底色。错误和成功各用各的一套，不能互换 —— 把 `--danger`
 // 当文字色是这棵树上最常见的缺陷，浅色主题下它在白底只有 4.4:1 左右。
-defineOptions({ name: 'AdminFlash' })
+import { useHeldValue } from '@/composables/useHeldValue'
 
-withDefaults(
+import FoldTransition from '@/components/motion/FoldTransition.vue'
+
+defineOptions({ name: 'AdminFlash', inheritAttrs: false })
+
+const props = withDefaults(
   defineProps<{
     /** `error` 说这次没成，`ok` 说这次成了。 */
     tone: 'error' | 'ok'
-    text: string
+    /** 没有就收着。调用处不写 `v-if`：条件写在外面，收起就播不出来。 */
+    text: string | null | undefined
     /** 给一个就画右上角的叉。读失败那类提示不该给：叉只会让人以为撤掉了失败。 */
     dismissAria?: string
   }>(),
@@ -22,27 +27,31 @@ withDefaults(
 )
 
 const emit = defineEmits<{ dismiss: [] }>()
+
+const held = useHeldValue(() => (props.text ? { text: props.text, tone: props.tone } : null))
 </script>
 
 <template>
-  <div class="afl" :class="`afl--${tone}`" :role="tone === 'error' ? 'alert' : 'status'">
-    <v-icon
-      class="afl__icon"
-      :icon="tone === 'error' ? 'mdi-alert-circle-outline' : 'mdi-check-circle-outline'"
-      size="16"
-      aria-hidden="true"
-    />
-    <span class="afl__text">{{ text }}</span>
-    <button
-      v-if="dismissAria"
-      type="button"
-      class="afl__close tap-target"
-      :aria-label="dismissAria"
-      @click="emit('dismiss')"
-    >
-      <v-icon icon="mdi-close" size="14" aria-hidden="true" />
-    </button>
-  </div>
+  <FoldTransition :open="!!text">
+    <div v-bind="$attrs" class="afl" :class="`afl--${held?.tone}`" :role="held?.tone === 'error' ? 'alert' : 'status'">
+      <v-icon
+        class="afl__icon"
+        :icon="held?.tone === 'error' ? 'mdi-alert-circle-outline' : 'mdi-check-circle-outline'"
+        size="16"
+        aria-hidden="true"
+      />
+      <span class="afl__text">{{ held?.text }}</span>
+      <button
+        v-if="dismissAria"
+        type="button"
+        class="afl__close pressable pressable--icon tap-target"
+        :aria-label="dismissAria"
+        @click="emit('dismiss')"
+      >
+        <v-icon icon="mdi-close" size="14" aria-hidden="true" />
+      </button>
+    </div>
+  </FoldTransition>
 </template>
 
 <style scoped>

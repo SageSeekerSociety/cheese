@@ -318,13 +318,12 @@ class Harness:
     # minted for ONE harness; no other can carry it, whatever it can otherwise
     # drive.
     carries_subscription: bool = False
-    # Do its sessions keep memory as files the platform can reconcile? The
-    # system prompt's memory section is given only to a harness that does: it
-    # says 「写进这里，平台下一轮就有一份」, which is a lie for a harness whose
-    # files never come back. Claude Code's are files the agent names
-    # `~/.cheese/memory/`, kept in its seat's own directory on the session host
-    # (`remote_execution/proxy.js`'s `memoryPath`, `runner.memory_root`), and
-    # its runner answers the reconciliation.
+    # Do its sessions keep the project's memory? Only such a harness is given
+    # the memory tool (`cheese_memory`, behind `CHEESE_KEEPS_MEMORY`), the
+    # system prompt's memory section and a person's notes in its input: its
+    # runner stamps every record that holds someone's private memory with
+    # whose it is (`claude_code.runner._private_calls`), and a harness whose
+    # records nobody stamps would show that memory to the whole room.
     keeps_memory: bool = False
     # What a room may ask its session, by subtype, and which of those the
     # room's executor answers rather than the session: the files and commands

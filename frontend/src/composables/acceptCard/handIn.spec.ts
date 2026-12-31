@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useHandIn } from './handIn'
 
+import { clearKeptDrafts } from '@/lib/keptDrafts'
+
 const flushPromises = () => new Promise((resolve) => setTimeout(resolve))
 
 const api = vi.hoisted(() => ({
@@ -36,6 +38,7 @@ function panel() {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  clearKeptDrafts()
   api.getHandInStanding.mockResolvedValue({ unhanded: true, waiting: false })
   api.getHandInPanel.mockResolvedValue({
     files: [{ path: 'index.html', additions: 1, deletions: 1 }],
@@ -82,6 +85,25 @@ describe('the hand-in panel drafts its 说明 without taking it from the person'
 
     expect(state.drafting.value).toBe(false)
     expect(state.ready.value).toBe(true)
+  })
+
+  it('still has what was typed after the panel is closed and opened again, until it is submitted', async () => {
+    api.draftHandIn.mockResolvedValue({ subject: 'Drafted title', body: 'Drafted body.', drafted: true })
+    const first = panel()
+    await first.openPanel()
+    first.touchSubject('My own title')
+    first.touchBody('My own body')
+    first.closePanel()
+
+    const second = panel()
+    await second.openPanel()
+    expect(second.subject.value).toBe('My own title')
+    expect(second.body.value).toBe('My own body')
+
+    api.handIn.mockResolvedValue({})
+    await second.submit()
+    await second.openPanel()
+    expect(second.subject.value).toBe('Drafted title')
   })
 
   it('drops a draft that arrives after the panel was closed', async () => {

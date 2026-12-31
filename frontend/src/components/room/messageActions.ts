@@ -1,7 +1,7 @@
 import type { Block } from '../../cx_types'
 
-import { copyText } from '@/commands/copy'
 import { t } from '@/i18n'
+import { copyText } from '@/lib/copy'
 import { REF_TOKEN } from '@/lib/refChip'
 
 // 一条消息上能做的事，悬停条（桌面）和长按面板（触屏）共用这几样，免得两边对

@@ -175,7 +175,6 @@ def test_an_input_counts_as_received_only_once_the_session_echoes_it(
     chat._compute.report_to(
         room_reader(reports=observe, rest=room_reads.reader(chat)),
         unread=chat.oldest_unread_at,
-        memory=chat._memory.sync,
     )
     taken: list[str] = []
 

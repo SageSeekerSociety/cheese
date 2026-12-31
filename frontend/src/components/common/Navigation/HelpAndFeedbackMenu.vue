@@ -143,7 +143,7 @@ watch(
 </script>
 
 <template>
-  <v-menu location="bottom end" :offset="8" transition="scale-transition">
+  <v-menu location="bottom end" :offset="8">
     <template #activator="{ props: activator }">
       <!-- eslint-disable-next-line vue/no-restricted-syntax -- nav bar button whose look this component styles exactly (design-system §3.6 exception) -->
       <v-btn

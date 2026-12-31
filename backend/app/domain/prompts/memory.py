@@ -1,55 +1,69 @@
 """What a session is told about its memory: the rules (`pieces/memory/`), the
-index it opens with, and where one person's private notes are.
+team index it opens with, and one person's private index or notes.
 
 The rules are Claude Code 2.1.283's memory section, translated, with the
-platform's changes: the scopes are `team/` and `private/<handle>/` and follow
-the project, not a repository; what the platform already records as structured
-data (progress, members, tasks, the living document) is not written into
-memory; a private chat carries its person's whole `private/`, and a
-multi-person place only the `communication` notes of the people a turn answers
-(`talk_notes`).
+platform's changes: memory is read and written through the platform tool
+`cheese_memory`, not files; the scopes are `team` and one person's `private`
+and follow the project, not a repository; what the platform already records as
+structured data (progress, members, tasks, the living document) is not written
+into memory; a private chat carries its person's whole private index
+(`private_index_note`), and a multi-person place only the `communication` notes of
+the people a turn answers (`talk_notes`).
+
+Both of those go to the session as a block of their own (`PrivateText`), never
+in the opening or the turn's input: the input is kept in the session record
+every reader of the room reads, and a block of its own is stamped with its
+person and shown to nobody else (`session_record.privacy`).
 """
 
-from app.domain.prompts.text import piece
+from collections.abc import Sequence
 
-#: 会话里那份记忆副本的根，按 agent 在文件工具里该写的那个样子写：`~` 是会话
-#: 自己的家，在会话机上，runner 就在那里对账（`runner.memory_root`）。不写成
-#: `$HOME`：agent 会去问 shell，而 shell 跑在执行机上，答的是那台机器的家，写到
-#: 那里的记忆永远收不回来。规矩正文（`pieces/memory/`）里的路径也是这一个。
-MEMORY_DIR = "~/.cheese/memory"
+from app.domain.prompts.text import piece
 
 #: 一段对话拿到过谁的 communication 记录，记在它被告诉过的东西里
 #: （`AgentSession.told`）的键：``talk/<handle>`` → 那一份的摘要。压缩、换对话时
 #: 平台把整份清掉（`agent_session.services`），下一次答他时再给。
 TALK_TOLD = "talk/"
 
+#: 私聊里那个人的 private 索引给过哪一版，同样记在 `AgentSession.told` 里：
+#: ``private_index/<handle>`` → 那一份的摘要。和 `TALK_TOLD` 一样，压缩、换对话时
+#: 清掉，下一轮再给。
+PRIVATE_INDEX_TOLD = "private_index/"
 
-def memory_block(index_text: str, warnings: list[str] | None = None) -> str:
-    """注入的那一段：索引，加上被截断时的那句话。
+#: 记在 `AgentSession.told` 里、只属于某一个人的那几种键：对话接着走时它们跟着
+#: 留下（`turn.store.session_inputs.remember_opening`）。
+PERSON_TOLD = (TALK_TOLD, PRIVATE_INDEX_TOLD)
 
-    警告跟索引一起进去，不只在写入端出现：截断这件事发生在**读**的时候，读到
-    一段短的索引却不知道它短了的人，会去改错地方。
+
+def memory_block(team: str, notes: Sequence[str] = ()) -> str:
+    """开场注入的那一段：项目共享（team）的索引，加上要一并说的话（比如这里
+    team 只读）。
+
+    索引是平台按记忆现拼的（`memory.index.render_index`），超出注入预算时它自己
+    带着一句「共 N 条，只展示了 K 条」：截断发生在**读**的时候，读到一段短的索引
+    却不知道它短了的人，会以为没有的那几条真的没有。
     """
     parts = [
-        f"## 你的记忆（索引；正文在 `{MEMORY_DIR}/` 下，需要时自己读）\n{index_text}"
+        "## 项目共享记忆（team）的索引\n"
+        "正文用 `cheese_memory(action=read, scope=team, name=...)` 读。\n\n"
+        + (team.strip() or "（还没有）")
     ]
-    for warning in warnings or []:
-        parts.append(f"> ⚠️ {warning}")
+    for note in notes:
+        parts.append(f"> {note}")
     return "\n\n".join(parts)
 
 
-def private_index_pointer(owner: str) -> str:
-    """这一轮那一位的 private 记忆在注入里的样子：不是索引本身，是它在哪。
-
-    注入是会话的输入，输入原样记进会话记录，房间里的人都读得到；记录里哪一段是谁
-    的，只能按平台自己记下的结构认，不能按文字里的记号认——文字谁都写得进去
-    （team 的索引就是）。所以 private 索引不进输入，由 agent 自己读：那一次文件工
-    具调用落在 `private/<他>/` 下，runner 给调用和它的结果记上主人
-    （`cheese.private`），会话记录只给本人看（`session_record.privacy`）。"""
-    path = f"{MEMORY_DIR}/private/{owner}/MEMORY.md"
-    return (
-        f"这一轮答的是 {owner}。他的 private 记忆只有他本人看得到，索引在 `{path}`："
-        "这一轮动手之前先用 Read 读它，正文在同一个目录下，需要时再读。"
+def private_index_note(owner: str, index: str, *, replaces: bool) -> str:
+    """私聊里，那个人的 private 记忆的索引，随这一轮的输入单独一块给会话：这段
+    对话第一次拿到它时，和它改过之后。``index`` 是空串时说的是「已经清空了」——
+    之前给过的那一份里的条目都不在了，别再照着它。"""
+    if not index.strip():
+        return piece("memory/private_index_cleared", handle=owner)
+    return piece(
+        "memory/private_index",
+        handle=owner,
+        replaces="这一份替换之前给过的那一份。" if replaces else "",
+        index=index.strip(),
     )
 
 
@@ -60,8 +74,8 @@ def talk_notes(person: dict, *, replaces: bool) -> str:
     输入原样记进会话记录，房间里的人都读得到，所以这一段不和这一轮别的话写在
     一起：它单独成一块交给 runner，runner 给记着这一块的记录盖上他的名
     （`cheese.private_text`），别人读到的是 `session_record.privacy.HIDDEN`。
-    ``person`` 是 ``{"handle", "name", "notes": {文件名: 正文}}``；``replaces``：
-    之前给过他改动前的那一份。"""
+    ``person`` 是 ``{"handle", "name", "notes": {名字: 一句话描述加正文}}``；
+    ``replaces``：之前给过他改动前的那一份。"""
     notes = "\n".join(
         f"- `{name}`：{body}" for name, body in sorted(person["notes"].items())
     )

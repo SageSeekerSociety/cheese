@@ -6,7 +6,7 @@ import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
 import { cleanup, fireEvent, render, screen } from '@testing-library/vue'
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import TeamJoinLinkCard from './TeamJoinLinkCard.vue'
 
@@ -56,6 +56,8 @@ function linkFieldValue() {
 }
 
 beforeAll(() => {
+  // The confirm dialog is an overlay, and Vuetify positions overlays against it.
+  vi.stubGlobal('visualViewport', new EventTarget())
   setLocale('zh-CN')
 })
 afterEach(cleanup)
@@ -77,9 +79,9 @@ describe('what it draws', () => {
   })
 
   it('says why the last thing did not go through', () => {
-    mount({ error: '操作失败，请重试' })
+    mount({ error: '加入链接未能更新，稍后重试' })
 
-    expect(screen.getByText('操作失败，请重试')).toBeTruthy()
+    expect(screen.getByText('加入链接未能更新，稍后重试')).toBeTruthy()
   })
 
   it('says the link was copied when the page says so', () => {
@@ -106,10 +108,14 @@ describe('what it asks the page to do', () => {
     expect(emitted('copy')).toEqual([[`${location.origin}/team-invites/first`]])
   })
 
-  it('asks for a new link to be handed out', async () => {
+  // 发出去的旧链接会失效、换不回来：先问一句，确认了才换。
+  it('asks for a new link to be handed out only once the person confirms', async () => {
     const { emitted } = mount()
 
     await fireEvent.click(screen.getByRole('button', { name: '重置链接' }))
+    const sure = await screen.findByRole('button', { name: '重置' })
+    expect(emitted('reset')).toBeUndefined()
+    await fireEvent.click(sure)
 
     expect(emitted('reset')).toEqual([[]])
   })

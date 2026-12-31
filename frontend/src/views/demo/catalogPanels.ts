@@ -43,6 +43,7 @@ import {
   SITE_EDIT_RECORD,
   SITE_ONE_TURN,
   SITE_RAW_RECORDS,
+  SITE_SCRUBBED_RECORD,
   SITE_TURN_START,
   siteBundle,
   THREAD_ROWS,
@@ -468,7 +469,7 @@ export const PANEL_ENTRIES: CatalogEntry[] = [
         name: '还没有规则',
         note: '空的时候告诉人两条路：点「新建」，或者在频道里让芝士起草。',
         props: { routines: [] },
-        expect: '还没有例行事务',
+        expect: '暂无例行事务',
       },
     ],
   },
@@ -521,6 +522,18 @@ export const PANEL_ENTRIES: CatalogEntry[] = [
     states: [
       { name: '概览', props: { raw: false }, note: '示例数据', expect: '运行登录校验测试' },
       { name: '原始记录', props: { raw: true }, note: '示例数据', expect: '查看 JSON 原文' },
+      {
+        name: '原始记录里清洗过的凭据',
+        props: { block: SITE_SCRUBBED_RECORD, raw: true },
+        note: '示例数据：凭据清洗把值换成 ***，原始记录照原文显示，读得见每个值被换掉的位置。',
+        expect: 'GITHUB_TOKEN=***',
+      },
+      {
+        name: '概览里清洗过的凭据',
+        props: { block: SITE_SCRUBBED_RECORD, raw: false },
+        note: '示例数据：概览照旧按 Markdown 排版，凭据清洗留下的 *** 照样显示。',
+        expect: 'GITHUB_TOKEN=***',
+      },
       {
         name: '平台记的一句点到成员',
         props: { block: SITE_EDIT_RECORD, raw: false, memberNames: { 'demo-alice': 'Alice' } },

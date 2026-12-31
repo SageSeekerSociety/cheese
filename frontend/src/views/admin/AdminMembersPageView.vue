@@ -189,12 +189,10 @@ const countLine = computed(() =>
       <div class="am__body admin-page__body">
         <!-- 读不到名单时**不在这里说话**：那一条画在表格自己的位置上（列头下面、
              重试按钮就在旁边）。两处说同一件事，人会以为是两次失败。 -->
-        <AdminFlash v-if="error && roster" tone="error" :text="error" />
         <AdminFlash
-          v-else-if="notice"
-          tone="ok"
-          :text="notice"
-          :dismiss-aria="t('members.notice.dismiss')"
+          :tone="error && roster ? 'error' : 'ok'"
+          :text="error && roster ? error : notice"
+          :dismiss-aria="error && roster ? undefined : t('members.notice.dismiss')"
           @dismiss="notice = null"
         />
 
@@ -430,8 +428,8 @@ const countLine = computed(() =>
     >
       <!-- 加人被拒的原话画在**框里**：框为了让人改选择再试而留着，页面上那条横条
            这时在遮罩后面。加成了的那几个也在这里说一声，被拒的不会把它盖掉。 -->
-      <AdminFlash v-if="notice" class="mb-3" tone="ok" :text="notice" />
-      <AdminFlash v-if="addError" class="mb-3" tone="error" :text="addError" />
+      <AdminFlash class="mb-3" tone="ok" :text="notice" />
+      <AdminFlash class="mb-3" tone="error" :text="addError" />
       <v-autocomplete
         v-model="selected"
         v-model:search="search"

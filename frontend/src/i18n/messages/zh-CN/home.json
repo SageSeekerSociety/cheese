@@ -1,7 +1,7 @@
 {
   "inbox": {
-    "waiting": "等你处理",
-    "waitingEmpty": "暂无等你处理的事项",
+    "waiting": "待你处理",
+    "waitingEmpty": "暂无待你处理的事项",
     "loadFailed": "无法读取待处理事项",
     "feed": "动态",
     "reason": {
@@ -20,7 +20,7 @@
     "markRead": "标为已读",
     "answerLabel": "写下你的决定",
     "answer": "答复",
-    "actionFailed": "操作失败",
+    "actionFailed": "未能处理，稍后重试",
     "markAllRead": "全部标为已读",
     "invite": {
       "project": "{person} 邀请你加入项目",
@@ -30,7 +30,13 @@
       "accept": "接受",
       "approve": "批准",
       "decline": "拒绝",
-      "transfer": "{person} 把项目转让给你"
+      "transfer": "{person} 把项目转让给你",
+      "declineTitle": "拒绝加入「{place}」？",
+      "declineBody": "拒绝后，对方重新邀请才能加入",
+      "declineTransferTitle": "拒绝接手「{place}」？",
+      "declineTransferBody": "拒绝后，对方重新转让才能接手",
+      "rejectTitle": "拒绝 {person} 加入「{place}」？",
+      "rejectBody": "拒绝后，{person} 重新申请才能加入"
     },
     "role": {
       "MEMBER": "成员",
@@ -44,6 +50,8 @@
       "once": "允许后，这条命令以后不再询问；命令改了会再问你",
       "allow": "允许运行",
       "refuse": "不允许",
+      "refuseTitle": "不允许在「{device}」上运行 {server}？",
+      "refuseBody": "这条命令以后不再询问，也不会运行",
       "added": "{name} 在项目设置中添加"
     },
     "task": {
@@ -83,6 +91,7 @@
     "teamLibrary": "资料库",
     "teamSettings": "设置",
     "teamModels": "模型",
+    "teamFeishu": "飞书应用",
     "spaceReview": {
       "PENDING": "待审核",
       "REJECTED": "已驳回"

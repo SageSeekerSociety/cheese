@@ -16,6 +16,8 @@ import type { RefNames } from '../../lib/refChip'
 
 import { computed, ref } from 'vue'
 
+import { pinLeaving } from '@/utils/motion'
+
 import { vGuideAnchor } from '../../composables/useGuideAnchors'
 import { useMessageFold } from '../../composables/useMessageFold'
 import { askAsksViewer } from '../../lib/askGroups'
@@ -52,9 +54,11 @@ import MessageEditor from './MessageEditor.vue'
 import MessageFileCard from './MessageFileCard.vue'
 import MessageQuote from './MessageQuote.vue'
 import ReadReceipt from './ReadReceipt.vue'
-import RollingNumber from './RollingNumber.vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import FoldChevron from '@/components/motion/FoldChevron.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
+import RollingNumber from '@/components/motion/RollingNumber.vue'
 import { t } from '@/i18n'
 
 const props = defineProps<{
@@ -488,6 +492,7 @@ const quickOffered = computed(() => {
       </div>
       <MessageEditor
         v-else-if="editing"
+        :message-id="block.id"
         :text="block.content"
         :saving="!!saving"
         :refs="refs"
@@ -523,20 +528,21 @@ const quickOffered = computed(() => {
           :viewer="viewer"
           @toggle="askOpen = !askOpen"
         />
-        <AskQuickReplies
-          v-if="askOpen || !askForOthers"
-          :block="block"
-          :asker="runStart ? undefined : authorName"
-          :names="refs.mentionNames"
-          :closed="askClosed"
-          :answering="askAnswering"
-          :viewer="viewer"
-          @reply="emit('ask-reply', block, $event)"
-          @withdraw="emit('ask-withdraw', block)"
-          @skip="emit('ask-skip', block)"
-        >
-          <MarkdownView class="im-text md-content" :source="block.content" as="chat" :names="told" />
-        </AskQuickReplies>
+        <FoldTransition :open="askOpen || !askForOthers">
+          <AskQuickReplies
+            :block="block"
+            :asker="runStart ? undefined : authorName"
+            :names="refs.mentionNames"
+            :closed="askClosed"
+            :answering="askAnswering"
+            :viewer="viewer"
+            @reply="emit('ask-reply', block, $event)"
+            @withdraw="emit('ask-withdraw', block)"
+            @skip="emit('ask-skip', block)"
+          >
+            <MarkdownView class="im-text md-content" :source="block.content" as="chat" :names="told" />
+          </AskQuickReplies>
+        </FoldTransition>
       </template>
       <template v-else>
         <div
@@ -550,32 +556,45 @@ const quickOffered = computed(() => {
                「复制」：它的代码块还在长。 -->
           <MarkdownView class="im-text md-content" :source="said" as="chat" :names="told" :copy-code="!outgoing" />
           <!-- Fade at the cut edge, so a folded reply reads as "there is more" rather than "it ends here". -->
-          <div v-if="clamped" class="fold-fade" aria-hidden="true" />
+          <div
+            v-if="canFold && foldable"
+            class="fold-fade"
+            :class="{ 'fold-fade--open': expanded }"
+            aria-hidden="true"
+          />
         </div>
         <button
           v-if="canFold && foldable"
           type="button"
-          class="fold-toggle"
+          class="fold-toggle pressable"
           :aria-expanded="expanded"
           @click="toggleFold"
         >
-          <v-icon size="16">{{ expanded ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
+          <FoldChevron :open="expanded" closed="down" />
           {{ expanded ? t('work.room.message.showLess') : t('work.room.message.showMore') }}
         </button>
         <div v-if="edited" class="im-edited">{{ t('work.room.message.edited') }}</div>
       </template>
-      <div v-if="quickOffered.length" class="im-quick" role="group" :aria-label="t('work.room.message.quickReplies')">
-        <BaseButton
-          v-for="option in quickOffered"
-          :key="option.text"
-          kind="secondary"
-          size="sm"
-          :disabled="askAnswering"
-          @click="emit('ask-reply', block, option.text)"
-        >
-          {{ option.text }}
-        </BaseButton>
-      </div>
+      <!-- Once answered the options are gone from the data in the same tick; the leaving copy keeps them, so
+           the shared classes are written out here instead of going through FoldTransition. -->
+      <Transition v-if="quickReplies" name="m-fold">
+        <div v-if="quickOffered.length" class="m-fold">
+          <div class="m-fold__inner">
+            <div class="im-quick" role="group" :aria-label="t('work.room.message.quickReplies')">
+              <BaseButton
+                v-for="option in quickOffered"
+                :key="option.text"
+                kind="secondary"
+                size="sm"
+                :disabled="askAnswering"
+                @click="emit('ask-reply', block, option.text)"
+              >
+                {{ option.text }}
+              </BaseButton>
+            </div>
+          </div>
+        </div>
+      </Transition>
       <DeliveryActions
         v-if="deliveryHere && taskTag"
         :task="taskTag"
@@ -587,31 +606,48 @@ const quickOffered = computed(() => {
         v-if="block.meta?.quoted_context && block.meta.quoted_context.kind !== 'viewing'"
         :quote="block.meta.quoted_context"
       />
-      <div v-if="outgoing?.failed" class="outbox-fail" role="alert">
-        <span class="outbox-fail__text">{{
-          outgoing.error ? t('work.room.outbox.failed', { reason: outgoing.error }) : t('work.room.outbox.undelivered')
-        }}</span>
-        <button type="button" class="outbox-btn" @click="emit('retry')">{{ t('work.room.retry.action') }}</button>
-        <button type="button" class="outbox-btn" :title="t('work.room.outbox.editHint')" @click="emit('edit')">
-          {{ t('work.room.outbox.edit') }}
-        </button>
-      </div>
+      <Transition v-if="outgoing" name="m-fold">
+        <div v-if="outgoing.failed" class="m-fold">
+          <div class="m-fold__inner">
+            <div class="outbox-fail" role="alert">
+              <span class="outbox-fail__text">{{
+                outgoing.error
+                  ? t('work.room.outbox.failed', { reason: outgoing.error })
+                  : t('work.room.outbox.undelivered')
+              }}</span>
+              <button type="button" class="outbox-btn pressable" @click="emit('retry')">
+                {{ t('work.room.retry.action') }}
+              </button>
+              <button
+                type="button"
+                class="outbox-btn pressable"
+                :title="t('work.room.outbox.editHint')"
+                @click="emit('edit')"
+              >
+                {{ t('work.room.outbox.edit') }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </Transition>
       <!-- Emoji reaction chips (Slack): count per emoji, own reactions
          highlighted; click toggles. -->
-      <TransitionGroup v-if="block.reactions?.length" tag="div" name="rx" class="rx-row">
-        <button
-          v-for="r in block.reactions"
-          :key="r.emoji"
-          type="button"
-          class="rx-chip"
-          :class="{ 'rx-chip--mine': r.authors.includes(viewer) }"
-          :title="reactionAuthors(r.authors).join(t('work.room.roster.listSeparator'))"
-          @click="emit('react', block, r.emoji)"
-        >
-          <span class="rx-emoji">{{ r.emoji }}</span>
-          <RollingNumber class="rx-count" :value="r.count" />
-        </button>
-      </TransitionGroup>
+      <FoldTransition v-if="!outgoing" :open="!!block.reactions?.length">
+        <TransitionGroup tag="div" name="rx" class="rx-row" @before-leave="pinLeaving">
+          <button
+            v-for="r in block.reactions"
+            :key="r.emoji"
+            type="button"
+            class="rx-chip pressable"
+            :class="{ 'rx-chip--mine': r.authors.includes(viewer) }"
+            :title="reactionAuthors(r.authors).join(t('work.room.roster.listSeparator'))"
+            @click="emit('react', block, r.emoji)"
+          >
+            <span class="rx-emoji">{{ r.emoji }}</span>
+            <RollingNumber class="rx-count" :value="r.count" />
+          </button>
+        </TransitionGroup>
+      </FoldTransition>
     </div>
   </div>
 </template>
@@ -642,6 +678,7 @@ const quickOffered = computed(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 .im-replied:hover {
   color: var(--ink);
@@ -661,6 +698,7 @@ const quickOffered = computed(() => {
   border-radius: var(--radius-sm);
   cursor: pointer;
   white-space: nowrap;
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 .im-task-tag:hover {
   color: var(--ink);
@@ -669,6 +707,10 @@ const quickOffered = computed(() => {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* 名字那一行的 2px 下边距隔着折叠那一层，不再和提问卡的上边距合并：在这里减掉。 */
+.im-meta + .m-fold {
+  margin-top: -2px;
 }
 .im-quick {
   display: flex;
@@ -714,6 +756,10 @@ const quickOffered = computed(() => {
   margin: 2px 0 2px 8px;
 }
 /* 发件箱: 慢请求、断网或正在输入预览时淡一档，正常快发不闪灰。 */
+.im-row--pending .im-text,
+.im-row--pending .im-name {
+  transition: opacity var(--dur-base) var(--ease-standard);
+}
 .im-row--dim .im-text,
 .im-row--dim .im-name {
   opacity: 0.62;
@@ -745,7 +791,8 @@ const quickOffered = computed(() => {
   cursor: pointer;
   transition:
     background-color var(--dur-quick) var(--ease-standard),
-    border-color var(--dur-quick) var(--ease-standard);
+    border-color var(--dur-quick) var(--ease-standard),
+    transform var(--dur-quick) var(--ease-out);
 }
 .outbox-btn:hover {
   background: var(--fill);
@@ -835,6 +882,7 @@ const quickOffered = computed(() => {
    outline and ground (Slack's "you reacted" affordance), not amber. */
 .rx-row {
   position: relative; /* 缩掉的那颗在这一行里原地离开，不把别的撑开 */
+  min-height: 22px; /* 最后一颗离开时已经脱出排版，这一行的高度由外面那层收 */
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
@@ -853,7 +901,11 @@ const quickOffered = computed(() => {
   line-height: 1;
   color: var(--muted);
   cursor: pointer;
-  transition: border-color var(--dur-quick) var(--ease-standard);
+  transition:
+    background-color var(--dur-quick) var(--ease-standard),
+    border-color var(--dur-quick) var(--ease-standard),
+    color var(--dur-quick) var(--ease-standard),
+    transform var(--dur-quick) var(--ease-out);
 }
 .rx-chip:hover {
   border-color: var(--faint);
@@ -876,7 +928,7 @@ const quickOffered = computed(() => {
   transform: scale(0.6);
 }
 .rx-move {
-  transition: transform var(--dur-base) var(--ease-standard);
+  transition: transform var(--dur-base) var(--ease-move);
 }
 .rx-chip--mine {
   border-color: var(--muted);

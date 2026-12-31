@@ -19,106 +19,117 @@
     persistent
     @primary="newProjectStep === 1 ? advanceNewProject() : confirmNewProject()"
   >
-    <div v-show="newProjectStep === 1">
-      <!-- Three lines of quota detail sat right under the floating label of the
+    <Transition name="m-reveal">
+      <div v-show="newProjectStep === 1">
+        <!-- Three lines of quota detail sat right under the floating label of the
            field below. The one line that changes what a project can expect
            stays; the rest moves behind the notice's own disclosure, and the
            gap below clears the label. -->
-      <ResourceLimitsNotice v-if="newProjectDialog" class="mt-3 mb-6" />
-      <!-- eslint-disable vuejs-accessibility/no-autofocus -- the person opened this dialog to type the name; focus lands in the field they came for -->
-      <v-text-field
-        v-model="newProjectName"
-        autocomplete="off"
-        :label="t('work.newProject.name')"
-        variant="outlined"
-        color="primary"
-        autofocus
-        hide-details
-        :disabled="creatingProject"
-        @keyup.enter="advanceNewProject"
-      />
-      <!-- eslint-enable vuejs-accessibility/no-autofocus -->
-      <!-- 可选：答案会跟着项目进房间（见 ProjectService.create）。不填也能建，
+        <ResourceLimitsNotice v-if="newProjectDialog" class="mt-3 mb-6" />
+        <!-- eslint-disable vuejs-accessibility/no-autofocus -- the person opened this dialog to type the name; focus lands in the field they came for -->
+        <v-text-field
+          v-model="newProjectName"
+          autocomplete="off"
+          :label="t('work.newProject.name')"
+          variant="outlined"
+          color="primary"
+          autofocus
+          hide-details
+          :disabled="creatingProject"
+          @keyup.enter="advanceNewProject"
+        />
+        <!-- eslint-enable vuejs-accessibility/no-autofocus -->
+        <!-- 可选：答案会跟着项目进房间（见 ProjectService.create）。不填也能建，
            所以这不是必填项，标签里就写着「可选」。 -->
-      <v-textarea
-        v-model="newProjectIntent"
-        autocomplete="off"
-        :label="t('work.newProject.intent')"
-        :placeholder="t('work.newProject.intentExample')"
-        variant="outlined"
-        color="primary"
-        rows="2"
-        auto-grow
-        hide-details
-        class="mt-3"
-        :disabled="creatingProject"
-      />
-      <v-select
-        v-model="newProjectTeamId"
-        autocomplete="off"
-        :items="newProjectTeams"
-        item-title="name"
-        item-value="id"
-        :item-props="teamItemProps"
-        :label="t('work.newProject.team')"
-        variant="outlined"
-        color="primary"
-        class="mt-3"
-        hide-details
-        :loading="loadingTeams"
-        :disabled="creatingProject || loadingTeams"
-      />
-      <v-select
-        v-model="newProjectForgeKind"
-        autocomplete="off"
-        :items="[
-          { title: t('work.newProject.forgeHosted'), value: 'forgejo' },
-          { title: t('work.newProject.forgeGithub'), value: 'github_app' },
-        ]"
-        :label="t('work.newProject.forge')"
-        variant="outlined"
-        color="primary"
-        class="mt-3"
-        hide-details
-        :disabled="creatingProject"
-      />
-      <div class="t-meta-read mt-2">
-        {{ newProjectForgeKind === 'forgejo' ? t('work.newProject.forgeHint') : t('work.newProject.forgeGithubHint') }}
+        <v-textarea
+          v-model="newProjectIntent"
+          autocomplete="off"
+          :label="t('work.newProject.intent')"
+          :placeholder="t('work.newProject.intentExample')"
+          variant="outlined"
+          color="primary"
+          rows="2"
+          auto-grow
+          hide-details
+          class="mt-3"
+          :disabled="creatingProject"
+        />
+        <v-select
+          v-if="newProjectTeams.length > 1"
+          v-model="newProjectTeamId"
+          autocomplete="off"
+          :items="newProjectTeams"
+          item-title="name"
+          item-value="id"
+          :item-props="teamItemProps"
+          :label="t('work.newProject.team')"
+          variant="outlined"
+          color="primary"
+          class="mt-3"
+          hide-details
+          :loading="loadingTeams"
+          :disabled="creatingProject || loadingTeams"
+        />
+        <v-select
+          v-model="newProjectForgeKind"
+          autocomplete="off"
+          :items="[
+            { title: t('work.newProject.forgeHosted'), value: 'forgejo' },
+            { title: t('work.newProject.forgeGithub'), value: 'github_app' },
+          ]"
+          :label="t('work.newProject.forge')"
+          variant="outlined"
+          color="primary"
+          class="mt-3"
+          hide-details
+          :disabled="creatingProject"
+        />
+        <div class="t-meta-read mt-2">
+          {{
+            newProjectForgeKind === 'forgejo' ? t('work.newProject.forgeHint') : t('work.newProject.forgeGithubHint')
+          }}
+        </div>
+        <Transition name="m-fade">
+          <v-alert v-if="teamLoadError" type="error" density="compact" variant="tonal" class="mt-3">
+            {{ teamLoadError }}
+            <BaseButton kind="secondary" size="sm" :loading="loadingTeams" @click="loadProjectTeams">{{
+              t('work.newProject.retry')
+            }}</BaseButton>
+          </v-alert>
+        </Transition>
       </div>
-      <v-alert v-if="teamLoadError" type="error" density="compact" variant="tonal" class="mt-3">
-        {{ teamLoadError }}
-        <BaseButton kind="secondary" size="sm" :loading="loadingTeams" @click="loadProjectTeams">{{
-          t('work.newProject.retry')
-        }}</BaseButton>
+    </Transition>
+    <Transition name="m-reveal">
+      <div v-if="newProjectStep === 2">
+        <p class="t-body mb-4">{{ t('work.teammate.intro', { project: newProjectName.trim() }) }}</p>
+        <v-text-field
+          v-model="newProjectAgentName"
+          :label="t('work.teammate.name')"
+          variant="outlined"
+          autocomplete="off"
+          maxlength="64"
+          :disabled="creatingProject"
+          @keyup.enter="confirmNewProject"
+        >
+          <template #append-inner>
+            <BaseButton
+              icon="mdi-dice-multiple-outline"
+              size="sm"
+              :aria-label="t('work.teammate.random')"
+              :title="t('work.teammate.random')"
+              :disabled="creatingProject"
+              @click="newProjectAgentName = randomTeammateName(newProjectAgentName)"
+            />
+          </template>
+        </v-text-field>
+        <p class="t-meta-read">{{ t('work.teammate.more') }}</p>
+      </div>
+    </Transition>
+    <Transition name="m-fade">
+      <v-alert v-if="newProjectError" type="error" density="compact" variant="tonal" class="mt-3">
+        {{ newProjectError }}
       </v-alert>
-    </div>
-    <div v-if="newProjectStep === 2">
-      <p class="t-body mb-4">{{ t('work.teammate.intro', { project: newProjectName.trim() }) }}</p>
-      <v-text-field
-        v-model="newProjectAgentName"
-        :label="t('work.teammate.name')"
-        variant="outlined"
-        autocomplete="off"
-        maxlength="64"
-        :disabled="creatingProject"
-        @keyup.enter="confirmNewProject"
-      >
-        <template #append-inner>
-          <BaseButton
-            icon="mdi-dice-multiple-outline"
-            size="sm"
-            :aria-label="t('work.teammate.random')"
-            :title="t('work.teammate.random')"
-            :disabled="creatingProject"
-            @click="newProjectAgentName = randomTeammateName(newProjectAgentName)"
-          />
-        </template>
-      </v-text-field>
-      <p class="t-meta-read">{{ t('work.teammate.more') }}</p>
-    </div>
-    <v-alert v-if="newProjectError" type="error" density="compact" variant="tonal" class="mt-3">
-      {{ newProjectError }}
-    </v-alert>
+    </Transition>
     <template v-if="newProjectStep === 2" #actions>
       <BaseButton kind="ghost" :disabled="creatingProject" @click="newProjectStep = 1">{{
         t('work.teammate.back')

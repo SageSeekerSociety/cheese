@@ -5,10 +5,11 @@ on a machine without the backend's dependencies.
 """
 
 from app.domain.prompts.memory import (
-    MEMORY_DIR,
+    PERSON_TOLD,
+    PRIVATE_INDEX_TOLD,
     TALK_TOLD,
     memory_block,
-    private_index_pointer,
+    private_index_note,
     talk_notes,
 )
 from app.domain.prompts.notices import (
@@ -82,8 +83,9 @@ def resume_notice() -> str:
 
 
 __all__ = [
-    "MEMORY_DIR",
     "OVERVIEW_DOC_CHAR_BUDGET",
+    "PERSON_TOLD",
+    "PRIVATE_INDEX_TOLD",
     "HIDDEN_TYPES",
     "LEGACY_MARKER",
     "NoticeType",
@@ -110,7 +112,7 @@ __all__ = [
     "opening_changes",
     "piece",
     "platform_prompt",
-    "private_index_pointer",
+    "private_index_note",
     "render_notice",
     "render_opening",
     "render_system",

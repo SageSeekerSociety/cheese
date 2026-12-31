@@ -407,7 +407,8 @@ describe('问别人的题在频道里收成一行', () => {
     expect(container.querySelector('.ask-replies')).toBeTruthy()
     expect(getByRole('button', { name: /按部门/ })).toBeTruthy()
     await fireEvent.click(line)
-    expect(container.querySelector('.ask-replies')).toBeNull()
+    expect(line.getAttribute('aria-expanded')).toBe('false')
+    await vi.waitFor(() => expect(container.querySelector('.ask-replies')).toBeNull())
     expect(queryByRole('button', { name: /按部门/ })).toBeNull()
   })
 

@@ -65,11 +65,25 @@ export interface DiffReview {
   agentName: string
 }
 
+/** What writing, editing or deleting a comment comes back with: null once the
+ *  server took it, otherwise the reason it did not, to show where it was written. */
+export type ReviewWriteResult = Promise<string | null>
+
+/** The lines a comment being written is about. */
+export interface ComposingAt {
+  path: string
+  start: number
+  end: number
+  text: string
+}
+
 /** The 改动 tab's comments: what to draw, and what writing one does. */
 export interface ReviewBundle extends DiffReview {
-  add: (draft: ReviewCommentDraft) => Promise<void>
-  edit: (id: string, body: string, suggestion: string | null) => Promise<void>
-  remove: (id: string) => Promise<void>
+  /** The task: what is half written is kept per task. Left out, it is not kept. */
+  scope?: string | null
+  add: (draft: ReviewCommentDraft) => ReviewWriteResult
+  edit: (id: string, body: string, suggestion: string | null) => ReviewWriteResult
+  remove: (id: string) => ReviewWriteResult
 }
 
 /** A run of words in a rewritten paragraph or slide. */

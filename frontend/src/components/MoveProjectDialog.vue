@@ -9,7 +9,7 @@ import BaseField from '@/components/base/BaseField.vue'
 import AdaptiveDialog from '@/components/common/AdaptiveDialog.vue'
 import { t } from '@/i18n'
 
-defineProps<{
+const props = defineProps<{
   teams: MovableTeam[]
   loading: boolean
   moving: boolean
@@ -19,8 +19,11 @@ const emit = defineEmits<{ move: [teamId: number] }>()
 const open = defineModel<boolean>({ required: true })
 
 const picked = ref<number | null>(null)
-watch(open, (v) => {
-  if (v) picked.value = null
+// 只有一个团队能去时替人选好。清单是打开之后才读到的，读到了再选。
+watch([open, () => props.teams], ([shown], [before]) => {
+  if (!shown) return
+  if (!before) picked.value = null
+  if (picked.value === null && props.teams.length === 1) picked.value = props.teams[0]!.id
 })
 </script>
 

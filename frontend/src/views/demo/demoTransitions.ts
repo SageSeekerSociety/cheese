@@ -31,7 +31,7 @@ export const TRANSITIONS: ReadonlyArray<TransitionEntry> = [
   {
     id: 'dialog',
     name: '浮层出现',
-    about: '遮罩先淡进来，对话框从 92% 放大到 100%——从中间长出来，不是从边上滑进来。',
+    about: '遮罩先淡进来，对话框上浮 8px、从 98% 放大到 100%——从中间浮上来，不是从边上滑进来。',
     tokens: ['--dur-base', '--ease-out'],
   },
   {
@@ -44,7 +44,7 @@ export const TRANSITIONS: ReadonlyArray<TransitionEntry> = [
     id: 'tabs',
     name: '页签指示条',
     about: '指示条在同一条轨道上滑过去，不淡出再淡入——它一直是同一个东西。',
-    tokens: ['--dur-base', '--ease-standard'],
+    tokens: ['--dur-base', '--ease-move'],
   },
   {
     id: 'row',
@@ -55,7 +55,7 @@ export const TRANSITIONS: ReadonlyArray<TransitionEntry> = [
   {
     id: 'ripple',
     name: '按下回执',
-    about: '按下的那一刻就给回执，不等松手——发送键沉到 92% 就是这一下。',
+    about: '按下的那一刻就给回执，不等松手——发送键缩到 92% 就是这一下。',
     tokens: ['--dur-press', '--ease-standard'],
   },
   {

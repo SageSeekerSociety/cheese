@@ -7,15 +7,17 @@
   <main class="legal">
     <article class="legal-column">
       <p v-if="error" class="t-reading">{{ error }}</p>
-      <template v-else-if="doc">
-        <p class="t-meta-read legal-meta">
-          {{ t('account.legalVersion', { version: doc.version }) }} ·
-          {{ t('account.legalEffectiveDate', { date: doc.effectiveDate }) }}
-        </p>
-        <!-- The body comes from the backend (backend/app/domain/legal/texts): the same
-             text the consent record hashes. -->
-        <MarkdownView class="legal-body t-reading" :source="doc.content" />
-      </template>
+      <Transition v-else-if="doc" name="m-fade" appear>
+        <div>
+          <p class="t-meta-read legal-meta">
+            {{ t('account.legalVersion', { version: doc.version }) }} ·
+            {{ t('account.legalEffectiveDate', { date: doc.effectiveDate }) }}
+          </p>
+          <!-- The body comes from the backend (backend/app/domain/legal/texts): the same
+               text the consent record hashes. -->
+          <MarkdownView class="legal-body t-reading" :source="doc.content" />
+        </div>
+      </Transition>
     </article>
   </main>
 </template>

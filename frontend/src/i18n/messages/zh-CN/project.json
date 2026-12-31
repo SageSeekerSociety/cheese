@@ -28,19 +28,18 @@
     "deleteBody": "删除后它不再列在这里，已完成的交付记录保留"
   },
   "connect": {
-    "missingCode": "缺少设备码，请从命令行打开的链接进入",
+    "missingCode": "缺少设备码，要从命令行打开的链接进入",
     "failed": "审批失败",
     "eyebrow": "设备连接",
     "title": "批准这台设备",
     "intro": "设备接入后属于选定团队，由团队管理员管理。",
-    "noCode": "链接里没有设备码，请从 {command} 打开的地址进入",
+    "noCode": "链接里没有设备码，要从 {command} 打开的地址进入",
     "signInFirst": "登录后选择团队并批准设备接入",
     "signIn": "去登录",
     "code": "设备码",
     "nameLabel": "设备名称",
     "namePlaceholder": "例如：andy-macbook",
     "approve": "批准接入",
-    "done": "设备已连接",
     "bound": "设备「{name}」已接入团队",
     "finishing": "命令行里的 {command} 会接着完成接入，设备随即保持在线、接受任务",
     "viewDevices": "查看设备",
@@ -60,13 +59,13 @@
     "preview": {
       "failed": "预览打开失败",
       "title": "打开预览",
-      "membersOnly": "这个预览仅项目成员可访问，请先登录",
+      "membersOnly": "这个预览只有项目成员能看，登录后继续",
       "opening": "正在打开预览"
     },
     "site": {
       "failed": "网站打开失败",
       "title": "打开网站",
-      "membersOnly": "这个网站仅项目成员可访问，请先登录",
+      "membersOnly": "这个网站只有项目成员能看，登录后继续",
       "opening": "正在打开网站"
     },
     "docs": {
@@ -88,6 +87,17 @@
     "memoryHint": "对话里说「记住……」，或它自己判断重要时，会写进这里",
     "memoryUser": "个人记忆",
     "memoryProject": "项目记忆",
+    "memoryType": {
+      "user": "关于你",
+      "feedback": "做法",
+      "project": "项目",
+      "reference": "外部入口",
+      "communication": "沟通"
+    },
+    "memoryScope": {
+      "team": "项目共享",
+      "private": "私人"
+    },
     "memoryDelete": "删除这条记忆",
     "memoryDeleteTitle": "删除这条记忆？",
     "memoryDeleteBody": "删除后{name}不再记得它，30 天内可在「最近改动」里恢复。",
@@ -109,6 +119,7 @@
       "turn": "对话中",
       "dream_team": "整理",
       "dream_private": "整理",
+      "assistant_tidy": "整理",
       "panel": "手动",
       "restore": "恢复",
       "skill": "并入项目方法",

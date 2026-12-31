@@ -149,7 +149,9 @@ async def test_a_connector_is_sent_paths_it_can_resolve(profiles):
     transport = _Transport()
     await hub.attach_device("dev1", transport)
     await hub.on_device_message(
-        "dev1", {"t": "hello", "executor": True, "profiles": profiles}
+        # `python`: a connector a launch may start on (`sessions.open_screen`).
+        "dev1",
+        {"t": "hello", "executor": True, "profiles": profiles, "python": True},
     )
     project, resource = str(uuid.uuid4()), str(uuid.uuid4())
     home = device_provider.device_home_dir(project, resource)

@@ -95,6 +95,7 @@ vi.mock('../../api', async () => {
     readFile: (...a: unknown[]) => readFile(...a),
     getTranscript: (...a: unknown[]) => getTranscript(...a),
     getGitDiff: (...a: unknown[]) => getGitDiff(...a),
+    getProjectSite: vi.fn(async () => ({ can_publish: false, source_revision: null, candidates: [], site: null })),
     getPreview: (...a: unknown[]) => getPreview(...a),
     getTopicWorkSummary: (...a: unknown[]) => getTopicWorkSummary(...a),
     addComment: (...a: unknown[]) => addComment(...a),

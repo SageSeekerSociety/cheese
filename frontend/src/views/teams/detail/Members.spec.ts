@@ -246,6 +246,8 @@ describe('running the team link', () => {
 
     await waitFor(() => expect(linkField()).toContain('/team-invites/first'))
     await fireEvent.click(screen.getByRole('button', { name: '重置链接' }))
+    expect(TeamsApi.resetJoinLink).not.toHaveBeenCalled()
+    await fireEvent.click(await screen.findByRole('button', { name: '重置' }))
 
     await waitFor(() => expect(linkField()).toContain('/team-invites/second'))
     expect(TeamsApi.resetJoinLink).toHaveBeenCalledWith(7)
@@ -278,7 +280,7 @@ describe('running the team link', () => {
     vi.mocked(TeamsApi.getJoinLink).mockRejectedValue(new Error('boom'))
     mount({ role: 'OWNER' })
 
-    await screen.findByText('操作失败，请重试')
+    await screen.findByText('加入链接未能更新，稍后重试')
     expect(screen.queryByRole('button', { name: '复制链接' })).toBeNull()
   })
 })
@@ -461,6 +463,8 @@ describe('inviting someone by name', () => {
     await fireEvent.click(await screen.findByRole('button', { name: /邀请成员/ }))
     return screen.findByLabelText('用户名或邮箱')
   }
+  /** 在邀请框里按回车：提交的是输入框所在的那张表单。 */
+  const inviteForm = () => screen.getByLabelText('用户名或邮箱').closest('form')!
 
   it('invites the person the username belongs to', async () => {
     lookupUser.mockResolvedValue({ id: 31, handle: 'zhangheng', name: '张衡', avatar_id: null })
@@ -469,7 +473,7 @@ describe('inviting someone by name', () => {
 
     await fireEvent.update(field, 'zhangheng')
     await screen.findByText('张衡', {}, { timeout: 2000 })
-    await fireEvent.submit(screen.getByRole('button', { name: '邀请' }).closest('form')!)
+    await fireEvent.submit(inviteForm())
 
     expect(lookupUser).toHaveBeenCalledWith('zhangheng')
     await waitFor(() =>
@@ -484,7 +488,7 @@ describe('inviting someone by name', () => {
 
     await fireEvent.update(field, '2024zhang')
     await screen.findByText('张三', {}, { timeout: 2000 })
-    await fireEvent.submit(screen.getByRole('button', { name: '邀请' }).closest('form')!)
+    await fireEvent.submit(inviteForm())
 
     await waitFor(() => expect(TeamsApi.createInvitation).toHaveBeenCalledTimes(1))
     expect(vi.mocked(TeamsApi.createInvitation).mock.calls[0][1]).toMatchObject({ userId: 58 })
@@ -537,7 +541,7 @@ describe('inviting someone by name', () => {
 
     await fireEvent.update(field, 'zhangheng')
     await screen.findByText('张衡', {}, { timeout: 2000 })
-    const form = screen.getByRole('button', { name: '邀请' }).closest('form')!
+    const form = inviteForm()
     await fireEvent.submit(form)
     // 第一次已经发出、还没回话：再回车提交两次。
     await waitFor(() => expect(TeamsApi.createInvitation).toHaveBeenCalled())
@@ -558,14 +562,14 @@ describe('inviting someone by name', () => {
 
     await fireEvent.update(field, 'zhangheng')
     await screen.findByText('张衡', {}, { timeout: 2000 })
-    await fireEvent.submit(screen.getByRole('button', { name: '邀请' }).closest('form')!)
+    await fireEvent.submit(inviteForm())
     // 失败了：框还开着、查到的人还在，按钮又能按了，列表里还没有这一位。
     const button = screen.getByRole('button', { name: '邀请' }) as HTMLButtonElement
     await waitFor(() => expect(button.disabled).toBe(false))
     expect(screen.getByTestId('found-user')).toBeTruthy()
     expect(invitedRows()).toHaveLength(0)
 
-    await fireEvent.submit(button.closest('form')!)
+    await fireEvent.submit(inviteForm())
     await waitFor(() => expect(invitedRows()).toHaveLength(1))
   })
 
@@ -576,7 +580,7 @@ describe('inviting someone by name', () => {
     await fireEvent.update(field, 'zhang')
     await screen.findByTestId('found-user', {}, { timeout: 2000 })
     await fireEvent.update(field, 'zhangsan@example.com')
-    await fireEvent.submit(screen.getByRole('button', { name: '邀请' }).closest('form')!)
+    await fireEvent.submit(inviteForm())
 
     expect(screen.queryByTestId('found-user')).toBeNull()
     expect(TeamsApi.createInvitation).not.toHaveBeenCalled()
@@ -592,7 +596,7 @@ describe('inviting someone by name', () => {
     await fireEvent.update(field, 'zhangheng')
     await screen.findByText('已经在团队里', {}, { timeout: 2000 })
     expect((screen.getByRole('button', { name: '邀请' }) as HTMLButtonElement).disabled).toBe(true)
-    await fireEvent.submit(screen.getByRole('button', { name: '邀请' }).closest('form')!)
+    await fireEvent.submit(inviteForm())
 
     expect(TeamsApi.createInvitation).not.toHaveBeenCalled()
   })
@@ -603,7 +607,7 @@ describe('inviting someone by name', () => {
 
     await fireEvent.update(field, 'nobody-here')
     await screen.findByText('找不到这个用户名或邮箱', {}, { timeout: 2000 })
-    await fireEvent.submit(screen.getByRole('button', { name: '邀请' }).closest('form')!)
+    await fireEvent.submit(inviteForm())
 
     expect(TeamsApi.createInvitation).not.toHaveBeenCalled()
   })

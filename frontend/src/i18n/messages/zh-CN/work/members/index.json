@@ -8,7 +8,7 @@
   "confirmRemove": "移出",
   "dm": "私聊",
   "empty": "暂无成员",
-  "failed": "操作失败",
+  "failed": "未能更新成员，稍后重试",
   "filterRole": "按角色筛选",
   "fromTeam": "来自团队 {name}",
   "invite": "邀请",

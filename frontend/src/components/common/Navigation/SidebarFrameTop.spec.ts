@@ -15,8 +15,20 @@ import { provideAppNav } from './appNav'
 import SidebarFrameTop from './SidebarFrameTop.vue'
 
 import { t } from '@/i18n'
+import { queryClient } from '@/query/client'
+import { keys } from '@/query/keys'
 
 vi.mock('@/me', () => ({ myHandle: () => 'me', myId: () => '1' }))
+
+// 点开切换器会读一次「我加入的空间」（首页那份目录用的同一格缓存）。这一份文件里
+// 只有下面「空间那一段」那几条真在乎它的内容，别处给一份空的——一个用例不该为了
+// 一段自己没在测的名单去打真接口。
+vi.mock('@/api/spaces', () => ({
+  SpacesApi: {
+    list: vi.fn(async () => ({ spaces: [] })),
+    applications: vi.fn(async () => ({ items: [] })),
+  },
+}))
 
 const vuetify = createVuetify({ components, directives })
 const router = createRouter({
@@ -24,6 +36,9 @@ const router = createRouter({
   routes: [
     { path: '/teams/:handle', name: 'TeamsDetailDefault', component: { template: '<div />' } },
     { path: '/my/archived-projects', name: 'my-archived-projects', component: { template: '<div />' } },
+    // 空间那一段的两条去处：过审的进空间自己的目录，没过审的进那份申请。
+    { path: '/spaces/:spaceId/tasks', name: 'SpacesDetailTasksList', component: { template: '<div />' } },
+    { path: '/space-applications/:spaceId', name: 'HomeSpaceApplication', component: { template: '<div />' } },
     { path: '/inbox', component: { template: '<div />' } },
     { path: '/:rest(.*)', component: { template: '<div />' } },
   ],
@@ -141,6 +156,86 @@ describe('侧栏头写你在哪儿', () => {
     const filtered = await screen.findAllByTestId('project-switcher-row')
     expect(filtered).toHaveLength(1)
     expect(filtered[0].textContent).toContain('机器学习导论')
+  })
+})
+
+// 空间也在这份列表里，另起一段摆在项目下面（负责人 2026-12-08 定的摆法）。名单读的是
+// 首页那份目录用的同一格缓存（`query/homeNav` 的 `mySpacesQuery`）：同一份请求，两边
+// 不会各画各的。
+describe('列表里的空间那一段', () => {
+  const SPACES = [
+    { id: 7, name: '操作系统 2026 春' },
+    { id: 8, name: '数据库原理', review: 'PENDING' as const },
+    { id: 9, name: '编译原理研讨', review: 'REJECTED' as const },
+  ]
+
+  beforeEach(() => {
+    queryClient.clear()
+    queryClient.setQueryData(keys.mySpaces(), SPACES)
+  })
+
+  async function openSwitcher() {
+    const view = await mount('/projects/p1')
+    await fireEvent.click(view.getByTestId('project-switcher'))
+    return view
+  }
+
+  it('项目在上、空间另起一段在下，两段各有小标题', async () => {
+    await openSwitcher()
+    const projects = await screen.findAllByTestId('project-switcher-row')
+    const spaces = await screen.findAllByTestId('project-switcher-space')
+    expect(spaces.map((r) => r.textContent)).toEqual([
+      expect.stringContaining('操作系统 2026 春'),
+      expect.stringContaining('数据库原理'),
+      expect.stringContaining('编译原理研讨'),
+    ])
+    expect(projects).toHaveLength(3)
+    // 两段各写着自己是哪一段，项目那个在上、空间那个在下：读的人先看到「项目」，
+    // 跟着是三个项目；再看到「空间」，跟着是三个空间。
+    const projectsHead = screen.getByText(t('navigation.projects'))
+    const spacesHead = screen.getByText(t('navigation.spaces'))
+    const after = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(after(projectsHead, projects[0])).toBe(true)
+    expect(after(projects[projects.length - 1], spacesHead)).toBe(true)
+    expect(after(spacesHead, spaces[0])).toBe(true)
+  })
+
+  it('没过审的写着是哪一种，点进去是那份申请；过审的进空间自己的目录', async () => {
+    await openSwitcher()
+    const spaces = await screen.findAllByTestId('project-switcher-space')
+    expect(spaces[0].textContent).toContain('操作系统 2026 春')
+    expect(spaces[0].getAttribute('href')).toBe('/spaces/7/tasks')
+    expect(spaces[0].textContent).not.toContain(t('home.nav.spaceReview.PENDING'))
+    expect(spaces[1].textContent).toContain(t('home.nav.spaceReview.PENDING'))
+    expect(spaces[1].getAttribute('href')).toBe('/space-applications/8')
+    expect(spaces[2].textContent).toContain(t('home.nav.spaceReview.REJECTED'))
+    expect(spaces[2].getAttribute('href')).toBe('/space-applications/9')
+  })
+
+  it('只有一个搜索框，项目和空间一起筛', async () => {
+    await openSwitcher()
+    const search = screen.getByTestId('project-switcher-search')
+    // 打空间的名字：项目那一段空了，只剩两个名字里有这两个字的空间。
+    await fireEvent.update(search, '原理')
+    expect(screen.queryAllByTestId('project-switcher-row')).toHaveLength(0)
+    expect((await screen.findAllByTestId('project-switcher-space')).map((r) => r.textContent)).toEqual([
+      expect.stringContaining('数据库原理'),
+      expect.stringContaining('编译原理研讨'),
+    ])
+    // 打项目的名字：空间那一段整个收起来，连小标题都不留。
+    await fireEvent.update(search, '机器')
+    expect((await screen.findAllByTestId('project-switcher-row')).map((r) => r.textContent)).toEqual([
+      expect.stringContaining('机器学习导论'),
+    ])
+    expect(screen.queryAllByTestId('project-switcher-space')).toHaveLength(0)
+    expect(screen.queryByText(t('navigation.spaces'))).toBeNull()
+  })
+
+  it('一个空间都没有时不画那一段（连小标题也不出现）', async () => {
+    queryClient.setQueryData(keys.mySpaces(), [])
+    await openSwitcher()
+    expect(screen.queryAllByTestId('project-switcher-space')).toHaveLength(0)
+    expect(screen.queryByText(t('navigation.spaces'))).toBeNull()
   })
 })
 

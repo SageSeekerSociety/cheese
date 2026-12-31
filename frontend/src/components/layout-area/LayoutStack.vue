@@ -11,6 +11,8 @@ import { useI18n } from 'vue-i18n'
 
 import LayoutAddMenu from './LayoutAddMenu.vue'
 
+import SlidingMark from '@/components/motion/SlidingMark.vue'
+
 const props = defineProps<{
   panels: LayoutPanelInfo[]
   active: string | undefined
@@ -46,6 +48,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="layout-stack">
     <div class="layout-stack__bar" role="tablist" :aria-label="t('shell.layout.tabs')">
+      <SlidingMark class="layout-stack__mark" />
       <button
         v-for="panel in panels"
         :key="panel.id"
@@ -76,6 +79,7 @@ onBeforeUnmount(() => {
 }
 
 .layout-stack__bar {
+  position: relative;
   display: flex;
   flex: 0 0 auto;
   align-items: center;
@@ -116,14 +120,8 @@ onBeforeUnmount(() => {
   color: var(--ink);
 }
 
-.layout-stack__tab--on::after {
-  position: absolute;
-  right: 12px;
-  bottom: -1px;
-  left: 12px;
-  height: 2px;
-  content: '';
-  background: var(--ink);
+.layout-stack__bar .layout-stack__mark::after {
+  inset: auto 12px -1px;
 }
 
 .layout-stack__body {

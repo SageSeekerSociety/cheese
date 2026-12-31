@@ -18,9 +18,13 @@ const updatePlan = vi.fn()
 const deletePlan = vi.fn()
 const listPlanModels = vi.fn()
 
+const requests = vi.hoisted(() => ({ items: [] as { id: string; team_name: string }[], refusal: '' }))
 vi.mock('@/api/creditOffers', () => ({
-  getPendingCreditRequests: () => Promise.resolve({ items: [] }),
-  handleCreditRequest: vi.fn(),
+  getPendingCreditRequests: () => Promise.resolve({ items: [...requests.items] }),
+  handleCreditRequest: async (id: string) => {
+    if (requests.refusal) throw new Error(requests.refusal)
+    requests.items = requests.items.filter((item) => item.id !== id)
+  },
 }))
 
 vi.mock('@/api/invites', () => ({
@@ -63,6 +67,7 @@ vi.mock('vue-i18n', async (importOriginal) => {
 import AdminCreditsPage from './AdminCreditsPage.vue'
 
 import { endOfDayIso } from '@/lib/adminCredits'
+import { toast } from '@/lib/toast'
 
 const FREE = {
   key: 'free',
@@ -432,5 +437,51 @@ describe('plans and credits', () => {
     const row = within(teams).getByRole('button', { name: /linzy/ }).closest('tr') as HTMLElement
     expect(within(row).getByText('40')).toBeTruthy()
     expect(within(row).queryByText('credits.teams.notIssued')).toBeNull()
+  })
+
+  describe('方案与充值申请', () => {
+    const request = (id: string, team_name: string) => ({
+      id,
+      team_id: 3,
+      team_name,
+      kind: 'top_up',
+      credits: 1000,
+      status: 'pending',
+      requester_handle: 'alice',
+      created_at: '2026-10-18T00:00:00Z',
+    })
+    afterEach(() => Object.assign(requests, { items: [], refusal: '' }))
+
+    async function decline(view: ReturnType<typeof mountPage>, team: string) {
+      const row = within((await view.findByText(team)).closest('article') as HTMLElement)
+      await fireEvent.click(row.getByRole('button', { name: 'usage.offers.decline' }))
+      return within(await view.findByRole('alertdialog'))
+    }
+
+    it('拒绝先问一句；确认之后只有这一条离开', async () => {
+      requests.items = [request('r1', '甲团队'), request('r2', '乙团队')]
+      const view = mountPage()
+      const confirm = await decline(view, '甲团队')
+      expect(requests.items).toHaveLength(2)
+
+      await fireEvent.click(confirm.getByRole('button', { name: 'usage.offers.decline' }))
+
+      await waitFor(() => expect(view.queryByText('甲团队')).toBeNull())
+      expect(view.getByText('乙团队')).toBeTruthy()
+      expect(requests.items.map((item) => item.id)).toEqual(['r2'])
+    })
+
+    it('没处理成时说出原因，申请都还在', async () => {
+      requests.items = [request('r1', '甲团队'), request('r2', '乙团队')]
+      requests.refusal = '这条申请已经处理过了'
+      const said = vi.spyOn(toast, 'error')
+      const view = mountPage()
+      const confirm = await decline(view, '甲团队')
+      await fireEvent.click(confirm.getByRole('button', { name: 'usage.offers.decline' }))
+
+      await waitFor(() => expect(said.mock.calls.at(-1)?.[0]).toBe('这条申请已经处理过了'))
+      expect(view.getByText('甲团队')).toBeTruthy()
+      expect(view.getByText('乙团队')).toBeTruthy()
+    })
   })
 })

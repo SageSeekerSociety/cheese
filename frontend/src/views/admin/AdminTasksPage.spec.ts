@@ -1,7 +1,7 @@
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
-import { fireEvent, render, waitFor } from '@testing-library/vue'
+import { fireEvent, render, waitFor, within } from '@testing-library/vue'
 import { describe, expect, it, vi } from 'vitest'
 
 /**
@@ -13,8 +13,8 @@ const queue = vi.hoisted(() => ({
   pending: new Map<number, { id: number; name: string; space: { id: number; name: string } }>(),
   /** Set: the server refuses every review with this sentence. */
   refusal: '' as string,
+  pageSize: 20,
 }))
-const promptAnswer = vi.hoisted(() => ({ value: '' }))
 
 function task(id: number, name: string, spaceName: string) {
   return {
@@ -39,9 +39,12 @@ function task(id: number, name: string, spaceName: string) {
 
 vi.mock('@/api/taskBoard', () => ({
   TaskBoardApi: {
-    unreviewedEverywhere: async () => {
-      const tasks = [...queue.pending.values()]
-      return { tasks, page: { hasMore: false, nextStart: null, total: tasks.length } }
+    unreviewedEverywhere: async (pageStart?: string) => {
+      const from = Number(pageStart ?? 0)
+      const total = queue.pending.size
+      const tasks = [...queue.pending.values()].slice(from, from + queue.pageSize)
+      const next = from + tasks.length
+      return { tasks, page: { hasMore: next < total, nextStart: next < total ? String(next) : null, total } }
     },
     reviewAsPlatformAdmin: async (taskId: number, data: { approved: string; rejectReason?: string }) => {
       const { ApiError } = await import('@/api/http')
@@ -53,10 +56,6 @@ vi.mock('@/api/taskBoard', () => ({
   },
 }))
 vi.mock('vuetify-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
-vi.mock('@/plugins/dialog', () => ({
-  useDialog: () => ({ prompt: () => ({ wait: async () => promptAnswer.value }) }),
-  CancelError: class extends Error {},
-}))
 vi.mock('vue-i18n', async (importOriginal) => {
   const actual = await importOriginal<typeof import('vue-i18n')>()
   return { ...actual, useI18n: () => ({ t: (key: string) => key }) }
@@ -65,6 +64,19 @@ vi.mock('vue-i18n', async (importOriginal) => {
 import { toast as sonner } from 'vuetify-sonner'
 
 import AdminTasksPage from './AdminTasksPage.vue'
+
+import { t } from '@/i18n'
+
+// Vuetify 的浮层要量视口，happy-dom 里没有。
+vi.stubGlobal('visualViewport', {
+  width: 1024,
+  height: 768,
+  offsetLeft: 0,
+  offsetTop: 0,
+  scale: 1,
+  addEventListener() {},
+  removeEventListener() {},
+})
 
 function mountPage() {
   return render(AdminTasksPage, {
@@ -93,19 +105,47 @@ describe('题目审核', () => {
     view.unmount()
   })
 
-  it('驳回不写原因，题留在队列里；写了原因才退回', async () => {
+  it('驳回要写原因：没写按不下去；服务端没收下时框和理由都留着；收下了才离开队列', async () => {
     queue.pending = new Map([[3, task(3, '要退回的题', '丙空间')]])
     const view = mountPage()
     await fireEvent.click(await view.findByText('要退回的题'))
-
-    promptAnswer.value = '   '
     await fireEvent.click(view.getByRole('button', { name: 'spaces.detail.auditTasks.reject' }))
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(view.getByText('要退回的题')).toBeTruthy()
 
-    promptAnswer.value = '说明不完整'
-    await fireEvent.click(view.getByRole('button', { name: 'spaces.detail.auditTasks.reject' }))
+    const dialog = within(await view.findByRole('dialog'))
+    const reason = dialog.getByLabelText('spaces.detail.auditTasks.rejectReason', { selector: 'textarea' })
+    const submit = dialog.getByRole('button', { name: 'spaces.detail.auditTasks.reject' }) as HTMLButtonElement
+    await fireEvent.update(reason, '   ')
+    expect(submit.disabled).toBe(true)
+
+    await fireEvent.update(reason, '说明不完整')
+    queue.refusal = '这道题已经有人审过了'
+    await fireEvent.click(submit)
+    expect(await dialog.findByText('这道题已经有人审过了')).toBeTruthy()
+    expect((reason as HTMLTextAreaElement).value).toBe('说明不完整')
+
+    queue.refusal = ''
+    await fireEvent.click(submit)
     await waitFor(() => expect(view.queryByText('要退回的题')).toBeNull())
+    view.unmount()
+  })
+
+  it('审完一道，翻出来的后几页还在，再往下翻也不漏', async () => {
+    queue.pending = new Map(Array.from({ length: 5 }, (_, i) => [i + 1, task(i + 1, `第 ${i + 1} 道`, '甲空间')]))
+    queue.pageSize = 2
+    const view = mountPage()
+    await view.findByText('第 1 道')
+    await fireEvent.click(await view.findByRole('button', { name: t('shell.list.loadMore') }))
+    await view.findByText('第 4 道')
+
+    await fireEvent.click(view.getByText('第 2 道'))
+    const row = within(view.getByText('第 2 道').closest('article') as HTMLElement)
+    await fireEvent.click(row.getByRole('button', { name: 'spaces.detail.auditTasks.approve' }))
+    await waitFor(() => expect(view.queryByText('第 2 道')).toBeNull())
+    expect(view.getByText('第 4 道')).toBeTruthy()
+
+    await fireEvent.click(await view.findByRole('button', { name: t('shell.list.loadMore') }))
+    expect(await view.findByText('第 5 道')).toBeTruthy()
+    queue.pageSize = 20
     view.unmount()
   })
 

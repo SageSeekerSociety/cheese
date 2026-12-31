@@ -77,10 +77,12 @@ const hasThirdRow = computed(() => Boolean(props.delta) || props.spark !== undef
     <span class="akpi__head">
       <span class="akpi__label t-eyebrow-read">{{ label }}</span>
     </span>
-    <span class="akpi__value">
-      <span class="akpi__num t-console-title t-num">{{ shown }}</span>
-      <span v-if="unit" class="akpi__unit t-dense">{{ unit }}</span>
-    </span>
+    <Transition name="m-fade" appear>
+      <span class="akpi__value">
+        <span class="akpi__num t-console-title t-num">{{ shown }}</span>
+        <span v-if="unit" class="akpi__unit t-dense">{{ unit }}</span>
+      </span>
+    </Transition>
     <span v-if="hasThirdRow" class="akpi__foot">
       <span v-if="delta" class="akpi__delta t-meta-read t-num num-leaf" :title="deltaTitle">{{ delta }}</span>
       <AdminSparkline v-if="spark?.length" class="akpi__spark" :values="spark" />
@@ -92,10 +94,12 @@ const hasThirdRow = computed(() => Boolean(props.delta) || props.spark !== undef
       <span class="akpi__label t-eyebrow-read">{{ label }}</span>
       <AdminNoteTip v-if="note" :text="note" />
     </span>
-    <span class="akpi__value">
-      <span class="akpi__num t-console-title t-num">{{ shown }}</span>
-      <span v-if="unit" class="akpi__unit t-dense">{{ unit }}</span>
-    </span>
+    <Transition name="m-fade" appear>
+      <span class="akpi__value">
+        <span class="akpi__num t-console-title t-num">{{ shown }}</span>
+        <span v-if="unit" class="akpi__unit t-dense">{{ unit }}</span>
+      </span>
+    </Transition>
     <span v-if="hasThirdRow" class="akpi__foot">
       <span v-if="delta" class="akpi__delta t-meta-read t-num num-leaf" :title="deltaTitle">{{ delta }}</span>
       <AdminSparkline v-if="spark?.length" class="akpi__spark" :values="spark" />
@@ -208,7 +212,7 @@ const hasThirdRow = computed(() => Boolean(props.delta) || props.spark !== undef
 .akpi__link {
   text-decoration: none;
   cursor: pointer;
-  transition: background-color 0.12s ease;
+  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -220,16 +224,20 @@ const hasThirdRow = computed(() => Boolean(props.delta) || props.spark !== undef
 /* 骨架。`v-skeleton-loader` 的骨头默认带 16px 外边距和 12px 高，放在 92px 的卡里会把
    两条挤成一条；改成本地尺寸。底色用 `--fill-2`（§7.1 给骨架条指定的那一档），
    Vuetify 默认的 `--v-theme-on-surface` 在深浅两个主题里都不是这一档。 */
+/* 行盒和到货后的那一行同高，骨头只在行里居中：看板里卡的高度由内容撑，差几像素整排都要跳。 */
 .akpi__skel--label {
   width: 56px;
+  height: 18px;
 }
 
 .akpi__skel--value {
   width: 72px;
+  height: 33px;
 }
 
 .akpi__skel--foot {
   width: 96px;
+  height: 20px;
 }
 
 .akpi__skel :deep(.v-skeleton-loader__text) {

@@ -11,8 +11,8 @@ import type { Block } from '../cx_types'
 
 import { useNavigation } from './useNavigation'
 
-import { copyText } from '@/commands/copy'
 import { t } from '@/i18n'
+import { copyText } from '@/lib/copy'
 
 export function useMessageLink() {
   // 宿主没装路由就是 null：演示页和一整类单测里没有路由，那时没有链接可给，

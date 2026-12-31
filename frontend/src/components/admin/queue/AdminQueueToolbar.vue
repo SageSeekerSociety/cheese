@@ -7,6 +7,7 @@ import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import AdminTabs from '@/components/admin/AdminTabs.vue'
+import SlidingMark from '@/components/motion/SlidingMark.vue'
 
 // 队列页的工具行（48px）：栏位 + 搜索 + 日期窗口 chip + 状态页签。**四组东西说着两件事**，
 // 位置分组和文案都在重复这一点：栏位 / 搜索 / 窗口 chip 是**服务端的问法**（换了重拉），
@@ -62,6 +63,7 @@ defineExpose({ focusSearch: () => searchEl.value?.focus() })
          数据」（服务端的 `tab`），右边那排是在**已经拿到的那一页里**筛。四个都画出来
          而不是收进一个下拉：当前停在哪一栏必须一眼看得见。 -->
     <div class="qpage__lanes" role="radiogroup" :aria-label="t('feedback.queue.lane.label')">
+      <SlidingMark kind="pill" class="qpage__mark" />
       <span class="qpage__lanes-label">{{ t('feedback.queue.lane.label') }}</span>
       <button
         v-for="item in lanes"
@@ -151,6 +153,7 @@ defineExpose({ focusSearch: () => searchEl.value?.focus() })
 /* 栏位那一组：收在一段底色里的分段控件，和页头那个视图切换同一个形状。**和右边那排
    状态页签刻意长得不一样**，因为两者不是一回事（见文件开头）。 */
 .qpage__lanes {
+  position: relative;
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
@@ -173,6 +176,7 @@ defineExpose({ focusSearch: () => searchEl.value?.focus() })
 }
 
 .qpage__lane {
+  position: relative;
   height: 24px;
   padding: 0 10px;
   background: transparent;
@@ -187,9 +191,7 @@ defineExpose({ focusSearch: () => searchEl.value?.focus() })
   line-height: var(--lh-12);
   white-space: nowrap;
   cursor: pointer;
-  transition:
-    background-color 0.12s ease,
-    color 0.12s ease;
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 
 .qpage__lane:hover {
@@ -198,10 +200,12 @@ defineExpose({ focusSearch: () => searchEl.value?.focus() })
 
 /* 选中的那一颗：抬到底色之上（`--surface` + 一圈描边）。中性色 —— 栏位是一个位置，
    不是一条告警，琥珀只留给当前选项卡和主操作。 */
+.qpage__mark {
+  border: 1px solid var(--line);
+}
+
 .qpage__lane--on,
 .qpage__lane--on:hover {
-  background: var(--surface);
-  border-color: var(--line);
   color: var(--ink);
 }
 
@@ -296,8 +300,8 @@ defineExpose({ focusSearch: () => searchEl.value?.focus() })
   color: var(--muted);
   cursor: pointer;
   transition:
-    background-color 0.12s ease,
-    color 0.12s ease;
+    background-color var(--dur-quick) var(--ease-standard),
+    color var(--dur-quick) var(--ease-standard);
 }
 
 .qpage__wchip-x:hover {

@@ -28,6 +28,7 @@ import type { User } from '@/types/users'
 
 import { computed, onMounted, ref } from 'vue'
 
+import { shrinkAvatar } from '@/utils/avatarImage'
 import { getAvatarUrl } from '@/utils/materials'
 
 import { ensureDefaultAvatarId, globalDefaultAvatarId, isChosenAvatar } from '@/composables/useChosenAvatar'
@@ -100,13 +101,14 @@ async function onAvatarPicked(file: File) {
     toast.error(t('account.profile.avatarWrongType'))
     return
   }
-  if (file.size > AVATAR_MAX_BYTES) {
-    toast.error(t('account.profile.avatarTooLarge'))
-    return
-  }
   changingAvatar.value = true
   try {
-    const { avatarId } = await createAvatar(file)
+    const picture = await shrinkAvatar(file)
+    if (picture.size > AVATAR_MAX_BYTES) {
+      toast.error(t('account.profile.avatarTooLarge'))
+      return
+    }
+    const { avatarId } = await createAvatar(picture)
     await UserApi.updateUserInfo(user.value.id, { avatarId })
     remember({ avatarId })
   } catch (error) {

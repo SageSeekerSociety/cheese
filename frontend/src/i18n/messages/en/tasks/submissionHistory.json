@@ -2,6 +2,8 @@
   "accept": "Pass",
   "autoPart": "Credits (auto)",
   "cancelReview": "Withdraw review",
+  "cancelReviewTitle": "Withdraw this review?",
+  "cancelReviewBody": "The score and comment are deleted, and this version goes back to awaiting review.",
   "comment": "Comment",
   "creditsUnit": "credits",
   "editReview": "Edit review",

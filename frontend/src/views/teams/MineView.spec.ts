@@ -1,7 +1,7 @@
 /**
  * 「我的团队」那一屏拆出来的画法（`MineView.vue`）：props 进、事件出。
  *
- * 四种状态一眼分开，是这一屏的三件事：读回来之前不说「还没有加入团队」；读失败说的是
+ * 四种状态一眼分开，是这一屏的三件事：读回来之前不说「暂无团队」；读失败说的是
  * 「加载失败」加一个重试，而且那个重试是**交给页面**去重取，不是这一半自己发请求；
  * 有团队时每一行都链到那个团队。
  */
@@ -43,24 +43,24 @@ beforeEach(() => setLocale('zh-CN'))
 afterEach(cleanup)
 
 describe('我的团队', () => {
-  it('还在读的时候画转圈，不说「还没有加入团队」', () => {
+  it('还在读的时候画转圈，不说「暂无团队」', () => {
     const view = mount({ isLoadingMyTeams: true })
     expect(view.container.querySelector('.v-progress-circular')).not.toBeNull()
-    expect(view.queryByText('还没有加入团队')).toBeNull()
+    expect(view.queryByText('暂无团队')).toBeNull()
   })
 
   it('读失败画「加载失败」，点重试就是请页面重取一次', async () => {
     const view = mount({ loadMyTeamsError: true })
     expect(view.queryByText('加载失败')).not.toBeNull()
-    expect(view.queryByText('还没有加入团队')).toBeNull()
+    expect(view.queryByText('暂无团队')).toBeNull()
 
     await fireEvent.click(view.getByRole('button', { name: /重新加载/ }))
     expect(view.emitted()['fetch-my-teams']).toHaveLength(1)
   })
 
-  it('读回来了、一个团队都没有，才说「还没有加入团队」', () => {
+  it('读回来了、一个团队都没有，才说「暂无团队」', () => {
     const view = mount()
-    expect(view.queryByText('还没有加入团队')).not.toBeNull()
+    expect(view.queryByText('暂无团队')).not.toBeNull()
     expect(view.queryByText('加载失败')).toBeNull()
   })
 
@@ -68,7 +68,7 @@ describe('我的团队', () => {
     const view = mount({ myTeams: MY_TEAMS })
     expect(view.queryByText('城市数据实验室')).not.toBeNull()
     expect(view.queryByText('数学建模社')).not.toBeNull()
-    expect(view.queryByText('还没有加入团队')).toBeNull()
+    expect(view.queryByText('暂无团队')).toBeNull()
 
     const hrefs = [...view.container.querySelectorAll('a[href]')].map((a) => a.getAttribute('href') ?? '')
     expect(hrefs.some((href) => href.includes('city-lab'))).toBe(true)

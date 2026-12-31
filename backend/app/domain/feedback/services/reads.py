@@ -27,7 +27,7 @@ from app.domain.feedback.models import (
 from app.domain.feedback.schemas import CommentOut, FeedbackDetail
 from app.domain.feedback.services.vocabulary import ADMIN_TABS, SORTS
 from app.domain.usage.incentives import CreditIncentives
-from app.domain.user.services import chosen_avatars_by_handle
+from app.domain.user.services import chosen_avatars_by_handle, names_by_handles
 
 if TYPE_CHECKING:
     from app.domain.feedback import services as pkg
@@ -274,6 +274,31 @@ async def chosen_avatars(
     return await chosen_avatars_by_handle(svc._session, handles)
 
 
+async def names(
+    svc: pkg.FeedbackService, handles: Iterable[str | None]
+) -> dict[str, str]:
+    """What everyone on one screenful of feedback is called, by handle."""
+    return await names_by_handles(svc._session, [h for h in handles if h])
+
+
+async def card_names(
+    svc: pkg.FeedbackService, rows: Iterable[Feedback]
+) -> dict[str, str]:
+    """`names` for the people a page of cards writes on each row."""
+    return await names(
+        svc,
+        [
+            handle
+            for row in rows
+            for handle in (
+                row.author_handle,
+                row.submitted_by_handle,
+                row.assignee_handle,
+            )
+        ],
+    )
+
+
 async def thread_page(
     svc: pkg.FeedbackService,
     feedback_id: uuid.UUID,
@@ -316,6 +341,7 @@ async def comments_out(
     handle: str | None,
     is_admin: bool,
     avatars: Mapping[str, int] | None = None,
+    names: Mapping[str, str] | None = None,
     reply_counts: Mapping[uuid.UUID, int] | None = None,
     reply_cursors: Mapping[uuid.UUID, str] | None = None,
 ) -> list[CommentOut]:
@@ -348,13 +374,18 @@ async def comments_out(
     already builds a map covering all three; passing that in keeps this
     method from resolving the comment authors a second time. ``None`` means
     "resolve them for these rows", which is what the comments endpoint
-    (which has nothing but the thread) wants.
+    (which has nothing but the thread) wants. ``names`` is the same, for what
+    the authors are called.
     """
     if not rows:
         return []
     ids = [row.id for row in rows]
     if avatars is None:
         avatars = await svc.chosen_avatars([row.author_handle for row in rows])
+    if names is None:
+        names = await svc.names(
+            h for row in rows for h in (row.author_handle, row.reply_to_handle)
+        )
     like_counts = await svc._repo.comment_like_counts(ids)
     liked = await svc._repo.comment_liked_by(ids, handle) if handle else set()
     counts = reply_counts or {}
@@ -363,6 +394,7 @@ async def comments_out(
         CommentOut.from_row(
             row,
             avatars=avatars,
+            names=names,
             likes=like_counts.get(row.id, 0),
             liked=row.id in liked,
             reply_count=counts.get(row.id, 0),
@@ -441,6 +473,17 @@ async def detail_of(
             *[n.author_handle for n in notes],
         ]
     )
+    timeline = await svc._repo.list_timeline(row.id)
+    names = await svc.names(
+        [
+            row.author_handle,
+            row.submitted_by_handle,
+            row.assignee_handle,
+            *[h for c in page.rows for h in (c.author_handle, c.reply_to_handle)],
+            *[t.by_handle for t in timeline],
+            *[n.author_handle for n in notes],
+        ]
+    )
     detail = FeedbackDetail.from_row(
         row,
         supports=await svc._repo.supports_count(row.id),
@@ -450,6 +493,7 @@ async def detail_of(
         # 拿到的永远是「这条反馈一共有多少条评论」。
         comments=(await svc._repo.comment_counts([row.id])).get(row.id, 0),
         avatars=avatars,
+        names=names,
         last_activity_at=activity.get(row.id),
         # 附件和这条反馈同一道门：能走到这里就说明 `may_see` 已经过了，所以这一份
         # 清单不必再判一次。**字节**不是这样发的：每一份都由
@@ -463,11 +507,12 @@ async def detail_of(
             handle=handle,
             is_admin=is_admin,
             avatars=avatars,
+            names=names,
             reply_counts=page.reply_counts,
             reply_cursors=page.reply_cursors,
         ),
         thread_next_cursor=page.next_cursor,
-        timeline=await svc._repo.list_timeline(row.id),
+        timeline=timeline,
         notes=notes,
         can_delete=can_delete,
         can_claim=can_claim,

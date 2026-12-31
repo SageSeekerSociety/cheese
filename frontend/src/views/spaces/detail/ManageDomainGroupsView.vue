@@ -9,33 +9,43 @@
       <v-progress-circular indeterminate color="primary"></v-progress-circular>
     </div>
 
+    <BaseLoadError
+      v-else-if="failed"
+      :title="t('spaces.domainGroups.loadFailed')"
+      :error="errorReason"
+      :forbidden="forbidden"
+      @retry="emit('retry')"
+    />
+
     <v-list v-else-if="domainGroups.length > 0" class="settings-list" bg-color="transparent">
-      <v-list-item
-        v-for="group in domainGroups"
-        :key="group.id"
-        :title="group.name"
-        :subtitle="group.description || undefined"
-      >
-        <template #prepend>
-          <v-icon size="18" class="c-faint">mdi-web</v-icon>
-        </template>
-        <template #append>
-          <BaseButton
-            kind="ghost"
-            icon="mdi-pencil-outline"
-            size="sm"
-            :aria-label="t('spaces.domainGroups.editGroup')"
-            @click="openEditDialog(group)"
-          />
-          <BaseButton
-            kind="ghost"
-            icon="mdi-delete-outline"
-            size="sm"
-            :aria-label="t('spaces.domainGroups.deleteGroup')"
-            @click="deleteGroup(group)"
-          />
-        </template>
-      </v-list-item>
+      <TransitionGroup name="m-list" @before-leave="pinLeaving">
+        <v-list-item
+          v-for="group in domainGroups"
+          :key="group.id"
+          :title="group.name"
+          :subtitle="group.description || undefined"
+        >
+          <template #prepend>
+            <v-icon size="18" class="c-faint">mdi-web</v-icon>
+          </template>
+          <template #append>
+            <BaseButton
+              kind="ghost"
+              icon="mdi-pencil-outline"
+              size="sm"
+              :aria-label="t('spaces.domainGroups.editGroup')"
+              @click="openEditDialog(group)"
+            />
+            <BaseButton
+              kind="ghost"
+              icon="mdi-delete-outline"
+              size="sm"
+              :aria-label="t('spaces.domainGroups.deleteGroup')"
+              @click="deleteGroup(group)"
+            />
+          </template>
+        </v-list-item>
+      </TransitionGroup>
     </v-list>
 
     <BaseEmptyState v-else size="inline" class="settings-empty" :title="t('spaces.domainGroups.noGroups')" />
@@ -50,13 +60,16 @@
       @primary="submitForm"
     >
       <v-form ref="formRef" @submit.prevent="submitForm">
+        <!-- eslint-disable vuejs-accessibility/no-autofocus -- the person opened this dialog to fill this in; focus lands in the field they came for -->
         <v-text-field
           v-model="formData.name"
           autocomplete="off"
           :label="t('spaces.domainGroups.groupName')"
           required
+          autofocus
           v-bind="nameProps"
         ></v-text-field>
+        <!-- eslint-enable vuejs-accessibility/no-autofocus -->
 
         <v-textarea
           v-model="formData.description"
@@ -111,9 +124,11 @@ import { useForm } from 'vee-validate'
 import { z } from 'zod'
 
 import { vuetifyConfig } from '@/utils/form'
+import { pinLeaving } from '@/utils/motion'
 
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
+import BaseLoadError from '@/components/base/BaseLoadError.vue'
 import AdaptiveDialog from '@/components/common/AdaptiveDialog.vue'
 import SettingsToolbar from '@/components/spaces/SettingsToolbar.vue'
 import { toTypedSchema } from '@/lib/zodTypedSchema'
@@ -129,11 +144,16 @@ defineProps<{
   domainGroups: DomainGroup[]
   loading: boolean
   saving: boolean
+  /** 一组都没读到：画失败，不画「暂无域名组」。 */
+  failed?: boolean
+  errorReason?: string | null
+  forbidden?: boolean
 }>()
 
 const emit = defineEmits<{
   submit: [payload: { id: number | null; values: DomainGroupValues }]
   delete: [id: number]
+  retry: []
 }>()
 
 const dialogOpen = defineModel<boolean>('open', { required: true })
@@ -162,6 +182,7 @@ const { handleSubmit, defineField, resetForm } = useForm({
 })
 
 const [name, nameProps] = defineField('name', vuetifyConfig)
+const [description] = defineField('description', vuetifyConfig)
 const [domains, domainAllProps] = defineField('domains', vuetifyConfig)
 
 // defineField types every field as possibly-undefined (a form can be rendered
@@ -173,7 +194,7 @@ const domainList = computed(() => domains.value ?? [])
 
 const formData = reactive({
   name,
-  description: '' as string | null,
+  description,
 })
 
 function updateDomain(index: number, value: string) {

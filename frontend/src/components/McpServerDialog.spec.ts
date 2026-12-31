@@ -74,7 +74,7 @@ it('adds a command to run on the project machine, with its environment', async (
   await chooseCommand()
   await fill('名称', 'pg')
   await fill('命令', 'npx -y server-postgres ${DATABASE_URL}')
-  await fill('环境变量（可选）', 'PGSSLMODE=require\n\nPGPASSWORD=${PG_PASSWORD}')
+  await fill('环境变量（选填）', 'PGSSLMODE=require\n\nPGPASSWORD=${PG_PASSWORD}')
   await fireEvent.click(addButton())
   expect(saved).toEqual([
     {
@@ -92,7 +92,7 @@ it('an environment line that is not NAME=value keeps the command from being adde
   await chooseCommand()
   await fill('名称', 'pg')
   await fill('命令', 'uvx pg-mcp')
-  await fill('环境变量（可选）', 'just some text')
+  await fill('环境变量（选填）', 'just some text')
   await fireEvent.click(addButton())
   expect(saved).toEqual([])
 })

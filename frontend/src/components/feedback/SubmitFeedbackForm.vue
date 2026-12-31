@@ -4,6 +4,7 @@ import type { FeedbackKind } from '@/cx_types'
 import { computed, onMounted, watch } from 'vue'
 
 import { useFeedbackAttachments } from '@/composables/useFeedbackAttachments'
+import { useHeldValue } from '@/composables/useHeldValue'
 
 import FeedbackAttachmentField from './FeedbackAttachmentField.vue'
 import { kindLabel } from './feedbackLabels'
@@ -12,8 +13,11 @@ import { useFeedbackTags } from './useFeedbackTags'
 
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseField from '@/components/base/BaseField.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
+import SlidingMark from '@/components/motion/SlidingMark.vue'
 import { t } from '@/i18n'
 import { agentNames } from '@/lib/agentNames'
+import { toast } from '@/lib/toast'
 import { EXPECTATION_KINDS, REPRO_KINDS, useFeedbackStore } from '@/stores/feedback'
 import { useWorkspaceStore } from '@/stores/workspace'
 
@@ -68,6 +72,7 @@ const props = defineProps<{ shell: 'page' | 'dialog' }>()
 const emit = defineEmits<{ (e: 'submitted', id: string): void; (e: 'cancel'): void }>()
 
 const store = useFeedbackStore()
+const heldError = useHeldValue(() => store.error)
 const { kinds, titlePlaceholder, bodyLabel, bodyPlaceholder, kindHint } = useFeedbackSubmitCopy()
 const { tagDraft, tagFocused, tagSuggestions, addTag, removeTag, onTagKeydown } = useFeedbackTags()
 const attachments = useFeedbackAttachments()
@@ -135,9 +140,10 @@ function setKind(kind: FeedbackKind) {
   store.touchDraft()
 }
 
-/** 「丢弃草稿」——盘上两份槽位一起抹掉，见 store 里那个同名 action。 */
+/** 「丢弃草稿」——盘上两份槽位一起抹掉，见 store 里那个同名 action。当场丢，给「撤销」。 */
 function discardDraft() {
-  store.discardDraft()
+  const undo = store.discardDraft()
+  toast(t('feedback.submit.draft.discarded'), { action: { label: t('feedback.undo.action'), onClick: undo } })
 }
 
 async function submit() {
@@ -187,20 +193,24 @@ onMounted(() => {
         <input v-model="store.draft.attachContext" type="checkbox" class="sb-check__box" @change="store.touchDraft()" />
         <span>{{ t('feedback.submit.agent.attach') }}</span>
       </label>
-      <p v-if="store.draft.attachContext" class="sb-note sb-note--warn">
-        {{ t('feedback.submit.agent.attachHint') }}
-      </p>
+      <FoldTransition :open="store.draft.attachContext">
+        <p class="sb-note sb-note--warn">
+          {{ t('feedback.submit.agent.attachHint') }}
+        </p>
+      </FoldTransition>
     </section>
 
     <!-- 恢复提示：草稿被捞回来这件事**说出来**，而不是静默发生 —— 否则打开表单看到
          一段不是自己刚打的字，会以为串了别人的内容。 -->
-    <div v-if="restoredNotice" class="sb-restored">
-      <v-icon size="16" aria-hidden="true">mdi-history</v-icon>
-      <span class="t-meta-read t-num">{{ t('feedback.submit.draft.restored') }}</span>
-      <BaseButton kind="ghost" size="sm" @click="discardDraft">
-        {{ t('feedback.submit.draft.discard') }}
-      </BaseButton>
-    </div>
+    <FoldTransition :open="restoredNotice">
+      <div class="sb-restored">
+        <v-icon size="16" aria-hidden="true">mdi-history</v-icon>
+        <span class="t-meta-read t-num">{{ t('feedback.submit.draft.restored') }}</span>
+        <BaseButton kind="ghost" size="sm" @click="discardDraft">
+          {{ t('feedback.submit.draft.discard') }}
+        </BaseButton>
+      </div>
+    </FoldTransition>
 
     <!-- 类型放最前面：它决定后面问哪几栏。它自己不挡提交（有默认值），所以不进必填那
          一档，但必须排在它门控的字段前面。分段控件（而不是 `v-btn-toggle`）：32px 的
@@ -209,6 +219,7 @@ onMounted(() => {
     <div class="sb-field">
       <div id="sb-kind-label" class="sb-label">{{ t('feedback.submit.kind.label') }}</div>
       <div class="sb-seg" role="radiogroup" aria-labelledby="sb-kind-label">
+        <SlidingMark kind="pill" class="sb-seg__mark" />
         <button
           v-for="kind in kinds"
           :key="kind"
@@ -280,33 +291,37 @@ onMounted(() => {
          事）。问错对象的代价最大的是复现 —— 建议类问「怎么重现」是在问一个不存在的东西。
          换类型时已经填过的值**不清掉**（`toCreateBody` 按类型决定带不带），所以选错了
          改回来，刚才写的还在。 -->
-    <div v-if="askExpectation" class="sb-field">
-      <label class="sb-label" for="sb-expectation">
-        {{ t('feedback.submit.field.expectation.label') }}
-      </label>
-      <textarea
-        id="sb-expectation"
-        v-model="store.draft.expectation"
-        class="sb-textarea"
-        rows="3"
-        autocomplete="off"
-        :placeholder="t('feedback.submit.field.expectation.placeholder')"
-        @input="store.touchDraft()"
-      />
-    </div>
+    <FoldTransition :open="askExpectation">
+      <div class="sb-field">
+        <label class="sb-label" for="sb-expectation">
+          {{ t('feedback.submit.field.expectation.label') }}
+        </label>
+        <textarea
+          id="sb-expectation"
+          v-model="store.draft.expectation"
+          class="sb-textarea"
+          rows="3"
+          autocomplete="off"
+          :placeholder="t('feedback.submit.field.expectation.placeholder')"
+          @input="store.touchDraft()"
+        />
+      </div>
+    </FoldTransition>
 
-    <div v-if="askRepro" class="sb-field">
-      <label class="sb-label" for="sb-repro">{{ t('feedback.submit.field.repro.label') }}</label>
-      <textarea
-        id="sb-repro"
-        v-model="store.draft.repro"
-        class="sb-textarea"
-        rows="3"
-        autocomplete="off"
-        :placeholder="t('feedback.submit.field.repro.placeholder')"
-        @input="store.touchDraft()"
-      />
-    </div>
+    <FoldTransition :open="askRepro">
+      <div class="sb-field">
+        <label class="sb-label" for="sb-repro">{{ t('feedback.submit.field.repro.label') }}</label>
+        <textarea
+          id="sb-repro"
+          v-model="store.draft.repro"
+          class="sb-textarea"
+          rows="3"
+          autocomplete="off"
+          :placeholder="t('feedback.submit.field.repro.placeholder')"
+          @input="store.touchDraft()"
+        />
+      </div>
+    </FoldTransition>
 
     <!-- 标签。后端一直收（`FeedbackCreate.tags`），卡片也一直在渲染 `item.tags`，
          只是表单以前没做。芯片是**手画的**：`v-combobox` 的芯片和下拉用的是 Vuetify
@@ -415,7 +430,9 @@ onMounted(() => {
 
     <!-- 服务端的原话（412 的「已经办完了」之类也走这里）：把服务端说过的话照抄一遍，
          比在客户端另编一句「操作失败」有用得多。 -->
-    <p v-if="store.error" class="sb-note sb-note--error">{{ store.error }}</p>
+    <FoldTransition :open="!!store.error">
+      <p class="sb-note sb-note--error">{{ heldError }}</p>
+    </FoldTransition>
 
     <div class="sb-actions">
       <BaseButton kind="ghost" :disabled="store.submitting" @click="emit('cancel')">

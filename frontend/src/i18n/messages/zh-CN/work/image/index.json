@@ -37,5 +37,5 @@
   "downloadEdited": "下载这张",
   "attachEdited": "放进输入框",
   "editedSuffix": "编辑",
-  "saveFailed": "没能存出这张图，请再试一次"
+  "saveFailed": "图片保存失败，再试一次"
 }

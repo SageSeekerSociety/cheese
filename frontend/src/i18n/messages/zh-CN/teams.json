@@ -9,14 +9,25 @@
     "ownership": "设备属于这个团队，由团队管理员管理",
     "enrollHint": "每次接入只属于一个团队。同一台电脑接入另一个团队时，会创建独立的接入。",
     "connectHere": "接入这台电脑",
-    "cliHint": "其他电脑：安装连接器后，在那台电脑的终端运行命令，并在批准时选择这个团队。",
+    "cliHint": "其他电脑：在那台电脑的终端运行命令，再打开它给出的链接批准。",
     "remove": "移除",
-    "removeConfirm": "移除「{name}」？此接入将失效，团队不再使用它。",
+    "removeConfirm": "移除「{name}」？团队将不再用它运行任务。",
     "downloadDesktop": "下载桌面端",
     "rename": "重命名",
     "renameTitle": "重命名设备",
     "offlineSince": "离线 · 上次在线 {time}",
-    "ownershipPersonal": "你名下的设备，只有你自己可以管理"
+    "ownershipPersonal": "你名下的设备，只有你自己可以管理",
+    "sandbox": {
+      "title": "无法以沙箱模式使用这台设备",
+      "consequence": "AI 队友默认不会在这台设备上工作；环境选「指定一台设备」时仍可运行。",
+      "unavailable": "沙箱不可用",
+      "copy": "复制命令",
+      "recheck": "重新检查",
+      "checking": "检查中…",
+      "recheckFailed": "检查失败",
+      "ok": "沙箱模式可用",
+      "okHint": "AI 队友可以在这台设备上工作"
+    }
   },
   "members": {
     "invite": "邀请成员",
@@ -24,10 +35,10 @@
     "invitePlaceholder": "输入完整的用户名或邮箱",
     "inviteNotFound": "找不到这个用户名或邮箱",
     "alreadyIn": "已经在团队里",
-    "inviteLookupFailed": "查找失败，请重试",
+    "inviteLookupFailed": "查找失败，稍后重试",
     "roleLabel": "角色",
-    "inviteMessageLabel": "邀请消息（可选）",
-    "inviteMessagePlaceholder": "请输入邀请说明...",
+    "inviteMessageLabel": "邀请消息（选填）",
+    "inviteMessagePlaceholder": "写给对方的话",
     "cancel": "取消",
     "inviteSubmit": "邀请",
     "tabRequests": "加入申请",
@@ -96,7 +107,7 @@
     "unnamedProject": "一个项目",
     "projectInvitedBy": "{inviter} 邀请 · 接受之后你能看到这个项目的全部频道",
     "joinedProject": "已加入项目",
-    "answerFailed": "答复失败，请稍后再试",
+    "answerFailed": "答复失败，稍后重试",
     "loadRequestsFailed": "获取申请列表失败",
     "loadInvitationsFailed": "获取邀请列表失败",
     "loadProjectInvitationsFailed": "无法加载项目邀请",
@@ -105,7 +116,9 @@
     "acceptDone": "已接受邀请",
     "acceptFailed": "接受邀请失败",
     "declineDone": "已拒绝邀请",
-    "declineFailed": "拒绝邀请失败"
+    "declineFailed": "拒绝邀请失败",
+    "declineTitle": "拒绝「{name}」的邀请？",
+    "declineBody": "之后想加入，要对方重新邀请。"
   },
   "index": {
     "title": "团队",
@@ -121,7 +134,7 @@
     "descriptionPlaceholder": "描述你的团队定位、目标和文化...",
     "cancel": "取消",
     "createDone": "创建团队成功",
-    "createFailed": "创建团队失败，请稍后重试",
+    "createFailed": "创建团队失败，稍后重试",
     "avatarFailed": "上传头像失败，换一张或稍后重试"
   },
   "mine": {
@@ -130,7 +143,7 @@
     "loadFailed": "加载失败",
     "loadFailedHint": "无法获取团队信息",
     "reload": "重新加载",
-    "emptyTitle": "还没有加入团队",
+    "emptyTitle": "暂无团队",
     "emptyHint": "创建一个新的团队，或者加入一个现有的团队"
   },
   "explore": {
@@ -140,18 +153,14 @@
     "results": "搜索结果",
     "resultCount": "找到 {n} 个团队",
     "noResults": "没有找到团队",
-    "noResultsHint": "请尝试其他搜索词",
-    "recruitment": "招募广场",
-    "comingSoon": "即将推出",
-    "stayTuned": "敬请期待",
-    "recruitmentHint": "即将支持团队管理员发布招募信息，让更多人发现并加入你的团队。",
-    "searchFailed": "搜索失败，请稍后重试"
+    "noResultsHint": "换个词试试",
+    "searchFailed": "搜索失败，稍后重试"
   },
   "projects": {
     "loadFailed": "加载项目失败",
     "subtitle": "这个团队的 AI 工作台。每个项目里和芝士一起完成任务，产出与设备都归团队。",
     "newProject": "新建项目",
-    "emptyTitle": "还没有项目",
+    "emptyTitle": "暂无项目",
     "emptyHint": "点「新建项目」直接开一个，进去就能和芝士开工。",
     "createdAt": "创建于 {date}",
     "ownSubtitle": "你名下的项目。每个项目里和芝士一起完成任务，可以在项目里另外邀请人。"
@@ -185,6 +194,9 @@
     "revert": "撤销",
     "joinTitle": "加入方式",
     "resetLink": "重置链接",
+    "resetTitle": "重置团队链接？",
+    "resetBody": "发出去的旧链接立即失效，想让人加入要重新发新的。",
+    "resetConfirm": "重置",
     "linkHint": "拿到链接的人登录后可以找到并加入这个团队。重置后旧链接立即失效，已加入的成员不受影响",
     "approvalHint": "开启后，申请由所有者或管理员批准",
     "visibility": "谁能找到",

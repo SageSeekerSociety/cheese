@@ -7,12 +7,11 @@
   <div>
     <AccountHeading :title="t(`account.appSignIn.${entry}.title`)" :lede="t('account.appSignIn.lede')" />
 
-    <v-alert v-if="errorMessage" type="error" variant="tonal" density="comfortable" class="mb-6">
-      {{ errorMessage }}
-    </v-alert>
-    <v-alert v-else-if="opened" type="info" variant="tonal" density="comfortable" class="mb-6">
-      {{ t('account.appSignIn.waiting') }}
-    </v-alert>
+    <FoldAlert
+      :text="errorMessage || (opened ? t('account.appSignIn.waiting') : null)"
+      :type="errorMessage ? 'error' : 'info'"
+      class="mb-6"
+    />
 
     <BaseButton
       block
@@ -52,6 +51,7 @@ import type { BrowserSignInEntry } from '@/lib/desktopApp'
 
 import AccountHeading from '@/components/account/AccountHeading.vue'
 import BaseButton from '@/components/base/BaseButton.vue'
+import FoldAlert from '@/components/motion/FoldAlert.vue'
 import { t } from '@/i18n'
 
 defineProps<{

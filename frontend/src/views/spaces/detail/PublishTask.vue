@@ -42,6 +42,7 @@ import { AttachmentsApi } from '@/api/attachments'
 import { axiosErrorMessage } from '@/api/axiosHttp'
 import { TaskDraftsApi } from '@/api/taskDrafts'
 import { fieldLabel } from '@/lib/draftChangeView'
+import { isForbidden, loadFailureReason } from '@/lib/loadFailure'
 import { publishDoneRoute, spaceLibraryPath } from '@/lib/spaceRouteNames'
 import { missingOf } from '@/lib/taskDraftAgent'
 import { mentorOptions } from '@/lib/taskMentors'
@@ -78,22 +79,22 @@ const draftParam = computed(() => {
 
 /** 空间装好之前不挂表单。 */
 const spaceReady = ref(false)
+/** 空间或分类没读到：画读失败和重试，不留一片空白。 */
+const spaceError = ref<unknown>(null)
 
 /** 顺序有意义（见文件头）：分类与域名组都挂在 `currentSpaceId` 上，空间没装好它们就是空操作。 */
 async function loadSpace(id: number) {
   if (!Number.isFinite(id) || id <= 0) return
   spaceReady.value = false
-  await spaceData.fetchSpace(id)
+  spaceError.value = null
+  const failed = (await spaceData.fetchSpace(id)) ?? (await spaceData.fetchCategories())
   if (currentSpaceId.value !== id) return
-  const ok = await errorHandler.withErrorHandling(
-    async () => {
-      await spaceData.fetchCategories()
-      await spaceData.fetchDomainGroups()
-      return true
-    },
-    { defaultMessage: t('spaces.detail.publishTask.initializationFailed') }
-  )
-  if (ok === true && currentSpaceId.value === id) spaceReady.value = true
+  if (failed) {
+    spaceError.value = failed
+    return
+  }
+  await spaceData.fetchDomainGroups()
+  if (currentSpaceId.value === id) spaceReady.value = true
 }
 
 watch(spaceId, (id) => void loadSpace(id), { immediate: true })
@@ -152,10 +153,14 @@ const activeCategories = computed(() =>
   categories.value.filter((category) => !category.archivedAt).sort((a, b) => a.displayOrder - b.displayOrder)
 )
 
-/** `?categoryId=` 预选：不在活跃分类里就当没有（否则表单会拿一个选不出来的 id 去提交）。 */
+/** 分类先替人选好：从哪个分类的列表过来就是哪个，其次是空间的默认分类，再其次是唯一的那个。
+ *  不在活跃分类里的不算（否则表单会拿一个选不出来的 id 去提交）。 */
 const preselectedCategoryId = computed(() => {
-  const id = Number(route.query.categoryId)
-  return activeCategories.value.some((category) => category.id === id) ? id : undefined
+  const active = activeCategories.value.map((category) => category.id)
+  const picked = [Number(route.query.categoryId), spaceStore.currentSpace?.defaultCategoryId].find(
+    (id) => id !== undefined && active.includes(id)
+  )
+  return picked ?? (active.length === 1 ? active[0] : undefined)
 })
 
 /** 芝士换算分类、标签、邮箱域名组和导师名字用的。 */
@@ -191,6 +196,8 @@ async function refreshDrafts() {
 }
 
 const draftReady = ref(false)
+/** 这份草稿没读到：不画一张空表单，那看着像写的东西丢了，接着写还会另建一份。 */
+const draftError = ref<unknown>(null)
 const initialData = ref<Partial<TaskFormSubmitData>>({})
 /** 换一份初值就重挂表单。 */
 const formKey = ref(0)
@@ -251,6 +258,7 @@ function fill(fields: TaskDraftFields) {
 /** 打开地址栏里的那份草稿；没有就是一份还没存的空白草稿。 */
 async function openDraft(id: number | null) {
   draftReady.value = false
+  draftError.value = null
   publishedHere.value = false
   await draft.flush()
   let row: TaskDraft | null = null
@@ -258,7 +266,9 @@ async function openDraft(id: number | null) {
     try {
       row = await TaskDraftsApi.read(id)
     } catch (error) {
-      void errorHandler.handle(error as Error, { defaultMessage: t('spaces.detail.publishTask.draftLoadFailed') })
+      draft.open(null)
+      draftError.value = error
+      return
     }
   }
   // 改已发布题目的草稿在改题页上写。
@@ -609,7 +619,7 @@ function openTask(id: number) {
 onBeforeUnmount(() => void draft.flush())
 
 watch(draftParam, (id) => {
-  if (id !== draft.id.value) void openDraft(id)
+  if (id !== draft.id.value || draftError.value) void openDraft(id)
 })
 
 watch(
@@ -622,6 +632,19 @@ watch(
 )
 
 const ready = computed(() => spaceReady.value && draftReady.value)
+const loadError = computed(() => {
+  const error = spaceError.value ?? draftError.value
+  if (!error) return null
+  return {
+    title: t(spaceError.value ? 'spaces.detail.data.loadFailed' : 'spaces.detail.publishTask.draftLoadFailed'),
+    reason: loadFailureReason(error),
+    forbidden: isForbidden(error),
+  }
+})
+function retryLoad() {
+  if (spaceError.value) void loadSpace(spaceId.value)
+  if (draftError.value) void openDraft(draftParam.value)
+}
 </script>
 
 <template>
@@ -632,6 +655,7 @@ const ready = computed(() => spaceReady.value && draftReady.value)
     v-model:default-role="defaultRole"
     v-model:agent-open="agentOpen"
     :ready="ready"
+    :load-error="loadError"
     :list-to="listTo"
     :form-key="formKey"
     :initial-data="initialData"
@@ -675,6 +699,7 @@ const ready = computed(() => spaceReady.value && draftReady.value)
     :space-teaching="spaceStore.currentSpace?.teaching ?? null"
     :strip="strip"
     :agent-name="t('work.agentAvatar.defaultName')"
+    @retry="retryLoad"
     @cancel="router.push(listTo)"
     @use-template="useTemplate"
     @import-files="importFiles"

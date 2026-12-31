@@ -14,7 +14,7 @@ from app.api import deps as session_turn_deps
 from app.domain.agent.chat import ChatService
 from app.domain.agent.compute import ComputePool
 from app.domain.delivery.models import Delivery
-from app.domain.memory.files import INDEX_NAME, MemoryFileScope, prompt_path
+from app.domain.memory.files import Memory, MemoryFileScope, MemoryType
 from app.domain.memory.files_store import MemoryFileStore
 from app.domain.memory.writers import MemoryWriter
 from tests.conftest import StubChannel, settle_turn
@@ -28,15 +28,21 @@ from tests.integration.test_routines import (
     _weekly,
 )
 
-TEAM_HOOK = "- [团队那条](team.md) — 项目那一份的钩子"
-OWNER_HOOK = "- [他要结论在最前面](conclusion-first.md) — 规则主人那一份的钩子"
-BOB_HOOK = "- [别人的](elsewhere.md) — 没交代这件事的那个人那一份的钩子"
 BOB = "user-2"
+#: 项目共看的那一条：它的一句话该在。
+TEAM = ("team-rule", "项目那一份的一句话", "项目那一份的正文")
+#: 两个人各自的 private：名字、一句话、正文都不该在。
+PRIVATE = {
+    OWNER: ("conclusion-first", "规则主人那一份的一句话", "规则主人那一份的正文"),
+    BOB: ("elsewhere", "没交代这件事的那个人那一份的一句话", "别人那一份的正文"),
+}
 
 
-def _index_of(person: str) -> str:
-    """一个人的 private 索引在会话里的路径：注入里有它，没有它的正文。"""
-    return prompt_path(f"private/{person}/{INDEX_NAME}")
+def _assert_carries_only_the_team(told: str) -> None:
+    assert TEAM[1] in told
+    for name, description, body in PRIVATE.values():
+        for absent in (name, description, body):
+            assert absent not in told
 
 
 class Screen(StubChannel):
@@ -58,27 +64,33 @@ def _db(client, fn):
     return client.portal.call(go)
 
 
-def _lay_indexes(client, project_id: str) -> None:
-    """铺下三份索引：项目一份，主人一份，别人一份。"""
+def _lay_memories(client, project_id: str) -> None:
+    """铺下三份记忆：项目一条，主人一条，别人一条。"""
 
     async def go(session):
         store = MemoryFileStore(session)
 
-        async def put(scope: MemoryFileScope, owner: str | None, content: str) -> None:
-            await store.write(
+        async def put(
+            scope: MemoryFileScope, owner: str | None, note: tuple[str, str, str]
+        ) -> None:
+            name, description, body = note
+            await store.create(
                 project_id=uuid.UUID(project_id),
                 scope=scope,
                 owner_handle=owner,
-                path=INDEX_NAME,
-                content=content,
-                updated_by="cheese",
-                expected_version=None,
+                memory=Memory(
+                    name=name,
+                    type=MemoryType.feedback,
+                    description=description,
+                    body=body,
+                ),
+                by="cheese",
                 writer=MemoryWriter.panel,
             )
 
-        await put(MemoryFileScope.team, None, TEAM_HOOK)
-        await put(MemoryFileScope.private, OWNER, OWNER_HOOK)
-        await put(MemoryFileScope.private, BOB, BOB_HOOK)
+        await put(MemoryFileScope.team, None, TEAM)
+        for owner, note in PRIVATE.items():
+            await put(MemoryFileScope.private, owner, note)
 
     _db(client, go)
 
@@ -139,7 +151,7 @@ def test_a_routine_run_in_a_shared_room_carries_nobodys_private_memory(
     room = _room(client, project)
     rule = _weekly(client, room, headers=PERSON).json()["data"]
     assert rule["owner_handle"] == OWNER
-    _lay_indexes(client, project)
+    _lay_memories(client, project)
 
     _make_due(client, rule["id"])
     _, runner = _sweep(client)
@@ -152,9 +164,7 @@ def test_a_routine_run_in_a_shared_room_carries_nobodys_private_memory(
 
     # The run is answered where the runner was told to: the run's own 讨论串.
     prompt = _prompt_of_the_routine_turn(client, tmp_path, conversation, submitted)
-    assert TEAM_HOOK in prompt
-    for absent in (_index_of(OWNER), OWNER_HOOK, _index_of(BOB), BOB_HOOK):
-        assert absent not in prompt
+    _assert_carries_only_the_team(prompt)
 
 
 def test_a_persons_turn_in_a_room_with_a_routine_carries_nobodys_private_memory(
@@ -164,7 +174,7 @@ def test_a_persons_turn_in_a_room_with_a_routine_carries_nobodys_private_memory(
     project = _project(client)
     room = _room(client, project)
     _weekly(client, room, headers=PERSON)
-    _lay_indexes(client, project)
+    _lay_memories(client, project)
 
     screen = Screen()
     svc = ChatService(
@@ -185,6 +195,4 @@ def test_a_persons_turn_in_a_room_with_a_routine_carries_nobodys_private_memory(
 
     client.portal.call(run)
     assert screen.last_system_prompt is not None
-    assert TEAM_HOOK in screen.told
-    for absent in (_index_of(OWNER), OWNER_HOOK, _index_of(BOB), BOB_HOOK):
-        assert absent not in screen.told
+    _assert_carries_only_the_team(screen.told)

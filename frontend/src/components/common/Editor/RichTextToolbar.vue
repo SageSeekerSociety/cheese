@@ -23,6 +23,8 @@ import RichTextTableMenu from './RichTextTableMenu.vue'
 import RichTextVideoMenu from './RichTextVideoMenu.vue'
 import { RICH_TEXT_TOOLBAR, useRichTextState } from './useRichTextState'
 
+import SwapIcon from '@/components/motion/SwapIcon.vue'
+
 const props = defineProps<{
   editor: Editor | null | undefined
   /** 没有附件来源（预览、测试）时没有插图这一项。 */
@@ -86,7 +88,7 @@ function moveFocus(event: KeyboardEvent) {
     <button
       v-if="canInsertImage"
       type="button"
-      class="rt-tb"
+      class="rt-tb pressable"
       :aria-label="label('image')"
       :title="label('image')"
       :disabled="!state.editable || uploading"
@@ -102,14 +104,14 @@ function moveFocus(event: KeyboardEvent) {
 
     <button
       type="button"
-      class="rt-tb"
+      class="rt-tb pressable"
       :aria-label="label(fullscreen ? 'exitFullscreen' : 'fullscreen')"
       :title="label(fullscreen ? 'exitFullscreen' : 'fullscreen')"
       :aria-pressed="fullscreen"
       @mousedown.prevent
       @click="emit('toggle-fullscreen')"
     >
-      <v-icon size="17">{{ fullscreen ? 'mdi-fullscreen-exit' : 'mdi-fullscreen' }}</v-icon>
+      <SwapIcon size="17" :icon="fullscreen ? 'mdi-fullscreen-exit' : 'mdi-fullscreen'" />
     </button>
   </div>
 </template>

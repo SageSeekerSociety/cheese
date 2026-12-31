@@ -24,10 +24,12 @@ export interface AcceptCardDeriveHost {
   pendingCard: ComputedRef<AcceptCard | null>
   acceptedCard: ComputedRef<AcceptCard | null>
   deliveringCard: ComputedRef<AcceptCard | null>
+  /** 看的人能管这个项目的所有频道（`manage_channels`）。 */
+  managesChannels: () => boolean
 }
 
 export function useAcceptCardDerive(host: AcceptCardDeriveHost) {
-  const { store, me, pendingCard, acceptedCard, deliveringCard } = host
+  const { store, me, pendingCard, acceptedCard, deliveringCard, managesChannels } = host
 
   // 后端把途中的阶段信息/故障写在卡的 note 上（PR 有新提交、GitHub 拒绝合并、
   // 凭据失效），那是这些事唯一露头的地方，照原样显示。轻重由 note_level 定。
@@ -137,10 +139,23 @@ export function useAcceptCardDerive(host: AcceptCardDeriveHost) {
     return !!card?.pr_number && !!acceptBlockedTitle.value && !mergeReasons.value.some((r) => r.kind === 'dependency')
   })
 
+  // 作废归卡上点名的审阅人和能管所有频道的人，撤回采纳归采纳的那个人和能管所有频道的人
+  // （后端 `void` / `revoke` 同一条）：别人点了只会被拒，就不给他。
+  const voidVisible = computed(
+    () => !!pendingCard.value && (pendingCard.value.reviewer_handle === me.value || managesChannels())
+  )
+  const revokeVisible = computed(
+    () => !!acceptedCard.value && (acceptedCard.value.decided_by === me.value || managesChannels())
+  )
+
   // 能改派给谁：名册上的人。AI 队友不在单子上——审阅是人对 AI 交来的东西把关，协作
   // 模式下 AI 也采纳不了，改派给它卡就停在那儿没人收（后端同样拒绝，`reviewers.py`）。
   // 和开始前挑审阅人那张单子是同一个口径。
   const reviewerChoices = computed(() => store.members.filter((m) => !m.agent && m.active !== false))
+  // 除了现在这位没有别人可选时，不给「改由他人审阅」。
+  const reassignVisible = computed(() =>
+    reviewerChoices.value.some((m) => m.user_handle !== pendingCard.value?.reviewer_handle)
+  )
 
   return {
     pendingNote,
@@ -158,6 +173,9 @@ export function useAcceptCardDerive(host: AcceptCardDeriveHost) {
     decisionOpen,
     acceptLabel,
     forceMergeVisible,
+    voidVisible,
+    revokeVisible,
     reviewerChoices,
+    reassignVisible,
   }
 }

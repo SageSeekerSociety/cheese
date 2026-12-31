@@ -90,7 +90,7 @@ function when(iso: string | null): string {
       <span class="mail-card__hint">{{ t('work.room.mail.hint', { name: agentName }) }}</span>
     </div>
     <div v-else class="mail-card__state" data-testid="mail-waiting">
-      {{ t('work.room.mail.waiting', { owner: mail.owner }) }}
+      {{ t('work.room.mail.waiting', { owner: names?.[mail.owner] || mail.owner }) }}
     </div>
     <div v-if="shownError" class="mail-card__error" role="alert">{{ shownError }}</div>
   </div>

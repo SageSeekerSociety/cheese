@@ -5,39 +5,41 @@
 -->
 <template>
   <div>
-    <template v-if="failed">
-      <AccountHeading :title="t('account.oauth.error.title')" />
-      <v-alert type="error" variant="tonal" density="comfortable" class="mb-6">
-        {{ t('account.oauth.app.handOffFailed') }}
-      </v-alert>
-    </template>
+    <Transition name="m-swap" mode="out-in">
+      <div v-if="failed" key="failed">
+        <AccountHeading :title="t('account.oauth.error.title')" />
+        <v-alert type="error" variant="tonal" density="comfortable" class="mb-6">
+          {{ t('account.oauth.app.handOffFailed') }}
+        </v-alert>
+      </div>
 
-    <template v-else-if="link">
-      <AccountHeading :title="t('account.oauth.app.backTitle')" :lede="t('account.oauth.app.backLede')" />
-      <BaseButton block kind="primary" size="lg" class="account-submit" :href="link">
-        {{ t('account.oauth.app.open') }}
-      </BaseButton>
-    </template>
-
-    <template v-else-if="asking">
-      <AccountHeading
-        :title="t('account.oauth.app.confirmTitle')"
-        :lede="t('account.oauth.app.confirmLede', account)"
-      />
-      <BaseButton block kind="primary" size="lg" class="account-submit" :loading="handing" @click="emit('handOver')">
-        {{ t('account.oauth.app.confirm') }}
-      </BaseButton>
-      <div class="back-to-app__other">
-        <BaseButton kind="ghost" :disabled="handing" @click="emit('switchAccount')">
-          {{ t('account.oauth.app.switchAccount') }}
-        </BaseButton>
-        <BaseButton kind="ghost" :disabled="handing" @click="emit('cancel')">
-          {{ t('account.oauth.app.cancel') }}
+      <div v-else-if="link" key="link">
+        <AccountHeading :title="t('account.oauth.app.backTitle')" :lede="t('account.oauth.app.backLede')" />
+        <BaseButton block kind="primary" size="lg" class="account-submit" :href="link">
+          {{ t('account.oauth.app.open') }}
         </BaseButton>
       </div>
-    </template>
 
-    <v-progress-linear v-else indeterminate color="primary" height="2" />
+      <div v-else-if="asking" key="asking">
+        <AccountHeading
+          :title="t('account.oauth.app.confirmTitle')"
+          :lede="t('account.oauth.app.confirmLede', account)"
+        />
+        <BaseButton block kind="primary" size="lg" class="account-submit" :loading="handing" @click="emit('handOver')">
+          {{ t('account.oauth.app.confirm') }}
+        </BaseButton>
+        <div class="back-to-app__other">
+          <BaseButton kind="ghost" :disabled="handing" @click="emit('switchAccount')">
+            {{ t('account.oauth.app.switchAccount') }}
+          </BaseButton>
+          <BaseButton kind="ghost" :disabled="handing" @click="emit('cancel')">
+            {{ t('account.oauth.app.cancel') }}
+          </BaseButton>
+        </div>
+      </div>
+
+      <v-progress-linear v-else indeterminate color="primary" height="2" />
+    </Transition>
   </div>
 </template>
 

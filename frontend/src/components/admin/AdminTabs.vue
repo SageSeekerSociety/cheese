@@ -4,6 +4,7 @@
 // 看板的分类页签、看板与模型页的时间窗口、队列的状态页签、反馈中心的状态筛选，之前
 // 分别是自写下划线、`v-btn-toggle`、裸药丸三种样子。统一成这一种。放不下时整排横向
 // 滚动（不折行、不裁字），右缘给一道渐隐提示「后面还有」。
+import SlidingMark from '@/components/motion/SlidingMark.vue'
 import { vRovingTabs } from '@/lib/rovingTabs'
 
 defineOptions({ name: 'AdminTabs' })
@@ -24,6 +25,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: T] }>()
 <template>
   <div class="atabs" :class="size === 'sm' ? 'atabs--sm' : ''">
     <div v-roving-tabs class="atabs__track" role="tablist" :aria-label="label">
+      <SlidingMark class="atabs__mark" />
       <button
         v-for="o in options"
         :key="o.value"
@@ -49,6 +51,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: T] }>()
 }
 
 .atabs__track {
+  position: relative;
   display: flex;
   gap: 4px;
   overflow-x: auto;
@@ -91,13 +94,10 @@ const emit = defineEmits<{ 'update:modelValue': [value: T] }>()
   font-weight: 600;
 }
 
-.atabs__tab--on::after {
-  content: '';
-  position: absolute;
+/* 下划线跟着字走，不占左右内边距。 */
+.atabs__track .atabs__mark::after {
   right: 10px;
-  bottom: 0;
   left: 10px;
-  height: 2px;
   background: var(--accent);
 }
 
@@ -125,7 +125,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: T] }>()
   font-size: 12.5px;
 }
 
-.atabs--sm .atabs__tab--on::after {
+.atabs--sm .atabs__mark.atabs__mark::after {
   right: 8px;
   left: 8px;
 }

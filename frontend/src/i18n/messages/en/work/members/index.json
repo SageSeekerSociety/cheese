@@ -8,7 +8,7 @@
   "confirmRemove": "Remove",
   "dm": "Message",
   "empty": "No members yet",
-  "failed": "Something went wrong",
+  "failed": "Couldn't update the members. Try again later",
   "filterRole": "Filter by role",
   "fromTeam": "From team {name}",
   "invite": "Invite",

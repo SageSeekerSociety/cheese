@@ -1,6 +1,6 @@
 // 项目设置里「项目地址」那一栏：改短名。成了就把地址栏里的旧短名换掉，刷新、复制都是
 // 新地址；旧地址照样能打开（`lib/addresses`）。
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { setProjectSlug } from '@/api/addresses'
@@ -21,6 +21,8 @@ export function useProjectAddress(projectId: () => string) {
       const saved = await setProjectSlug(projectId(), next)
       rememberProject(projectId(), saved.slug)
       slug.value = saved.slug
+      // 等那一格跟上新短名再换地址：还没跟上时它算没存的改动，换地址会先问一句放弃。
+      await nextTick()
       const here = router.currentRoute.value
       void router.replace({
         name: here.name ?? undefined,

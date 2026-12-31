@@ -253,3 +253,77 @@ describe('主线上来了一行交付', () => {
     expect(emitted()['delivery-arrived']).toEqual([['t-tagged']])
   })
 })
+
+describe('顶部红色「已停止」行的 ×：关闭记在服务器上', () => {
+  const failureBlock = (id: string, seq: number) => ({
+    id,
+    seq,
+    conversation_id: topic.id,
+    kind: 'event',
+    author_type: 'platform',
+    author: 'system',
+    content: '这次没做完：调用的模型出错了',
+    created_at: `2026-12-10T0${seq}:00:00Z`,
+    meta: { event_type: 'turn_failed', severity: 'error', code: 'model_error', agent_handle: 'opus' },
+  })
+
+  function serve(dismissed: string[]) {
+    const posts: unknown[] = []
+    vi.stubGlobal('fetch', async (url: string, init?: { method?: string; body?: string }) => {
+      const u = String(url)
+      let data: unknown = { data: history, total: history.length, has_more: false }
+      if (u.includes('/failure-dismissals')) {
+        if (init?.method === 'POST') {
+          const { block_id } = JSON.parse(init.body ?? '{}') as { block_id: string }
+          posts.push(block_id)
+          dismissed = [block_id, ...dismissed]
+        }
+        data = { block_ids: dismissed }
+      } else if (u.includes('/progress')) data = { items: [], updated_at: null }
+      else if (u.includes('/tasks')) data = { data: [], total: 0 }
+      return { ok: true, status: 200, json: async () => ({ code: 200, data }) }
+    })
+    return posts
+  }
+
+  const mount = () =>
+    render(Column, {
+      props: { topic, members: [], topicList: [] },
+      global: { plugins: [vuetify, createPinia(), i18n], stubs: stubbedChildren },
+    })
+  const rows = (c: Element) => c.querySelectorAll('[data-testid="agent-now"] [data-kind="failed"]')
+
+  it('服务器上关过的那次失败不画；点 × 记到服务器，这一行收起', async () => {
+    history = [failureBlock('fail-old', 1)]
+    serve(['fail-old'])
+    const first = mount()
+    await settle()
+    await settle()
+    expect(rows(first.container)).toHaveLength(0)
+    first.unmount()
+
+    // 同一位又失败了一次：新的一条照常出现，点 × 才收起。
+    history = [failureBlock('fail-old', 1), failureBlock('fail-new', 2)]
+    const posts = serve(['fail-old'])
+    const { container } = mount()
+    await settle()
+    await settle()
+    expect(rows(container)).toHaveLength(1)
+    ;(container.querySelector('[data-testid="agent-now-dismiss"]') as HTMLButtonElement).click()
+    await settle()
+    expect(posts).toEqual(['fail-new'])
+    expect(rows(container)).toHaveLength(0)
+  })
+
+  it('第一版记在本机的关闭搬到服务器上，再从本机删掉', async () => {
+    localStorage.setItem('cheesex.dismissedFailures.v1:me', JSON.stringify(['fail-local']))
+    history = [failureBlock('fail-local', 1)]
+    const posts = serve([])
+    const { container } = mount()
+    await settle()
+    await settle()
+    expect(posts).toEqual(['fail-local'])
+    expect(rows(container)).toHaveLength(0)
+    expect(localStorage.getItem('cheesex.dismissedFailures.v1:me')).toBeNull()
+  })
+})

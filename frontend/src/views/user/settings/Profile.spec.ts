@@ -72,6 +72,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -198,6 +199,33 @@ describe('avatar', () => {
     expect(createAvatar).not.toHaveBeenCalled()
     expect(UserApi.updateUserInfo).not.toHaveBeenCalled()
     expect(AccountService.user).toMatchObject({ avatarId: DEFAULT_AVATAR })
+  })
+
+  it('a photo straight from a phone is made small enough here instead of being refused', async () => {
+    vi.stubGlobal(
+      'createImageBitmap',
+      vi.fn(async () => ({ width: 4000, height: 3000, close: () => {} }))
+    )
+    // happy-dom has no canvas: one whose bytes grow with its pixels stands in.
+    const make = document.createElement.bind(document)
+    vi.spyOn(document, 'createElement').mockImplementation(((tag: string, options?: ElementCreationOptions) => {
+      const el = make(tag, options)
+      if (tag !== 'canvas') return el
+      return Object.assign(el, {
+        getContext: () => ({ drawImage: () => {} }),
+        toBlob(this: HTMLCanvasElement, done: BlobCallback, type?: string) {
+          done(new Blob([new Uint8Array((this.width * this.height) / 4)], { type }))
+        },
+      })
+    }) as typeof document.createElement)
+    vi.mocked(createAvatar).mockResolvedValue({ avatarId: CHOSEN_AVATAR })
+    const view = await renderPage()
+
+    await chooseImage(view, png(6 * 1024 * 1024))
+
+    await waitFor(() => expect(AccountService.user).toMatchObject({ avatarId: CHOSEN_AVATAR }))
+    expect(vi.mocked(createAvatar).mock.calls[0]![0].size).toBeLessThan(2 * 1024 * 1024)
+    expect(toast.error).not.toHaveBeenCalled()
   })
 
   it('Remove puts the default avatar back', async () => {

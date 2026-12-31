@@ -4,6 +4,8 @@
 // 所以这里不用再问一句「确定吗」。保存由页面去做（`views/ProjectSettingsView.vue`）。
 import { computed, ref, watch } from 'vue'
 
+import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+
 import BaseButton from '@/components/base/BaseButton.vue'
 import { t } from '@/i18n'
 
@@ -28,6 +30,7 @@ watch(
 
 const typed = computed(() => draft.value.trim().toLowerCase())
 const unchanged = computed(() => typed.value === props.slug)
+useUnsavedChanges(() => !unchanged.value)
 
 function save() {
   if (!unchanged.value && !props.saving) emit('save', typed.value)

@@ -24,6 +24,9 @@ def build() -> bytes:
             # The input marker the runner reads back for exact attribution
             # (FB-56) — stdlib-only, so the machine needs nothing else.
             "domain/agent/nonce.py",
+            # The platform's Python as a shell word (`PLATFORM_PYTHON`), which
+            # the machine's helpers below are run on.
+            "domain/agent/place.py",
             "domain/agent/harness/pi/rpc.py",
             "domain/agent/harness/pi/journal.py",
             "domain/agent/harness/pi/catalog.py",

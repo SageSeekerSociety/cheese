@@ -43,13 +43,6 @@ vi.mock('@/api/spaces', () => ({
 
 vi.mock('vuetify-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
-// 「我的进度」里的项目：从这道题开出来的项目。
-const listProjectsForTask = vi.fn()
-vi.mock('@/api', async (original) => ({
-  ...(await original<object>()),
-  listProjectsForTask: (...a: unknown[]) => listProjectsForTask(...a),
-}))
-
 vi.mock('@/composables/usePageTitle', () => ({
   usePageTitle: () => ({ setDynamicTitle: vi.fn(), clearDynamicTitle: vi.fn() }),
 }))
@@ -215,7 +208,6 @@ describe('题目详情', () => {
   beforeEach(() => {
     setLocale('zh-CN')
     setActivePinia(createPinia())
-    listProjectsForTask.mockResolvedValue({ data: [] })
     // 默认是「路人」：非出题人、非管理员。
     AccountService.user = null
     listSubmissions.mockImplementation(async () => ({ submissions: [], page: {} }))
@@ -239,6 +231,20 @@ describe('题目详情', () => {
     expect(btn.disabled).toBe(false)
     await fireEvent.click(btn)
     expect(joined).toHaveBeenCalled()
+  })
+
+  it('领取的请求还在路上：领取按钮点不动，免得再领一次', async () => {
+    AccountService.user = { id: 5, username: 'stu' } as never
+    let answer: (v: unknown) => void = () => {}
+    join.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    const { container } = await mount({ startMode: 'APPLY' })
+
+    useEvents().emit('submit-verify', { phone: '13800000000' })
+    await waitFor(() => expect(join).toHaveBeenCalled())
+    expect(claimButton(container)?.disabled).toBe(true)
+
+    answer({ participant: { id: 11 }, project: null })
+    await waitFor(() => expect(claimButton(container)?.disabled).toBe(false))
   })
 
   it.each([
@@ -654,6 +660,66 @@ describe('题目详情', () => {
     expect(container.textContent).not.toContain(i18n.global.t('tasks.side.versionPending', { n: 1 }))
   })
 
+  it('判完一份接着是下一位待评审的人，全判完就收起', async () => {
+    AccountService.user = { id: 1, nickname: '蔡松洋' } as never
+    const judged = new Set<number>()
+    const people = [
+      { id: 21, name: '周舟', createdAt: 2 },
+      { id: 22, name: '许一', createdAt: 1 },
+    ]
+    const version = (participantId: number) => ({
+      id: participantId * 10,
+      version: 1,
+      participantId,
+      createdAt: Date.now(),
+      content: [],
+      submitter: { nickname: '' },
+      review: judged.has(participantId)
+        ? { reviewed: true, detail: { accepted: false, score: 0, comment: '' } }
+        : { reviewed: false },
+    })
+    listSubmissions.mockImplementation(async (_task: number, participantId: number) => ({
+      submissions: [version(participantId)],
+      page: { page_start: 0, page_size: 10, has_more: false, total: 1 },
+    }))
+    getParticipants.mockImplementation(async () => ({
+      participants: people.map((p) => ({
+        id: p.id,
+        member: { id: p.id, name: p.name, intro: '', avatarId: null },
+        createdAt: p.createdAt,
+        approved: 'APPROVED',
+      })),
+    }))
+    getSubmissionQueue.mockImplementation(async () => ({ submissions: people.map((p) => version(p.id)) }))
+    postSubmissionReview.mockImplementation(async (_task: number, participantId: number) => {
+      judged.add(participantId)
+      return {}
+    })
+    const { container, router } = await mount({ participants: { total: 2, approved: 2, examples: [] } })
+    await router.push(`${BASE}/participants`)
+    await waitFor(() => expect(buttonNamed(container, t('tasks.roster.review'))).not.toBeNull())
+    await fireEvent.click(buttonNamed(container, t('tasks.roster.review'))!)
+
+    const titleOf = (name: string) => i18n.global.t('tasks.page.reviewTitle', { name })
+    async function rejectNow(name: string) {
+      await waitFor(() => expect(container.textContent).toContain(titleOf(name)))
+      const radio = await waitFor(() => {
+        const found = container.querySelector<HTMLInputElement>('input[type="radio"][value="false"]')
+        expect(found).toBeTruthy()
+        return found!
+      })
+      radio.checked = true
+      await fireEvent.input(radio)
+      await fireEvent.change(radio)
+      await fireEvent.click(buttonNamed(container, t('tasks.submissionHistory.submit'))!)
+    }
+    await rejectNow('周舟')
+    await rejectNow('许一')
+
+    await waitFor(() => expect([...judged]).toEqual([21, 22]))
+    await waitFor(() => expect(container.querySelector('input[type="radio"]')).toBeNull())
+  })
+
   it('不是出题人：领取者和数据两个页签都没有，名单接口也不问', async () => {
     const { container } = await mount({ participants: { total: 3, approved: 3, examples: [] } })
 
@@ -688,18 +754,32 @@ describe('题目详情', () => {
   })
 
   it('没领这道题：右栏不列从它来的项目', async () => {
-    await mount()
+    const { container } = await mount({ myProject: { id: 'p-1', name: '红黑树小组的项目' } })
 
-    expect(listProjectsForTask).not.toHaveBeenCalled()
+    expect(container.querySelectorAll('.ts .ts__project')).toHaveLength(0)
   })
 
-  it('领了这道题：已经开出来的项目点得进去，右栏没有第二条新建项目的路', async () => {
-    listProjectsForTask.mockResolvedValue({ data: [{ id: 'p-1', name: '红黑树小组的项目' }] })
+  it('领了这道题：「我的进度」只列我这一份开出来的项目，点得进去，没有第二条新建项目的路', async () => {
     const { container } = await mount({ myProject: { id: 'p-1', name: '红黑树小组的项目' } }, APPROVED_ME)
 
-    await waitFor(() => expect(hrefs(container)).toContain('/projects/p-1'))
-    const side = container.querySelector('.ts')!
-    expect(side.textContent).not.toContain('新建项目')
+    // 只此一个：这道题别人开的项目（名字也都是题目名）不出现在我的进度里。
+    const links = await waitFor(() => {
+      const found = [...container.querySelectorAll<HTMLAnchorElement>('.ts .ts__project')]
+      expect(found).toHaveLength(1)
+      return found
+    })
+    expect(links[0].getAttribute('href')).toBe('/projects/p-1')
+    expect(links[0].textContent?.trim()).toBe('红黑树小组的项目')
+    expect(container.querySelector('.ts')!.textContent).not.toContain('新建项目')
+  })
+
+  it('报名还在等批：「我的进度」不列项目', async () => {
+    const { container } = await mount(
+      { myProject: { id: 'p-1', name: '红黑树小组的项目' } },
+      { hasParticipation: true, identities: [{ id: 11, type: 'USER', approved: 'NONE' }] }
+    )
+
+    expect(container.querySelectorAll('.ts .ts__project')).toHaveLength(0)
   })
 
   it.each([

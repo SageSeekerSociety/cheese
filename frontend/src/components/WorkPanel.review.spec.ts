@@ -157,7 +157,7 @@ describe('频道里打开的一件任务', () => {
   it('主线上点「退回」打开时，写退回理由的那一块已经开着，只开一次', async () => {
     getAcceptCards.mockResolvedValue({ data: [card({})], has_more: false })
     const { findByPlaceholderText, emitted } = mount('changes', 'k1:1')
-    expect(await findByPlaceholderText('退回理由（可选）')).toBeTruthy()
+    expect(await findByPlaceholderText('退回理由（选填）')).toBeTruthy()
     expect(emitted()['return-asked']).toHaveLength(1)
   })
 
@@ -165,7 +165,7 @@ describe('频道里打开的一件任务', () => {
     getAcceptCards.mockResolvedValue({ data: [card({})], has_more: false })
     const { queryByPlaceholderText } = mount('changes')
     await flush()
-    expect(queryByPlaceholderText('退回理由（可选）')).toBeNull()
+    expect(queryByPlaceholderText('退回理由（选填）')).toBeNull()
   })
 
   it('主线上点「查看改动」打开时直接是改动', async () => {

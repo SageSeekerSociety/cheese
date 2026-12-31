@@ -160,7 +160,7 @@ def _entry_commit(repo, html):
     "html, message",
     [
         ('<script src="missing.js"></script>', "缺少资源：missing.js"),
-        ('<img src="../outside.png">', "超出发布目录"),
+        ('<img src="../outside.png">', "发布目录之外"),
         ('<link rel="stylesheet" href="missing.css">', "缺少资源：missing.css"),
         ('<link rel="modulepreload" href="missing.js">', "缺少资源：missing.js"),
         ('<link rel="shortcut icon" href="missing.ico">', "缺少资源：missing.ico"),

@@ -85,12 +85,10 @@ it('reports a selected main model and shows it after a reload', async () => {
   expect(await reloaded.findByText('DeepSeek V4.1 Flash')).toBeTruthy()
 })
 
-it('shows automatic while staging a reset and reports null', async () => {
+it('going back to automatic takes effect at once', async () => {
   const view = mount(state({ model: 'deepseek-flash' }))
   await fireEvent.click(await view.findByRole('button', { name: '改回自动' }))
   expect(await view.findByText(/^自动（对话 Kimi K3/)).toBeTruthy()
-  expect(view.emitted('save')).toBeUndefined()
-  await fireEvent.click(view.getByRole('button', { name: '保存' }))
   expect(view.emitted('save')).toEqual([[null]])
 })
 

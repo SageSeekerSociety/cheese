@@ -11,6 +11,7 @@
 import type { InjectionKey } from 'vue'
 
 import { computed, inject, provide, ref, watch } from 'vue'
+import { useQuery } from '@tanstack/vue-query'
 
 import { useAcceptCardActions } from '@/composables/acceptCard/actions'
 import { useAcceptCardBar } from '@/composables/acceptCard/bar'
@@ -23,8 +24,10 @@ import { useReviewComments } from '@/composables/useReviewComments'
 
 import { t } from '@/i18n'
 import { memberName } from '@/lib/agentNames'
-import { mayIn } from '@/lib/projectPermissions'
+import { mayIn, roleName } from '@/lib/projectPermissions'
 import { myHandle } from '@/me'
+import { queryClient } from '@/query/client'
+import { projectRolesQuery } from '@/query/project'
 import { useWorkspaceStore } from '@/stores/workspace'
 
 /** 这个框从宿主那里知道的全部：是哪个话题的卡、看的是哪一条活的卡。 */
@@ -34,7 +37,7 @@ export interface AcceptCardHost {
   taskId?: string | null
   /** 谁在看这张卡。默认是登录的那个账号；演示页没有登录的人，读者扮的是卡上点名的审阅人。 */
   viewer?: string
-  /** 任务所在的项目：看的人能不能改它的文件（`edit_content`），决定给不给提交审阅。 */
+  /** 任务所在的项目：看的人在里面有哪些权限，决定给不给提交审阅、作废、撤回采纳。 */
   projectId?: string | null
 }
 
@@ -73,6 +76,12 @@ export function useAcceptCard(props: AcceptCardHost) {
   // 待审阅时写的批注，退回时随卡送出（composables/useReviewComments.ts）。
   const comments = useReviewComments({ taskId: () => props.taskId, pendingCard: () => pendingCard.value })
 
+  const may = (permission: string) =>
+    mayIn(
+      store.projects.find((project) => project.id === props.projectId),
+      permission
+    )
+
   // 卡面上说什么，全靠读卡得出来，不碰网络（acceptCard/derive.ts）。
   const {
     pendingNote,
@@ -90,8 +99,31 @@ export function useAcceptCard(props: AcceptCardHost) {
     decisionOpen: cardDecisionOpen,
     acceptLabel,
     forceMergeVisible,
+    voidVisible,
+    revokeVisible,
     reviewerChoices,
-  } = useAcceptCardDerive({ store, me, pendingCard, acceptedCard, deliveringCard })
+    reassignVisible,
+  } = useAcceptCardDerive({
+    store,
+    me,
+    pendingCard,
+    acceptedCard,
+    deliveringCard,
+    managesChannels: () => may('manage_channels'),
+  })
+
+  // 「改由他人审阅」那张单子上每个人的角色叫什么：名册上只有角色的键，名字归项目定。
+  const rolesRead = useQuery(
+    computed(() => ({
+      ...projectRolesQuery(props.projectId ?? ''),
+      enabled: !!props.projectId && !!pendingCard.value && reassignVisible.value,
+    })),
+    queryClient
+  )
+  const roleNames = computed<Record<string, string>>(() => ({
+    owner: t('work.members.sectionOwner'),
+    ...Object.fromEntries((rolesRead.data.value ?? []).map((role) => [role.key, roleName(role)])),
+  }))
 
   // 人自己提交审阅（acceptCard/handIn.ts）。有人保存过、还没交进去的修改不在等审阅的那一版
   // 里，这时不给退回和采纳，页头换成「再提交一版」：采纳的得是改过的那一版。
@@ -99,11 +131,8 @@ export function useAcceptCard(props: AcceptCardHost) {
     taskId,
     me,
     waiting: () => !!pendingCard.value,
-    mayHandIn: () =>
-      mayIn(
-        store.projects.find((project) => project.id === props.projectId),
-        'edit_content'
-      ),
+    mayHandIn: () => may('edit_content'),
+    reviewers: () => reviewerChoices.value.map((m) => m.user_handle),
     onHandedIn: () => load(),
     reportError: (error, fallback) => store.reportError(error, fallback),
   })
@@ -155,6 +184,7 @@ export function useAcceptCard(props: AcceptCardHost) {
   const actions = useAcceptCardActions({
     store,
     topicId,
+    taskId,
     me,
     pendingCard,
     acceptedCard,
@@ -202,7 +232,11 @@ export function useAcceptCard(props: AcceptCardHost) {
     autoMergeArmedBy,
     pendingNote,
     deliveryNote,
+    voidVisible,
+    revokeVisible,
     reviewerChoices,
+    reassignVisible,
+    roleNames,
     prChecks,
     // 卡出现/收走演不演，由宿主交给 <Transition>。
     animate,

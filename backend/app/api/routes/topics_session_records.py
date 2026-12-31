@@ -2,8 +2,9 @@
 
 `GET /topics/{topic_id}/session-records`: every record the conversation's
 sessions journaled (Claude Code's stream-json lines, Codex's app-server
-notifications, pi's entries), scrubbed of credentials and otherwise as the
-harness wrote them, oldest first and paged. `turn_id` narrows it to one turn.
+notifications, pi's entries), as the harness wrote them but scrubbed of
+credentials (`service.read`; a member of the room does not hold the keys a
+session was handed), oldest first and paged. `turn_id` narrows it to one turn.
 
 `POST /topics/{topic_id}/session-records`: one status record the machine
 itself reports for 现场 (a sync that failed). It is not a harness journal

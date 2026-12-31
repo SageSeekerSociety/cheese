@@ -28,6 +28,7 @@ import { searchLibraryFiles } from '../../lib/libraryApi'
 import MessageEditor from './MessageEditor.vue'
 
 import { setLocale } from '@/i18n'
+import { clearKeptDrafts } from '@/lib/keptDrafts'
 import { composerText, fillComposer } from '@/test/composerInput'
 
 const POOL: MentionPoolEntry[] = [
@@ -36,6 +37,7 @@ const POOL: MentionPoolEntry[] = [
 ]
 
 interface Options {
+  messageId?: string
   text?: string
   saving?: boolean
 }
@@ -47,6 +49,7 @@ function mount(opts: Options = {}) {
   const Wrapper = defineComponent({
     setup: () => () =>
       h(MessageEditor, {
+        messageId: opts.messageId ?? 'm1',
         text: opts.text ?? '周五交初稿',
         saving: opts.saving ?? false,
         refs: { mentionNames: {}, topicTitles: {} },
@@ -86,6 +89,7 @@ async function type(box: HTMLElement, value: string) {
 }
 
 beforeEach(() => {
+  clearKeptDrafts()
   setLocale('zh-CN')
   vi.mocked(searchLibraryFiles).mockClear()
 })
@@ -183,5 +187,24 @@ describe('编辑一条消息时的 @ 候选', () => {
     await fireEvent.keyDown(boxEl, { key: 'Escape' })
 
     expect(onCancel).toHaveBeenCalled()
+  })
+})
+
+describe('改到一半离开', () => {
+  it('切走、去改另一条，再回来改这一条：改了一半的字还在；放弃之后再打开是原文', async () => {
+    const first = mount({ messageId: 'm1' })
+    await type(first.box(), '周六交初稿')
+    first.unmount()
+
+    const other = mount({ messageId: 'm2', text: '另一条' })
+    expect(composerText(other.box())).toBe('另一条')
+    other.unmount()
+
+    const again = mount({ messageId: 'm1' })
+    expect(composerText(again.box())).toBe('周六交初稿')
+    await fireEvent.keyDown(again.box(), { key: 'Escape' })
+    again.unmount()
+
+    expect(composerText(mount({ messageId: 'm1' }).box())).toBe('周五交初稿')
   })
 })

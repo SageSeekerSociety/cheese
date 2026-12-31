@@ -150,6 +150,17 @@ describe('useProjectMcpSettings', () => {
     expect(goAuthorize).not.toHaveBeenCalled()
   })
 
+  it('disconnecting and clearing a secret do nothing until confirmed', async () => {
+    confirmed.answer = false
+    const { state } = await host()
+    await tick()
+    await state.disconnect(tracker)
+    await state.clear('SEARCH_KEY')
+    confirmed.answer = true
+    expect(disconnectMcpServer).not.toHaveBeenCalled()
+    expect(clearMcpSecret).not.toHaveBeenCalled()
+  })
+
   it('disconnecting reloads the list', async () => {
     const { state } = await host()
     await tick()

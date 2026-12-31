@@ -266,6 +266,10 @@ const taskLines = computed(
     )
 )
 const taskOrigins = computed(() => tasksByOrigin(knownTasks.value, props.conversationId))
+/** 能不能转为任务。已经原地转成了任务的那条不再给：再按一次什么也不会发生。 */
+function upgradable(block: Block | null): boolean {
+  return !props.noUpgrade && !(block && taskOrigins.value.get(block.id)?.some((task) => task.from_thread))
+}
 const NO_TASKS: TaskLine[] = []
 // 频道主线上 AI 队友说到过的任务：它的话头上挂着这件任务的标签，点开就是它，消息下面不再
 // 另画一张任务卡或一行任务。支线原地转成的那件照旧画在支线那一块顶上。
@@ -319,6 +323,7 @@ const {
   awaitingReply,
   agentFaces,
   activityLines,
+  noteAddressing,
   prShortId,
   prState,
   composerHint,
@@ -476,7 +481,10 @@ const startSteps = useStartSteps(
 // 新手引导画在应用最外层（App.vue），任务页上也要出现；做到哪一步看这几条事实。
 watch(startSteps, (steps) => steps && noteFacts(steps), { immediate: true })
 const retryIndex = computed(() => (canRetryAt(rows.value.length - 1) ? rows.value.length - 1 : -1))
-const barEditable = computed(() => !!barBlock.value && canEdit(barBlock.value))
+// 这里此刻不能说话（没加入、已归档、已关闭）：回复没有输入框可去，改了也存不下，都不给。
+const speakable = computed(() => props.showComposer && !props.composerClosed)
+const editable = (block: Block | null) => !props.composerClosed && !!block && canEdit(block)
+const barEditable = computed(() => editable(barBlock.value))
 
 // The page that owns the address drives the composer through this (TopicView
 // keeps its own input bar for the root topic), so it stays exposed.
@@ -490,6 +498,11 @@ const submitQuestion = createQuestionSubmit({
 })
 defineExpose({ send, linkDown, submitQuestion })
 
+/** 输入框此刻在，能往里写、往里放。 */
+function composerOpen(): boolean {
+  return !!props.topic && props.showComposer && !props.composerClosed && !!composerRef.value
+}
+
 // 看图浮层要的三样（lib/chatImages）：这段对话里有哪些图、右侧面板、输入框，都在这一层。
 provide(CHAT_IMAGE_ACTIONS, {
   gallery: () => imagePaths(rows.value),
@@ -498,14 +511,37 @@ provide(CHAT_IMAGE_ACTIONS, {
     emit('open-file', path)
   },
   attach: (file) => void addFiles([file]),
-  // 输入框此刻在不在、收不收：和上面那条「回到输入框」的判据同一个。
-  canAttach: () => !!props.topic && !!props.showComposer && !props.composerClosed && !!composerRef.value,
+  // 输入框此刻在不在、收不收：和下面那条「回到输入框」的判据同一个。
+  canAttach: composerOpen,
 })
+
+// 文件拖到这一栏的哪里都算给这条消息：落在输入框上的由输入框自己接，其余的在这里接，
+// 拖着经过时亮的都是输入框——东西会去那里。认的是落点而不是 `defaultPrevented`：外面的
+// 分栏（dockview）在捕获阶段就把每一次 dragover 取消了。
+const filesOver = ref(false)
+function takesDrop(e: DragEvent): boolean {
+  const composer = composerRef.value?.$el
+  if (composer?.contains(e.target as Node)) return false
+  return composerOpen() && !!e.dataTransfer?.types.includes('Files')
+}
+function onColumnDragOver(e: DragEvent) {
+  if (!takesDrop(e)) return
+  e.preventDefault()
+  filesOver.value = true
+}
+function onColumnDragLeave(e: DragEvent) {
+  if (e.relatedTarget instanceof Node && chatRoot.value?.contains(e.relatedTarget)) return
+  filesOver.value = false
+}
+function onColumnDrop(e: DragEvent) {
+  filesOver.value = false
+  if (takesDrop(e)) onComposerDrop(e)
+}
 
 // 一个键从房间里任何地方回到这一栏的输入框（见 useComposerShortcut）。
 useComposerShortcut({
   root: chatRoot,
-  open: () => !!props.topic && props.showComposer && !props.composerClosed && !!composerRef.value,
+  open: composerOpen,
   focus: () => composerRef.value?.focus(),
 })
 </script>
@@ -516,7 +552,8 @@ useComposerShortcut({
        whole panel with `v-show` — which sets inline `display: none`, which
        `.d-flex { display: flex !important }` then overrides. The button
        toggled, the icon flipped, and the chat column never moved. -->
-  <div ref="chatRoot" class="chat">
+  <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- a drop target for files dragged in; the attach button is the keyboard's way -->
+  <div ref="chatRoot" class="chat" @dragover="onColumnDragOver" @dragleave="onColumnDragLeave" @drop="onColumnDrop">
     <div v-if="!topic" class="flex-grow-1 d-flex align-center justify-center text-medium-emphasis">
       <div class="text-center">
         <v-icon size="48" class="mb-2 text-disabled">mdi-forum-outline</v-icon>
@@ -548,7 +585,8 @@ useComposerShortcut({
             v-guide-anchor="onProjectLine ? 'timeline' : ''"
             :topic="topic"
             :ask-closed="askClosed"
-            :no-upgrade="noUpgrade"
+            :no-upgrade="!upgradable(barBlock)"
+            :no-reply="!speakable"
             :threadable="threadable"
             :processable="inThread"
             :fold-plain="!!conversationId"
@@ -660,20 +698,23 @@ useComposerShortcut({
           >
             <template #timeline-start><slot name="timeline-start" /></template>
             <template #timeline-end>
-              <EphemeralNotice
-                v-if="unaskedNotice && agentSeat"
-                :agent="{ handle: agentSeat.handle, label: agentName }"
-              >
-                {{ t('work.room.ephemeral.unasked') }}
-                <template #actions>
-                  <BaseButton kind="primary" size="sm" @click="askAbout(unaskedNotice)">
-                    {{ t('work.room.ephemeral.handTo', { name: agentName }) }}
-                  </BaseButton>
-                  <BaseButton kind="secondary" size="sm" @click="unaskedAfter = null">
-                    {{ t('work.room.ephemeral.dismiss') }}
-                  </BaseButton>
-                </template>
-              </EphemeralNotice>
+              <Transition name="m-fold">
+                <div v-if="unaskedNotice && agentSeat" class="m-fold">
+                  <div class="m-fold__inner">
+                    <EphemeralNotice :agent="{ handle: agentSeat.handle, label: agentName }">
+                      {{ t('work.room.ephemeral.unasked') }}
+                      <template #actions>
+                        <BaseButton kind="primary" size="sm" @click="askAbout(unaskedNotice)">
+                          {{ t('work.room.ephemeral.handTo', { name: agentName }) }}
+                        </BaseButton>
+                        <BaseButton kind="secondary" size="sm" @click="unaskedAfter = null">
+                          {{ t('work.room.ephemeral.dismiss') }}
+                        </BaseButton>
+                      </template>
+                    </EphemeralNotice>
+                  </div>
+                </div>
+              </Transition>
               <slot name="timeline-end" />
             </template>
           </ChatTimeline>
@@ -694,8 +735,9 @@ useComposerShortcut({
         v-model="sheet.open"
         :block="sheetBlock"
         :is-agent="!!sheetBlock && isAgentBlock(sheetBlock)"
-        :editable="!!sheetBlock && canEdit(sheetBlock)"
-        :no-upgrade="noUpgrade"
+        :editable="editable(sheetBlock)"
+        :no-reply="!speakable"
+        :no-upgrade="!upgradable(sheetBlock)"
         :threadable="threadable"
         :processable="inThread"
         :pinnable="pinnable"
@@ -753,6 +795,7 @@ useComposerShortcut({
           :hand-off="handOff"
           :hint="hint ?? (inThread ? t('work.room.thread.placeholder') : composerHint)"
           :atts="pendingAtts"
+          :files-over="filesOver"
           :atts-uploading="attsUploading"
           :reply-label="replyLabel"
           :quote="draftQuote"
@@ -764,6 +807,7 @@ useComposerShortcut({
           :reply-to="replyTarget?.id ?? null"
           :place-state="placeState ?? null"
           @send="onComposerSend"
+          @addressing="noteAddressing"
           @clear-reply="clearReply"
           @clear-quote="clearDraftQuote"
           @files="(files) => void addFiles(files)"
@@ -778,6 +822,7 @@ useComposerShortcut({
             <MentionOutsidePrompt
               docked
               :names="mentionOutside.names(outsidePrompt.handles)"
+              :count="outsidePrompt.handles.length"
               :members-only="outsidePrompt.members_only"
               :may-add="outsidePrompt.may_add"
               :adding="outsideAdding"

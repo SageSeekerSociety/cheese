@@ -70,6 +70,8 @@ function introOf(): string {
     :primary-label="t('teams.index.create')"
     :cancel-label="t('teams.index.cancel')"
     :primary-loading="creatingTeam"
+    :primary-disabled="!teamName.trim()"
+    :close-disabled="creatingTeam"
     @primary="emit('create-team', introOf())"
   >
     <v-form>
@@ -80,8 +82,10 @@ function introOf(): string {
             <p class="text-body-2 text-medium-emphasis mb-2">{{ t('teams.index.avatar') }}</p>
           </v-col>
           <v-col cols="12" md="8">
+            <!-- eslint-disable vuejs-accessibility/no-autofocus -- the person opened this dialog to fill this in; focus lands in the field they came for -->
             <v-text-field
               v-model="teamName"
+              autofocus
               autocomplete="off"
               :label="t('teams.index.name')"
               variant="outlined"
@@ -92,6 +96,7 @@ function introOf(): string {
               class="mb-4"
               rounded="md"
             ></v-text-field>
+            <!-- eslint-enable vuejs-accessibility/no-autofocus -->
 
             <v-text-field
               v-model="teamHandle"

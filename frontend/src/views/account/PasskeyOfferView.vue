@@ -7,9 +7,7 @@
   <div v-if="offer">
     <AccountHeading :title="t('account.passkeyOffer.title')" :lede="t('account.passkeyOffer.lede')" />
 
-    <v-alert v-if="errorMessage" type="error" variant="tonal" density="comfortable" class="mb-6">
-      {{ errorMessage }}
-    </v-alert>
+    <FoldAlert :text="errorMessage" class="mb-6" />
 
     <!-- Declining is a button the same size as accepting, not a small link:
          the person is choosing, not being steered. -->
@@ -45,6 +43,7 @@
 <script lang="ts" setup>
 import AccountHeading from '@/components/account/AccountHeading.vue'
 import BaseButton from '@/components/base/BaseButton.vue'
+import FoldAlert from '@/components/motion/FoldAlert.vue'
 import { t } from '@/i18n'
 
 defineProps<{

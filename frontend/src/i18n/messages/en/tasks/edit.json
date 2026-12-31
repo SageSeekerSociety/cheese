@@ -1,6 +1,8 @@
 {
   "crumb": "Edit",
   "discard": "Discard changes",
+  "discardTitle": "Discard these changes?",
+  "discardBody": "Everything you have not saved is lost. The task stays as it is now.",
   "loadFailed": "Could not load the changes to this task",
   "resubmitted": "Resubmitted — waiting for an admin to review it",
   "saveAndResubmit": "Save and resubmit for review",

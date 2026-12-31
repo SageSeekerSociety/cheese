@@ -8,6 +8,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { getAvatarUrl } from '@/utils/materials'
+import { pinLeaving } from '@/utils/motion'
 
 import SpaceJoinLinkCard from './SpaceJoinLinkCard.vue'
 
@@ -169,7 +170,13 @@ function formatTime(at: number): string {
       <div v-else-if="requestsLoading && !requests.length" class="mem__requests-loading">
         <v-progress-linear indeterminate :aria-label="t('spaces.members.joinLink.loading')" />
       </div>
-      <ul v-else-if="requests.length" class="mem__requests">
+      <TransitionGroup
+        v-else-if="requests.length"
+        tag="ul"
+        name="m-list"
+        class="mem__requests"
+        @before-leave="pinLeaving"
+      >
         <li v-for="request in requests" :key="request.id" class="mem__request">
           <UserAvatar
             :avatar="getAvatarUrl(request.user?.avatarId)"
@@ -206,7 +213,7 @@ function formatTime(at: number): string {
             </BaseButton>
           </div>
         </li>
-      </ul>
+      </TransitionGroup>
       <p v-else class="mem__muted mem__requests-empty">{{ t('spaces.members.requests.empty') }}</p>
     </section>
 
@@ -364,6 +371,7 @@ function formatTime(at: number): string {
 }
 
 .mem__requests {
+  position: relative;
   margin: 0;
   padding: 0;
   list-style: none;

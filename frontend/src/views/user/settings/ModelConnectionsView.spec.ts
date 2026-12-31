@@ -1,6 +1,6 @@
 // 「模型连接」上人说得出的几条：每份连接收起时只是一行，点开才有它的操作，再点收起；
-// 解除要先确认，取消了就什么也没发生，确认解除的是点开的那一份；已在解除中的那一份不能再
-// 解除；检查没通过的那一份收起时就看得出，点开看得到原因；两类连接各自空着时各说各的；
+// 解除要先确认，取消了就什么也没发生，确认解除的是点开的那一份；电脑关着的那一份写明要哪台
+// 电脑开机，照样能解除；检查没通过的那一份收起时就看得出，点开看得到原因；两类连接各自空着时各说各的；
 // 自定义模型服务填齐了才交出去，交出去的就是选的设备和填的三样。
 import type { AccountConnection, ModelConnection } from '@/types/modelConnections'
 
@@ -42,7 +42,6 @@ function connection(deviceId: string, extra: Partial<ModelConnection> = {}): Mod
     name: null,
     checked_at: new Date().toISOString(),
     last_used_at: null,
-    revoking: false,
     ...extra,
   }
 }
@@ -106,6 +105,13 @@ describe('ModelConnectionsView', () => {
     await waitFor(() => expect(within(row('desk')).queryByRole('button', REMOVE())).toBeNull())
   })
 
+  it('names a subscription whose plan is not known without empty brackets (#5473)', () => {
+    mount([connection('desk', { subscription_type: null }), connection('laptop', { subscription_type: 'max' })])
+    expect(row('desk').textContent).toContain('Claude 订阅')
+    expect(row('desk').textContent).not.toContain('（')
+    expect(row('laptop').textContent).toContain('Claude 订阅（Max）')
+  })
+
   it('opens only the line that was clicked', async () => {
     mount([connection('desk'), connection('laptop')])
     await expand('laptop')
@@ -134,7 +140,7 @@ describe('ModelConnectionsView', () => {
     expect(summary('login-a').textContent).not.toContain('alice@work.example')
 
     await expand('login-b')
-    const detail = row('login-b').querySelector('.mc-body') as HTMLElement
+    const detail = document.getElementById(summary('login-b').getAttribute('aria-controls')!)!
     expect(detail.textContent).toContain('alice@work.example')
     expect(detail.textContent).toContain('Work Inc')
   })
@@ -153,12 +159,20 @@ describe('ModelConnectionsView', () => {
     expect(view.emitted('revoke')).toEqual([['laptop']])
   })
 
-  it('offers no second removal of a connection already being removed', async () => {
-    mount([connection('lab', { online: false, logged_in: false, revoking: true })])
-
-    expect(summary('lab').textContent).toContain(t('account.modelConnections.revoking'))
+  it('says which computer an offline subscription needs on, and removes it all the same', async () => {
+    const view = mount([connection('lab', { online: false, device_name: '林一的 MacBook' })])
     await expand('lab')
-    expect(within(row('lab')).queryByRole('button', REMOVE())).toBeNull()
+
+    expect(row('lab').textContent).toContain(t('account.modelConnections.needsOnline', { computer: '林一的 MacBook' }))
+    const recheck = within(row('lab')).getByRole('button', {
+      name: t('account.modelConnections.recheck'),
+    }) as HTMLButtonElement
+    expect(recheck.disabled).toBe(true)
+
+    await fireEvent.click(within(row('lab')).getByRole('button', REMOVE()))
+    const dialog = await screen.findByRole('alertdialog')
+    await fireEvent.click(within(dialog).getByRole('button', REMOVE()))
+    expect(view.emitted('revoke')).toEqual([['lab']])
   })
 
   it('does not call a subscription ready while the computer holding it is offline', () => {
@@ -239,6 +253,33 @@ describe('ModelConnectionsView', () => {
     const dialog = screen.getByRole('dialog')
     await fireEvent.click(within(dialog).getByRole('button', { name: t('account.modelConnections.addPersonal') }))
     expect(view.emitted('addPersonal')).toEqual([['mine']])
+  })
+
+  it('does not offer adding a connection of mine when there is none left to add', () => {
+    mount([])
+    expect(screen.queryByRole('button', { name: t('account.modelConnections.addPersonal') })).toBeNull()
+  })
+
+  it('the only connection of mine comes chosen', async () => {
+    const view = mount([])
+    await view.rerender({
+      personalChoices: [{ id: 'mine', name: 'Mine', kind: 'api_key', allowed_models: ['sonnet'], added: false }],
+    })
+    await fireEvent.click(screen.getByRole('button', { name: t('account.modelConnections.addPersonal') }))
+    const dialog = await screen.findByRole('dialog')
+    await fireEvent.click(within(dialog).getByRole('button', { name: t('account.modelConnections.addPersonal') }))
+    expect(view.emitted('addPersonal')).toEqual([['mine']])
+  })
+
+  it('models typed and not saved yet stay when the list is read again', async () => {
+    const view = mount([connection('lab')])
+    await expand('lab')
+    const field = within(row('lab')).getByLabelText(t('account.modelConnections.models'), { selector: 'input' })
+    await fireEvent.update(field, 'fable')
+    await fireEvent.keyDown(field, { key: 'Enter' })
+    await view.rerender({ connections: [connection('lab')] })
+    await fireEvent.click(within(row('lab')).getByRole('button', { name: t('account.modelConnections.saveModels') }))
+    expect(view.emitted('setModels')).toEqual([['lab', ['sonnet', 'opus', 'fable'], true]])
   })
 
   it('keeps an API key on the account only once one is typed, exactly as typed', async () => {

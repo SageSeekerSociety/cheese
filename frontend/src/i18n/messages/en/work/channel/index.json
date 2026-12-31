@@ -6,6 +6,7 @@
   "joinFailed": "Couldn't join the channel",
   "leave": "Leave channel",
   "leaveFailed": "Couldn't leave the channel",
+  "left": "You left “{name}”",
   "notJoined": "You haven't joined this channel. Join to post in it, or reply in a message's thread.",
   "privateTip": "Private channel",
   "speakersFailed": "Couldn't save who can post",

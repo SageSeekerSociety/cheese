@@ -113,7 +113,7 @@ describe('我的反馈', () => {
     await waitFor(() => {
       expect(baseElement.querySelector('.fb-page__inner .bes')?.textContent).toContain('「我的反馈」加载失败')
     })
-    expect(queryByText('你还没有提过反馈，也没有指派给你的')).toBeNull()
+    expect(queryByText('暂无反馈')).toBeNull()
   })
 
   it('没有内容时才说「还没有」，并且就地给一条提交的路', async () => {
@@ -121,7 +121,7 @@ describe('我的反馈', () => {
 
     const { findByText } = mountPage()
 
-    expect(await findByText('你还没有提过反馈，也没有指派给你的')).toBeTruthy()
+    expect(await findByText('暂无反馈')).toBeTruthy()
     expect(await findByText('提交一条')).toBeTruthy()
   })
 

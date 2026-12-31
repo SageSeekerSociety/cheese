@@ -19,7 +19,6 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from app.auth.audience import seats_only
 from app.core.config import settings
 from app.core.errors import NotFoundError
 from app.core.sentences import say
@@ -70,8 +69,12 @@ from app.domain.deliverables import artifacts as project_artifacts
 from app.domain.delivery.models import Delivery
 from app.domain.identity.handles import names_a_person
 from app.domain.living_doc.overview import overview_document
-from app.domain.memory.files_store import memory_index
-from app.domain.memory.session import talk_notes
+from app.domain.memory.files_store import (
+    memory_index,
+    private_index,
+    team_read_only_note,
+)
+from app.domain.memory.talk import talk_notes
 from app.domain.project.overview import project_brief, render_overview
 from app.domain.project.reads import load_project
 from app.domain.prompts import PROFILES, task_section
@@ -227,17 +230,20 @@ async def prepare(
         acting_agent = pinned_seat or await _acting_handle(session, topic.id, agent)
         doc_text = await living_doc_text(session, place, needs_place=needs_place)
         phases_ms["identity"] = (time.monotonic() - started) * 1000
-        # 整棵 private 只在一个人和芝士的私聊里带，那个人的那一份
-        # （`private_memory_for`）。多人的地方带的是这一轮答的那几位各自的
-        # communication 记录（`talk_notes_for`），名册读出来之后再定。
+        # 整份 private 只在一个人和芝士的私聊里带，那个人的那一份
+        # （`private_memory_for`）：它的索引不进开场，随这一轮的输入单独一块给
+        # （1A，`streaming._private_index`）。多人的地方带的是这一轮答的那几位
+        # 各自的 communication 记录（`talk_notes_for`），名册读出来之后再定。
         private_for = await private_memory_for(
             session, agent.instance_id, private_owner=private_owner
         )
         memory = await memory_index(
-            session,
-            topic.project_id,
-            speaker=private_for,
-            shared_read_only=seats_only(topic),
+            session, topic.project_id, read_only_note=team_read_only_note(topic)
+        )
+        owner_index = (
+            await private_index(session, topic.project_id, private_for)
+            if private_for
+            else ""
         )
         phases_ms["memory"] = (time.monotonic() - started) * 1000
         project = await load_project(session, topic.project_id)
@@ -281,7 +287,7 @@ async def prepare(
         # 骨架是这个项目跑的那一个（结论 28），不是这个参与者的属
         # 性。这一轮只解析这一次，往下每一处都读它：会话行的键里有骨架，两处
         # 各自解析一次就够把一条会话拆成两条。
-        wanted_harness, provider = await prep._backend_for(session, agent, project)
+        wanted_harness, provider, _ = await prep._backend_for(session, agent, project)
         agent_pool = memory_pool(topic.project_id, agent)
         # Roster so 芝士 can @ real teammates (not just name them in prose).
         # 私聊里没有第三个人可点名，名册也就不进提示词——`[]` 和「没有名册这
@@ -290,8 +296,8 @@ async def prepare(
         roster = await room_roster(session, topic.project_id, topic)
         # 这一轮答的是谁：私聊里是那个人；多人的地方是这一轮要答的消息的作者，
         # 平台为一件任务叫醒的那一轮是这件任务要告诉的人（`_answered`）。他们同时
-        # 是这一轮对账要点名的那几位（`MemoryLedger.remember_turn`），所以「告诉它
-        # 去读的」和「铺到会话目录里的」是同一份。
+        # 是这一轮 `cheese_memory` 读得到谁的 communication 记录的那几位
+        # （`speakers`，发授权时读它），所以「给了它的」和「它读得到的」是同一份。
         answered = (
             await _answered(session, roster, own_pending, delivery_id)
             if private_owner is None
@@ -328,13 +334,6 @@ async def prepare(
             (await timezones_by_handles(session, [clock_owner])).get(clock_owner)
             if clock_owner
             else None
-        )
-        prep.memory.remember_turn(
-            topic.id,
-            (place.conversation_id, agent.handle),
-            acting=acting_agent,
-            speakers=tuple(speakers),
-            pointed=any(section.prefix != "team" for section in memory.sections),
         )
         # Topic list so 芝士 can cross-reference topics with <#id> tokens.
         # 两份，故意的：`topic_refs` 是 `@标题` 的**解析表**（全量，含已归档
@@ -542,6 +541,9 @@ async def prepare(
         overview_doc_text=overview_doc_text,
         overview_doc_id=overview_doc_id,
         memory=memory,
+        private_for=private_for,
+        private_index=owner_index,
+        speakers=tuple(speakers),
         pending_ids=pending_ids,
         notice_ids=[b.id for b in notices],
         read_ids=[b.id for b in [*pending, *notices]],

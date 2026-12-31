@@ -3,12 +3,15 @@
   "confirmDelete": "Delete the domain group {name}?",
   "createGroup": "Create a domain group",
   "deleteGroup": "Delete domain group",
+  "deleteFailed": "Could not delete the domain group",
   "domainPlaceholder": "e.g. example.com",
   "domains": "Domains",
   "editGroup": "Edit domain group",
   "groupDescription": "Description",
   "groupName": "Name",
-  "invalidDomain": "Enter a valid domain",
+  "invalidDomain": "That isn't a valid domain, e.g. example.edu",
+  "loadFailed": "Could not load the domain groups",
   "nameRequired": "Enter a domain group name",
-  "noGroups": "No domain groups yet"
+  "noGroups": "No domain groups yet",
+  "saveFailed": "Could not save the domain group"
 }

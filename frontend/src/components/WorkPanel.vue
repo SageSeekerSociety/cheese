@@ -68,6 +68,7 @@ import { tabFile } from '../lib/viewingContext'
 import { withViewTransition } from '../lib/viewTransition'
 
 import BaseButton from './base/BaseButton.vue'
+import ConfirmDialog from './base/ConfirmDialog.vue'
 import CommittedCopyMark from './common/CommittedCopyMark.vue'
 import ErrorBoundary from './common/ErrorBoundary.vue'
 import DocumentActions from './library/DocumentActions.vue'
@@ -661,7 +662,7 @@ function pollThreads() {
 
 function hasContent(key: TabKey): boolean {
   if (key === 'chat' || key === 'overview' || key === 'threads' || key === 'files' || key === 'code') return true
-  // 「例行事务」也是永远有得看的一格：没有例行事务时它写的是「还没有例行事务，点新建」——
+  // 「例行事务」也是永远有得看的一格：没有例行事务时它写的是「暂无例行事务，点新建」——
   // 那一格自己是让人动手建一条的地方，不是一个「暂无」。数有几条要现问后端，而这一格
   // 关着的时候不该为此多打一个请求。
   if (key === 'routines') return true
@@ -1002,6 +1003,18 @@ async function spawnTab(key: string) {
   await nextTick()
   await setTab(TERMINAL_KEY + id, { guard: false })
 }
+/** 前台有程序在跑的那一格终端：关掉它，程序就结束了，所以先问一句。停在提示符的直接关。 */
+const askingTerminal = ref<{ key: string; program: string } | null>(null)
+function askCloseTerminal(key: string) {
+  const program = terminals.names.value[key.slice(TERMINAL_KEY.length)]?.program
+  if (program) askingTerminal.value = { key, program }
+  else closeTerminal(key)
+}
+function confirmCloseTerminal() {
+  const asked = askingTerminal.value
+  askingTerminal.value = null
+  if (asked) closeTerminal(asked.key)
+}
 function closeTerminal(key: string) {
   const id = key.slice(TERMINAL_KEY.length)
   const before = terminals.ids.value
@@ -1191,7 +1204,7 @@ function activated(key: string) {
 function closeTab(key: string) {
   if (editorForm.value && editorCellOf(key) === EDITOR_CENTRE) void closeCentre(key)
   else if (isDelivery(key)) void closeDelivery(key)
-  else if (key.startsWith(TERMINAL_KEY)) closeTerminal(key)
+  else if (key.startsWith(TERMINAL_KEY)) askCloseTerminal(key)
   else if (key.startsWith(FILE_TAB) && editorForm.value) {
     // 编辑器里中间旁边单开的那一份：只关掉它，此刻在看的回到中间那一排翻到的那一个。
     void closeFile(key.slice(FILE_TAB.length), { back: false }).then(() => {
@@ -1773,7 +1786,7 @@ defineExpose({
             :active="bottomShown"
             :label="t('work.task.form.terminal')"
             @select="pickBottom"
-            @close="closeTerminal"
+            @close="askCloseTerminal"
             @body="bottomBody = $event"
           >
             <template v-if="offersTerminals" #add>
@@ -2141,6 +2154,14 @@ defineExpose({
         @removed="documentRemoved"
         @moved="documentMoved"
       />
+      <ConfirmDialog
+        :model-value="!!askingTerminal"
+        :title="t('work.room.terminal.closeTitle', { program: askingTerminal?.program ?? '' })"
+        :confirm-label="t('work.room.terminal.close')"
+        danger
+        @update:model-value="askingTerminal = null"
+        @confirm="confirmCloseTerminal"
+      />
     </template>
   </div>
 </template>
@@ -2200,7 +2221,7 @@ defineExpose({
   min-height: 0;
 }
 .tabpane-in {
-  animation: tabpane-in var(--dur-base) var(--ease-standard);
+  animation: tabpane-in var(--dur-base) var(--ease-out);
 }
 .tabpane-in--right {
   --tabpane-from: 20px;

@@ -10,8 +10,9 @@ import type { Project } from '@/cx_types'
 
 import { ref } from 'vue'
 
-import { copyLink, linkOf } from '@/commands/copy'
+import { linkOf } from '@/commands/pageLink'
 import { t } from '@/i18n'
+import { copyLink } from '@/lib/copy'
 import { myHandle } from '@/me'
 
 const leaveOpen = ref(false)

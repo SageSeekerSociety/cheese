@@ -48,6 +48,7 @@ interface Step {
   label: string
   at: string | null
   by: string | null
+  byName: string | null
   note: NotePart[]
   done: boolean
   current: boolean
@@ -91,6 +92,7 @@ const steps = computed<Step[]>(() => {
       label: current ? statusLabel(status) : done ? passedStatusLabel(status) : pendingStatusLabel(status),
       at: entry?.at ?? null,
       by: entry?.by_handle ?? null,
+      byName: entry?.by_name ?? null,
       note: noteParts(entry?.note),
       done,
       current,
@@ -114,7 +116,7 @@ const steps = computed<Step[]>(() => {
           {{ step.label }}
         </div>
         <div v-if="step.at" class="t-meta-read t-num">
-          {{ relTime(step.at) }}<template v-if="step.by"> · <UserRef :handle="step.by" /></template>
+          {{ relTime(step.at) }}<template v-if="step.by"> · <UserRef :handle="step.by" :name="step.byName" /></template>
         </div>
         <div v-else class="t-meta-read t-num">
           {{ t(step.done ? 'feedback.timeline.noRecord' : 'feedback.timeline.notStarted') }}

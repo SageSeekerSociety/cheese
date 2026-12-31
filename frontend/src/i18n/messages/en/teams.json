@@ -9,14 +9,25 @@
     "ownership": "Devices belong to this team and are managed by team admins",
     "enrollHint": "Each enrollment belongs to one team. Enrolling this computer into another team creates a separate enrollment.",
     "connectHere": "Enroll this computer",
-    "cliHint": "On another computer, install the connector, run this command, and select this team when approving.",
+    "cliHint": "On another computer, run the command in a terminal, then open the link it gives you and approve.",
     "remove": "Remove",
-    "removeConfirm": "Remove “{name}”? This enrollment will stop working for the team.",
+    "removeConfirm": "Remove “{name}”? The team will no longer run tasks on it.",
     "downloadDesktop": "Download desktop app",
     "rename": "Rename",
     "renameTitle": "Rename device",
     "offlineSince": "Offline · last online {time}",
-    "ownershipPersonal": "Devices of your own; only you manage them"
+    "ownershipPersonal": "Devices of your own; only you manage them",
+    "sandbox": {
+      "title": "Sandbox mode isn't available on this device",
+      "consequence": "AI teammates won't work on this device by default; they still run here when the environment is \"Use a specific device\".",
+      "unavailable": "Sandbox unavailable",
+      "copy": "Copy command",
+      "recheck": "Check again",
+      "checking": "Checking…",
+      "recheckFailed": "Check failed",
+      "ok": "Sandbox mode is available",
+      "okHint": "AI teammates can work on this device"
+    }
   },
   "members": {
     "invite": "Invite member",
@@ -27,7 +38,7 @@
     "inviteLookupFailed": "Could not look them up. Try again",
     "roleLabel": "Role",
     "inviteMessageLabel": "Invitation message (optional)",
-    "inviteMessagePlaceholder": "Add a note to the invitation…",
+    "inviteMessagePlaceholder": "A note to them",
     "cancel": "Cancel",
     "inviteSubmit": "Invite",
     "tabRequests": "Join requests",
@@ -105,7 +116,9 @@
     "acceptDone": "Invitation accepted",
     "acceptFailed": "Couldn't accept the invitation",
     "declineDone": "Invitation declined",
-    "declineFailed": "Couldn't decline the invitation"
+    "declineFailed": "Couldn't decline the invitation",
+    "declineTitle": "Decline the invitation to “{name}”?",
+    "declineBody": "To join later, you will need a new invitation."
   },
   "index": {
     "title": "Teams",
@@ -141,10 +154,6 @@
     "resultCount": "1 team found | {n} teams found",
     "noResults": "No teams found",
     "noResultsHint": "Try a different search",
-    "recruitment": "Recruiting",
-    "comingSoon": "Coming soon",
-    "stayTuned": "Coming soon",
-    "recruitmentHint": "Team admins will soon be able to post openings so more people can find and join your team.",
     "searchFailed": "Search failed. Try again later."
   },
   "projects": {
@@ -185,6 +194,9 @@
     "revert": "Revert",
     "joinTitle": "How people join",
     "resetLink": "Reset link",
+    "resetTitle": "Reset the team link?",
+    "resetBody": "The link you have already sent out stops working at once; send the new one to let people join.",
+    "resetConfirm": "Reset",
     "linkHint": "Anyone with the link can find and join this team after signing in. Resetting it disables the old link at once; members who already joined are not affected",
     "approvalHint": "When on, an owner or admin approves each request",
     "visibility": "Who can find it",

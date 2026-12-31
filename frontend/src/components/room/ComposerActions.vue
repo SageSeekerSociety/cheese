@@ -21,6 +21,7 @@ import { vGuideAnchor } from '@/composables/useGuideAnchors'
 import BaseButton from '@/components/base/BaseButton.vue'
 import AdaptiveMenu from '@/components/common/AdaptiveMenu.vue'
 import { openShortcutSheet } from '@/components/common/shortcutSheet'
+import SwapIcon from '@/components/motion/SwapIcon.vue'
 import { t } from '@/i18n'
 
 const props = defineProps<{
@@ -173,12 +174,19 @@ function micKey(e: MouseEvent) {
 }
 onBeforeUnmount(() => window.clearTimeout(holdTimer))
 
+/** 键上此刻是哪一张脸：发送、停止、说完了（✓）、整理中（转圈）。 */
+const face = computed(() => {
+  if (props.busy) return 'stop'
+  return props.voice && props.voice !== 'idle' ? props.voice : 'send'
+})
 function onSend() {
+  if (props.busy) return emit('stop')
   if (props.voice === 'recording') emit('voice-done')
   else if (!voiceOpen.value) emit('send')
 }
 /** 这一颗键上写什么字。只有攒着待发批注时才带字（其余时候是图标，见模板）。 */
 const sendLabel = computed(() => {
+  if (props.busy) return t('work.room.composer.stop')
   if (props.voice === 'recording') return t('work.room.composer.voice.done')
   if (props.voice === 'thinking') return t('work.room.composer.voice.thinking')
   if (props.uploading) return t('work.room.composer.sendUploading')
@@ -193,12 +201,14 @@ const sendLabel = computed(() => {
  *  判据从 `sendLabel` 反推（键上那句话此刻是不是 `sendWithNotes` 那一句），不另写一遍
  *  那几个状态——两处各写一遍迟早会漂。 */
 const pendingLabel = computed(() =>
-  !voiceOpen.value && !props.uploading && !!props.pendingCount && props.pendingCount > 0 ? sendLabel.value : ''
+  !props.busy && !voiceOpen.value && !props.uploading && !!props.pendingCount && props.pendingCount > 0
+    ? sendLabel.value
+    : ''
 )
 // 整理中不禁用：禁用的键会褪成灰色，而这一刻它是唯一在说「机器正在做」的地方，要保持琥珀色
 // 转圈。点它什么也不做（onSend 里拦着），读屏由 aria-disabled 说明。
 const sendDisabled = computed(() => {
-  if (voiceOpen.value) return false
+  if (props.busy || voiceOpen.value) return false
   return props.uploading || !props.canSend
 })
 </script>
@@ -254,8 +264,8 @@ const sendDisabled = computed(() => {
       </AdaptiveMenu>
       <!-- 刚说进来一段：换成原话 / 换回整理后的。底下那条细线走完就收起，正文一动也走开。 -->
       <Transition name="voice-swap">
-        <button v-if="voiceSwap && !voiceOpen" type="button" class="voice-swap" @click="emit('voice-swap')">
-          <v-icon size="14">{{ voiceSwap === 'raw' ? 'mdi-undo-variant' : 'mdi-auto-fix' }}</v-icon>
+        <button v-if="voiceSwap && !voiceOpen" type="button" class="voice-swap pressable" @click="emit('voice-swap')">
+          <SwapIcon :icon="voiceSwap === 'raw' ? 'mdi-undo-variant' : 'mdi-auto-fix'" :size="14" />
           {{ voiceSwap === 'raw' ? t('work.room.composer.voice.useRaw') : t('work.room.composer.voice.usePolished') }}
           <i :key="voiceSwap" class="voice-swap__left" aria-hidden="true" />
         </button>
@@ -284,38 +294,29 @@ const sendDisabled = computed(() => {
       <!-- 断线时照样能发：消息进发件箱、立刻显示，连上就自己走 (§14.1)。附件还在传时是
            例外：这一刻发出去会少带附件，所以要等，并在 title 里说清为什么按不动。
            录音时它原地变成 ✓（说完了），整理中转圈。 -->
-      <BaseButton
-        v-if="busy"
-        class="composer-send"
-        kind="primary"
-        size="sm"
-        icon="mdi-stop"
-        :title="t('work.room.composer.stop')"
-        :aria-label="t('work.room.composer.stop')"
-        @click="emit('stop')"
-      />
       <!-- 攒着待发批注时这颗键带字（`发送（含 N 条批注）`）：只写进 title 的话，
            读者在按下之前看不到这一下会带走几条。其余时候仍是纯图标。 -->
+      <!-- One button through every state (send, stop, done, working), so the faces cross-fade in place. -->
       <BaseButton
-        v-else
-        v-guide-anchor="guided ? 'composer-send' : ''"
+        v-guide-anchor="guided && !busy && canSend ? 'composer-send' : ''"
         class="composer-send"
-        :class="{ 'composer-send--labelled': pendingLabel }"
+        :class="{ 'composer-send--labelled': pendingLabel, 'pressable--icon': !pendingLabel }"
         kind="primary"
         size="sm"
         :title="sendLabel"
         :aria-label="sendLabel"
         :disabled="sendDisabled"
-        :aria-disabled="voice === 'thinking' ? 'true' : undefined"
+        :aria-disabled="voice === 'thinking' && !busy ? 'true' : undefined"
         @click="onSend"
       >
         <span v-if="pendingLabel" class="composer-send__label">{{ pendingLabel }}</span>
         <span v-else class="composer-send__face">
-          <v-icon :class="{ 'composer-send__icon--off': voiceOpen }" size="16">mdi-send</v-icon>
-          <v-icon :class="{ 'composer-send__icon--off': voice !== 'recording' }" size="18">mdi-check</v-icon>
+          <v-icon :class="{ 'composer-send__icon--off': face !== 'send' }" size="16">mdi-send</v-icon>
+          <v-icon :class="{ 'composer-send__icon--off': face !== 'stop' }" size="16">mdi-stop</v-icon>
+          <v-icon :class="{ 'composer-send__icon--off': face !== 'recording' }" size="18">mdi-check</v-icon>
           <span
             class="composer-send__spin"
-            :class="{ 'composer-send__icon--off': voice !== 'thinking' }"
+            :class="{ 'composer-send__icon--off': face !== 'thinking' }"
             aria-hidden="true"
           />
         </span>
@@ -371,7 +372,7 @@ const sendDisabled = computed(() => {
 }
 /* 「+」打开时转成 ×：同一颗按钮，开和关是一件事的两头。 */
 .composer-plus :deep(.v-icon) {
-  transition: transform var(--dur-base) var(--ease-standard);
+  transition: transform var(--dur-base) var(--ease-move);
 }
 .composer-plus--open {
   background: var(--fill);
@@ -423,7 +424,8 @@ const sendDisabled = computed(() => {
   cursor: pointer;
   transition:
     background-color var(--dur-quick) var(--ease-standard),
-    color var(--dur-quick) var(--ease-standard);
+    color var(--dur-quick) var(--ease-standard),
+    transform var(--dur-quick) var(--ease-out);
 }
 .voice-swap:hover {
   background: var(--fill-2);
@@ -462,18 +464,15 @@ const sendDisabled = computed(() => {
   transform: translateX(-4px);
 }
 
-/* 能发了，灰色的键过渡成琥珀；按下去沉一下，不等松手。 */
+/* 能发了，灰色的键过渡成琥珀；按下去沉一下，不等松手（沉多少由 style.css 那一条管）。 */
 .composer-send {
   transition:
     background-color var(--dur-quick) var(--ease-standard),
     color var(--dur-quick) var(--ease-standard),
     opacity var(--dur-quick) var(--ease-standard),
-    transform var(--dur-press) var(--ease-standard);
+    transform var(--dur-quick) var(--ease-out);
 }
-.composer-send:active:not(:disabled) {
-  transform: scale(0.92);
-}
-/* 发送、✓、转圈叠在同一个位置，换的时候交叉淡化。 */
+/* 发送、停止、✓、转圈叠在同一个位置，换的时候交叉淡化。 */
 .composer-send__face {
   display: grid;
   place-items: center;
@@ -495,6 +494,11 @@ const sendDisabled = computed(() => {
   border-right-color: transparent;
   border-radius: 50%;
   animation: composer-send-spin 0.8s linear infinite;
+}
+/* 没在转的时候它也在 DOM 里（等着淡入）：不停下来的话，每个频道的输入框里都有一圈看不见的动画
+   一直在跑。 */
+.composer-send__spin.composer-send__icon--off {
+  animation-play-state: paused;
 }
 @keyframes composer-send-spin {
   to {

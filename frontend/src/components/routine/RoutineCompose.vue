@@ -19,7 +19,12 @@ import type { RoutineTemplate, RoutineTemplateInput } from '@/lib/routineTemplat
 
 import { computed, reactive, ref, watch } from 'vue'
 
+import { pinLeaving } from '@/utils/motion'
+
 import BaseButton from '@/components/base/BaseButton.vue'
+import ConfirmDialog from '@/components/base/ConfirmDialog.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
+import SlidingMark from '@/components/motion/SlidingMark.vue'
 import { t } from '@/i18n'
 import { eventTriggers, routineFreqs, routineWeekdays } from '@/lib/routine'
 import { presetTemplates, routineWhenText } from '@/lib/routineTemplates'
@@ -58,7 +63,7 @@ const emit = defineEmits<{
   (e: 'update:modelValue', open: boolean): void
   /** `keepAsTemplate` 是那一颗「存成模板」：存下规则的同时，把这张表也收成一条模板。 */
   (e: 'save', payload: { room: string; body: RoutineInput; keepAsTemplate: boolean }): void
-  /** 点了「项目里存的」那一条上的「删除」。 */
+  /** 点了「项目里存的」那一条上的「删除」，也确认过了。 */
   (e: 'delete-template', template: RoutineTemplate): void
   /** 点了「项目里存的」那一条上的「修改」，然后按了「保存」：改的就是那一条模板本身。 */
   (e: 'update-template', payload: { id: string; body: RoutineTemplateInput }): void
@@ -97,6 +102,13 @@ const editingTemplate = ref<RoutineTemplate | null>(null)
 const eventTrigger = ref<RoutineTrigger>('library_file_added')
 /** 「存成模板」那一颗。新建时勾得动，改一条已有的时不画（那条规则已经在了）。 */
 const asTemplate = ref(false)
+/** 问着要不要删的那一条模板。 */
+const confirming = ref<RoutineTemplate | null>(null)
+function confirmDelete() {
+  const template = confirming.value
+  confirming.value = null
+  if (template) emit('delete-template', template)
+}
 /** 点过一次「保存」了没有：缺项的提示只在点过之后才显示，刚打开的一张空表不骂人。 */
 const attempted = ref(false)
 
@@ -354,174 +366,181 @@ function submit() {
       >
         {{ t('routines.compose.tab.template') }}
       </button>
+      <SlidingMark />
     </div>
 
-    <div v-if="tab === 'template'" class="compose__body">
-      <p class="compose__section">{{ t('routines.template.preset') }}</p>
-      <ul class="tpl-list">
-        <li v-for="tpl in presets" :key="tpl.id" class="tpl">
-          <button type="button" class="tpl__pick" @click="applyTemplate(tpl)">
-            <span class="tpl__title">{{ tpl.title }}</span>
-            <span class="tpl__meta">{{ whatFor(tpl) }}</span>
-          </button>
-        </li>
-      </ul>
-
-      <template v-if="templates.length">
-        <p class="compose__section">
-          {{ t('routines.template.mine') }}
-          <span class="compose__section-note">{{ t('routines.template.mineNote') }}</span>
-        </p>
+    <Transition name="m-reveal">
+      <div v-if="tab === 'template'" class="compose__body">
+        <p class="compose__section">{{ t('routines.template.preset') }}</p>
         <ul class="tpl-list">
-          <li v-for="tpl in templates" :key="tpl.id" class="tpl">
+          <li v-for="tpl in presets" :key="tpl.id" class="tpl">
             <button type="button" class="tpl__pick" @click="applyTemplate(tpl)">
               <span class="tpl__title">{{ tpl.title }}</span>
               <span class="tpl__meta">{{ whatFor(tpl) }}</span>
             </button>
-            <button type="button" class="tpl__act" @click="editTemplate(tpl)">
-              {{ t('routines.action.edit') }}
-            </button>
-            <button type="button" class="tpl__act tpl__act--danger" @click="emit('delete-template', tpl)">
-              {{ t('routines.action.delete') }}
-            </button>
           </li>
         </ul>
-      </template>
-    </div>
 
-    <div v-else class="compose__body">
-      <v-select
-        v-if="rooms.length && !editingTemplate"
-        v-model="form.room"
-        autocomplete="off"
-        :items="rooms"
-        item-title="title"
-        item-value="id"
-        :label="t('routines.form.room')"
-        class="mb-3"
-      />
-      <div v-else-if="roomName" class="compose__room">
-        <span class="compose__room-label">{{ t('routines.form.room') }}</span>
-        <span class="compose__room-name">{{ roomName }}</span>
+        <template v-if="templates.length">
+          <p class="compose__section">
+            {{ t('routines.template.mine') }}
+            <span class="compose__section-note">{{ t('routines.template.mineNote') }}</span>
+          </p>
+          <TransitionGroup tag="ul" name="m-list" class="tpl-list" @before-leave="pinLeaving">
+            <li v-for="tpl in templates" :key="tpl.id" class="tpl">
+              <button type="button" class="tpl__pick" @click="applyTemplate(tpl)">
+                <span class="tpl__title">{{ tpl.title }}</span>
+                <span class="tpl__meta">{{ whatFor(tpl) }}</span>
+              </button>
+              <button type="button" class="tpl__act" @click="editTemplate(tpl)">
+                {{ t('routines.action.edit') }}
+              </button>
+              <button type="button" class="tpl__act tpl__act--danger" @click="confirming = tpl">
+                {{ t('routines.action.delete') }}
+              </button>
+            </li>
+          </TransitionGroup>
+        </template>
       </div>
 
-      <!-- 这句话只在真有空项时说：填全了的表上还挂着一句「未填项由它生成」，
-           会让人以为哪一格漏了。 -->
-      <p v-if="hasBlank" class="t-meta c-faint compose__hint">
-        {{ t('routines.form.autoHint', { agent: agentName }) }}
-      </p>
-
-      <v-text-field
-        v-model="form.title"
-        autocomplete="off"
-        :label="editingTemplate ? t('routines.template.nameLabel') : t('routines.form.name')"
-        class="mb-3"
-      />
-      <!-- 目标是唯一必填的一格：标签右上一个星号。星号画在 CSS 里、标签文字不加字，
-           按标签文字找这一格的地方（测试、读屏）都还是「目标」。 -->
-      <v-textarea
-        v-model="form.instructions"
-        autocomplete="off"
-        :label="t('routines.form.goal')"
-        :placeholder="t('routines.form.goalPlaceholder')"
-        rows="3"
-        auto-grow
-        required
-        aria-required="true"
-      >
-        <template #label="{ label }"> {{ label }}<span class="compose__req" aria-hidden="true" /> </template>
-      </v-textarea>
-      <v-textarea
-        v-model="form.note"
-        autocomplete="off"
-        :label="t('routines.form.note')"
-        :placeholder="t('routines.form.notePlaceholder')"
-        rows="2"
-        auto-grow
-      />
-
-      <v-checkbox
-        :model-value="onTime"
-        autocomplete="off"
-        :label="t('routines.form.timeOn')"
-        hide-details
-        density="compact"
-        class="compose__switch"
-        @update:model-value="toggleTime"
-      />
-      <template v-if="onTime">
-        <div class="compose__row">
-          <v-select v-model="form.freq" autocomplete="off" :items="routineFreqs()" :label="t('routines.form.freq')" />
-          <v-text-field
-            v-if="form.freq !== 'hourly'"
-            v-model="form.time"
-            autocomplete="off"
-            type="time"
-            :label="t('routines.form.time')"
-          />
-          <v-text-field
-            v-else
-            v-model.number="form.minute"
-            autocomplete="off"
-            type="number"
-            min="0"
-            max="59"
-            :label="t('routines.form.minute')"
-          />
-          <v-text-field
-            v-if="form.freq === 'monthly'"
-            v-model.number="form.day"
-            autocomplete="off"
-            type="number"
-            min="1"
-            max="31"
-            :label="t('routines.form.day')"
-          />
+      <div v-else class="compose__body">
+        <v-select
+          v-if="rooms.length && !editingTemplate"
+          v-model="form.room"
+          autocomplete="off"
+          :items="rooms"
+          item-title="title"
+          item-value="id"
+          :label="t('routines.form.room')"
+          class="mb-3"
+        />
+        <div v-else-if="roomName" class="compose__room">
+          <span class="compose__room-label">{{ t('routines.form.room') }}</span>
+          <span class="compose__room-name">{{ roomName }}</span>
         </div>
-        <v-chip-group v-if="form.freq === 'weekly'" v-model="form.weekdays" multiple column class="mb-2">
-          <v-chip v-for="(d, i) in routineWeekdays()" :key="d" :value="i" filter size="small">{{ d }}</v-chip>
-        </v-chip-group>
-        <v-text-field v-model="form.timezone" autocomplete="off" :label="t('routines.form.timezone')" />
-      </template>
 
-      <v-checkbox
-        :model-value="onCondition"
-        autocomplete="off"
-        :label="t('routines.form.conditionOn')"
-        hide-details
-        density="compact"
-        class="compose__switch"
-        @update:model-value="toggleCondition"
-      />
-      <div v-if="onCondition" class="when-list">
-        <button
-          v-for="opt in conditionOptions"
-          :key="opt.value"
-          type="button"
-          class="when"
-          :class="{ 'when--on': form.trigger === opt.value }"
-          :aria-pressed="form.trigger === opt.value"
-          @click="pickCondition(opt.value)"
+        <!-- 这句话只在真有空项时说：填全了的表上还挂着一句「未填项由它生成」，
+             会让人以为哪一格漏了。 -->
+        <p v-if="hasBlank" class="t-meta c-faint compose__hint">
+          {{ t('routines.form.autoHint', { agent: agentName }) }}
+        </p>
+
+        <v-text-field
+          v-model="form.title"
+          autocomplete="off"
+          :label="editingTemplate ? t('routines.template.nameLabel') : t('routines.form.name')"
+          class="mb-3"
+        />
+        <!-- 目标是唯一必填的一格：标签右上一个星号。星号画在 CSS 里、标签文字不加字，
+             按标签文字找这一格的地方（测试、读屏）都还是「目标」。 -->
+        <v-textarea
+          v-model="form.instructions"
+          autocomplete="off"
+          :label="t('routines.form.goal')"
+          :placeholder="t('routines.form.goalPlaceholder')"
+          rows="3"
+          auto-grow
+          required
+          aria-required="true"
         >
-          {{ opt.title }}
-        </button>
+          <template #label="{ label }"> {{ label }}<span class="compose__req" aria-hidden="true" /> </template>
+        </v-textarea>
+        <v-textarea
+          v-model="form.note"
+          autocomplete="off"
+          :label="t('routines.form.note')"
+          :placeholder="t('routines.form.notePlaceholder')"
+          rows="2"
+          auto-grow
+        />
+
+        <v-checkbox
+          :model-value="onTime"
+          autocomplete="off"
+          :label="t('routines.form.timeOn')"
+          hide-details
+          density="compact"
+          class="compose__switch"
+          @update:model-value="toggleTime"
+        />
+        <FoldTransition :open="onTime">
+          <div class="compose__row">
+            <v-select v-model="form.freq" autocomplete="off" :items="routineFreqs()" :label="t('routines.form.freq')" />
+            <v-text-field
+              v-if="form.freq !== 'hourly'"
+              v-model="form.time"
+              autocomplete="off"
+              type="time"
+              :label="t('routines.form.time')"
+            />
+            <v-text-field
+              v-else
+              v-model.number="form.minute"
+              autocomplete="off"
+              type="number"
+              min="0"
+              max="59"
+              :label="t('routines.form.minute')"
+            />
+            <v-text-field
+              v-if="form.freq === 'monthly'"
+              v-model.number="form.day"
+              autocomplete="off"
+              type="number"
+              min="1"
+              max="31"
+              :label="t('routines.form.day')"
+            />
+          </div>
+          <v-chip-group v-if="form.freq === 'weekly'" v-model="form.weekdays" multiple column class="mb-2">
+            <v-chip v-for="(d, i) in routineWeekdays()" :key="d" :value="i" filter size="small">{{ d }}</v-chip>
+          </v-chip-group>
+          <v-text-field v-model="form.timezone" autocomplete="off" :label="t('routines.form.timezone')" />
+        </FoldTransition>
+
+        <v-checkbox
+          :model-value="onCondition"
+          autocomplete="off"
+          :label="t('routines.form.conditionOn')"
+          hide-details
+          density="compact"
+          class="compose__switch"
+          @update:model-value="toggleCondition"
+        />
+        <FoldTransition :open="onCondition">
+          <div class="when-list">
+            <button
+              v-for="opt in conditionOptions"
+              :key="opt.value"
+              type="button"
+              class="when"
+              :class="{ 'when--on': form.trigger === opt.value }"
+              :aria-pressed="form.trigger === opt.value"
+              @click="pickCondition(opt.value)"
+            >
+              {{ opt.title }}
+            </button>
+          </div>
+        </FoldTransition>
+        <!-- 「任务的审阅有结果」之后问的那一句：采纳、退回，或者两种都算。
+             另起一行、缩进一层，才看得出它是上一条的细分而不是第四条条件。 -->
+        <FoldTransition :open="form.trigger === 'task_decided'">
+          <div class="when-list when-list--narrow">
+            <button
+              v-for="opt in outcomeOptions"
+              :key="opt.value"
+              type="button"
+              class="when"
+              :class="{ 'when--on': form.outcome === opt.value }"
+              :aria-pressed="form.outcome === opt.value"
+              @click="form.outcome = opt.value"
+            >
+              {{ opt.title }}
+            </button>
+          </div>
+        </FoldTransition>
       </div>
-      <!-- 「任务的审阅有结果」之后问的那一句：采纳、退回，或者两种都算。
-           另起一行、缩进一层，才看得出它是上一条的细分而不是第四条条件。 -->
-      <div v-if="form.trigger === 'task_decided'" class="when-list when-list--narrow">
-        <button
-          v-for="opt in outcomeOptions"
-          :key="opt.value"
-          type="button"
-          class="when"
-          :class="{ 'when--on': form.outcome === opt.value }"
-          :aria-pressed="form.outcome === opt.value"
-          @click="form.outcome = opt.value"
-        >
-          {{ opt.title }}
-        </button>
-      </div>
-    </div>
+    </Transition>
     <!-- 「存成模板」和「保存」只属于「新建」那一页：模板页是挑一条，没有要存的表。
          「取消」两边都留着 —— 它是退出这个建规则的界面，模板页上不挑也能退。 -->
     <div class="compose__foot">
@@ -534,7 +553,7 @@ function submit() {
         density="compact"
         class="compose__keep"
       />
-      <p v-if="tab === 'new' && (error || localError)" role="alert" class="t-body c-danger compose__error">
+      <p v-if="error || (tab === 'new' && localError)" role="alert" class="t-body c-danger compose__error">
         {{ error || localError }}
       </p>
       <BaseButton :disabled="saving" @click="emit('update:modelValue', false)">{{ t('routines.cancel') }}</BaseButton>
@@ -542,6 +561,18 @@ function submit() {
         {{ t('routines.save') }}
       </BaseButton>
     </div>
+
+    <!-- A template is not brought back once deleted, and everyone in the project shares it. -->
+    <ConfirmDialog
+      :model-value="!!confirming"
+      :title="t('routines.template.deleteTitle', { title: confirming?.title ?? '' })"
+      :confirm-label="t('routines.action.delete')"
+      danger
+      @update:model-value="confirming = null"
+      @confirm="confirmDelete"
+    >
+      {{ t('routines.template.deleteBody') }}
+    </ConfirmDialog>
   </div>
 </template>
 
@@ -559,6 +590,7 @@ function submit() {
 /* 两页的页签：选中的那一格是 --ink 的字加一条 --ink 的下划线，和页头下面那一行一样
    （它说的是「你在哪」，不是这一页的主操作）。 */
 .compose__tabs {
+  position: relative;
   display: flex;
   gap: 20px;
   margin: 0 0 12px;
@@ -573,6 +605,7 @@ function submit() {
   color: var(--muted);
   font: inherit;
   cursor: pointer;
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 .compose__tab:hover {
   color: var(--ink);
@@ -582,7 +615,6 @@ function submit() {
   outline-offset: -2px;
 }
 .compose__tab--on {
-  border-bottom-color: var(--ink);
   color: var(--ink);
   font-weight: 600;
 }
@@ -664,6 +696,7 @@ function submit() {
 }
 /* 一条模板一行：名字一行，什么时候跑加它要干什么一行。整行点得动。 */
 .tpl-list {
+  position: relative;
   list-style: none;
   padding: 0;
   margin: 0 0 8px;
@@ -709,6 +742,7 @@ function submit() {
   font: inherit;
   font-size: 13px;
   cursor: pointer;
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 .tpl__act:hover {
   color: var(--ink);
@@ -745,6 +779,9 @@ function submit() {
   font: inherit;
   text-align: left;
   cursor: pointer;
+  transition:
+    border-color var(--dur-quick) var(--ease-standard),
+    color var(--dur-quick) var(--ease-standard);
 }
 .when--on {
   border-color: rgb(var(--v-theme-primary));

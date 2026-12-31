@@ -18,57 +18,64 @@
     />
 
     <v-list v-else-if="categories.length > 0" class="settings-list" bg-color="transparent">
-      <v-list-item
-        v-for="category in categories"
-        :key="category.id"
-        :title="
-          category.name + (defaultCategoryId === category.id ? ' ' + t('spaces.detail.manageCategories.isDefault') : '')
-        "
-        :subtitle="category.description || undefined"
-        @contextmenu="rowMenu.open(category.id, $event)"
-      >
-        <template #prepend>
-          <v-icon size="18" class="c-faint">{{
-            category.archivedAt ? 'mdi-archive-outline' : 'mdi-shape-outline'
-          }}</v-icon>
-        </template>
-        <template #append>
-          <v-tooltip v-if="!category.archivedAt && defaultCategoryId !== category.id" location="top">
-            <template #activator="{ props }">
-              <BaseButton
-                v-bind="props"
-                kind="ghost"
-                icon="mdi-star-outline"
-                size="sm"
-                :aria-label="t('spaces.detail.manageCategories.setAsDefault')"
-                @click="emit('setDefault', category.id)"
-              />
-            </template>
-            {{ t('spaces.detail.manageCategories.setAsDefault') }}
-          </v-tooltip>
+      <TransitionGroup name="m-list" @before-leave="pinLeaving">
+        <v-list-item
+          v-for="category in categories"
+          :key="category.id"
+          :title="
+            category.name +
+            (defaultCategoryId === category.id ? ' ' + t('spaces.detail.manageCategories.isDefault') : '')
+          "
+          :subtitle="category.description || undefined"
+          @contextmenu="rowMenu.open(category.id, $event)"
+        >
+          <template #prepend>
+            <v-icon size="18" class="c-faint">{{
+              category.archivedAt ? 'mdi-archive-outline' : 'mdi-shape-outline'
+            }}</v-icon>
+          </template>
+          <template #append>
+            <v-tooltip v-if="!category.archivedAt && defaultCategoryId !== category.id" location="top">
+              <template #activator="{ props }">
+                <BaseButton
+                  v-bind="props"
+                  kind="ghost"
+                  icon="mdi-star-outline"
+                  size="sm"
+                  :aria-label="t('spaces.detail.manageCategories.setAsDefault')"
+                  @click="emit('setDefault', category.id)"
+                />
+              </template>
+              {{ t('spaces.detail.manageCategories.setAsDefault') }}
+            </v-tooltip>
 
-          <BaseButton
-            v-if="!category.archivedAt"
-            kind="ghost"
-            icon="mdi-pencil-outline"
-            size="sm"
-            :aria-label="t('spaces.detail.manageCategories.updateCategory')"
-            @click="openEditDialog(category)"
-          />
+            <BaseButton
+              v-if="!category.archivedAt"
+              kind="ghost"
+              icon="mdi-pencil-outline"
+              size="sm"
+              :aria-label="t('spaces.detail.manageCategories.updateCategory')"
+              @click="openEditDialog(category)"
+            />
 
-          <AdaptiveMenu v-bind="rowMenu.bind(category.id)" :actions="categoryActions(category)" :title="category.name">
-            <template #activator="{ props }">
-              <BaseButton
-                v-bind="props"
-                kind="ghost"
-                icon="mdi-dots-horizontal"
-                size="sm"
-                :aria-label="t('navigation.shell.more')"
-              />
-            </template>
-          </AdaptiveMenu>
-        </template>
-      </v-list-item>
+            <AdaptiveMenu
+              v-bind="rowMenu.bind(category.id)"
+              :actions="categoryActions(category)"
+              :title="category.name"
+            >
+              <template #activator="{ props }">
+                <BaseButton
+                  v-bind="props"
+                  kind="ghost"
+                  icon="mdi-dots-horizontal"
+                  size="sm"
+                  :aria-label="t('navigation.shell.more')"
+                />
+              </template>
+            </AdaptiveMenu>
+          </template>
+        </v-list-item>
+      </TransitionGroup>
     </v-list>
 
     <BaseEmptyState
@@ -91,13 +98,16 @@
       @primary="submitForm"
     >
       <v-form @submit.prevent="submitForm">
+        <!-- eslint-disable vuejs-accessibility/no-autofocus -- the person opened this dialog to fill this in; focus lands in the field they came for -->
         <v-text-field
           v-model="formData.name"
           autocomplete="off"
           :label="t('spaces.detail.manageCategories.name')"
           required
+          autofocus
           v-bind="nameProps"
         ></v-text-field>
+        <!-- eslint-enable vuejs-accessibility/no-autofocus -->
 
         <v-textarea
           v-model="formData.description"
@@ -109,12 +119,13 @@
         ></v-textarea>
 
         <v-text-field
-          v-model.number="formData.displayOrder"
+          :model-value="displayOrder"
           :label="t('spaces.detail.manageCategories.displayOrder')"
           type="number"
           min="0"
           :hint="t('spaces.detail.manageCategories.displayOrderHint')"
           v-bind="displayOrderProps"
+          @update:model-value="displayOrder = $event === '' ? undefined : Number($event)"
         ></v-text-field>
 
         <DefaultTeammatePicker
@@ -143,6 +154,7 @@ import { useForm } from 'vee-validate'
 import { z } from 'zod'
 
 import { vuetifyConfig } from '@/utils/form'
+import { pinLeaving } from '@/utils/motion'
 
 import { useRowMenu } from '@/composables/useRowMenu'
 
@@ -214,7 +226,7 @@ function categoryActions(category: SpaceCategory): MenuAction[] {
             key: 'archive',
             label: t('spaces.detail.manageCategories.archiveCategory'),
             icon: 'mdi-archive-arrow-down-outline',
-            onSelect: () => void archiveCategory(category.id),
+            onSelect: () => emit('archive', category.id),
           },
         ]),
     {
@@ -252,7 +264,6 @@ const [displayOrder, displayOrderProps] = defineField('displayOrder', vuetifyCon
 const formData = reactive({
   name,
   description,
-  displayOrder: 0,
 })
 
 const openCreateDialog = () => {
@@ -301,13 +312,6 @@ const deleteCategory = async (categoryId: number) => {
   if (!confirmed) return
 
   emit('delete', categoryId)
-}
-
-const archiveCategory = async (categoryId: number) => {
-  const confirmed = await confirm(t('spaces.detail.manageCategories.confirmArchive')).wait()
-  if (!confirmed) return
-
-  emit('archive', categoryId)
 }
 </script>
 

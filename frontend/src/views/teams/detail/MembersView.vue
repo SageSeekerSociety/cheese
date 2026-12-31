@@ -6,15 +6,18 @@ import type { TeamMember, TeamMembershipApplication } from '@/types'
 import { computed, nextTick, watch } from 'vue'
 
 import { getAvatarUrl } from '@/utils/materials'
+import { pinLeaving } from '@/utils/motion'
 
 import { useRowMenu } from '@/composables/useRowMenu'
 
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 import BaseLoadError from '@/components/base/BaseLoadError.vue'
+import AdaptiveDialog from '@/components/common/AdaptiveDialog.vue'
 import AdaptiveMenu from '@/components/common/AdaptiveMenu.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 import UserRef from '@/components/common/UserRefLink.vue'
+import RollingNumber from '@/components/motion/RollingNumber.vue'
 import i18n, { t } from '@/i18n'
 import { secondaryIdentity, userName } from '@/lib/agentNames'
 
@@ -68,7 +71,8 @@ const emit = defineEmits<{
   confirmInvite: []
 }>()
 
-/** 通知点进来时要看的那一张（`members` / `requests` / `invitations`）：它出现时滚到那里。 */
+/** 点进来时要看的那一张（`members` / `requests` / `invitations` / `join`）：它出现时滚到那里。
+ *  `join` 是加入方式那张卡，注销前「开启「加入需要审批」」带过来的。 */
 const activeTab = defineModel<string>('activeTab', { required: true })
 const isInviteDialogActive = defineModel<boolean>('isInviteDialogActive', { required: true })
 const inviteQuery = defineModel<string>('inviteQuery', { required: true })
@@ -78,7 +82,7 @@ const inviteMessageInput = defineModel<string>('inviteMessageInput', { required:
 const { locale } = i18n.global
 
 watch(
-  () => [activeTab.value, props.joinRequests.length, props.invitations.length] as const,
+  () => [activeTab.value, props.joinRequests.length, props.invitations.length, props.canBringPeopleIn] as const,
   async ([tab]) => {
     if (tab === 'members') return
     await nextTick()
@@ -186,74 +190,70 @@ const getStatusText = (status: string) => {
       </BaseButton>
     </header>
 
-    <v-dialog v-model="isInviteDialogActive" max-width="500">
-      <template #default="{ isActive }">
-        <v-form @submit.prevent="emit('confirmInvite')">
-          <v-card :title="t('teams.members.invite')">
-            <v-card-text>
-              <v-text-field
-                v-model="inviteQuery"
-                autocomplete="off"
-                :label="t('teams.members.inviteLabel')"
-                :placeholder="t('teams.members.invitePlaceholder')"
-                variant="outlined"
-                :loading="lookingUp"
-                :error-messages="lookupError ? [lookupError] : []"
-                :hide-details="!lookupError"
-                class="mb-4"
-              />
-              <!-- 先把查到的人摆出来：邀请的是这一位，按下按钮之前就看得见。 -->
-              <div v-if="found" class="d-flex align-center mb-4" data-testid="found-user">
-                <UserAvatar
-                  :name="found.name || found.handle"
-                  :avatar="getAvatarUrl(found.avatar_id)"
-                  :seed="found.handle"
-                  :size="32"
-                  class="mr-3"
-                />
-                <div class="min-w-0">
-                  <div class="t-body">{{ found.name || found.handle }}</div>
-                  <div class="t-meta c-muted">{{ found.handle }}</div>
-                </div>
-                <v-spacer />
-                <span v-if="alreadyIn" class="t-meta c-muted">{{ t('teams.members.alreadyIn') }}</span>
-              </div>
-              <v-select
-                v-model="inviteRoleInput"
-                autocomplete="off"
-                :items="roleOptions"
-                :label="t('teams.members.roleLabel')"
-                variant="outlined"
-                hide-details
-                class="mb-4"
-              ></v-select>
-              <v-textarea
-                v-model="inviteMessageInput"
-                autocomplete="off"
-                :label="t('teams.members.inviteMessageLabel')"
-                variant="outlined"
-                :placeholder="t('teams.members.inviteMessagePlaceholder')"
-                rows="3"
-                auto-grow
-                hide-details
-              ></v-textarea>
-            </v-card-text>
-
-            <v-card-actions>
-              <v-spacer></v-spacer>
-              <BaseButton type="button" @click="isActive.value = false">{{ t('teams.members.cancel') }}</BaseButton>
-              <BaseButton
-                type="submit"
-                kind="primary"
-                :loading="inviting"
-                :disabled="!found || alreadyIn || inviting"
-                >{{ t('teams.members.inviteSubmit') }}</BaseButton
-              >
-            </v-card-actions>
-          </v-card>
-        </v-form>
-      </template>
-    </v-dialog>
+    <AdaptiveDialog
+      v-model="isInviteDialogActive"
+      :title="t('teams.members.invite')"
+      :primary-label="t('teams.members.inviteSubmit')"
+      :cancel-label="t('teams.members.cancel')"
+      :primary-loading="inviting"
+      :primary-disabled="!found || alreadyIn || inviting"
+      :max-width="500"
+      @primary="emit('confirmInvite')"
+    >
+      <v-form @submit.prevent="emit('confirmInvite')">
+        <!-- eslint-disable vuejs-accessibility/no-autofocus -- the person opened this dialog to fill this in; focus lands in the field they came for -->
+        <v-text-field
+          v-model="inviteQuery"
+          autofocus
+          autocomplete="off"
+          :label="t('teams.members.inviteLabel')"
+          :placeholder="t('teams.members.invitePlaceholder')"
+          variant="outlined"
+          :loading="lookingUp"
+          :error-messages="lookupError ? [lookupError] : []"
+          :hide-details="!lookupError"
+          class="mb-4"
+        />
+        <!-- eslint-enable vuejs-accessibility/no-autofocus -->
+        <!-- 先把查到的人摆出来：邀请的是这一位，按下按钮之前就看得见。 -->
+        <div v-if="found" class="d-flex align-center mb-4" data-testid="found-user">
+          <UserAvatar
+            :name="found.name || found.handle"
+            :avatar="getAvatarUrl(found.avatar_id)"
+            :seed="found.handle"
+            :size="32"
+            class="mr-3"
+          />
+          <div class="min-w-0">
+            <div class="t-body">{{ found.name || found.handle }}</div>
+            <div class="t-meta c-muted">{{ found.handle }}</div>
+          </div>
+          <v-spacer />
+          <span v-if="alreadyIn" class="t-meta c-muted">{{ t('teams.members.alreadyIn') }}</span>
+        </div>
+        <v-select
+          v-model="inviteRoleInput"
+          autocomplete="off"
+          :items="roleOptions"
+          :label="t('teams.members.roleLabel')"
+          variant="outlined"
+          hide-details
+          class="mb-4"
+        ></v-select>
+        <v-textarea
+          v-model="inviteMessageInput"
+          autocomplete="off"
+          :label="t('teams.members.inviteMessageLabel')"
+          variant="outlined"
+          :placeholder="t('teams.members.inviteMessagePlaceholder')"
+          rows="3"
+          auto-grow
+          hide-details
+        ></v-textarea>
+        <!-- Lets Enter in a field send the invitation, as the dialog's own button does. -->
+        <button type="submit" hidden :disabled="!found || alreadyIn || inviting" />
+      </v-form>
+    </AdaptiveDialog>
 
     <!-- 加入方式那张卡：数据在页面那一层，由页面从这个口子递进来。 -->
     <slot name="join-link" />
@@ -266,7 +266,9 @@ const getStatusText = (status: string) => {
     >
       <h2 class="settings-card__title members-card__title">
         {{ t('teams.members.tabRequests') }}
-        <span v-if="pendingRequests.length" class="members-card__count">{{ pendingRequests.length }}</span>
+        <span v-if="pendingRequests.length" class="members-card__count"
+          ><RollingNumber :value="pendingRequests.length"
+        /></span>
       </h2>
       <div v-if="loadingRequests && !joinRequests.length" class="members-card__loading">
         <v-progress-circular indeterminate size="24" color="primary" :aria-label="t('work.teamLink.loading')" />
@@ -278,7 +280,7 @@ const getStatusText = (status: string) => {
         :error="requestsError"
         @retry="emit('retryRequests')"
       />
-      <ul v-else class="members-list">
+      <TransitionGroup v-else tag="ul" name="m-list" class="members-list" @before-leave="pinLeaving">
         <li v-for="request in joinRequests" :key="request.id" class="members-row">
           <UserAvatar
             :avatar="getAvatarUrl(request.user.avatarId)"
@@ -325,13 +327,13 @@ const getStatusText = (status: string) => {
             <template v-else>{{ t('teams.members.processed') }}</template>
           </div>
         </li>
-      </ul>
+      </TransitionGroup>
     </section>
 
     <section id="team-members" class="settings-card">
       <h2 class="settings-card__title members-card__title">
         {{ t('home.nav.teamMembers') }}
-        <span v-if="members.length" class="members-card__count">{{ members.length }}</span>
+        <span v-if="members.length" class="members-card__count"><RollingNumber :value="members.length" /></span>
       </h2>
       <BaseLoadError
         v-if="failedMembers"
@@ -346,7 +348,7 @@ const getStatusText = (status: string) => {
         class="settings-empty"
         :title="t('teams.members.emptyMembers')"
       />
-      <ul v-else class="members-list">
+      <TransitionGroup v-else tag="ul" name="m-list" class="members-list" @before-leave="pinLeaving">
         <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- right-click opens the same menu as the row's ⋯ button, which is the keyboard's way -->
         <li
           v-for="member in members"
@@ -389,7 +391,7 @@ const getStatusText = (status: string) => {
             </template>
           </AdaptiveMenu>
         </li>
-      </ul>
+      </TransitionGroup>
     </section>
 
     <!-- 已发送邀请：有邀请时才有这一张。 -->
@@ -400,7 +402,9 @@ const getStatusText = (status: string) => {
     >
       <h2 class="settings-card__title members-card__title">
         {{ t('teams.members.tabInvitations') }}
-        <span v-if="pendingInvitations.length" class="members-card__count">{{ pendingInvitations.length }}</span>
+        <span v-if="pendingInvitations.length" class="members-card__count"
+          ><RollingNumber :value="pendingInvitations.length"
+        /></span>
       </h2>
       <div v-if="loadingInvitations && !invitations.length" class="members-card__loading">
         <v-progress-circular indeterminate size="24" color="primary" :aria-label="t('work.teamLink.loading')" />
@@ -412,7 +416,7 @@ const getStatusText = (status: string) => {
         :error="invitationsError"
         @retry="emit('retryInvitations')"
       />
-      <ul v-else class="members-list">
+      <TransitionGroup v-else tag="ul" name="m-list" class="members-list" @before-leave="pinLeaving">
         <li v-for="invitation in invitations" :key="invitation.id" class="members-row">
           <UserAvatar
             :avatar="getAvatarUrl(invitation.user.avatarId)"
@@ -437,7 +441,7 @@ const getStatusText = (status: string) => {
             {{ t('teams.members.cancelInvitation') }}
           </BaseButton>
         </li>
-      </ul>
+      </TransitionGroup>
     </section>
   </div>
 </template>
@@ -470,6 +474,7 @@ const getStatusText = (status: string) => {
 }
 
 .members-list {
+  position: relative;
   margin: 0;
   padding: 0;
   list-style: none;

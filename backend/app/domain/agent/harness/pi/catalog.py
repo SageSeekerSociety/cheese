@@ -125,6 +125,19 @@ def ask_for_action(tool: str, verbs: list[str]) -> str:
     return _module().ask_for_action(tool, verbs)
 
 
+def verbs_of(tool: str) -> list[str] | None:
+    """The verbs an object a question's session holds has now (the table the
+    call runs on, `schemas_of`); None for a tool that has no verbs or is not
+    on the table."""
+    module = _module()
+    table = next(
+        (t for t in (module.DELEGATED_TOOLS, module.PLATFORM_TOOLS) if tool in t),
+        None,
+    )
+    actions = None if table is None else table.actions(tool)
+    return list(actions) if actions else None
+
+
 def effect_of(tool: str, arguments: dict) -> str | None:
     """What one call of a person's 芝士 does (`ToolTable.effect`): reads,
     changes, or reaches others; None for a call that does not say."""

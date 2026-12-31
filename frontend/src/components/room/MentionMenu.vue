@@ -58,12 +58,12 @@ defineExpose({ scrollActiveIntoView })
 </script>
 
 <template>
-  <Transition name="menu-rise">
+  <Transition name="m-pop">
     <div
       v-if="open"
       ref="menuEl"
       class="mention-menu"
-      :class="{ 'mention-menu--at': at }"
+      :class="{ 'mention-menu--at': at, 'mention-menu--below': at?.top !== undefined }"
       :style="
         at
           ? {
@@ -182,6 +182,11 @@ defineExpose({ scrollActiveIntoView })
   max-height: calc((var(--app-height, 100dvh) - var(--keyboard-inset, 0px)) * 0.4);
   background: var(--surface);
   box-shadow: var(--shadow-2);
+  /* 从打出 @ 的那一侧长出来。 */
+  transform-origin: bottom left;
+}
+.mention-menu--below {
+  transform-origin: top left;
 }
 .mention-menu--at {
   right: auto;
@@ -241,21 +246,6 @@ defineExpose({ scrollActiveIntoView })
 .mention-avatar--file {
   background: var(--fill);
   color: var(--muted);
-}
-.menu-rise-enter-active {
-  transition:
-    opacity var(--dur-base) var(--ease-out),
-    transform var(--dur-base) var(--ease-out);
-}
-.menu-rise-leave-active {
-  transition: opacity var(--dur-quick) var(--ease-in);
-}
-.menu-rise-enter-from {
-  opacity: 0;
-  transform: translateY(4px);
-}
-.menu-rise-leave-to {
-  opacity: 0;
 }
 .mention-menu-level {
   display: flex;

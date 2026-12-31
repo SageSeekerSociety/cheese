@@ -10,6 +10,7 @@ import { t } from '@/i18n'
 // 只对在做这个平台的那几个人出现，不是这一页让事情往下走的那一下。
 defineProps<{
   holder: string | null
+  holderName?: string | null
   canClaim: boolean
   canRelease: boolean
   busy: boolean
@@ -22,8 +23,10 @@ const emit = defineEmits<{ claim: []; release: [] }>()
   <div class="fb-claim">
     <div class="t-eyebrow mb-2">{{ t('feedback.detail.claim.title') }}</div>
     <div class="fb-claim__row">
-      <span v-if="holder" class="t-meta-read fb-claim__who"><UserRef :handle="holder" /></span>
-      <span v-else class="t-meta-read fb-claim__who">{{ t('feedback.detail.claim.nobody') }}</span>
+      <Transition name="m-swap" mode="out-in">
+        <span v-if="holder" class="t-meta-read fb-claim__who"><UserRef :handle="holder" :name="holderName" /></span>
+        <span v-else class="t-meta-read fb-claim__who">{{ t('feedback.detail.claim.nobody') }}</span>
+      </Transition>
       <BaseButton v-if="canClaim" kind="secondary" size="sm" :loading="busy" @click="emit('claim')">
         {{ t('feedback.detail.claim.claim') }}
       </BaseButton>

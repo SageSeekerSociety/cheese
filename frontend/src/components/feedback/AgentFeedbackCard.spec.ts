@@ -113,12 +113,11 @@ describe('房间里的反馈卡', () => {
 
   it('详情默认收着，读屏也读不到；点开才在，再点收回去', async () => {
     const view = await mount()
-    const detail = view.getByText('创建了三次都失败')
-    expect(detail.closest('[inert]')).not.toBeNull()
+    expect(view.queryByText('创建了三次都失败')).toBeNull()
     await fireEvent.click(view.getByRole('button', { name: /查看详情/ }))
-    expect(detail.closest('[inert]')).toBeNull()
+    expect(view.getByText('创建了三次都失败')).toBeTruthy()
     await fireEvent.click(view.getByRole('button', { name: /收起详情/ }))
-    expect(detail.closest('[inert]')).not.toBeNull()
+    await vi.waitFor(() => expect(view.queryByText('创建了三次都失败')).toBeNull())
   })
 
   it('服务端记下了这一下「不用」，卡当场收起', async () => {

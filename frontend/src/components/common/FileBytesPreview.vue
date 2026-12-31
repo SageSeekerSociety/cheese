@@ -10,6 +10,7 @@ import { PREVIEW_MARKABLE } from '@/composables/panelPreview/previewMode'
 
 import BaseLoadError from '@/components/base/BaseLoadError.vue'
 import LoadingSkeleton from '@/components/common/LoadingSkeleton.vue'
+import { animateWithTokens } from '@/components/motion/tokenAnimation'
 import DesignImage from '@/components/panels/preview/DesignImage.vue'
 import PreviewCode from '@/components/panels/preview/PreviewCode.vue'
 import PreviewMarkdown from '@/components/panels/preview/PreviewMarkdown.vue'
@@ -115,6 +116,14 @@ async function load() {
 
 watch(() => [props.filename, props.source], load, { immediate: true })
 
+// 骨架换成内容：内容淡入，不是一下换掉。
+const root = ref<HTMLElement | null>(null)
+watch(
+  data,
+  (now) => now && animateWithTokens(root.value, [{ opacity: 0 }, { opacity: 1 }], '--dur-base', '--ease-out'),
+  { flush: 'post' }
+)
+
 onBeforeUnmount(() => {
   generation++
   clear()
@@ -122,7 +131,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="file-preview">
+  <div ref="root" class="file-preview">
     <!-- 内容在路上就先画出「一页内容」的形状：慢网下一份预览要几十秒，一行
          「正在读取」消失之后就是一片空白，看起来像坏了。骨架一直在，直到字节到
          货为止；LoadingSkeleton 自己带 role="status"。 -->

@@ -108,15 +108,19 @@ const readers = computed(() => {
     @primary="picked && emit('move', picked)"
   >
     <div class="doc-move">
+      <!-- eslint-disable vuejs-accessibility/no-autofocus -- the person opened this dialog to fill this in; focus lands in the field they came for -->
       <v-text-field
         v-model="query"
+        autofocus
         :placeholder="t('work.room.doc.moveDialog.search')"
+        type="search"
         prepend-inner-icon="mdi-magnify"
         variant="outlined"
         density="compact"
         autocomplete="off"
         hide-details
       />
+      <!-- eslint-enable vuejs-accessibility/no-autofocus -->
       <ul class="doc-move__list" role="listbox" :aria-label="t('work.room.doc.moveDialog.place')">
         <li v-for="row in rows" :key="row.key">
           <button
@@ -140,10 +144,12 @@ const readers = computed(() => {
             />
             <v-icon v-else size="18" class="doc-move__icon">mdi-folder-outline</v-icon>
             <span class="doc-move__name t-body">{{ row.name }}</span>
-            <span v-if="same(row.spot, current)" class="doc-move__here t-meta-read">
-              {{ t('work.room.doc.moveDialog.here') }}
-            </span>
-            <v-icon v-else-if="same(picked, row.spot)" size="18" class="doc-move__check">mdi-check</v-icon>
+            <Transition name="m-fade">
+              <span v-if="same(row.spot, current)" class="doc-move__here t-meta-read">
+                {{ t('work.room.doc.moveDialog.here') }}
+              </span>
+              <v-icon v-else-if="same(picked, row.spot)" size="18" class="doc-move__check">mdi-check</v-icon>
+            </Transition>
           </button>
         </li>
         <li v-if="!rows.length" class="doc-move__empty t-body c-muted">{{ t('work.room.doc.moveDialog.none') }}</li>
@@ -151,7 +157,9 @@ const readers = computed(() => {
       <p class="doc-move__readers t-body" :class="pickedRow ? 'c-text' : 'c-muted'" data-testid="doc-move-readers">
         {{ readers || t('work.room.doc.moveDialog.pick') }}
       </p>
-      <v-alert v-if="error" type="error" variant="tonal" density="comfortable">{{ error }}</v-alert>
+      <Transition name="m-fade">
+        <v-alert v-if="error" type="error" variant="tonal" density="comfortable">{{ error }}</v-alert>
+      </Transition>
     </div>
   </AdaptiveDialog>
 </template>
@@ -186,7 +194,7 @@ const readers = computed(() => {
   color: var(--text);
   text-align: left;
   cursor: pointer;
-  transition: background-color var(--dur-quick) var(--ease-out);
+  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 
 .doc-move__row--project {

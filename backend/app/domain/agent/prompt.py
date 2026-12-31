@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import raster_images
 from app.core.model_images import MAX_BYTES as MODEL_IMAGE_MAX_BYTES
 from app.core.model_images import model_media_type
+from app.core.obs import scrub_secrets
 from app.core.sentences import say
 from app.domain.agent.harness.lines import is_inline_image
 from app.domain.agent.service import AgentCompacting
@@ -418,7 +419,8 @@ def _compaction_notice(event: AgentCompacting) -> tuple[str, dict]:
         severity, detail = SEVERITY_INFO, None
     elif event.error:
         content = say("contextCompactFailed")
-        severity, detail = SEVERITY_WARN, event.error
+        # The session's own words, shown to everyone in the room.
+        severity, detail = SEVERITY_WARN, scrub_secrets(event.error)
     else:
         content = say("contextCompactDone")
         severity, detail = SEVERITY_INFO, None

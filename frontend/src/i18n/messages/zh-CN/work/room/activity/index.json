@@ -8,6 +8,7 @@
   "working": "{name}正在工作…",
   "workingShort": "正在工作",
   "failure": {
+    "dismiss": "关掉这条，不再显示",
     "failedLogin": "登录已过期，已停止 {time}",
     "failedModel": "调用的模型出错了，已停止 {time}",
     "failedOther": "这次没做完，已停止 {time}",
@@ -17,6 +18,6 @@
     "hintOther": "在对话里看这条失败记录的原话",
     "reasonLogin": "它用的 Claude 账号登录已过期，刷新不了",
     "reasonModel": "调用的模型出错了（服务侧故障）",
-    "reasonOther": "这一轮没做完"
+    "reasonOther": "这次没做完"
   }
 }

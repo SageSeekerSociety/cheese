@@ -60,6 +60,6 @@ describe('AssistantRuleCard', () => {
       vi.fn(async () => false)
     )
     await fireEvent.click(view.getByRole('button', { name: '取消' }))
-    await waitFor(() => expect(toastError).toHaveBeenCalledWith('操作失败'))
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith('未能保存，稍后重试'))
   })
 })

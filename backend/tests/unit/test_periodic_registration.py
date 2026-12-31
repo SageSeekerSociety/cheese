@@ -494,6 +494,7 @@ def test_every_platform_clock_keeps_its_order_interval_source_and_ownership(
         "credit_warning_interval_s",
         "deepseek_balance_check_interval_s",
         "task_deploy_blocked_interval_s",
+        "gateway_route_audit_interval_s",
     )
     for value, field in enumerate(fields, start=101):
         monkeypatch.setattr(settings, field, value)
@@ -554,6 +555,7 @@ def test_every_platform_clock_keeps_its_order_interval_source_and_ownership(
         ("memory history retention", 3600),
         ("platform model roles refresh", 121),
         ("model spend cap alert", 122),
+        ("gateway route audit", 128),
         ("relay balance check", 126),
         ("credit warnings", 125),
         ("ci activity sweep", 300),

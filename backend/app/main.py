@@ -78,6 +78,7 @@ from app.domain.agent import gateway_catalog
 from app.domain.agent.device_hub import DeviceOffline, device_hub
 from app.domain.agent.device_hub import machine as machine_streams
 from app.domain.agent.gateway_models import roles as model_role_store
+from app.domain.agent.harness.claude_code import owner_login
 from app.domain.agent.preview_owner import reuse_preview_owner_connections
 from app.domain.agent.realtime.broker import get_broker
 from app.domain.agent.realtime.relay import relay_into
@@ -487,6 +488,10 @@ async def lifespan(application: FastAPI):
     # 这里把本进程的 `publish` 装给它。pool 进程装的是转发版（RelayBroker），帧经
     # Valkey 到实时进程的 broker，再发给页面。
     learning_live.install(get_broker().publish)
+    # A computer kept connected only for an environment placed on it is let
+    # go once a commit lets that environment go (`environment/released.py`):
+    # the domains that release environments cannot reach the device hub.
+    owner_login.let_go_when_environments_released(device_hub)
     # What pool processes publish reaches the room sockets through this
     # process's broker (`realtime/relay.py`).
     relaying = asyncio.create_task(

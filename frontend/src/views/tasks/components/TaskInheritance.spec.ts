@@ -72,7 +72,7 @@ describe('建项目会继承什么', () => {
     expect(text).not.toContain(i18n.global.t('tasks.inheritance.from.task'))
   })
 
-  it('资料清单列出名字，一件也没有时也说一句', () => {
+  it('资料清单列出名字，一件也没有时说 0 份', () => {
     setLocale('zh-CN')
     const { unmount } = mount(
       payload({
@@ -95,7 +95,7 @@ describe('建项目会继承什么', () => {
     unmount()
 
     mount(payload({ materials: [] }))
-    expect(document.body.textContent).toContain(i18n.global.t('tasks.inheritance.materialsNone'))
+    expect(document.body.textContent).toContain(i18n.global.t('tasks.inheritance.materialCount', { n: 0 }))
   })
 
   it('都没说时不编一句话：没有辅导、没有来源', () => {

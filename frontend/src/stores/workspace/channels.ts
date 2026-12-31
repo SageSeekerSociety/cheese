@@ -18,7 +18,7 @@ import {
   unarchiveTopic,
   upgradeBlock,
 } from '@/api'
-import { renameTask as renameTaskApi } from '@/api/tasks'
+import { closeTask as closeTaskApi, renameTask as renameTaskApi, reopenTask as reopenTaskApi } from '@/api/tasks'
 import { setChannelMembersOnly, setChannelSpeakers } from '@/api/topicMembers'
 import { t } from '@/i18n'
 import { patchQuery } from '@/query/client'
@@ -285,7 +285,12 @@ export function useChannelActions(deps: ChannelDeps) {
 
   // 乐观：本地这一行立刻变成新的状态——菜单、列表、rail 当场就是改后的样子，省掉的
   // 是「点一下到界面动」之间那一次往返。服务端那份回来覆盖它；失败时还原并说一声。
-  async function setStatus(topicId: string, status: Topic['status'], write: () => Promise<Topic>, failed: string) {
+  async function setStatus(
+    topicId: string,
+    status: Topic['status'],
+    write: () => Promise<Topic>,
+    failed: string
+  ): Promise<boolean> {
     const topic = topics.value.find((row) => row.id === topicId)
     // 归档的正是 rail 记着的那一个：就地忘掉（归档的话题还在清单里，读清单时的检查
     // 找不到它）。失败时这一步要退回去。
@@ -299,20 +304,22 @@ export function useChannelActions(deps: ChannelDeps) {
       const updated = await write()
       await patchRows(topicId, (row) => ({ ...row, ...updated }))
       void refreshTopics()
+      return true
     } catch (e) {
       if (topic) {
         await patchRows(topicId, (row) => ({ ...row, status: topic.status }))
         if (wasRemembered && held) rememberPlace(topic.project_id, held)
       }
       reportError(e, failed)
+      return false
     }
   }
 
-  function archive(topicId: string): Promise<void> {
+  function archive(topicId: string): Promise<boolean> {
     return setStatus(topicId, 'archived', () => archiveTopic(topicId), t('shell.workspaceErrors.archive'))
   }
 
-  function unarchive(topicId: string): Promise<void> {
+  function unarchive(topicId: string): Promise<boolean> {
     return setStatus(topicId, 'active', () => unarchiveTopic(topicId), t('shell.workspaceErrors.unarchive'))
   }
 
@@ -352,6 +359,32 @@ export function useChannelActions(deps: ChannelDeps) {
     }
   }
 
+  /** 关闭一件任务（侧栏右键、命令面板）：写回那件任务的缓存，侧栏的清单重取。成了返回 true。 */
+  async function closeTask(taskId: string, conclusion: string): Promise<boolean> {
+    try {
+      const closed = await closeTaskApi(taskId, conclusion.trim() || undefined)
+      await patchQuery<RoomTask>(keys.roomTask(taskId), (held) => ({ ...held, ...closed }))
+      void refreshTopics()
+      return true
+    } catch (e) {
+      reportError(e, t('work.task.actionFailed'))
+      return false
+    }
+  }
+
+  /** 重新打开一件关了的任务（侧栏右键、命令面板）。 */
+  async function reopenTask(taskId: string): Promise<boolean> {
+    try {
+      const opened = await reopenTaskApi(taskId)
+      await patchQuery<RoomTask>(keys.roomTask(taskId), (held) => ({ ...held, ...opened }))
+      void refreshTopics()
+      return true
+    } catch (e) {
+      reportError(e, t('work.task.actionFailed'))
+      return false
+    }
+  }
+
   /** 转为任务：主线上一条消息的支线原地转成任务，或支线里的一条回复另开一件。返回那件任务；
    *  侧栏的清单在后面重取，打开那件任务不等它。 */
   async function upgradeMessage(messageId: string): Promise<RoomTask | null> {
@@ -376,6 +409,8 @@ export function useChannelActions(deps: ChannelDeps) {
     markDmRead,
     renameTopic,
     renameTask,
+    closeTask,
+    reopenTask,
     archive,
     unarchive,
     removeChannel,

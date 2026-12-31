@@ -143,5 +143,5 @@ parts:
 :::cards
 - [快速开始](/quickstart#quickstart)：进入第一个项目，让芝士写一份项目介绍。
 - [让芝士在你自己的电脑上工作](/use-your-computer#use-your-computer)：用桌面端接入电脑，让芝士处理电脑上的文件。
-- [自有设备](/devices#devices)：接入设备的团队归属、如何登录自己的 Claude Code。
+- [自有设备](/devices#devices)：接入设备的团队归属和隔离环境。
 :::

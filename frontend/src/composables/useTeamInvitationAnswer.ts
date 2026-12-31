@@ -2,6 +2,7 @@
 // 只管点。
 import { ref } from 'vue'
 
+import { axiosErrorMessage } from '@/api/axiosHttp'
 import { TeamsApi } from '@/api/teams'
 import { t } from '@/i18n'
 import { toast } from '@/lib/toast'
@@ -22,10 +23,13 @@ export function useTeamInvitationAnswer() {
     } catch (error) {
       console.error('Failed to answer team invitation', error)
       toast.error(
-        t(
-          accept
-            ? 'notifications.TEAM_INVITATION.toast.acceptFailed'
-            : 'notifications.TEAM_INVITATION.toast.declineFailed'
+        axiosErrorMessage(
+          error,
+          t(
+            accept
+              ? 'notifications.TEAM_INVITATION.toast.acceptFailed'
+              : 'notifications.TEAM_INVITATION.toast.declineFailed'
+          )
         )
       )
       return false

@@ -11,10 +11,18 @@
  * 那几个 props —— 它们各自承载在页面组件上，从 `$props` 里取（demo 源文件引用旧的
  * 网络层会把 `legacy-network` 的账记上新的一笔）。
  */
-import type { AssistantActivityItem, AssistantMemory, AssistantRoutine, AssistantRules, ProjectArtifact } from '@/api'
+import type {
+  AssistantActivityItem,
+  AssistantMemory,
+  AssistantMemoryTidy,
+  AssistantRoutine,
+  AssistantRules,
+  ProjectArtifact,
+} from '@/api'
 import type { BoardPhrase, ListPayload, MyTeam, ProjectSite, ProjectSiteInfo, RoomTask } from '@/cx_types'
 import type { NotificationPreferences } from '@/lib/notificationPreferences'
 import type { UserRefTarget } from '@/lib/userRef'
+import type { ClosePreview } from '@/types/apiUsers'
 import type { ChannelEntry } from '@/types/channelDirectory'
 import type { AccountConnection, ModelConnection } from '@/types/modelConnections'
 import type { ProgressItem } from '@/types/projectProgress'
@@ -190,10 +198,118 @@ const SECURITY_SESSIONS: SessionInfo[] = [
 ]
 
 /** 两步验证那一屏的两个登录方式摘要 + 三块清单。 */
+/** 注销前读到的清单：五份模型连接（一份是他登录的团队订阅）、「个人」里两台设备。 */
+export const CLOSE_PREVIEW: ClosePreview = {
+  blocking_teams: [],
+  model_connections: [
+    {
+      id: 'login-mine',
+      name: '我的 Claude',
+      kind: 'subscription',
+      subscription_type: 'max',
+      model: null,
+      key_last4: null,
+      personal: true,
+      logged_in_by_you: false,
+      teams: [
+        { id: 1, name: 'wangxiaoming', personal: true },
+        { id: 2, name: '数据组', personal: false },
+        { id: 3, name: 'B 树小组', personal: false },
+      ],
+      assistants: [
+        { id: 'a1', name: '小研', project: '蛋白质结构', team: '数据组', team_personal: false },
+        { id: 'a2', name: '阿树', project: '索引实验', team: 'B 树小组', team_personal: false },
+      ],
+    },
+    {
+      id: 'login-lab',
+      name: '实验室订阅',
+      kind: 'subscription',
+      subscription_type: 'max',
+      model: null,
+      key_last4: null,
+      personal: false,
+      logged_in_by_you: true,
+      teams: [{ id: 2, name: '数据组', personal: false }],
+      assistants: [{ id: 'a3', name: '数据助手', project: '数据清洗', team: '数据组', team_personal: false }],
+    },
+    {
+      id: 'key-mine',
+      name: null,
+      kind: 'api_key',
+      subscription_type: null,
+      model: null,
+      key_last4: '7Q2c',
+      personal: true,
+      logged_in_by_you: false,
+      teams: [{ id: 1, name: 'wangxiaoming', personal: true }],
+      assistants: [],
+    },
+    {
+      id: 'service-glm',
+      name: 'GLM 服务',
+      kind: 'model_service',
+      subscription_type: null,
+      model: 'glm-5.2',
+      key_last4: 'a91f',
+      personal: true,
+      logged_in_by_you: false,
+      teams: [
+        { id: 1, name: 'wangxiaoming', personal: true },
+        { id: 3, name: 'B 树小组', personal: false },
+      ],
+      assistants: [{ id: 'a4', name: '小树', project: '索引实验', team: 'B 树小组', team_personal: false }],
+    },
+    {
+      id: 'login-spare',
+      name: '备用订阅',
+      kind: 'subscription',
+      subscription_type: 'pro',
+      model: null,
+      key_last4: null,
+      personal: true,
+      logged_in_by_you: false,
+      teams: [{ id: 1, name: 'wangxiaoming', personal: true }],
+      assistants: [],
+    },
+  ],
+  computers: [
+    { id: 'm1', name: '王小明的 MacBook' },
+    { id: 'm2', name: 'lab-mac-01' },
+  ],
+}
+
+/** 还是两个团队唯一的所有者时读到的清单。 */
+export const CLOSE_PREVIEW_BLOCKED: ClosePreview = {
+  blocking_teams: [
+    {
+      id: 2,
+      handle: 'data',
+      name: '数据组',
+      has_other_members: true,
+      pending_invitations: 2,
+      open_to_join: false,
+    },
+    {
+      id: 3,
+      handle: 'btree',
+      name: 'B 树小组',
+      has_other_members: false,
+      pending_invitations: 1,
+      open_to_join: true,
+    },
+  ],
+  model_connections: [],
+  computers: [],
+}
+
 export const SECURITY_PROPS = {
   username: 'wangxiaoming',
   closingAccount: false,
   closeError: '',
+  closePreview: null as ClosePreview | null,
+  closePreviewLoading: false,
+  closePreviewFailed: false,
   webAuthnSupported: true,
   passkeys: SECURITY_PASSKEYS,
   addingPasskey: false,
@@ -284,7 +400,6 @@ export const MODEL_CONNECTIONS: ModelConnection[] = [
     name: null,
     checked_at: ago(HOUR / 4),
     last_used_at: ago(2 * HOUR),
-    revoking: false,
   },
   {
     id: 'dev-laptop',
@@ -295,7 +410,7 @@ export const MODEL_CONNECTIONS: ModelConnection[] = [
     local_id: 'default',
     allowed_models: ['sonnet', 'opus'],
     device_id: 'dev-laptop',
-    device_name: 'credential-host-7c821a',
+    device_name: '王小明的 MacBook',
     online: true,
     installed: true,
     logged_in: true,
@@ -304,7 +419,6 @@ export const MODEL_CONNECTIONS: ModelConnection[] = [
     name: '王小明的 Claude',
     checked_at: ago(HOUR),
     last_used_at: null,
-    revoking: false,
   },
   {
     id: 'dev-lab',
@@ -322,7 +436,6 @@ export const MODEL_CONNECTIONS: ModelConnection[] = [
     name: null,
     checked_at: ago(3 * DAY),
     last_used_at: ago(3 * DAY),
-    revoking: false,
   },
   {
     id: 'login-desk-pro',
@@ -340,7 +453,6 @@ export const MODEL_CONNECTIONS: ModelConnection[] = [
     name: '实验室的 Pro',
     checked_at: ago(HOUR / 4),
     last_used_at: null,
-    revoking: false,
   },
 ]
 
@@ -782,6 +894,18 @@ export const ASSISTANT_MEMORY: AssistantMemory = {
     },
   ],
 }
+
+/** 一次自动整理：把两条写给老师的要求并成一条，删掉旧的答辩日期，从对话里新记了一条。 */
+export const ASSISTANT_TIDIES: AssistantMemoryTidy[] = [
+  {
+    id: 'tidy-1',
+    at: '2026-10-23T03:00:00Z',
+    created: ['zotero-library'],
+    updated: ['formal-to-teachers'],
+    deleted: ['formal-writing-teachers', 'midterm-defense-old'],
+    undone: false,
+  },
+]
 
 export const ASSISTANT_RECENT: AssistantActivityItem[] = [
   {

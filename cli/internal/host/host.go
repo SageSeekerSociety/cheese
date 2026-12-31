@@ -68,10 +68,15 @@ type Host struct {
 	machine machineRelay // streams a session's sandbox opened (machine.go)
 	streams streamRelay  // streams the server opened to an executor (stream.go)
 
-	updating    atomic.Bool // guards against concurrent / re-entrant self-updates
-	sleepMu     sync.Mutex
-	sleepCancel context.CancelFunc
-	sleepDone   chan struct{}
+	updating atomic.Bool // guards against concurrent / re-entrant self-updates
+	revoking atomic.Bool // its removal after a revocation has been started (revoked.go)
+	// When a removal that failed may be tried again (revoked.go); read and
+	// written only on the link's dial loop and the removal it starts, which
+	// holds `revoking` meanwhile.
+	retryRemovalAt time.Time
+	sleepMu        sync.Mutex
+	sleepCancel    context.CancelFunc
+	sleepDone      chan struct{}
 }
 
 type sess struct {
@@ -103,7 +108,7 @@ func New(cfg *config.Config, cfgPath string) (*Host, error) {
 	// on a half-answer rather than re-exec this machine on every reconnect.
 	build, _ := update.SelfDigest()
 	target, _ := update.PlatformDir()
-	return &Host{
+	h := &Host{
 		conn:     link.New(ctrlURL, cfg.Token, build, target),
 		tm:       tm,
 		cfgPath:  cfgPath,
@@ -111,7 +116,9 @@ func New(cfg *config.Config, cfgPath string) (*Host, error) {
 		token:    cfg.Token,
 		sessions: map[string]*sess{},
 		execs:    map[string]context.CancelFunc{},
-	}, nil
+	}
+	h.conn.OnRefused = h.onRefused
+	return h, nil
 }
 
 // Run connects and serves screens until ctx is cancelled, then LETS GO of them:
@@ -327,6 +334,8 @@ func (h *Host) onMsg(m link.Msg) {
 		h.startExec(m)
 	case "execution.call":
 		go h.runExecutor(m)
+	case "execution.run":
+		go h.runProgram(m)
 	case "machine.data", "machine.close":
 		h.machineFrame(m)
 	case "stream.open", "stream.data", "stream.ack", "stream.close":
@@ -387,6 +396,11 @@ func (h *Host) createSession(m link.Msg) {
 	if dirs := os.Getenv(runtimepath.Var); dirs != "" {
 		env = append(env, runtimepath.Var+"="+dirs)
 	}
+	// The Python the launcher runs the platform's programs on, by path, for
+	// the same reason (`runtimepath.Python`).
+	if python := os.Getenv(runtimepath.Python); python != "" {
+		env = append(env, runtimepath.Python+"="+python)
+	}
 	for k, v := range m.Env {
 		env = append(env, k+"="+place.ExpandRoot(v))
 	}
@@ -416,6 +430,18 @@ func (h *Host) createSession(m link.Msg) {
 		m = birth
 		term = h.tm.Adopt(m.Sid)
 	} else {
+		// A launch runs the platform's programs on the Python this connector
+		// placed, an adopt whose screen is gone included, since it starts the
+		// launch again. Where none was placed, no launch starts here, whoever
+		// asks: a server that read this connector's `hello`
+		// (`link.Msg.NoPython`) does not send a fresh one, and one that did not
+		// is answered with the reason. A screen whose program is still running
+		// is adopted above all the same: keeping a terminal reachable runs
+		// nothing of the platform's.
+		if why := runtimepath.Unplaced(); why != "" {
+			_ = h.conn.Send(link.Msg{T: "session.error", Sid: m.Sid, Error: "cheese: " + why})
+			return
+		}
 		var err error
 		term, err = h.tm.Spawn(m.Sid, m.Command, env, m.Cols, m.Rows)
 		if err != nil {
@@ -621,7 +647,11 @@ func (h *Host) runExec(ctx context.Context, cancel context.CancelFunc, m link.Ms
 		}()
 	}
 
-	name, args := h.execArgv(m.Command)
+	name, args, err := h.execArgv(m.Command)
+	if err != nil {
+		_ = h.conn.Send(link.Msg{T: "exec.result", ID: m.ID, Stderr: err.Error(), Exit: -1})
+		return
+	}
 	cmd := exec.CommandContext(ctx, name, args...)
 	if m.Cwd != "" {
 		cmd.Dir = m.Cwd
@@ -668,19 +698,35 @@ func (h *Host) runExec(ctx context.Context, cancel context.CancelFunc, m link.Ms
 // need not be on PATH — under the config it runs with.
 const selfCommand = "cheesehost"
 
-func (h *Host) execArgv(command []string) (string, []string) {
-	if command[0] != selfCommand {
-		return command[0], command[1:]
+// platformPython is how the server names, in an exec, the Python its programs
+// run on (`cheese-python -` with a program on stdin): the one this connector
+// placed, run by path (`runtimepath.Python`), never a `python3` PATH finds,
+// which on a person's machine is theirs. Where none could be placed the exec
+// fails here and says so. It is a name of its own, announced in `hello`
+// (`link.Msg.Python`), so that an exec of `python3` means what it always has —
+// whatever PATH finds — and a server never sends this one to a connector that
+// would look it up on PATH.
+const platformPython = "cheese-python"
+
+func (h *Host) execArgv(command []string) (string, []string, error) {
+	switch command[0] {
+	case platformPython:
+		if why := runtimepath.Unplaced(); why != "" {
+			return "", nil, errors.New("cheese: " + why)
+		}
+		return os.Getenv(runtimepath.Python), command[1:], nil
+	case selfCommand:
+		self, err := os.Executable()
+		if err != nil {
+			return command[0], command[1:], nil
+		}
+		args := append([]string{}, command[1:]...)
+		if h.cfgPath != "" {
+			args = append(args, "--config", h.cfgPath)
+		}
+		return self, args, nil
 	}
-	self, err := os.Executable()
-	if err != nil {
-		return command[0], command[1:]
-	}
-	args := append([]string{}, command[1:]...)
-	if h.cfgPath != "" {
-		args = append(args, "--config", h.cfgPath)
-	}
-	return self, args
+	return command[0], command[1:], nil
 }
 
 func (h *Host) cancelExec(id string) {

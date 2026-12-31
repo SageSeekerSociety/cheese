@@ -16,6 +16,7 @@ import type { AppWakeStep } from '@/composables/panelPreview/appWake'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import SwapIcon from '@/components/motion/SwapIcon.vue'
 import { t } from '@/i18n'
 
 /**
@@ -113,9 +114,13 @@ watch([() => props.steps, where, () => props.snapshotHtml], () => void nextTick(
             :class="`app-sleep__step--${step.state}`"
             :data-state="step.state"
           >
-            <v-icon size="16" aria-hidden="true" :class="{ 'app-sleep__spin': step.state === 'now' }">{{
-              step.state === 'done' ? 'mdi-check-circle' : step.state === 'now' ? 'mdi-loading' : 'mdi-circle-outline'
-            }}</v-icon>
+            <SwapIcon
+              size="16"
+              :class="{ 'app-sleep__spin': step.state === 'now' }"
+              :icon="
+                step.state === 'done' ? 'mdi-check-circle' : step.state === 'now' ? 'mdi-loading' : 'mdi-circle-outline'
+              "
+            />
             <span>{{ t(step.label, { agent: agentName }) }}</span>
           </div>
         </div>
@@ -247,6 +252,7 @@ watch([() => props.steps, where, () => props.snapshotHtml], () => void nextTick(
   align-items: center;
   gap: 6px;
   color: var(--faint);
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 .app-sleep__step--done {
   color: var(--ok-ink);

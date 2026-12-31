@@ -9,16 +9,18 @@
  * are on what the person sees and on what the fake ended up holding.
  */
 import type { Component } from 'vue'
+import type { HeldChange } from '@/lib/heldEdits'
 
-import { defineComponent, h, ref } from 'vue'
+import { defineComponent, h, nextTick, ref } from 'vue'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
-import { fireEvent, render, screen } from '@testing-library/vue'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/vue'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '@/api/http'
 import { setLocale } from '@/i18n'
+import { identityChanges } from '@/lib/identity'
 
 const server = {
   files: new Map<string, { content: string; version: string }>(),
@@ -29,6 +31,10 @@ const server = {
   /** How many listings, and file reads, fail before one goes through. */
   listFails: 0,
   readFails: 0,
+  /** The connection is down: changes to the tree get no answer at all. */
+  offline: false,
+  /** The sign-in ran out. */
+  signedOut: false,
 }
 let versions = 0
 /** Every save the fake took, in order. */
@@ -91,7 +97,21 @@ vi.mock('@/api', async () => {
       return { started: true, reason: null }
     },
     getTaskMachineStatus: async () => ({ machine: server.machine, failed: server.failed }),
-    arrangeTaskFile: async () => ({ path: '' }),
+    arrangeTaskFile: async (_p: string, _t: string, change: HeldChange) => {
+      if (server.offline) throw new TypeError('Failed to fetch')
+      if (server.signedOut) throw new actual.ApiError(401, '登录已过期')
+      if (server.machine !== 'ready') {
+        server.machine = 'preparing'
+        throw new actual.ApiError(503, '任务的环境正在准备', 'MachinePreparing')
+      }
+      const to = change.operation === 'move' ? change.to : change.path
+      if (change.operation === 'create' || change.operation === 'move') {
+        if (server.files.has(to)) throw new actual.ApiError(409, '同名文件已存在')
+        put(to, server.files.get(change.path)?.content ?? '')
+      }
+      if (change.operation === 'delete' || change.operation === 'move') server.files.delete(change.path)
+      return { path: to }
+    },
   }
 })
 // Monaco does not run in a DOM test: a textarea stands in for the editor.
@@ -105,10 +125,12 @@ vi.mock('../CodeEditor.vue', () => ({
   },
 }))
 
+import { stubOverlayGlobals } from '../__tests__/acceptHarness'
 import TaskFilesHost from '../work/TaskFilesHost.vue'
 
 let vuetify: ReturnType<typeof createVuetify>
 beforeAll(() => {
+  stubOverlayGlobals(vi)
   vuetify = createVuetify({ components, directives })
 })
 
@@ -122,11 +144,17 @@ beforeEach(() => {
   server.prepares = 0
   server.listFails = 0
   server.readFails = 0
+  server.offline = false
+  server.signedOut = false
   saves.length = 0
   put('src/queue.c', 'int main(void) { return 0; }\n')
   vi.useFakeTimers({ shouldAdvanceTime: true })
 })
-afterEach(() => {
+afterEach(async () => {
+  cleanup()
+  // A task left with something held is followed until its machine is ready: let it go between tests.
+  identityChanges.value += 1
+  await nextTick()
   vi.useRealTimers()
 })
 
@@ -135,7 +163,7 @@ async function settle(ms = 0) {
   for (let i = 0; i < 6; i += 1) await Promise.resolve()
 }
 
-function mount(opts: { readOnly?: boolean } = {}) {
+function mount(opts: { readOnly?: boolean; transitions?: boolean } = {}) {
   const panel = ref<{ openFile: (path: string) => Promise<boolean> } | null>(null)
   const Host = defineComponent({
     setup: () => () =>
@@ -147,7 +175,9 @@ function mount(opts: { readOnly?: boolean } = {}) {
         readOnly: opts.readOnly ?? false,
       }),
   })
-  const view = render(Host, { global: { plugins: [vuetify] } })
+  const view = render(Host, {
+    global: { plugins: [vuetify], ...(opts.transitions ? { stubs: { transition: false } } : {}) },
+  })
   return { ...view, open: (path: string) => panel.value!.openFile(path) }
 }
 
@@ -189,6 +219,19 @@ describe('a person edits a task file while its machine is being brought back', (
     expect(await screen.findByText('已保存')).toBeTruthy()
   })
 
+  it('stops saying the file is saved the moment it is edited', async () => {
+    server.machine = 'ready'
+    const view = mount({ transitions: true })
+    await settle()
+    await view.open('src/queue.c')
+    await settle()
+    expect(await screen.findByText('已保存')).toBeTruthy()
+
+    await type(MINE)
+
+    expect(screen.queryByText('已保存')).toBeNull()
+  })
+
   it('keeps the text after a failed bring-up and offers a retry', async () => {
     server.prepareFails = true
     const view = mount()
@@ -222,6 +265,23 @@ describe('a person edits a task file while its machine is being brought back', (
     expect(screen.getByRole('button', { name: '仍要保存' })).toBeTruthy()
   })
 
+  it('loading the latest version asks before dropping what the person typed', async () => {
+    server.machine = 'ready'
+    const view = mount()
+    await settle()
+    await view.open('src/queue.c')
+    put('src/queue.c', 'int main(void) { return 2; }\n')
+    await type(MINE)
+    await settle(1000)
+    const shown = async () => ((await screen.findByTestId('editor')) as HTMLTextAreaElement).value
+    await fireEvent.click(screen.getByRole('button', { name: '载入最新版本' }))
+    await settle()
+    expect(await shown()).toBe(MINE)
+    await fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '丢弃' }))
+    await settle()
+    expect(await shown()).toBe('int main(void) { return 2; }\n')
+  })
+
   it('shows the file read-only when the person may not edit it', async () => {
     server.machine = 'ready'
     const view = mount({ readOnly: true })
@@ -229,6 +289,81 @@ describe('a person edits a task file while its machine is being brought back', (
     await view.open('src/queue.c')
     expect(((await screen.findByTestId('editor')) as HTMLTextAreaElement).readOnly).toBe(true)
     expect(screen.getByText('只读')).toBeTruthy()
+  })
+})
+
+describe('files created, renamed or deleted from the tree', () => {
+  async function newFile(name: string) {
+    await fireEvent.click(await screen.findByRole('button', { name: '新建文件' }))
+    const box = await screen.findByRole('dialog')
+    await fireEvent.update(within(box).getByRole('textbox'), name)
+    await fireEvent.click(within(box).getByRole('button', { name: '新建文件' }))
+    await settle()
+    return box
+  }
+
+  it('one asked for while the machine is coming up says it waits, and is made once it is ready', async () => {
+    mount()
+    await settle()
+    await newFile('notes.md')
+    expect(server.files.has('notes.md')).toBe(false)
+    expect(screen.getByText(/1 项文件操作/)).toBeTruthy()
+
+    server.machine = 'ready'
+    await settle(2500)
+    expect(server.files.has('notes.md')).toBe(true)
+    expect(screen.queryByText(/1 项文件操作/)).toBeNull()
+  })
+
+  it('leaving the task before the machine is ready does not drop it', async () => {
+    const view = mount()
+    await settle()
+    await newFile('notes.md')
+    view.unmount()
+
+    server.machine = 'ready'
+    await settle(2500)
+    expect(server.files.has('notes.md')).toBe(true)
+  })
+
+  it('one that found no connection when its turn came is made once the connection is back', async () => {
+    mount()
+    await settle()
+    await newFile('notes.md')
+    server.offline = true
+    server.machine = 'ready'
+    await settle(2500)
+    expect(screen.getByText(/1 项文件操作/)).toBeTruthy()
+
+    server.offline = false
+    window.dispatchEvent(new Event('online'))
+    await settle()
+    expect(server.files.has('notes.md')).toBe(true)
+    expect(screen.queryByText(/1 项文件操作/)).toBeNull()
+  })
+
+  it('one whose turn came after the sign-in ran out is kept', async () => {
+    mount()
+    await settle()
+    await newFile('notes.md')
+    server.signedOut = true
+    server.machine = 'ready'
+    await settle(2500)
+
+    server.signedOut = false
+    window.dispatchEvent(new Event('online'))
+    await settle()
+    expect(server.files.has('notes.md')).toBe(true)
+  })
+
+  it('one refused says why in the dialog it was asked in, which stays open', async () => {
+    server.machine = 'ready'
+    put('notes.md', '')
+    mount()
+    await settle()
+    const box = await newFile('notes.md')
+    expect(within(box).getByRole('alert').textContent).toBe('同名文件已存在')
+    expect((within(box).getByRole('textbox') as HTMLInputElement).value).toBe('notes.md')
   })
 })
 

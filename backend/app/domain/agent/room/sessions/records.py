@@ -52,6 +52,11 @@ class Clock:
                 self.returned = now
 
 
+#: The environment variable a turn hands the teammate's configuration in as
+#: (`gateway_usage`), which a session started with another is restarted for.
+AGENT_CONFIG = "CHEESE_AGENT_CONFIG"
+
+
 @dataclass(frozen=True)
 class Live:
     """A seat's session, as this process started or found it."""

@@ -116,85 +116,92 @@ function failedAt(f: ConnectFailure) {
     @update:model-value="dismiss"
     @primary="primary"
   >
-    <p v-if="error" class="flow__error">{{ error }}</p>
-    <div v-if="stage === 'ask'" class="flow">
-      <p class="flow__body">{{ t('account.connectFlow.askBody') }}</p>
-      <v-select
-        v-model="teamId"
-        autocomplete="off"
-        :items="teams"
-        item-title="name"
-        item-value="id"
-        :label="t('project.connect.teamLabel')"
-        variant="outlined"
-        hide-details
-        class="mt-3"
-      />
-      <p v-if="mac" class="flow__hint">{{ t('account.connectFlow.askMacTools') }}</p>
-    </div>
-
-    <ol v-else-if="stage === 'progress'" class="steps" aria-live="polite">
-      <li v-for="step in steps" :key="step" class="step" :class="`step--${stepState(step)}`">
-        <v-icon v-if="stepState(step) === 'done'" size="20" class="step__icon step__icon--done"
-          >mdi-check-circle</v-icon
-        >
-        <v-progress-circular
-          v-else-if="stepState(step) === 'active'"
-          indeterminate
-          size="18"
-          width="2"
-          color="primary"
-          class="step__icon"
+    <Transition name="m-fade">
+      <p v-if="error" class="flow__error">{{ error }}</p>
+    </Transition>
+    <Transition name="m-reveal">
+      <div v-if="stage === 'ask'" class="flow">
+        <p class="flow__body">{{ t('account.connectFlow.askBody') }}</p>
+        <v-select
+          v-if="teams.length > 1"
+          v-model="teamId"
+          autocomplete="off"
+          :items="teams"
+          item-title="name"
+          item-value="id"
+          :label="t('project.connect.teamLabel')"
+          variant="outlined"
+          hide-details
+          class="mt-3"
         />
-        <v-icon v-else size="20" class="step__icon step__icon--wait">mdi-circle-outline</v-icon>
-        <div class="step__text">
-          <div class="step__line">
-            <span>{{ t(`account.connectFlow.step.${step}`) }}</span>
-            <span v-if="stepState(step) === 'active' && step === 'download' && percent !== null" class="step__pct">
-              {{ percent }}%
-            </span>
+        <p v-if="mac" class="flow__hint">{{ t('account.connectFlow.askMacTools') }}</p>
+      </div>
+
+      <ol v-else-if="stage === 'progress'" class="steps" aria-live="polite">
+        <li v-for="step in steps" :key="step" class="step" :class="`step--${stepState(step)}`">
+          <Transition name="m-swap" mode="out-in">
+            <v-icon v-if="stepState(step) === 'done'" size="20" class="step__icon step__icon--done"
+              >mdi-check-circle</v-icon
+            >
+            <v-progress-circular
+              v-else-if="stepState(step) === 'active'"
+              indeterminate
+              size="18"
+              width="2"
+              color="primary"
+              class="step__icon"
+            />
+            <v-icon v-else size="20" class="step__icon step__icon--wait">mdi-circle-outline</v-icon>
+          </Transition>
+          <div class="step__text">
+            <div class="step__line">
+              <span>{{ t(`account.connectFlow.step.${step}`) }}</span>
+              <span v-if="stepState(step) === 'active' && step === 'download' && percent !== null" class="step__pct">
+                {{ percent }}%
+              </span>
+            </div>
+            <div v-if="stepState(step) === 'active' && HINTS[step]" class="step__hint">{{ t(HINTS[step]!) }}</div>
+            <v-progress-linear
+              v-if="stepState(step) === 'active' && step === 'download' && percent !== null"
+              :model-value="percent"
+              color="primary"
+              rounded
+              height="4"
+            />
           </div>
-          <div v-if="stepState(step) === 'active' && HINTS[step]" class="step__hint">{{ t(HINTS[step]!) }}</div>
+        </li>
+      </ol>
+
+      <div v-else-if="stage === 'failed' && failure" class="flow">
+        <p class="flow__body">{{ failedAt(failure) }}</p>
+        <details v-if="failure.detail" class="flow__details">
+          <summary>{{ t('account.connectFlow.details') }}</summary>
+          <pre>{{ failure.detail }}</pre>
+        </details>
+      </div>
+
+      <div v-else-if="stage === 'done'" class="flow">
+        <p class="flow__hint">{{ t('account.connectFlow.doneHint') }}</p>
+        <p class="flow__body">{{ deviceName }}</p>
+        <div v-if="prefetch?.state === 'fetching'" class="flow__prefetch" aria-live="polite">
+          <p class="flow__hint">
+            {{
+              prefetch.percent === null
+                ? t('account.connectFlow.prefetch.preparing')
+                : t('account.connectFlow.prefetch.fetching', { percent: prefetch.percent })
+            }}
+          </p>
           <v-progress-linear
-            v-if="stepState(step) === 'active' && step === 'download' && percent !== null"
-            :model-value="percent"
+            :model-value="prefetch.percent ?? undefined"
+            :indeterminate="prefetch.percent === null"
             color="primary"
             rounded
-            height="4"
+            height="2"
           />
         </div>
-      </li>
-    </ol>
-
-    <div v-else-if="stage === 'failed' && failure" class="flow">
-      <p class="flow__body">{{ failedAt(failure) }}</p>
-      <details v-if="failure.detail" class="flow__details">
-        <summary>{{ t('account.connectFlow.details') }}</summary>
-        <pre>{{ failure.detail }}</pre>
-      </details>
-    </div>
-
-    <div v-else-if="stage === 'done'" class="flow">
-      <p class="flow__hint">{{ t('account.connectFlow.doneHint') }}</p>
-      <p class="flow__body">{{ deviceName }}</p>
-      <div v-if="prefetch?.state === 'fetching'" class="flow__prefetch" aria-live="polite">
-        <p class="flow__hint">
-          {{
-            prefetch.percent === null
-              ? t('account.connectFlow.prefetch.preparing')
-              : t('account.connectFlow.prefetch.fetching', { percent: prefetch.percent })
-          }}
-        </p>
-        <v-progress-linear
-          :model-value="prefetch.percent ?? undefined"
-          :indeterminate="prefetch.percent === null"
-          color="primary"
-          rounded
-          height="2"
-        />
+        <p v-else-if="prefetch?.state === 'ready'" class="flow__hint">{{ t('account.connectFlow.prefetch.ready') }}</p>
       </div>
-      <p v-else-if="prefetch?.state === 'ready'" class="flow__hint">{{ t('account.connectFlow.prefetch.ready') }}</p>
-    </div>
+    </Transition>
   </AdaptiveDialog>
 </template>
 
@@ -288,6 +295,7 @@ function failedAt(f: ConnectFailure) {
   font-size: 14px;
   line-height: var(--lh-14);
   color: var(--ink);
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 
 .step--wait .step__line {

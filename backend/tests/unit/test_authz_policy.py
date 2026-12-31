@@ -146,14 +146,14 @@ async def test_unverifiable_token_is_refused_as_expired():
     # The incident's shape: treating a rejected credential as "no credential".
     assert _refusal(authenticated=False, token_presented=True) == (
         "auth_expired",
-        "登录状态已失效，请重新登录后再发言",
+        "登录已过期，重新登录后再发言",
     )
 
 
 async def test_tokenless_socket_is_refused():
     assert _refusal(authenticated=False, token_presented=False) == (
         "auth_required",
-        "请先登录再进入频道",
+        "登录后才能进入频道",
     )
 
 

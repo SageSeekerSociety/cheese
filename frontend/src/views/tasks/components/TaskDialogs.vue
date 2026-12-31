@@ -4,10 +4,16 @@
     :model-value="verifyInfoDialogOpen"
     :title="startsDirectly ? t('tasks.verifyDialog.titleStart') : t('tasks.verifyDialog.titleApply')"
     :primary-label="startsDirectly ? t('tasks.verifyDialog.confirmStart') : t('tasks.verifyDialog.confirmApply')"
+    :primary-loading="joinBusy"
+    :primary-disabled="joinBusy"
+    :close-disabled="joinBusy"
     persistent
     @update:model-value="handleCloseVerify"
     @primary="submitVerifyForm"
   >
+    <p v-if="teamName" class="text-body-1 mb-2" data-user-content>
+      {{ t('tasks.verifyDialog.asTeam', { name: teamName }) }}
+    </p>
     <div class="text-body-1 mb-4">
       <template v-if="taskData?.requireRealName">
         {{ t('tasks.verifyDialog.introRealName') }}
@@ -113,6 +119,7 @@
       data-role="verify-info-form"
       :require-real-name="taskData?.requireRealName ?? false"
       :ask-reason="!startsDirectly"
+      :account-email="AccountService.user?.email"
       @submit="handleSubmitVerify"
     />
     <div class="privacy-consent">
@@ -157,6 +164,7 @@
          pack, the composed guidance (and which layer it came from), and the
          materials that will be carried. This is the page to see before deciding. -->
     <TaskInheritance :inheritance="inheritance" :loading="inheritanceLoading" />
+    <p v-if="joinError" role="alert" class="t-body c-danger join-error">{{ joinError }}</p>
   </AdaptiveDialog>
 
   <!-- Starting an approved application: this makes the project, so the mentors are asked here. -->
@@ -164,12 +172,16 @@
     :model-value="startDialogOpen"
     :title="t('tasks.verifyDialog.titleStart')"
     :primary-label="t('tasks.verifyDialog.confirmStart')"
+    :primary-loading="joinBusy"
+    :primary-disabled="joinBusy"
+    :close-disabled="joinBusy"
     @update:model-value="startDialogOpen = $event"
     @primary="confirmStart"
   >
     <p class="text-body-1 mb-4">{{ t('tasks.verifyDialog.startIntro') }}</p>
     <TaskMentorNotice v-if="taskData?.mentors?.length" :names="mentorNames" class="mb-4" />
     <TaskInheritance :inheritance="inheritance" :loading="inheritanceLoading" />
+    <p v-if="joinError" role="alert" class="t-body c-danger join-error">{{ joinError }}</p>
   </AdaptiveDialog>
 
   <!-- 隐私声明对话框 -->
@@ -244,6 +256,7 @@ import BaseButton from '@/components/base/BaseButton.vue'
 import AdaptiveDialog from '@/components/common/AdaptiveDialog.vue'
 import TaskMentorNotice from '@/components/tasks/TaskMentorNotice.vue'
 import { userName } from '@/lib/agentNames'
+import AccountService from '@/services/account'
 
 const { t } = useI18n()
 
@@ -296,6 +309,13 @@ const said = computed(() =>
 )
 
 const mentorNames = computed(() => (props.taskData?.mentors ?? []).map((m) => userName(m) || m.handle).join('、'))
+/** 以哪个团队参与：只有一个能选时直接到确认这一步，这里写明是哪个。 */
+const teamId = ref<number | null>(null)
+const teamName = computed(() =>
+  props.taskData?.submitterType === 'TEAM'
+    ? props.availableTeams.find(({ team }) => team.id === teamId.value)?.team.name
+    : undefined
+)
 const verifyInfoDialogOpen = ref(false)
 const startDialogOpen = ref(false)
 const privacyDialogOpen = ref(false)
@@ -303,6 +323,9 @@ const teamSelectionDialogOpen = ref(false)
 const leaveTeamDialogOpen = ref(false)
 const privacyAgreed = ref(false)
 const fromSubmit = ref(false)
+/** 领取、申请、开始做的请求在路上；没成时的原因。成了由发请求的一方关框（`useTaskParticipation`）。 */
+const joinBusy = ref(false)
+const joinError = ref('')
 
 // 组件引用
 const verifyInfoFormRef = ref<InstanceType<typeof VerifyInfoFormComponent> | null>(null)
@@ -311,10 +334,21 @@ const verifyInfoFormRef = ref<InstanceType<typeof VerifyInfoFormComponent> | nul
 onMounted(() => {
   events.on('verify-dialog-open', (value) => {
     verifyInfoDialogOpen.value = value
+    if (value) joinError.value = ''
+  })
+
+  events.on('select-team', (id) => {
+    teamId.value = id
   })
 
   events.on('start-dialog-open', (value) => {
     startDialogOpen.value = value
+    if (value) joinError.value = ''
+  })
+
+  events.on('join-state', ({ busy, error }) => {
+    joinBusy.value = busy
+    joinError.value = error
   })
 
   events.on('privacy-dialog-open', (value) => {
@@ -354,10 +388,8 @@ const privacyAgreedProxy = computed({
 
 // 提交表单
 const submitVerifyForm = async () => {
-  console.log('提交表单', props.taskData?.requireRealName, privacyAgreedProxy.value)
   // 如果需要实名并且没有同意隐私协议，先弹出隐私协议
   if (props.taskData?.requireRealName && !privacyAgreedProxy.value) {
-    console.log('需要先同意隐私协议')
     events.emit('show-privacy', undefined)
     events.emit('set-from-submit', true)
     fromSubmit.value = true
@@ -366,22 +398,21 @@ const submitVerifyForm = async () => {
 
   // 已同意隐私协议或不需要实名，直接提交
   if (verifyInfoFormRef.value) {
-    console.log('提交表单', verifyInfoFormRef.value)
     verifyInfoFormRef.value.submit()
   } else {
     console.error('找不到有效的表单引用')
   }
 }
 
-// 处理表单提交
+// 处理表单提交：框等请求回来，成了由那一边关，没成留着、写上原因。
 const handleSubmitVerify = (data: any) => {
+  if (joinBusy.value) return
   events.emit('submit-verify', data)
-  verifyInfoDialogOpen.value = false
 }
 
-// 开始做：确认框里列出了导师，按下「开始做」就是同意他们加入项目。
+// 开始做：确认框里列出了导师，按下「开始做」就是同意他们加入项目。框同样等请求回来。
 const confirmStart = () => {
-  startDialogOpen.value = false
+  if (joinBusy.value) return
   events.emit('start-confirmed', undefined)
 }
 
@@ -473,5 +504,9 @@ const directShowPrivacy = () => {
 
 .cursor-pointer {
   cursor: pointer;
+}
+
+.join-error {
+  margin: 12px 0 0;
 }
 </style>

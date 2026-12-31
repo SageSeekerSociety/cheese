@@ -105,46 +105,48 @@ const emit = defineEmits<{
       </BaseButton>
     </template>
 
-    <div v-if="props.loading" class="py-8 text-center" role="status" :aria-label="t('work.library.loading')">
-      <v-progress-circular indeterminate size="28" color="primary" />
-    </div>
-    <BaseLoadError
-      v-else-if="props.loadError"
-      class="ma-4"
-      :title="t('work.library.projectFiles.loadError')"
-      :error="props.loadError"
-      @retry="emit('retry')"
-    />
-    <ProjectFilesEditor
-      v-else-if="props.wide"
-      :files="props.files"
-      :open="props.open"
-      :viewing="props.viewing"
-      :change="props.change"
-      :read="props.read"
-      @select="(path: string) => emit('select', path)"
-      @close="(path: string) => emit('close', path)"
-      @file-history="props.viewing && emit('show-history', props.viewing.path)"
-      @download="emit('download')"
-      @open-task="(id: string) => emit('open-task', id)"
-    />
-    <ProjectFilesBrowser
-      v-else
-      :query="props.query"
-      :files="props.files"
-      :collapsed-dirs="props.collapsedDirs"
-      :viewing="props.viewing"
-      :change="props.change"
-      :read="props.read"
-      :wide="props.wide"
-      @update:query="(v: string) => emit('update:query', v)"
-      @select="(path: string) => emit('select', path)"
-      @toggle-dir="(path: string) => emit('toggle-dir', path)"
-      @file-history="props.viewing && emit('show-history', props.viewing.path)"
-      @download="emit('download')"
-      @open-task="(id: string) => emit('open-task', id)"
-      @new-task="emit('new-task')"
-    />
+    <Transition name="m-reveal">
+      <div v-if="props.loading" class="py-8 text-center" role="status" :aria-label="t('work.library.loading')">
+        <v-progress-circular indeterminate size="28" color="primary" />
+      </div>
+      <BaseLoadError
+        v-else-if="props.loadError"
+        class="ma-4"
+        :title="t('work.library.projectFiles.loadError')"
+        :error="props.loadError"
+        @retry="emit('retry')"
+      />
+      <ProjectFilesEditor
+        v-else-if="props.wide"
+        :files="props.files"
+        :open="props.open"
+        :viewing="props.viewing"
+        :change="props.change"
+        :read="props.read"
+        @select="(path: string) => emit('select', path)"
+        @close="(path: string) => emit('close', path)"
+        @file-history="props.viewing && emit('show-history', props.viewing.path)"
+        @download="emit('download')"
+        @open-task="(id: string) => emit('open-task', id)"
+      />
+      <ProjectFilesBrowser
+        v-else
+        :query="props.query"
+        :files="props.files"
+        :collapsed-dirs="props.collapsedDirs"
+        :viewing="props.viewing"
+        :change="props.change"
+        :read="props.read"
+        :wide="props.wide"
+        @update:query="(v: string) => emit('update:query', v)"
+        @select="(path: string) => emit('select', path)"
+        @toggle-dir="(path: string) => emit('toggle-dir', path)"
+        @file-history="props.viewing && emit('show-history', props.viewing.path)"
+        @download="emit('download')"
+        @open-task="(id: string) => emit('open-task', id)"
+        @new-task="emit('new-task')"
+      />
+    </Transition>
 
     <ProjectChangesDialog
       :open="props.historyOpen"

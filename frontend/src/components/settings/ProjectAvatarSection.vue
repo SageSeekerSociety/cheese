@@ -15,6 +15,8 @@ import {
   projectInitials,
 } from '@/utils/projectAvatar'
 
+import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+
 import BaseButton from '@/components/base/BaseButton.vue'
 import ProjectAvatar from '@/components/common/ProjectAvatar.vue'
 import { t } from '@/i18n'
@@ -64,6 +66,11 @@ const emojiError = computed(() =>
   emojiDraft.value.trim() && !emojiOk.value ? t('work.projectSettings.avatar.emojiInvalid') : ''
 )
 const textError = computed(() => (textOk.value ? '' : t('work.projectSettings.avatar.textInvalid')))
+
+const stored = (kind: ProjectAvatarKind) => (current.value.kind === kind ? current.value.glyph ?? '' : '')
+useUnsavedChanges(
+  () => !props.readonly && (emojiDraft.value.trim() !== stored('emoji') || textDraft.value.trim() !== stored('text'))
+)
 
 /** 格子预览：正在打的表情或文字合规就先画出来，否则画存着的那个。 */
 const preview = computed<ProjectAvatarSpec>(() => {
@@ -141,7 +148,7 @@ function onFile(event: Event) {
         >
           <button
             type="button"
-            class="pav__opt pav__opt--letters"
+            class="pav__opt pav__opt--letters pressable pressable--icon"
             :aria-pressed="current.kind === null"
             :aria-label="t('work.projectSettings.avatar.default')"
             :title="t('work.projectSettings.avatar.default')"
@@ -155,7 +162,7 @@ function onFile(event: Event) {
             v-for="(iconClass, icon) in PROJECT_ICONS"
             :key="icon"
             type="button"
-            class="pav__opt"
+            class="pav__opt pressable pressable--icon"
             :aria-pressed="current.kind === 'icon' && current.glyph === icon"
             :aria-label="icon"
             :title="icon"
@@ -254,7 +261,7 @@ function onFile(event: Event) {
             v-for="(s, i) in swatches"
             :key="String(s.hue)"
             type="button"
-            class="pav__swatch"
+            class="pav__swatch pressable pressable--icon"
             :style="{ backgroundColor: s.color }"
             :aria-pressed="s.hue === hue"
             :aria-label="
@@ -309,7 +316,6 @@ function onFile(event: Event) {
   border: 1px solid var(--line-2);
   color: var(--text);
   background: var(--surface);
-  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 .pav__opt--letters {
   font-weight: 600;

@@ -227,7 +227,6 @@ import { useWorkspaceLayout } from '@/composables/useWorkspaceLayout'
 
 import { type AppVersion, getAppVersion } from '@/api'
 import { defineCommands } from '@/commands'
-import { copyLink } from '@/commands/copy'
 import ConsentGate from '@/components/account/ConsentGate.vue'
 import AppShortcutSheet from '@/components/common/AppShortcutSheet.vue'
 import MyApp from '@/components/common/MyApp.vue'
@@ -253,8 +252,11 @@ import { providePagePanels } from '@/layouts/pagePanels'
 import { routeIds } from '@/lib/addresses'
 import { firstPaintDone } from '@/lib/afterFirstPaint'
 import { rememberRailCount } from '@/lib/bootShape'
+import { copyLink } from '@/lib/copy'
 import { desktopBadge, inDesktopApp } from '@/lib/desktopApp'
 import { landBootSplash } from '@/lib/desktopSplash'
+import { noteFeedbackOrigin } from '@/lib/feedbackEnvironment'
+import { identityChanges } from '@/lib/identity'
 import { pageMotion } from '@/lib/pageMotion'
 import {
   applyProjectOrder,
@@ -279,7 +281,7 @@ const router = useRouter()
 const appTheme = useAppTheme()
 const workspace = useWorkspaceStore()
 
-// 手机上换页的那一下（桌面上没有）：新页从右边（往里走一层）或左边（退回一层）
+// 换页的那一下（桌面上只有快一档的淡入，见下面的 mdAndUp）。手机上：新页从右边（往里走一层）或左边（退回一层）
 // 挪进来 24px 并淡入，平级切换（底栏换格）只淡入。方向由 lib/pageMotion 按路由声明的
 // 上一层（backTo）算，不按浏览器历史。
 //
@@ -292,9 +294,16 @@ const workspaceLayout = useWorkspaceLayout()
 const contentRef = ref<HTMLElement | null>(null)
 const MOTION_CLASSES = ['page-enter--forward', 'page-enter--back', 'page-enter--fade']
 const stopPageMotion = router.afterEach((to, from, failure) => {
-  if (failure || display.mdAndUp.value) return
-  const motion = pageMotion(to, from, router, workspaceLayout.value === 'split')
+  if (failure) return
+  noteFeedbackOrigin(from.name)
+  let motion = pageMotion(to, from, router, workspaceLayout.value === 'split')
   if (!motion) return
+  if (display.mdAndUp.value) {
+    // 桌面上侧栏一直在，换的只是右边这一块：不分里外层，只淡入。话题之间已经由
+    // lib/viewTransition 交叉淡化，不叠第二层。
+    if (to.name === 'workspace-topic' && from.name === 'workspace-topic') return
+    motion = 'fade'
+  }
   // 等新页画进 DOM（同一个微任务里、浏览器上屏之前）再起步，第一帧就是它的起点。
   void nextTick(() => {
     const el = contentRef.value
@@ -320,7 +329,14 @@ function endPageMotion(event: AnimationEvent) {
 // 名字来自各自组件里的 defineOptions({ name })。保活的页面离开时组件还在，它的查询
 // 把 `enabled` 绑到页面在不在屏幕上（composables/usePageActive）：离开时不跟着别处的
 // 失效重读，回来时过期了的再读一次。
-const keptAlivePages = ['ProjectDocsView', 'ProfileView']
+const KEPT_ALIVE = ['ProjectDocsView', 'ProfileView', 'InboxView']
+const keptAlivePages = ref(KEPT_ALIVE)
+// 换了人登录（含退出）：留着的页面里是上一个人的东西，清空名单让它们卸载，再从头留。
+watch(identityChanges, async () => {
+  keptAlivePages.value = []
+  await nextTick()
+  keptAlivePages.value = KEPT_ALIVE
+})
 
 // 确认身份的弹窗第一次被要用时才加载：大多数会话从不需要它
 const SudoDialog = defineAsyncComponent(() => import('@/components/account/SudoDialog.vue'))
@@ -383,7 +399,7 @@ const outletRef = outletRefs(outlets)
 // 有自己标题栏的那几块（`titled`）：标题栏里页面那一段的落点。
 const headOutletRef = outletRefs(pageHost.headOutlets)
 /** 布局区记住摆法用的版本：格子的种类或默认摆法变了就加一，旧的摆法不再读。 */
-const AREA_VERSION = 6
+const AREA_VERSION = 7
 const pageClaim = computed(() => pageHost.claim.value?.spec ?? null)
 const areaKey = computed(() => `cheesex.area.${pageClaim.value?.key ?? 'page'}`)
 const areaPanels = computed<LayoutPanel[]>(() => [
@@ -719,13 +735,13 @@ onBeforeUnmount(
   padding-bottom: calc(var(--v-layout-bottom, 0px) + env(safe-area-inset-bottom, 0px));
 }
 .page-enter--forward {
-  animation: page-enter-forward var(--dur-base) var(--ease-standard) backwards;
+  animation: page-enter-forward var(--dur-base) var(--ease-out) backwards;
 }
 .page-enter--back {
-  animation: page-enter-back var(--dur-base) var(--ease-standard) backwards;
+  animation: page-enter-back var(--dur-base) var(--ease-out) backwards;
 }
 .page-enter--fade {
-  animation: page-enter-fade var(--dur-base) var(--ease-standard) backwards;
+  animation: page-enter-fade var(--dur-quick) var(--ease-out) backwards;
 }
 @keyframes page-enter-forward {
   from {
@@ -776,12 +792,13 @@ onBeforeUnmount(
   background: var(--raised);
   border: 1px solid var(--line);
   border-radius: var(--radius-pill);
-  box-shadow: var(--shadow-2);
   transform: translateY(-160%);
   transition: transform var(--dur-quick) var(--ease-out);
 }
 .skip-link:focus,
 .skip-link:focus-visible {
+  /* 投影只在露出来时画：平时它藏在窗口上缘外面，投影会漏进顶栏左角。 */
+  box-shadow: var(--shadow-2);
   transform: none;
 }
 

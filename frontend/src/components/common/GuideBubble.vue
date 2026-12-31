@@ -20,6 +20,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useEventListener } from '@vueuse/core'
 
+import { useFadeOutOnUnmount } from '@/components/motion/tokenAnimation'
 import { t } from '@/i18n'
 
 const props = withDefaults(
@@ -40,6 +41,10 @@ const props = withDefaults(
 )
 const emit = defineEmits<{ back: []; next: []; skip: []; dismiss: [] }>()
 
+// 导览走完、人离开这一页：整块随组件一起卸载，也要淡出。
+const root = ref<HTMLElement | null>(null)
+useFadeOutOnUnmount(() => root.value)
+
 const RING_PAD = 6
 const BUBBLE_GAP = 10
 const BUBBLE_W = 280
@@ -50,6 +55,8 @@ const BELOW_CUT = 0.55
 const EDGE = 12
 /** 在整个窗口里找空地时，每隔这么多像素试一个位置。 */
 const GRID = 16
+/** 页面一直在动（滚动、展开）时，隔这么久才重新看一遍小窗压没压到东西。 */
+const SCAN_MS = 100
 /** 人会去点、会去输入的控件。 */
 const CONTROLS =
   'button, a[href], input:not([type="hidden"]), textarea, select, [contenteditable="true"], [role="button"], [role="option"], [role="menuitem"]'
@@ -86,6 +93,8 @@ let placedFor: DOMRectReadOnly | null = null
 const dragged = ref<{ left: number; top: number } | null>(null)
 let dragFrom: { x: number; y: number; left: number; top: number; pointerId: number } | null = null
 let bubbleNode: HTMLElement | null = null
+/** 上一次看压没压到东西是什么时候；0 是这一站还没看过。 */
+let scannedAt = 0
 let bubbleH = BUBBLE_H
 function holdBubble(el: unknown) {
   bubbleNode = el instanceof HTMLElement ? el : null
@@ -180,6 +189,10 @@ function measure(): boolean {
     parked.value = false
     return animating()
   }
+  // 圈每一帧跟着目标走；小窗压没压到东西要把整页的字和控件量一遍，长频道里一趟就占掉
+  // 半帧，滚动时每帧都量会掉帧。没到时候就下一帧再来，停下来之后总会量到最后那个样子。
+  if (scannedAt && performance.now() - scannedAt < SCAN_MS) return true
+  scannedAt = performance.now()
   const obstacles = collectObstacles(rect)
   const moving = animating()
   const here = spot.value
@@ -203,6 +216,7 @@ function measure(): boolean {
   }
   // 小窗还没画出来过：高度是估的，先藏着画一帧，量到真高度再落一次位。
   parked.value = !bubbleNode
+  if (!bubbleNode) scannedAt = 0
   return !bubbleNode
 }
 
@@ -366,6 +380,7 @@ watch(
   () => {
     spot.value = null
     placedFor = null
+    scannedAt = 0
     if (measure()) measureSoon()
   },
   { immediate: true }
@@ -419,48 +434,52 @@ const last = computed(() => !!props.total && props.step === props.total)
   <!-- 挂到 <body> 上：换页时内容区演一个带 transform 的动画，fixed 的定位基准会被
        祖先的 transform 换掉，留在原地的话小窗会跟着横着挪一下。 -->
   <Teleport to="body">
-    <section v-if="box && ringStyle" :key="title" class="gb" :aria-label="t('welcome.tour.aria')">
-      <div v-if="ring" class="gb__ring" :style="ringStyle" aria-hidden="true" />
-      <div
-        v-if="bubbleStyle"
-        :ref="holdBubble"
-        class="gb__bubble"
-        :class="{ 'gb__bubble--parked': parked }"
-        :style="bubbleStyle"
-        role="dialog"
-        :aria-label="title"
-      >
+    <Transition name="m-fade" appear>
+      <section v-if="box && ringStyle" ref="root" :key="title" class="gb" :aria-label="t('welcome.tour.aria')">
+        <div v-if="ring" class="gb__ring" :style="ringStyle" aria-hidden="true" />
         <div
-          class="gb__head"
-          :title="t('welcome.tour.dragHint')"
-          @pointerdown="startDrag"
-          @pointermove="moveDrag"
-          @pointerup="endDrag"
-          @pointercancel="endDrag"
+          v-if="bubbleStyle"
+          :ref="holdBubble"
+          class="gb__bubble"
+          :class="{ 'gb__bubble--parked': parked }"
+          :style="bubbleStyle"
+          role="dialog"
+          :aria-label="title"
         >
-          <span class="t-title">{{ title }}</span>
-          <span v-if="total" class="t-meta">{{ step }}/{{ total }}</span>
-        </div>
-        <p class="gb__text">{{ text }}</p>
-        <div class="gb__foot">
-          <template v-if="total">
-            <button type="button" class="gb__quiet" @click="emit('skip')">{{ t('welcome.tour.skip') }}</button>
-            <span class="gb__go">
-              <button v-if="(step ?? 1) > 1" type="button" class="gb__quiet" @click="emit('back')">
-                {{ t('welcome.tour.back') }}
+          <div
+            class="gb__head"
+            :title="t('welcome.tour.dragHint')"
+            @pointerdown="startDrag"
+            @pointermove="moveDrag"
+            @pointerup="endDrag"
+            @pointercancel="endDrag"
+          >
+            <span class="t-title">{{ title }}</span>
+            <span v-if="total" class="t-meta">{{ step }}/{{ total }}</span>
+          </div>
+          <p class="gb__text">{{ text }}</p>
+          <div class="gb__foot">
+            <template v-if="total">
+              <button type="button" class="gb__quiet pressable" @click="emit('skip')">
+                {{ t('welcome.tour.skip') }}
               </button>
-              <button v-if="canNext" type="button" class="gb__primary" @click="emit('next')">
-                {{ last ? t('welcome.tour.done') : t('welcome.tour.next') }}
-              </button>
-              <span v-else class="gb__auto">{{ t('welcome.tour.auto') }}</span>
-            </span>
-          </template>
-          <button v-else type="button" class="gb__primary gb__end" @click="emit('dismiss')">
-            {{ t('welcome.tour.gotIt') }}
-          </button>
+              <span class="gb__go">
+                <button v-if="(step ?? 1) > 1" type="button" class="gb__quiet pressable" @click="emit('back')">
+                  {{ t('welcome.tour.back') }}
+                </button>
+                <button v-if="canNext" type="button" class="gb__primary pressable" @click="emit('next')">
+                  {{ last ? t('welcome.tour.done') : t('welcome.tour.next') }}
+                </button>
+                <span v-else class="gb__auto">{{ t('welcome.tour.auto') }}</span>
+              </span>
+            </template>
+            <button v-else type="button" class="gb__primary gb__end pressable" @click="emit('dismiss')">
+              {{ t('welcome.tour.gotIt') }}
+            </button>
+          </div>
         </div>
-      </div>
-    </section>
+      </section>
+    </Transition>
   </Teleport>
 </template>
 
@@ -479,7 +498,6 @@ const last = computed(() => !!props.total && props.step === props.total)
   box-shadow:
     0 0 0 2px var(--accent),
     0 0 0 8px color-mix(in srgb, var(--accent) 18%, transparent);
-  animation: gb-in var(--dur-base) var(--ease-out);
 }
 .gb__bubble {
   position: fixed;
@@ -494,7 +512,11 @@ const last = computed(() => !!props.total && props.step === props.total)
   display: flex;
   flex-direction: column;
   gap: 6px;
-  animation: gb-in var(--dur-base) var(--ease-out);
+}
+/* 正在退场的上一站不接点击：它可能盖着下一站的按钮。 */
+.m-fade-leave-active .gb__bubble,
+.gb[inert] .gb__bubble {
+  pointer-events: none;
 }
 .gb__bubble--parked {
   visibility: hidden;
@@ -556,13 +578,5 @@ const last = computed(() => !!props.total && props.step === props.total)
 }
 .gb__end {
   margin-left: auto;
-}
-@keyframes gb-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
 }
 </style>

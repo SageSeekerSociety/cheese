@@ -20,7 +20,7 @@
     "markRead": "Mark as read",
     "answerLabel": "Write your decision",
     "answer": "Reply",
-    "actionFailed": "Something went wrong",
+    "actionFailed": "Couldn't process it. Try again later",
     "markAllRead": "Mark all as read",
     "invite": {
       "project": "{person} invited you to a project",
@@ -30,7 +30,13 @@
       "accept": "Accept",
       "approve": "Approve",
       "decline": "Decline",
-      "transfer": "{person} is transferring a project to you"
+      "transfer": "{person} is transferring a project to you",
+      "declineTitle": "Decline to join “{place}”?",
+      "declineBody": "To join later, you'll need a new invitation",
+      "declineTransferTitle": "Decline to take over “{place}”?",
+      "declineTransferBody": "To take it over later, it has to be transferred to you again",
+      "rejectTitle": "Turn down {person} for “{place}”?",
+      "rejectBody": "To join later, {person} will have to ask again"
     },
     "role": {
       "MEMBER": "member",
@@ -44,6 +50,8 @@
       "once": "Once allowed, this command is not asked about again; you are asked again if it changes",
       "allow": "Allow",
       "refuse": "Don't allow",
+      "refuseTitle": "Don't allow {server} to run on “{device}”?",
+      "refuseBody": "This command won't run, and you won't be asked about it again",
       "added": "Added by {name} in project settings"
     },
     "task": {
@@ -83,6 +91,7 @@
     "teamLibrary": "Library",
     "teamSettings": "Settings",
     "teamModels": "Models",
+    "teamFeishu": "Feishu app",
     "spaceReview": {
       "PENDING": "In review",
       "REJECTED": "Rejected"

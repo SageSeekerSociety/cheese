@@ -198,6 +198,12 @@ class FeedbackService:
     async def chosen_avatars(self, handles: Iterable[str]) -> dict[str, int]:
         return await reads.chosen_avatars(self, handles=handles)
 
+    async def names(self, handles: Iterable[str | None]) -> dict[str, str]:
+        return await reads.names(self, handles=handles)
+
+    async def card_names(self, rows: Iterable[Feedback]) -> dict[str, str]:
+        return await reads.card_names(self, rows=rows)
+
     async def thread_page(
         self,
         feedback_id: uuid.UUID,
@@ -233,6 +239,7 @@ class FeedbackService:
         handle: str | None,
         is_admin: bool,
         avatars: Mapping[str, int] | None = None,
+        names: Mapping[str, str] | None = None,
         reply_counts: Mapping[uuid.UUID, int] | None = None,
         reply_cursors: Mapping[uuid.UUID, str] | None = None,
     ) -> list[CommentOut]:
@@ -242,6 +249,7 @@ class FeedbackService:
             handle=handle,
             is_admin=is_admin,
             avatars=avatars,
+            names=names,
             reply_counts=reply_counts,
             reply_cursors=reply_cursors,
         )

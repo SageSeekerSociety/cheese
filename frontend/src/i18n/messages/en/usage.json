@@ -78,6 +78,10 @@
     "choosePlan": "Choose the agreed plan",
     "approve": "Confirm and activate",
     "decline": "Decline",
+    "declinePlanTitle": "Decline the Team plan request from “{team}”?",
+    "declineTopupTitle": "Decline the top-up request from “{team}”?",
+    "declineBody": "To have it reviewed again, they'll need to send a new request",
+    "handleFailed": "Couldn't handle the request",
     "reward": "Accept and award 100 credits",
     "rewarded": "Awarded {n} feedback credits",
     "rewardHint": "Credits go to the submitter's personal balance, once per report."

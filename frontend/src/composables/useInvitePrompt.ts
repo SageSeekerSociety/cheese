@@ -12,8 +12,8 @@ import type { MyInvites } from '@/types/invites'
 import { computed, ref, watch } from 'vue'
 
 import { getMyInvites, inviteSignupLink } from '@/api/invites'
-import { copyLink } from '@/commands/copy'
 import { storageGet, storageSet } from '@/lib/browserStorage'
+import { copyLink } from '@/lib/copy'
 import { myHandle } from '@/me'
 
 const key = (handle: string) => `cheese.invitePrompt.${handle}`

@@ -37,7 +37,7 @@ function mount(path: string | null, suppressed = false) {
 it('右栏开着一份文件：写明芝士会看到哪一份；点一下就不带，再点带回来', async () => {
   const ui = mount('output/招募方案.docx')
   const chip = ui.getByTestId('composer-viewing')
-  expect(chip.textContent).toContain('芝士会看到：你在看 招募方案.docx')
+  expect(chip.textContent).toContain('AI 队友会看到：你在看 招募方案.docx')
   expect(chip.getAttribute('aria-pressed')).toBe('true')
   await fireEvent.click(chip)
   expect(chip.textContent).toContain('不带你在看的文件')

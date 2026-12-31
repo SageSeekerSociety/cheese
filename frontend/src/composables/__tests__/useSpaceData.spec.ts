@@ -146,10 +146,11 @@ describe('fetchSpace', () => {
     await pending
   })
 
-  it('取不到就报一句话，不往外抛 —— 调用方是页面，不是能处理这个错的地方', async () => {
-    spaceDetail.mockRejectedValue(new Error('500'))
+  it('取不到就报一句话，不往外抛，把那个错交回给页面画', async () => {
+    const down = new Error('500')
+    spaceDetail.mockRejectedValue(down)
 
-    await expect(data().fetchSpace(SPACE_ID)).resolves.toBeUndefined()
+    await expect(data().fetchSpace(SPACE_ID)).resolves.toBe(down)
     expect(toast.error).toHaveBeenCalledWith('获取空间信息失败')
   })
 })
@@ -161,13 +162,15 @@ describe('fetchCategories', () => {
     expect(listCategories).not.toHaveBeenCalled()
   })
 
-  it('默认只列没归档的；要归档的一起列是调用方说了算', async () => {
+  // 侧栏和分类管理页共用这一份名单，两边几乎同时各读一次：谁后到都不能把归档的那几个抹掉，
+  // 抹掉了管理页上就没处恢复。
+  it('归档的分类也在名单里', async () => {
+    listCategories.mockImplementation(async (_id: number, { includeArchived }: { includeArchived: boolean }) => ({
+      categories: [category(1), ...(includeArchived ? [{ ...category(2), archivedAt: 1 }] : [])],
+    }))
     await data().fetchSpace(SPACE_ID)
     await data().fetchCategories()
-    expect(listCategories).toHaveBeenLastCalledWith(SPACE_ID, { includeArchived: false })
 
-    await data().fetchCategories(true)
-    expect(listCategories).toHaveBeenLastCalledWith(SPACE_ID, { includeArchived: true })
     expect(state().categories.map((c) => c.id)).toEqual([1, 2])
   })
 
@@ -261,6 +264,35 @@ describe('分类的增删改', () => {
     expect(unarchiveCategory).toHaveBeenCalledWith(SPACE_ID, 9)
 
     expect(listCategories).toHaveBeenCalledTimes(4)
+  })
+
+  it('「撤销」放回原来那个空间，哪怕人已经去了另一个', async () => {
+    const topics = [
+      { id: 1, name: '树' },
+      { id: 2, name: '图' },
+    ]
+    state().setSpace(space(SPACE_ID, { classificationTopics: topics }) as never)
+    let kept = topics
+    const stored = async (id: number) => ({ space: space(id, { classificationTopics: kept }) })
+    spaceDetail.mockImplementation(stored)
+    spaceUpdate.mockImplementation(async (id: number, body: { classificationTopics: number[] }) => {
+      kept = topics.filter((topic) => body.classificationTopics.includes(topic.id))
+      return stored(id)
+    })
+    const putBack = await data().deleteClassificationTopic(2)
+    await data().deleteClassificationTopic(1)
+    await data().archiveCategory(8)
+    const undo = vi.mocked(toast.success).mock.lastCall![1]!.action as { onClick: () => void }
+
+    state().setCurrentSpaceId(99)
+    state().setSpace(space(99) as never)
+    await putBack()
+    undo.onClick()
+
+    // 只放回撤销的这一个，后来移除的那个不跟着回来。
+    expect(spaceUpdate).toHaveBeenLastCalledWith(SPACE_ID, { classificationTopics: [2] })
+    expect(unarchiveCategory).toHaveBeenLastCalledWith(SPACE_ID, 8)
+    expect(state().currentSpace?.id).toBe(99)
   })
 
   it('写失败往外抛：页面要拿这个错决定弹窗关不关', async () => {
@@ -387,10 +419,29 @@ describe('分类标签', () => {
     expect(spaceUpdate).toHaveBeenLastCalledWith(SPACE_ID, { classificationTopics: [2, 3, 4, 5] })
   })
 
-  it('这几条失败了不往外抛 —— 页面上那两处点完本来就是自己弹一句话', async () => {
+  it('改标签失败了说一句，并往外抛：页面不能接着说「添加成功」', async () => {
     spaceUpdate.mockRejectedValue(new Error('403'))
 
-    await expect(data().addClassificationTopics([4])).resolves.toBeUndefined()
+    await expect(data().addClassificationTopics([4])).rejects.toThrow('403')
     expect(toast.error).toHaveBeenCalledWith('更新分类标签失败')
+  })
+})
+
+describe('归档分类', () => {
+  it('归档之后还列得到它，提示里的「撤销」把它恢复回来', async () => {
+    await data().fetchSpace(SPACE_ID)
+    listCategories.mockImplementation(async (_id: number, { includeArchived }: { includeArchived: boolean }) => ({
+      categories: [category(1), ...(includeArchived ? [{ ...category(2), archivedAt: 1 }] : [])],
+    }))
+
+    await data().archiveCategory(2)
+    expect(state().categories.map(({ id }) => id)).toEqual([1, 2])
+
+    const [, options] = vi.mocked(toast.success).mock.lastCall as unknown as [
+      string,
+      { action: { onClick: () => void } },
+    ]
+    options.action.onClick()
+    await vi.waitFor(() => expect(unarchiveCategory).toHaveBeenCalledWith(SPACE_ID, 2))
   })
 })

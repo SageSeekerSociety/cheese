@@ -44,3 +44,21 @@ it('a save for the previous project cannot replace the new project budget', asyn
   expect(state.budget.value?.credits_limit).toBe(20)
   expect(state.saving.value).toBe(false)
 })
+
+it('says the budget was saved', async () => {
+  calls.get.mockResolvedValue({ credits_limit: 10 })
+  calls.save.mockResolvedValue({ credits_limit: 50 })
+  let state!: ReturnType<typeof useProjectCreditBudget>
+  render(
+    defineComponent({
+      setup() {
+        state = useProjectCreditBudget(() => 'first')
+        return () => h('div')
+      },
+    })
+  )
+  await vi.waitFor(() => expect(state.budget.value).not.toBeNull())
+  await state.save({ credits_limit: 50 })
+  expect(state.saved.value).toBe(true)
+  expect(state.budget.value?.credits_limit).toBe(50)
+})

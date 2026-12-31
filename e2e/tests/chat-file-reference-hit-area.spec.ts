@@ -440,7 +440,7 @@ test("180px desktop pane preserves author clicks and keeps actions above the mes
   await page.locator("main").evaluate((el) => {
     el.style.width = "460px";
   });
-  await expect(page.locator(".hover-bar__more")).toBeHidden();
+  await expect(page.locator(".hover-bar__more")).toBeVisible();
   await expect(
     page
       .locator(".hover-bar")
@@ -618,7 +618,6 @@ test("compact menu returns visible focus and preserves it when the pane grows", 
   await expect(more).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(more).not.toBeFocused();
-  await expect(more).toBeHidden();
 });
 
 // Removing the CSS resize recovery must fail this owner: a focused wide Reply
@@ -753,7 +752,6 @@ test("focused message actions survive both directions of desktop pane resize", a
   await page.keyboard.press("Escape");
   await page.keyboard.press("Tab");
   await expect(more).not.toBeFocused();
-  await expect(more).toBeHidden();
 });
 
 test("pane resize recovery leaves external focus and unmounted messages alone", async ({

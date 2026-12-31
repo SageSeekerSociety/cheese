@@ -4,8 +4,9 @@ import type { ContentKind } from './projectSearch'
 
 import { contentSource, searchAuthor, searchRoomTitle, whereAndWhen } from './projectSearch'
 
-import { copyLink, linkOf } from '@/commands/copy'
+import { linkOf } from '@/commands/pageLink'
 import { t } from '@/i18n'
+import { copyLink } from '@/lib/copy'
 import { relTime } from '@/lib/relTime'
 
 export const messages: ContentKind = {

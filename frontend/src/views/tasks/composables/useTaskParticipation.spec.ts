@@ -5,6 +5,7 @@ import { useTaskParticipation } from './useTaskParticipation'
 
 import { ApiError } from '@/api/http'
 import i18n from '@/i18n'
+import { forgetComposerDraft, loadComposerDraft, saveComposerDraft } from '@/lib/composerDrafts'
 
 const mocks = vi.hoisted(() => ({
   join: vi.fn(),
@@ -74,6 +75,26 @@ describe('registration enters its workspace', () => {
     }
   )
 
+  it('a new-user starter opens in its 综合 with the first request written to the teammate', async () => {
+    forgetComposerDraft('room-1')
+    mocks.join.mockResolvedValueOnce({
+      project: { id: 'p1', root_topic_id: 'room-1', first_request: { teammate: '小芝', text: '先给我三行计划。' } },
+    })
+    await setup('USER').handleVerifyInfoSubmit({})
+    expect(loadComposerDraft('room-1')?.draft).toBe('@小芝 先给我三行计划。')
+    expect(mocks.push).toHaveBeenCalledWith({ name: 'workspace-topic', params: { projectId: 'p1', topicId: 'room-1' } })
+  })
+
+  it('a starter taken again leaves what the person already typed in the composer', async () => {
+    saveComposerDraft('room-2', { draft: '我自己写的', reply: null, atts: [] })
+    mocks.join.mockResolvedValueOnce({
+      project: { id: 'p2', root_topic_id: 'room-2', first_request: { teammate: '芝士', text: '先给我三行计划。' } },
+    })
+    await setup('USER').handleVerifyInfoSubmit({})
+    expect(loadComposerDraft('room-2')?.draft).toBe('我自己写的')
+    forgetComposerDraft('room-2')
+  })
+
   it('stays on the task when registration fails', async () => {
     mocks.join.mockRejectedValueOnce(new Error('Registration closed'))
     await setup('USER').handleVerifyInfoSubmit({})
@@ -89,8 +110,42 @@ describe('registration enters its workspace', () => {
       const flow = setup(submitterType)
       if (submitterType === 'TEAM') mocks.handlers['select-team'](42)
       await flow.handleVerifyInfoSubmit({})
-      expect(toasts.error).toHaveBeenCalledWith(said)
+      expect(mocks.emit).toHaveBeenCalledWith('join-state', { busy: false, error: said })
       expect(mocks.push).not.toHaveBeenCalled()
     }
   )
+})
+
+describe('which team takes part', () => {
+  const eligible = { eligible: true }
+  const not = { eligible: false, reasons: [] }
+  const press = (teams: { id: number; eligibility: unknown }[]) => {
+    useTaskParticipation({
+      taskData: ref({
+        id: 7,
+        submitterType: 'TEAM',
+        participationEligibility: { teams: teams.map(({ id, eligibility }) => ({ team: { id }, eligibility })) },
+      }),
+      loadTaskData: vi.fn(),
+    } as unknown as Parameters<typeof useTaskParticipation>[0]).onJoinTaskClicked()
+    return mocks.emit.mock.calls
+  }
+
+  it('goes straight on with the only team that can take part', () => {
+    expect(
+      press([
+        { id: 4, eligibility: not },
+        { id: 5, eligibility: eligible },
+      ])
+    ).toEqual([['select-team', 5]])
+  })
+
+  it.each([
+    ['two teams can', [eligible, eligible]],
+    ['no team can', [not]],
+  ])('asks which one when %s', (_, eligibilities) => {
+    expect(press(eligibilities.map((eligibility, i) => ({ id: i + 1, eligibility })))).toEqual([
+      ['team-selection-dialog-open', true],
+    ])
+  })
 })

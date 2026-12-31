@@ -38,6 +38,7 @@ import { TASK_FILE_TREE_WIDTH } from './taskFileTreeWidth'
 
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseLoadError from '@/components/base/BaseLoadError.vue'
+import ConfirmDialog from '@/components/base/ConfirmDialog.vue'
 import { t } from '@/i18n'
 
 const props = withDefaults(
@@ -171,6 +172,12 @@ function onEdit(text: string) {
   // Only the file shown takes typing; the editor holds another only while hidden.
   if (editorFile.value && editorFile.value.path === f.openPath.value) f.edit(text)
 }
+// 「载入最新版本」 drops what the person typed, and nothing brings it back.
+const discardOpen = ref(false)
+function discardMine() {
+  discardOpen.value = false
+  f.reloadLatest()
+}
 const status = computed(() => {
   if (!f.file.value) return ''
   if (!editable.value) return t('work.room.changes.readOnly')
@@ -221,44 +228,63 @@ function pickQuick(path: string) {
 <template>
   <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- listens for Ctrl+P inside the panel; the tree and the editor are the controls -->
   <div class="task-files" @keydown="onKeydown">
-    <div
-      v-if="environmentNote"
-      class="task-files__strip"
-      :class="{ 'task-files__strip--error': environmentNote === 'failed' }"
-    >
-      <TaskEnvironmentNote
-        class="task-files__strip-text"
-        :state="environmentNote"
-        :since="f.environment.since.value"
-        :detail="f.environment.detail.value"
-        :final="props.readOnly"
-        @retry="f.retryEnvironment()"
+    <Transition name="m-fade">
+      <div
+        v-if="environmentNote"
+        class="task-files__strip"
+        :class="{ 'task-files__strip--error': environmentNote === 'failed' }"
+      >
+        <TaskEnvironmentNote
+          class="task-files__strip-text"
+          :state="environmentNote"
+          :since="f.environment.since.value"
+          :detail="f.environment.detail.value"
+          :final="props.readOnly"
+          @retry="f.retryEnvironment()"
+        />
+        <span v-if="f.waiting.value" role="status">{{ t('work.room.taskFiles.waiting', { n: f.waiting.value }) }}</span>
+      </div>
+      <div v-else-if="f.stalled.value" class="task-files__strip task-files__strip--error" role="alert">
+        <span class="task-files__strip-text">{{ t('work.room.taskFiles.stalled', { n: f.waiting.value }) }}</span>
+        <BaseButton kind="ghost" size="sm" @click="f.retryArrange()">{{ t('global.loadError.retry') }}</BaseButton>
+      </div>
+      <div v-else-if="f.saveError.value" class="task-files__strip task-files__strip--error" role="alert">
+        <span class="task-files__strip-text">{{ f.saveError.value }}</span>
+        <BaseButton kind="ghost" size="sm" @click="f.retry()">{{ t('global.loadError.retry') }}</BaseButton>
+      </div>
+    </Transition>
+    <Transition name="m-fade">
+      <div v-if="f.refusal.value" class="task-files__strip task-files__strip--error" role="alert">
+        <span class="task-files__strip-text">{{ f.refusal.value }}</span>
+        <BaseButton
+          kind="ghost"
+          size="sm"
+          icon="mdi-close"
+          :aria-label="t('global.close')"
+          :title="t('global.close')"
+          @click="f.refusal.value = ''"
+        />
+      </div>
+    </Transition>
+    <Transition name="m-fade">
+      <ReviewMergePicker
+        v-if="f.merge.value"
+        :regions="f.merge.value.regions"
+        :agent-name="props.agentName"
+        :busy="f.saving.value"
+        @resolve="f.resolveMerge($event)"
+        @cancel="f.cancelMerge()"
       />
-    </div>
-    <div v-else-if="f.saveError.value" class="task-files__strip task-files__strip--error" role="alert">
-      <span class="task-files__strip-text">{{ f.saveError.value }}</span>
-      <BaseButton kind="ghost" size="sm" @click="f.retry()">{{ t('global.loadError.retry') }}</BaseButton>
-    </div>
-    <div v-if="f.arrangeError.value" class="task-files__strip task-files__strip--error" role="alert">
-      <span class="task-files__strip-text">{{ f.arrangeError.value }}</span>
-    </div>
-    <ReviewMergePicker
-      v-if="f.merge.value"
-      :regions="f.merge.value.regions"
-      :agent-name="props.agentName"
-      :busy="f.saving.value"
-      @resolve="f.resolveMerge($event)"
-      @cancel="f.cancelMerge()"
-    />
-    <div v-else-if="f.conflict.value" class="task-files__strip task-files__strip--error" role="alert">
-      <span class="task-files__strip-text">{{ t('work.room.changes.conflict') }}</span>
-      <BaseButton kind="ghost" size="sm" @click="f.reloadLatest()">{{
-        t('work.room.changes.reloadLatest')
-      }}</BaseButton>
-      <BaseButton kind="danger" size="sm" :loading="f.saving.value" @click="f.keepMine()">
-        {{ t('work.room.changes.saveAnyway') }}
-      </BaseButton>
-    </div>
+      <div v-else-if="f.conflict.value" class="task-files__strip task-files__strip--error" role="alert">
+        <span class="task-files__strip-text">{{ t('work.room.changes.conflict') }}</span>
+        <BaseButton kind="ghost" size="sm" @click="discardOpen = true">{{
+          t('work.room.changes.reloadLatest')
+        }}</BaseButton>
+        <BaseButton kind="danger" size="sm" :loading="f.saving.value" @click="f.keepMine()">
+          {{ t('work.room.changes.saveAnyway') }}
+        </BaseButton>
+      </div>
+    </Transition>
 
     <div
       class="task-files__body"
@@ -356,6 +382,7 @@ function pickQuick(path: string) {
             </span>
             <!-- In the light form the path, and this mark beside it, are in the block's title bar. -->
             <CommittedCopyMark v-if="!props.light && f.committedCopy.value" />
+            <!-- 不做交接：旧字多留一拍，改完那一刻它还在说「已保存」。 -->
             <span class="task-files__status">{{ status }}</span>
           </div>
           <div v-if="f.fileError.value" class="task-files__failed">
@@ -397,6 +424,13 @@ function pickQuick(path: string) {
       </div>
     </div>
 
+    <ConfirmDialog
+      v-model="discardOpen"
+      :title="t('work.room.taskFiles.discardTitle', { name: baseName(f.openPath.value ?? '') })"
+      :confirm-label="t('work.room.taskFiles.discard')"
+      danger
+      @confirm="discardMine"
+    />
     <ChangesOpenFile v-if="!props.single" v-model="quickOpen" :files="f.files.value" @pick="pickQuick" />
   </div>
 </template>

@@ -49,7 +49,7 @@ function action(change: MemoryChangeOut): string {
           {{ change.scope === 'private' ? 'mdi-account-outline' : 'mdi-source-repository' }}
         </v-icon>
         <div class="flex-grow-1 memory-change__body">
-          <div class="t-body memory-change__path">{{ change.path }}</div>
+          <div class="t-body memory-change__name">{{ change.name }}</div>
           <div class="t-meta c-muted mt-1">
             {{ who(change) }} · {{ t(`project.docs.memoryWriter.${change.writer}`) }} · {{ action(change) }} ·
             {{ change.scope === 'private' ? t('project.docs.memoryUser') : t('project.docs.memoryProject') }} ·
@@ -103,7 +103,7 @@ function action(change: MemoryChangeOut): string {
 .memory-change__body {
   min-width: 0;
 }
-.memory-change__path {
+.memory-change__name {
   overflow-wrap: anywhere;
 }
 .memory-change__more {
@@ -114,5 +114,22 @@ function action(change: MemoryChangeOut): string {
 }
 .memory-change__more > summary {
   cursor: pointer;
+}
+/* 展开收起过渡高度（和对话里的事件行同一种写法）；不认 ::details-content 的浏览器照旧直接展开。 */
+.memory-change__more {
+  interpolate-size: allow-keywords;
+}
+.memory-change__more::details-content {
+  height: 0;
+  overflow: clip;
+  transition:
+    height var(--dur-quick) var(--ease-in),
+    content-visibility var(--dur-quick) allow-discrete;
+}
+.memory-change__more[open]::details-content {
+  height: auto;
+  transition:
+    height var(--dur-base) var(--ease-out),
+    content-visibility var(--dur-base) allow-discrete;
 }
 </style>

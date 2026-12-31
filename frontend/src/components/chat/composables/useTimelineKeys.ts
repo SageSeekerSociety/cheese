@@ -23,6 +23,7 @@ import { useEventListener, useMutationObserver } from '@vueuse/core'
 
 import {
   isTabbable,
+  isTabStop,
   parkTabStop,
   restoreTabStop,
   rovingStep,
@@ -93,17 +94,21 @@ export function useTimelineKeys(deps: TimelineKeysDeps) {
     return el.closest('.hover-bar') ? bar.id : null
   }
 
-  /** 按 current / inside 重排一遍谁在 Tab 序列里。只在有变化时写，重复调用没有代价。 */
+  /** 停靠的那一条：上次停过的，它不在了（换了房间、窗口裁掉了）就是最新一条。 */
+  function currentItem(items: HTMLElement[]): HTMLElement | undefined {
+    return items.find((item) => idOf(item) === current) ?? items.at(-1)
+  }
+
+  /** 按 current / inside 重排一遍谁在 Tab 序列里。只在有变化时写。 */
   function sync() {
     const feed = feedEl()
     if (!feed) return
     const items = itemsOf(feed)
-    let cur = items.find((item) => idOf(item) === current)
-    if (!cur) {
-      // 那一条不在了（换了房间、窗口裁掉了）：回到最新一条，焦点也不在任何一条里面。
+    const cur = currentItem(items)
+    if (!cur || idOf(cur) !== current) {
+      // 停过的那一条不在了：焦点也不在任何一条里面。
       current = null
       inside = false
-      cur = items.at(-1)
     }
     setRoving(items, cur)
     const open = inside && cur ? idOf(cur) : null
@@ -120,13 +125,49 @@ export function useTimelineKeys(deps: TimelineKeysDeps) {
     }
   }
 
-  // 行是 Vue 画的，按钮是各个组件和 v-html 画的：哪一处变了都重排。只听 tabindex：
-  // sync 自己写的也会再叫醒它一次，那一次什么都不写，就停了。
-  useMutationObserver(contentRef, sync, {
+  /**
+   * DOM 变了之后只收拾变了的那几处：新挂上来的一块、被组件改写过 tabindex 的元素。长频道
+   * 是几十行一批挂上来的，每一批都把整列的按钮扫一遍，几百行时就能把一帧撑破。
+   */
+  function tidy(records: MutationRecord[]) {
+    const feed = feedEl()
+    if (!feed) return
+    // 正停在一条的按钮里：那一条的要放回去，别的要收起来，整列重排。
+    if (inside) return sync()
+    const settle = (el: HTMLElement) => {
+      if (!el.matches(ITEM) && el.closest('[data-chat-feed], .hover-bar')) parkTabStop(el)
+    }
+    let rowsChanged = false
+    for (const record of records) {
+      if (record.type === 'attributes') {
+        const el = record.target as HTMLElement
+        if (el.matches(ITEM)) rowsChanged = true
+        else if (isTabStop(el)) settle(el)
+        continue
+      }
+      for (const node of record.removedNodes) if (node instanceof HTMLElement) rowsChanged = true
+      for (const node of record.addedNodes) {
+        if (!(node instanceof HTMLElement) || !node.isConnected) continue
+        rowsChanged = true
+        if (isTabStop(node)) settle(node)
+        tabStopsIn(node).forEach(settle)
+      }
+    }
+    if (!rowsChanged) return
+    const items = itemsOf(feed)
+    const cur = currentItem(items)
+    if (cur && idOf(cur) !== current) current = null
+    setRoving(items, cur)
+  }
+
+  // 行是 Vue 画的，按钮是各个组件和 v-html 画的：哪一处变了就收拾哪一处。属性里
+  // 只听会让一个元素能停、不能停的那几个；自己写的 tabindex 也会再叫醒它一次，那一次什么
+  // 都不写，就停了。
+  useMutationObserver(contentRef, tidy, {
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ['tabindex'],
+    attributeFilter: ['tabindex', 'href', 'contenteditable'],
   })
   watch(contentRef, (el) => el && sync(), { flush: 'post', immediate: true })
 

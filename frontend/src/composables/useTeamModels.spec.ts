@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { useTeamModels } from './useTeamModels'
 
+import { t } from '@/i18n'
 import { teamDataInjectionKey } from '@/keys'
 
 const mocks = vi.hoisted(() => ({
@@ -15,6 +16,10 @@ const mocks = vi.hoisted(() => ({
   personal: vi.fn(),
   native: true,
   toast: vi.fn(),
+  success: vi.fn(),
+  revoke: vi.fn(),
+  check: vi.fn(),
+  setModels: vi.fn(),
 }))
 vi.mock('@/api', () => ({ listTeamDevices: mocks.devices }))
 vi.mock('@/api/modelConnections', () => ({
@@ -25,15 +30,15 @@ vi.mock('@/api/modelConnections', () => ({
   removePersonalResource: vi.fn(),
   addAccountConnection: vi.fn(),
   checkAccountConnection: vi.fn(),
-  checkModelConnection: vi.fn(),
+  checkModelConnection: mocks.check,
   removeAccountConnection: vi.fn(),
   renameAccountConnection: vi.fn(),
   renameModelConnection: vi.fn(),
-  revokeModelConnection: vi.fn(),
-  setConnectionModels: vi.fn(),
+  revokeModelConnection: mocks.revoke,
+  setConnectionModels: mocks.setModels,
 }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }), useRouter: () => ({ replace: vi.fn() }) }))
-vi.mock('vuetify-sonner', () => ({ toast: { error: mocks.toast, info: vi.fn() } }))
+vi.mock('vuetify-sonner', () => ({ toast: { error: mocks.toast, info: vi.fn(), success: mocks.success } }))
 vi.mock('@/lib/desktop', () => ({
   desktopBridge: () =>
     mocks.native ? { claudeLogin: mocks.login, enrollmentProfiles: mocks.profiles, modelCredentialLogin: true } : null,
@@ -104,4 +109,55 @@ it('signs in without enrolling this computer as an execution device', async () =
     expect.objectContaining({ ticket: 'authorization' })
   )
   expect(mocks.devices).not.toHaveBeenCalled()
+})
+
+it('says a removed subscription is removed and lists it no more, its computer off as well', async () => {
+  const offline = { id: 'lab', online: false }
+  mocks.list
+    .mockResolvedValueOnce({ connections: [offline], account_connections: [], platform_models: [], can_manage: true })
+    .mockResolvedValue({ connections: [], account_connections: [], platform_models: [], can_manage: true })
+  const state = mount()
+  await vi.waitFor(() => expect(state.connections.value).toEqual([offline]))
+
+  await state.revoke('lab')
+
+  expect(mocks.revoke).toHaveBeenCalledWith(42, 'lab')
+  expect(state.connections.value).toEqual([])
+  expect(mocks.success).toHaveBeenCalledWith(t('account.modelConnections.removed'))
+  expect(mocks.toast).not.toHaveBeenCalled()
+})
+
+it('says how checking a subscription again came out, and never a pass the computer did not give', async () => {
+  const lab = { id: 'lab', online: true, checked_at: 'before' }
+  mocks.list.mockResolvedValue({
+    connections: [lab],
+    account_connections: [],
+    platform_models: [],
+    can_manage: true,
+  })
+  const state = mount()
+  await vi.waitFor(() => expect(state.connections.value).toEqual([lab]))
+
+  mocks.check.mockResolvedValue({ logged_in: true, checked_at: 'after' })
+  await state.recheck('lab')
+  expect(mocks.success).toHaveBeenCalledWith(t('account.modelConnections.checked'))
+
+  mocks.success.mockClear()
+  mocks.check.mockResolvedValue({ logged_in: true, checked_at: 'before' })
+  await state.recheck('lab')
+  mocks.check.mockResolvedValue({ logged_in: false, checked_at: 'after' })
+  await state.recheck('lab')
+  expect(mocks.success).not.toHaveBeenCalled()
+  expect(mocks.toast).toHaveBeenCalledTimes(2)
+})
+
+it('says which connection had its models saved, or why not', async () => {
+  const state = mount()
+  mocks.setModels.mockResolvedValue({})
+  await state.setModels('lab', ['opus'], true)
+  expect(state.modelsSave.value).toMatchObject({ id: 'lab', saved: true, error: '' })
+
+  mocks.setModels.mockRejectedValue(new Error('Forbidden'))
+  await state.setModels('lab', ['opus'], true)
+  expect(state.modelsSave.value).toMatchObject({ id: 'lab', saved: false, error: 'Forbidden' })
 })

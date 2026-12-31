@@ -8,9 +8,7 @@
   <div>
     <AccountHeading :title="t('account.verifyEmail.title')" :lede="t('account.verifyEmail.sentTo', { email })" />
 
-    <v-alert v-if="error" type="error" variant="tonal" density="comfortable" class="mb-6">
-      {{ error }}
-    </v-alert>
+    <FoldAlert :text="error" class="mb-6" />
 
     <v-form @submit.prevent="submitIfAllowed">
       <AccountField v-if="needsPassword" :label="t('account.field.password')" input-id="verify-password">
@@ -25,14 +23,17 @@
         />
       </AccountField>
 
+      <!-- eslint-disable vuejs-accessibility/no-autofocus -- this page asks for one thing, the code; focus lands in it -->
       <v-otp-input
         v-model="otp"
+        :autofocus="!needsPassword"
         length="6"
         type="number"
         v-bind="otpProps"
         class="account-otp"
         @update:model-value="handleOtpInput"
       />
+      <!-- eslint-enable vuejs-accessibility/no-autofocus -->
 
       <LegalConsent
         v-if="needsConsent"
@@ -58,12 +59,14 @@
       <div class="account-foot account-foot--split">
         <span>
           {{ t('account.verifyEmail.noCode') }}
-          <span v-if="resendWait > 0" class="account-foot__wait">
+          <span v-if="resendWait > 0" class="account-foot__wait t-num">
             {{ t('account.verifyEmail.resendIn', { seconds: resendWait }) }}
           </span>
-          <button v-else type="button" class="account-link" :disabled="resending" @click="emit('resend')">
-            {{ t('account.verifyEmail.resend') }}
-          </button>
+          <Transition v-else name="m-fade" appear>
+            <button type="button" class="account-link" :disabled="resending" @click="emit('resend')">
+              {{ t('account.verifyEmail.resend') }}
+            </button>
+          </Transition>
         </span>
         <NavLink to="/account/signin" class="account-link account-link--quiet">
           {{ t('account.backToSignIn') }}
@@ -88,6 +91,7 @@ import LegalConsent from '@/components/account/LegalConsent.vue'
 import PasswordField from '@/components/account/PasswordField.vue'
 import BaseButton from '@/components/base/BaseButton.vue'
 import NavLink from '@/components/common/NavLink.vue'
+import FoldAlert from '@/components/motion/FoldAlert.vue'
 import { t } from '@/i18n'
 import { toTypedSchema } from '@/lib/zodTypedSchema'
 

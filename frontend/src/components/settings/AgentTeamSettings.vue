@@ -24,6 +24,8 @@ import AgentSkillsDialog from '@/components/agents/AgentSkillsDialog.vue'
 import BaseButton from '@/components/base/BaseButton.vue'
 import ConfirmDialog from '@/components/base/ConfirmDialog.vue'
 import CheeseAvatar from '@/components/CheeseAvatar.vue'
+import CommandBlock from '@/components/CommandBlock.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 import { teammateName } from '@/lib/agentNames'
 import { effortLabel, typeLabel } from '@/lib/projectAgents'
@@ -57,7 +59,7 @@ const focusHandle = computed(() => props.focus ?? '')
 const focusWhy = computed(() => props.why ?? '')
 /** 展开了「账号与登录」那块的队友（agent.id）。 */
 const loginOpen = ref<Set<string>>(new Set())
-/** 点了「我已重新登录」的队友：红条换成已连接。 */
+/** 点了「我已重新登录」的队友：红条收起。这里查不到登录好没好，不替它说成功。 */
 const loginDone = ref<Set<string>>(new Set())
 const pulsing = ref<string | null>(null)
 function isFocused(agent: ProjectAgent): boolean {
@@ -73,10 +75,11 @@ function toggleLogin(agent: ProjectAgent) {
   loginOpen.value = next
 }
 function loginPanelOpen(agent: ProjectAgent): boolean {
-  return loginExpired(agent) || loginOpen.value.has(agent.id) || loginDone.value.has(agent.id)
+  return loginExpired(agent) || loginOpen.value.has(agent.id)
 }
 function reloggedIn(agent: ProjectAgent) {
   loginDone.value = new Set(loginDone.value).add(agent.id)
+  if (loginOpen.value.has(agent.id)) toggleLogin(agent)
   void refresh()
 }
 watch(
@@ -289,24 +292,22 @@ async function confirmDeactivate() {
           <span>{{ t('work.projectSettings.agents.rowEffort', { effort: effortLabel(a.configuration.effort) }) }}</span>
         </div>
 
-        <div v-if="loginPanelOpen(a)" class="agent-login mt-3" data-testid="agent-login">
-          <div v-if="loginDone.has(a.id)" class="agent-login__ok t-body">
-            <v-icon size="16" color="success">mdi-check-circle-outline</v-icon>
-            {{ t('work.projectSettings.agents.loginDone') }}
-          </div>
-          <template v-else>
-            <div v-if="loginExpired(a)" class="agent-login__bad t-body">
-              <v-icon size="16" color="error">mdi-cloud-off-outline</v-icon>
-              <strong>{{ t('work.projectSettings.agents.loginExpired') }}</strong>
-            </div>
-            <p class="t-body c-muted mt-2 mb-1">{{ t('work.projectSettings.agents.loginWhy') }}</p>
+        <FoldTransition :open="loginPanelOpen(a)">
+          <div class="agent-login mt-3" data-testid="agent-login">
+            <template v-if="loginExpired(a)">
+              <div class="agent-login__bad t-body">
+                <v-icon size="16" color="error">mdi-cloud-off-outline</v-icon>
+                <strong>{{ t('work.projectSettings.agents.loginExpired') }}</strong>
+              </div>
+              <p class="t-body c-muted mt-2 mb-1">{{ t('work.projectSettings.agents.loginWhy') }}</p>
+            </template>
             <p class="t-body mb-1">{{ t('work.projectSettings.agents.loginHow') }}</p>
-            <pre class="agent-login__cmd">claude /login</pre>
+            <CommandBlock class="mb-3" command="claude /login" />
             <BaseButton size="sm" kind="primary" @click="reloggedIn(a)">{{
               t('work.projectSettings.agents.loginDoneButton')
             }}</BaseButton>
-          </template>
-        </div>
+          </div>
+        </FoldTransition>
       </v-card>
     </div>
 
@@ -346,7 +347,7 @@ async function confirmDeactivate() {
 
 <style scoped>
 .agent-card--pulse {
-  animation: agent-card-pulse 1.6s ease-out 1;
+  animation: agent-card-pulse 1.6s var(--ease-out) 1;
 }
 @keyframes agent-card-pulse {
   0% {
@@ -368,21 +369,6 @@ async function confirmDeactivate() {
   border-radius: var(--radius-md, 8px);
   background: var(--danger-wash);
   color: var(--danger-ink);
-}
-.agent-login__ok {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.agent-login__cmd {
-  margin: 6px 0 10px;
-  padding: 8px 12px;
-  border-radius: var(--radius-md, 8px);
-  background: var(--ink);
-  color: var(--surface);
-  font:
-    12px/1.5 ui-monospace,
-    monospace;
 }
 .min-w-0 {
   min-width: 0;

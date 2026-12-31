@@ -544,7 +544,7 @@ it('电脑在、应用没答：卡请队友重启；还没留过快照时说清�
   expect(card.textContent).toContain('应用没有应答')
   expect(card.textContent).not.toContain('静态快照）')
   expect(card.textContent).toContain('还没有留下快照')
-  expect(card.textContent).toContain('请芝士重启应用')
+  expect(card.textContent).toContain('让芝士重启应用')
   expect(ui.container.querySelector('.preview-frames--asleep')).not.toBeNull()
 })
 
@@ -620,7 +620,7 @@ it('看源码只摆了开头时说一句，再给一条下载整份的路', asyn
   await fireEvent.click(ui.getByTestId('toggle-frame-source'))
   const cut = ui.getByTestId('frame-source-cut')
   expect(cut.textContent).toContain('site/index.html')
-  expect(cut.textContent).toContain('已经截断')
+  expect(cut.textContent).toContain('只显示开头')
   await fireEvent.click(within(cut).getByText('下载'))
   expect(ui.emitted('download')).toHaveLength(1)
 

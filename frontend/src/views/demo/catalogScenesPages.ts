@@ -35,11 +35,11 @@ export const SCENES_PAGES_ENTRIES: CatalogEntry[] = [
     id: 'team-invite-view-view',
     title: 'TeamInviteViewView',
     about:
-      '小队链接落地页的画面：有人拿着一串小队自己的链接（`/team-invites/:token`）过来，没加入的人看到的就是这一页 —— 小队长什么样、要不要加入。令牌换小队、加入调后端、没登录先送去登录，都在容器 `TeamInviteView.vue` 里。',
+      '小队链接落地页的画面：有人拿着一串小队自己的链接（`/team-invites/:token`）过来，没加入的人看到的就是这一页 —— 小队长什么样、要不要加入。令牌换小队、加入调后端、加入后进团队，都在容器 `TeamInviteView.vue` 里；没登录的人由路由上的 `spaceSignInGuard` 先送去登录。',
     file: 'src/views/TeamInviteViewView.vue',
     component: TeamInviteViewView,
     needs: UI_T_R,
-    args: { team: null, join: noopAsync, needsLogin: false, error: '', busy: false, invalid: false },
+    args: { team: null, join: noopAsync, error: '', busy: false, invalid: false },
     states: [
       {
         name: '链接有效，等你加入',
@@ -54,16 +54,10 @@ export const SCENES_PAGES_ENTRIES: CatalogEntry[] = [
         expect: '进入团队',
       },
       {
-        name: '还没登录',
-        note: '先登录：这一页不摆小队的任何东西，只说登录后能看到什么。',
-        props: { needsLogin: true },
-        expect: '登录后可查看团队信息，再决定是否加入',
-      },
-      {
         name: '链接失效了',
         note: '令牌不是这个小队的（改过、撤销过）：说清该找谁要新链接，不给重试 —— 再点一次还是同一条链接。',
-        props: { invalid: true, error: '团队链接已失效，请向团队管理员索取新链接' },
-        expect: '团队链接已失效，请向团队管理员索取新链接',
+        props: { invalid: true, error: '团队链接已失效，向团队管理员要一个新链接' },
+        expect: '团队链接已失效，向团队管理员要一个新链接',
       },
       {
         name: '读失败',
@@ -161,9 +155,9 @@ export const SCENES_PAGES_ENTRIES: CatalogEntry[] = [
       },
       {
         name: '还没有项目',
-        note: '一个都没有：留住这一格，摆一句「还没有项目」和一条新建的路，不是一片空白。',
+        note: '一个都没有：留住这一格，摆一句「暂无项目」和一条新建的路，不是一片空白。',
         props: {},
-        expect: '还没有项目',
+        expect: '暂无项目',
       },
       {
         name: '读失败',

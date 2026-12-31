@@ -177,7 +177,7 @@ describe('状态药丸跟着栏位走', () => {
     await waitFor(() => expect(useFeedbackStore().filterStatus).toBeNull())
   })
 
-  it('点进一个空栏位时说「这一栏还没有反馈」，不说「没有符合条件」', async () => {
+  it('点进一个空栏位时说「暂无反馈」，不说「没有符合条件」', async () => {
     const { baseElement, findByText, findByRole } = await mount()
     await findByText('导出报表偶发 502')
 

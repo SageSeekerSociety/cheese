@@ -12,7 +12,10 @@ goes out, and a policy call arriving then makes "this turn did not happen"
 untrue — which is the premise both a proposal and a refusal share. An execution
 environment does not pass this gate: it belongs to its own teammate, is resolved
 the first time it is needed (`machine/session_work`), and whether it spends the
-project's money is said by its specification.
+project's money is said by its specification. Nor does a member's own coding
+agent: its model is the one its owner's login runs, paid by its owner's account,
+and the project's catalogue and tiers say nothing about it (`unusable` is what
+admits that model, `_own_model_kwargs` what runs it).
 
 Both bodies moved here verbatim from `preparation`.
 """
@@ -30,6 +33,7 @@ from app.domain.agent.queries import (
     _pass_policy_gate,
 )
 from app.domain.agent.turn.intake.context import TurnBail, _proposal_frames
+from app.domain.agent_instance.own import owned_instance
 from app.domain.agent_session.services import AgentSessionService
 from app.domain.policy import gate
 from app.domain.usage.ledger import team_terms
@@ -88,7 +92,7 @@ async def check_model_policy(
         await AgentSessionService(session).ensure(
             place.conversation_id, agent.handle, harness=harness
         )
-    if project is not None:
+    if project is not None and await owned_instance(session, agent.instance_id) is None:
         actor_handle = acting_agent or agent.handle
         tiers = (await team_terms(session, project.team_id)).model_tiers
         policy = gate.policy_of(

@@ -24,6 +24,8 @@ const open = defineModel<boolean>({ default: false })
 const props = defineProps<{
   /** 私聊里的消息不能转为任务：不给「转为任务」。 */
   noUpgrade?: boolean
+  /** 这里此刻不能说话（没加入、已归档、已关闭）：不给「回复」。 */
+  noReply?: boolean
   /** 频道主线上的消息才有支线：别处不给「在支线中回复」。 */
   threadable?: boolean
   /** 支线里：AI 队友的回复可以看它那一轮的过程。 */
@@ -84,12 +86,16 @@ const actions = computed<MenuAction[]>(() => {
   const block = props.block
   if (!block) return []
   const list: MenuAction[] = [
-    {
-      key: 'reply',
-      label: t('work.room.message.reply'),
-      icon: 'mdi-reply-outline',
-      onSelect: () => emit('reply', block),
-    },
+    ...(props.noReply
+      ? []
+      : [
+          {
+            key: 'reply',
+            label: t('work.room.message.reply'),
+            icon: 'mdi-reply-outline',
+            onSelect: () => emit('reply', block),
+          },
+        ]),
     ...(props.threadable
       ? [
           {

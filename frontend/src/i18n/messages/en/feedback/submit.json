@@ -25,6 +25,7 @@
   "cancel": "Cancel",
   "draft": {
     "discard": "Discard draft",
+    "discarded": "Draft discarded",
     "restored": "Restored your unfinished draft"
   },
   "field": {

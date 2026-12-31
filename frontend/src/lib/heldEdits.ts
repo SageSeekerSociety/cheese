@@ -4,6 +4,8 @@
 // lose a keystroke. One record per (task, path), with the version and the text
 // the edits were made against, so the save that finally goes out can be merged
 // with whatever changed the file meanwhile (the backend's three-way save).
+// Files created, renamed or deleted meanwhile are held the same way, as one list
+// per task in the order they were asked for (`heldChanges`).
 //
 // The browser's storage can refuse (private mode, a full quota, site data
 // blocked): the record is then held in memory for this page only, and
@@ -21,11 +23,18 @@ export interface HeldEdit {
   at: number
 }
 
+/** A change to the task's tree: a file or folder created, renamed or moved, deleted. */
+export type HeldChange =
+  | { operation: 'create' | 'mkdir' | 'delete'; path: string }
+  | { operation: 'move'; path: string; to: string }
+
 const PREFIX = 'cheesex.heldEdit.'
+const CHANGES_PREFIX = 'cheesex.heldChanges.'
 const keyOf = (task: string, path: string) => `${PREFIX}${task}:${path}`
 
 /** Records the browser would not keep. */
 const memory = new Map<string, HeldEdit>()
+const memoryChanges = new Map<string, HeldChange[]>()
 
 function valid(value: unknown): value is HeldEdit {
   const v = value as HeldEdit | null
@@ -70,7 +79,38 @@ export function heldPaths(task: string): string[] {
   return [...paths].filter((path) => heldEdit(task, path) !== null)
 }
 
+/** The tree changes of this task not made yet, the first asked for first. */
+export function heldChanges(task: string): HeldChange[] {
+  const inMemory = memoryChanges.get(task)
+  if (inMemory) return inMemory
+  const stored = storageGetJson<unknown>(CHANGES_PREFIX + task)
+  return Array.isArray(stored) ? (stored as HeldChange[]) : []
+}
+
+function keepChanges(task: string, changes: HeldChange[]): void {
+  memoryChanges.delete(task)
+  if (!changes.length) storageRemove(CHANGES_PREFIX + task)
+  else if (!storageSetJson(CHANGES_PREFIX + task, changes)) memoryChanges.set(task, changes)
+}
+
+/** Hold a tree change until the environment can make it. */
+export function holdChange(task: string, change: HeldChange): void {
+  keepChanges(task, [...heldChanges(task), change])
+}
+
+/** The first change held was made, or refused. */
+export function releaseChange(task: string): void {
+  keepChanges(task, heldChanges(task).slice(1))
+}
+
 /** Some text is held where a reload would lose it. */
 export function heldOnlyInMemory(): boolean {
-  return memory.size > 0
+  return memory.size > 0 || memoryChanges.size > 0
+}
+
+/** Nothing here names whose text it is, so another person signing in must not find it (`services/account`). */
+export function clearHeldEdits(): void {
+  memory.clear()
+  memoryChanges.clear()
+  for (const prefix of [PREFIX, CHANGES_PREFIX]) for (const key of storageKeys(prefix)) storageRemove(key)
 }

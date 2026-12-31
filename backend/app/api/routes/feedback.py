@@ -121,6 +121,7 @@ async def _cards(
     supported = await service.supported_ids(ids, handle)
     activity = await service.last_activity(ids)
     avatars = await service.chosen_avatars([r.author_handle for r in rows])
+    names = await service.card_names(rows)
     return [
         FeedbackCard.from_row(
             row,
@@ -128,6 +129,7 @@ async def _cards(
             comments=comments.get(row.id, 0),
             supported=row.id in supported,
             avatars=avatars,
+            names=names,
             last_activity_at=activity.get(row.id),
         ).model_dump(mode="json")
         for row in rows

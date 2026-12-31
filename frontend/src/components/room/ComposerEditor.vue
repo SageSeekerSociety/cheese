@@ -307,11 +307,17 @@ defineExpose({
   background: var(--faint);
   animation: none;
 }
+/* 扫光是盖在字上的一道药丸底色，走过去时字暗一下：只动 transform，不每帧重画字。 */
 .composer-editor__host :deep(.composer-voice-slot--thinking span) {
-  background: linear-gradient(90deg, var(--muted) 35%, var(--ink) 50%, var(--muted) 65%);
-  background-size: 240% 100%;
-  background-clip: text;
-  color: transparent;
+  position: relative;
+  overflow: hidden;
+}
+.composer-editor__host :deep(.composer-voice-slot--thinking span)::after {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 60%;
+  content: '';
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--fill) 75%, transparent), transparent);
   animation: composer-voice-sheen 1.4s linear infinite;
 }
 /* 落字：整段先占好位置，从头逐字显出来，前沿四个字半透明；显的过程中垫着琥珀浅底，
@@ -343,10 +349,10 @@ defineExpose({
 }
 @keyframes composer-voice-sheen {
   from {
-    background-position: 100% 0;
+    transform: translateX(-100%);
   }
   to {
-    background-position: -40% 0;
+    transform: translateX(170%);
   }
 }
 @keyframes composer-voice-wash {
@@ -360,13 +366,11 @@ defineExpose({
 /* 关掉动画之后意思还在：红点是实心的，「正在整理」照样写着，浅底直接退掉。 */
 @media (prefers-reduced-motion: reduce) {
   .composer-editor__host :deep(.composer-voice-slot),
-  .composer-editor__host :deep(.composer-voice-slot i),
-  .composer-editor__host :deep(.composer-voice-slot--thinking span) {
+  .composer-editor__host :deep(.composer-voice-slot i) {
     animation: none;
   }
-  .composer-editor__host :deep(.composer-voice-slot--thinking span) {
-    color: var(--muted);
-    background: none;
+  .composer-editor__host :deep(.composer-voice-slot--thinking span)::after {
+    content: none;
   }
 }
 </style>

@@ -11,9 +11,7 @@
       :lede="codeType === 'totp' ? t('account.twoFactor.totpLede') : t('account.twoFactor.backupLede')"
     />
 
-    <v-alert v-if="errorMessage" type="error" variant="tonal" density="comfortable" class="mb-6">
-      {{ errorMessage }}
-    </v-alert>
+    <FoldAlert :text="errorMessage" class="mb-6" />
 
     <v-form @submit.prevent="emit('submit')">
       <!-- Kept before the code box: the last digit auto-submits, so a checkbox
@@ -30,23 +28,29 @@
         </template>
       </v-checkbox>
 
-      <v-otp-input
-        v-if="codeType === 'totp'"
-        :model-value="totpCode"
-        length="6"
-        type="number"
-        class="account-otp"
-        @update:model-value="(value: string) => emit('update:totpCode', value)"
-      />
+      <!-- eslint-disable vuejs-accessibility/no-autofocus -- this page asks for one thing, the code; focus lands in it -->
+      <Transition name="m-swap" mode="out-in">
+        <v-otp-input
+          v-if="codeType === 'totp'"
+          autofocus
+          :model-value="totpCode"
+          length="6"
+          type="number"
+          class="account-otp"
+          @update:model-value="(value: string) => emit('update:totpCode', value)"
+        />
 
-      <v-otp-input
-        v-else
-        :model-value="backupCode"
-        length="8"
-        type="text"
-        class="account-otp"
-        @update:model-value="(value: string) => emit('update:backupCode', value)"
-      />
+        <v-otp-input
+          v-else
+          autofocus
+          :model-value="backupCode"
+          length="8"
+          type="text"
+          class="account-otp"
+          @update:model-value="(value: string) => emit('update:backupCode', value)"
+        />
+      </Transition>
+      <!-- eslint-enable vuejs-accessibility/no-autofocus -->
 
       <p class="account-hint">{{ t('account.twoFactor.lockout') }}</p>
 
@@ -93,6 +97,7 @@ import AccountHeading from '@/components/account/AccountHeading.vue'
 import BaseButton from '@/components/base/BaseButton.vue'
 import ConfirmDialog from '@/components/base/ConfirmDialog.vue'
 import NavLink from '@/components/common/NavLink.vue'
+import FoldAlert from '@/components/motion/FoldAlert.vue'
 import { t } from '@/i18n'
 
 defineProps<{

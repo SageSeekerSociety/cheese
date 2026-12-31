@@ -548,7 +548,7 @@ describe('账号与登录', () => {
     expect(panel.closest('[data-agent-id]')?.getAttribute('data-agent-id')).toBe('a2')
   })
 
-  it('点「我已重新登录」：红条换成已重新登录，并重读名册', async () => {
+  it('点「我已重新登录」：红条收起，不替人说已经登录好了，并重读名册', async () => {
     listProjectAgents.mockResolvedValue({
       data: [
         agent({ id: 'a2', handle: 'reviewer', seat_handle: 'reviewer-seat', display_name: '评审', is_default: false }),
@@ -559,8 +559,8 @@ describe('账号与登录', () => {
 
     await fireEvent.click(await screen.findByRole('button', { name: '我已重新登录' }))
     await waitFor(() => expect(screen.queryByRole('button', { name: '我已重新登录' })).toBeNull())
-    expect(screen.getByTestId('agent-login').textContent).toContain('已重新登录。')
-    expect(screen.getByTestId('agent-login').textContent).not.toContain('登录已过期')
+    expect(screen.queryByText('登录已过期')).toBeNull()
+    expect(screen.queryByText(/已重新登录/)).toBeNull()
     expect(listProjectAgents.mock.calls.length).toBeGreaterThanOrEqual(2)
   })
 })

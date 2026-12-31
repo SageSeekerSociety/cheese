@@ -360,11 +360,17 @@ async def projects_for_task(
     project id, a name and an owner handle, and the id is the key to the rest of
     these routes. So the door is ``authorize_task`` — the task's own visibility
     judgment — and the 出题者 (``Task.creator_id``) is the caller this exists
-    for.
+    for. Everyone else who sees the task gets only the projects they may read
+    themselves: their own, or their team's.
     """
     actor = await resolver.resolve()
-    await resolver.authorize_task(actor, task_id=task_id)
-    projects = await ProjectService(db).list_for_external_task(task_id)
+    sees_all = await resolver.authorize_task(actor, task_id=task_id)
+    projects = [
+        project
+        for project in await ProjectService(db).list_for_external_task(task_id)
+        if sees_all
+        or await may_read_project(db, project_id=project.id, handle=actor.handle)
+    ]
     items = await _project_payloads(db, projects)
     return ok(page(items, len(items)))
 

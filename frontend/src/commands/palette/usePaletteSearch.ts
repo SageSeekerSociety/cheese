@@ -63,23 +63,28 @@ export function usePaletteSearch(options: PaletteSearchOptions) {
   // 远程搜：停止打字一会儿再问，问回来时输入已经变了就扔掉。本地结果不等它。
   const remote = ref(new Map<string, PaletteItem[]>())
   const searching = ref(false)
+  // 有哪一处没搜成：没找到和没搜成是两回事，后者要说，并能再搜一次。
+  const failed = ref(false)
+  const again = ref(0)
   let asked = 0
   let timer: ReturnType<typeof setTimeout> | undefined
-  watch([input, () => ctx.value.projectId, open], () => {
+  watch([input, () => ctx.value.projectId, open, again], () => {
     clearTimeout(timer)
     const ask = ++asked
     remote.value = new Map()
     // 内容只在一个项目里搜。
     const targets = open.value && ctx.value.projectId ? remoteSources(input.value, paletteSources) : []
     searching.value = targets.length > 0
+    failed.value = false
     if (!targets.length) return
     const text = splitPrefix(input.value).query
     timer = setTimeout(async () => {
       const found = await Promise.all(
-        targets.map((source) => source.search!(text, ctx.value).catch(() => [] as PaletteItem[]))
+        targets.map((source) => source.search!(text, ctx.value).catch((): PaletteItem[] | null => null))
       )
       if (ask !== asked) return
-      remote.value = new Map(targets.map((source, i) => [source.id, found[i]]))
+      remote.value = new Map(targets.map((source, i) => [source.id, found[i] ?? []]))
+      failed.value = found.includes(null)
       searching.value = false
     }, SEARCH_DELAY_MS)
   })
@@ -90,5 +95,7 @@ export function usePaletteSearch(options: PaletteSearchOptions) {
   )
   const rows = computed<ResultRow[]>(() => groups.value.flatMap((group) => group.rows))
 
-  return { scope, ctx, scopeName, groups, rows, searching }
+  const retry = () => void again.value++
+
+  return { scope, ctx, scopeName, groups, rows, searching, failed, retry }
 }

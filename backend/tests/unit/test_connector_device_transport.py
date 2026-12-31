@@ -47,11 +47,12 @@ async def test_device_route_cleans_up_a_disconnected_link(monkeypatch, failure):
     websocket = WebSocket({"type": "websocket"}, receive, send)
     transport = None
 
-    async def attach(device_id, attached, *, name):
+    async def attach(device_id, attached, *, name, admitted=None):
         nonlocal transport
         transport = attached
+        return admitted is None or await admitted()
 
-    async def on_message(device_id, message):
+    async def on_message(device_id, message, transport=None):
         if failure == "handler":
             raise RuntimeError("unexpected handler failure")
         if failure == "send":

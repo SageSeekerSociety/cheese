@@ -7,7 +7,7 @@
 // 时叫它滚过去（`reveal`）。
 import type { FileSource, RoomTask, WorkspaceFile } from '../../cx_types'
 import type { FileDiff } from '../../lib/diff'
-import type { ReviewBundle } from '../../types/reviewComment'
+import type { ComposingAt, ReviewBundle } from '../../types/reviewComment'
 
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 
@@ -17,6 +17,7 @@ import ChangesDiffList from './ChangesDiffList.vue'
 import ChangesMoreMenu from './ChangesMoreMenu.vue'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import FoldTransition from '@/components/motion/FoldTransition.vue'
 import { t } from '@/i18n'
 
 const props = defineProps<{
@@ -42,6 +43,9 @@ const props = defineProps<{
   expanded: Set<string>
 }>()
 
+/** 正在写的那一条批注：归 `PanelChangesView`，理由同 `summaryAll`。 */
+const composing = defineModel<ComposingAt | null>('composing', { default: null })
+
 const emit = defineEmits<{
   'select-file': [path: string]
   /** 要挑一个不在改动里的文件：面板自己那只选择器归宿主管。 */
@@ -63,7 +67,6 @@ const listDiffs = computed(() =>
 
 // 文件树不在的时候，顶部那块下面列前几个文件，其余收在「另 N 个文件」里。
 const SUMMARY_FIRST = 3
-const summaryFiles = computed(() => (props.summaryAll ? listDiffs.value : listDiffs.value.slice(0, SUMMARY_FIRST)))
 function dirOf(path: string): string {
   const cut = path.lastIndexOf('/')
   return cut < 0 ? '' : path.slice(0, cut + 1)
@@ -184,7 +187,7 @@ async function pick(path: string) {
         </div>
         <template v-if="!props.treeShown && listDiffs.length">
           <button
-            v-for="d in summaryFiles"
+            v-for="d in listDiffs.slice(0, SUMMARY_FIRST)"
             :key="d.path"
             type="button"
             class="changes-summary__file"
@@ -198,6 +201,23 @@ async function pick(path: string) {
             <span class="changes-summary__add">+{{ d.added }}</span>
             <span class="changes-summary__del">−{{ d.removed }}</span>
           </button>
+          <FoldTransition :open="props.summaryAll">
+            <button
+              v-for="d in listDiffs.slice(SUMMARY_FIRST)"
+              :key="d.path"
+              type="button"
+              class="changes-summary__file"
+              :title="d.path"
+              @click="pick(d.path)"
+            >
+              <span class="changes-summary__path"
+                ><span class="c-faint">{{ dirOf(d.path) }}</span
+                ><b>{{ d.path.slice(dirOf(d.path).length) }}</b></span
+              >
+              <span class="changes-summary__add">+{{ d.added }}</span>
+              <span class="changes-summary__del">−{{ d.removed }}</span>
+            </button>
+          </FoldTransition>
           <button
             v-if="listDiffs.length > SUMMARY_FIRST"
             type="button"
@@ -214,14 +234,12 @@ async function pick(path: string) {
       </div>
       <ChangesDiffList
         ref="diffList"
+        v-model:composing="composing"
         :diffs="listDiffs"
         :review="props.review"
         :expanded="props.expanded"
         @open="emit('select-file', $event)"
         @toggle-section="emit('toggle-section', $event)"
-        @comment="(d) => void props.review?.add(d)"
-        @edit-comment="(id, b, s) => void props.review?.edit(id, b, s)"
-        @remove-comment="(id) => void props.review?.remove(id)"
       />
     </div>
     <!-- The thin bar after scrolling past the head: which file of how many. It
@@ -282,6 +300,7 @@ async function pick(path: string) {
 }
 .changes-summary__file {
   display: flex;
+  width: 100%;
   align-items: center;
   gap: 12px;
   min-width: 0;
@@ -323,6 +342,7 @@ async function pick(path: string) {
   font-size: 13px;
   line-height: var(--lh-13);
   cursor: pointer;
+  transition: color var(--dur-quick) var(--ease-standard);
 }
 .changes-summary__more:hover {
   color: var(--ink);

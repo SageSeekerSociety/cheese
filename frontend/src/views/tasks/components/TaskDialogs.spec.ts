@@ -16,15 +16,16 @@ vi.mock('../composables/useTaskInheritance', () => ({
 import TaskDialogs from './TaskDialogs.vue'
 
 import i18n, { setLocale } from '@/i18n'
+import AccountService from '@/services/account'
 import { taskBus } from '@/views/tasks/events'
 
 const t = (key: string) => i18n.global.t(key)
 
-function mountDialogs(task: Record<string, unknown>) {
+function mountDialogs(task: Record<string, unknown>, availableTeams: unknown[] = []) {
   render(TaskDialogs, {
     props: {
       taskData: { id: 1, name: '题', requireRealName: false, mentors: [], ...task } as never,
-      availableTeams: [],
+      availableTeams: availableTeams as never,
       loadingTeams: false,
       joinedTeams: [],
       selectedLeaveTeamId: null,
@@ -121,5 +122,41 @@ describe('参与确认', () => {
     expect(text).toContain('申请通过后')
     expect(text).not.toContain('审核通过')
     expect(text).not.toContain('报名')
+  })
+
+  describe('联系方式', () => {
+    const field = (name: string) => (document.querySelector(`input[name="${name}"]`) as HTMLInputElement).value
+    afterEach(() => {
+      localStorage.clear()
+      AccountService.user = null
+    })
+
+    it('没存过：先填好账号的邮箱', async () => {
+      AccountService.user = { id: 1, username: 'alice', email: 'alice@example.edu' } as never
+      await open({ startMode: 'DIRECT', submitterType: 'USER' })
+
+      expect(field('email')).toBe('alice@example.edu')
+      expect(field('phone')).toBe('')
+    })
+
+    it('存过：直接填好上次的那一份，不用再点', async () => {
+      AccountService.user = { id: 1, username: 'alice', email: 'alice@example.edu' } as never
+      localStorage.setItem('verify_info_form_data', JSON.stringify({ phone: '13800000000', email: 'lab@example.edu' }))
+      await open({ startMode: 'DIRECT', submitterType: 'USER' })
+
+      expect([field('phone'), field('email')]).toEqual(['13800000000', 'lab@example.edu'])
+    })
+  })
+
+  it('团队题：写明是以哪个团队参与', async () => {
+    mountDialogs({ startMode: 'DIRECT', submitterType: 'TEAM' }, [
+      { team: { id: 4, name: '夜航船' }, eligibility: { eligible: false } },
+      { team: { id: 5, name: '算法三人组' }, eligibility: { eligible: true } },
+    ])
+    taskBus.emit('select-team', 5)
+    taskBus.emit('verify-dialog-open', true)
+
+    await waitFor(() => expect(document.body.textContent).toContain('算法三人组'))
+    expect(document.body.textContent).not.toContain('夜航船')
   })
 })

@@ -36,10 +36,10 @@ function mount(receivers: typeof Mates) {
 }
 
 describe('这条会交给谁：头像上的字说全', () => {
-  it('两位时说两位，并说清每位各起一轮', () => {
+  it('两位时说两位，并说清每位各自处理', () => {
     const { view, tip } = mount([A, B])
     expect(tip).toContain('芝士、芝士O')
-    expect(tip).toContain('各起一轮')
+    expect(tip).toContain('各自处理')
     view.unmount()
   })
 

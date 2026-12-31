@@ -30,12 +30,15 @@ import { useTopicHeader } from './topicView/header'
 import { useTopicLive } from './topicView/live'
 import { useTopicPanelState } from './topicView/panel'
 import { useReviewChat } from './topicView/reviewChat'
+import { useSubscriptionNotice } from './topicView/subscriptionNotice'
 import { useSkillProposals } from './useSkillProposals'
 
+import { newTask } from '@/commands/topicActions'
 import HandInDialog from '@/components/accept/HandInDialog.vue'
 import BaseEmptyState from '@/components/base/BaseEmptyState.vue'
 import ChannelOverview from '@/components/channel/ChannelOverview.vue'
 import NewThreadDialog from '@/components/channel/NewThreadDialog.vue'
+import SubscriptionNotice from '@/components/channel/SubscriptionNotice.vue'
 import { roomTabs } from '@/components/panels/panelTabList'
 import PanelThreads from '@/components/panels/PanelThreads.vue'
 import PushPermissionPrompt from '@/components/PushPermissionPrompt.vue'
@@ -298,6 +301,9 @@ const live = useTopicLive({
 })
 const { working, activity, agentControl, siteTurns, activityTick, roomConnected } = live
 const { handleWorking, handleTurnDone, handleStateChanged } = live
+
+// ---- 私密频道顶上「对话保存在谁的电脑上」那一条（见 topicView/subscriptionNotice.ts）----
+const subscriptionNotice = useSubscriptionNotice({ room: () => selectedTopic.value, roomAgents })
 
 // ---- 页头和这一页的标题（见 topicView/header.ts）----
 const { taskHeaderBinding, topicHeaderBinding } = useTopicHeader({
@@ -818,11 +824,13 @@ void openPlace()
     <!-- 桌面上它在对话那一格里（页面这一格只放页头）。 -->
     <Teleport v-if="!selectedTopic" :to="conversationTarget" :disabled="!conversationTarget">
       <div class="room-state flex-grow-1 d-flex align-center justify-center">
-        <v-progress-circular v-if="resolving || redirecting" indeterminate color="primary" />
-        <div v-else class="text-center">
-          <div class="t-body c-muted">{{ t('work.topic.notFound') }}</div>
-          <div class="t-meta mt-1">{{ t('work.topic.notFoundHint') }}</div>
-        </div>
+        <Transition name="m-reveal">
+          <v-progress-circular v-if="resolving || redirecting" indeterminate color="primary" />
+          <div v-else class="text-center">
+            <div class="t-body c-muted">{{ t('work.topic.notFound') }}</div>
+            <div class="t-meta mt-1">{{ t('work.topic.notFoundHint') }}</div>
+          </div>
+        </Transition>
       </div>
     </Teleport>
 
@@ -869,11 +877,14 @@ void openPlace()
          什么时候出现（这一轮跑过一分钟、而且这个浏览器还没问过），平常什么都不
          画。放在这里而不是首屏：见组件自己的说明。 -->
       <PushPermissionPrompt :working="working" />
+      <SubscriptionNotice :notes="subscriptionNotice.notes.value" @dismiss="subscriptionNotice.dismiss" />
 
       <Teleport v-if="taskId && !currentTask" :to="conversationTarget" :disabled="!conversationTarget">
         <div class="task-state room-state flex-grow-1">
-          <v-progress-circular v-if="taskLoading" indeterminate color="primary" size="24" />
-          <span v-else class="t-body c-muted">{{ taskLoadError ?? t('work.task.notFound') }}</span>
+          <Transition name="m-reveal">
+            <v-progress-circular v-if="taskLoading" indeterminate color="primary" size="24" />
+            <span v-else class="t-body c-muted">{{ taskLoadError ?? t('work.task.notFound') }}</span>
+          </Transition>
         </div>
       </Teleport>
       <!-- 手机：支线是一整页，← 回到频道。 -->
@@ -1102,6 +1113,7 @@ void openPlace()
                   :can-create-thread="canOpenThread"
                   :files="roomFiles.rows.value"
                   :routines="channelOverview.routines.value"
+                  :can-create-task="selectedTopic.status !== 'archived'"
                   @unpin="channelOverview.unpin"
                   @edit-overview="
                     (id: string) => panelRef?.openDocument?.({ id, title: t('work.channel.overview.project') })
@@ -1116,6 +1128,7 @@ void openPlace()
                   @open-file="openOverviewFile"
                   @open-routine="openRoutine"
                   @new-routine="panelRef?.newRoutine?.()"
+                  @new-task="newTask(selectedTopic, router)"
                   @show="showList"
                 />
               </template>

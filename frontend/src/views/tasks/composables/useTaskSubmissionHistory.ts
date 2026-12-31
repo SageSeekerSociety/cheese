@@ -6,6 +6,7 @@ import { useI18n } from 'vue-i18n'
 
 import { usePaging } from '@/utils/paging'
 
+import { axiosErrorMessage } from '@/api/axiosHttp'
 import { TaskBoardApi } from '@/api/taskBoard'
 import { toast } from '@/lib/toast'
 
@@ -57,10 +58,11 @@ export function useTaskSubmissionHistory(
 
   const latestSubmission = computed(() => submissions.value[0])
 
-  /** 写下或改掉最新那一版的评审：判过的是改（PATCH），没判过的是写（POST）。判完/写坏了都重读一遍。 */
-  async function submitReview(values: PostTaskSubmissionReviewRequestData) {
+  /** 写下或改掉最新那一版的评审：判过的是改（PATCH），没判过的是写（POST）。判完/写坏了都重读一遍。
+   *  交回「待评审的这一版判完了」：改已有的评审、没写成，都是 false。 */
+  async function submitReview(values: PostTaskSubmissionReviewRequestData): Promise<boolean> {
     const latest = latestSubmission.value
-    if (!latest) return
+    if (!latest) return false
     const patching = Boolean(latest.review && latest.review.reviewed)
     try {
       if (patching) {
@@ -71,9 +73,12 @@ export function useTaskSubmissionHistory(
         toast.success(t('tasks.submissionHistory.reviewed'))
       }
       onChanged()
+      return !patching
     } catch (error) {
-      toast.error(t(patching ? 'tasks.submissionHistory.reviewUpdateFailed' : 'tasks.submissionHistory.reviewFailed'))
+      const failed = t(patching ? 'tasks.submissionHistory.reviewUpdateFailed' : 'tasks.submissionHistory.reviewFailed')
+      toast.error(axiosErrorMessage(error, failed))
       console.error(error)
+      return false
     } finally {
       refresh()
     }
@@ -88,7 +93,7 @@ export function useTaskSubmissionHistory(
       toast.success(t('tasks.submissionHistory.reviewCanceled'))
       onChanged()
     } catch (error) {
-      toast.error(t('tasks.submissionHistory.reviewCancelFailed'))
+      toast.error(axiosErrorMessage(error, t('tasks.submissionHistory.reviewCancelFailed')))
       console.error(error)
     } finally {
       refresh()
