@@ -273,6 +273,7 @@ def task_fs(self, params):
         if force_write:
             data = params["content"].encode("utf-8")
             if len(data) > limit:
+                # i18n-exempt: executor-side bound; the backend route checks with say('fileTooLarge') first
                 raise ValueError("Text file is too large")
             path.parent.mkdir(parents=True, exist_ok=True)
             temporary = path.with_name(path.name + ".cheese-save-" + uuid.uuid4().hex)

@@ -14,7 +14,6 @@
   "restoreConfirmTitle": "Restore “{name}” to this version?",
   "restoreConfirmText": "The current content will be replaced in a new commit while keeping full history.",
   "restoreFailed": "Couldn't restore this version. Try again shortly",
-  "restored": "Restored to this version",
   "preview": "Preview",
   "editSource": "Edit",
   "terminal": "Terminal",

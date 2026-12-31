@@ -214,6 +214,7 @@ async def _commit_forgejo(
             payload["sha"] = one.sha
             method = "DELETE"
         else:
+            # i18n-exempt: internal FileChange.operation enum guard
             raise ValueError(f"Unknown forge change operation: {one.operation}")
         status, body = await repository_write(
             project_id,

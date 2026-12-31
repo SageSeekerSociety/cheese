@@ -257,6 +257,8 @@ class ProjectFiles:
     async def _project_working_copy(self) -> tuple[dict, bool] | None:
         """The project's shared environment holding its official checkout, if
         one is active for the root room's current generation."""
+        if self.session is None or self._executor is None:
+            return None
         project = await self.session.get(Project, self.project_id)
         if project is None or project.root_topic_id is None:
             return None
@@ -272,6 +274,7 @@ class ProjectFiles:
     ) -> dict:
         """One file operation on the project's shared environment checkout."""
         if self._executor is None:
+            # i18n-exempt: internal wiring bug, never shown to a user
             raise RuntimeError("executor was not handed in")
         await self._release()
         if self._wake is not None:
@@ -421,6 +424,11 @@ class ProjectFiles:
         raise _NoWorkingCopy(say("taskFileNotOnMachine"))
 
     async def live(self, operation: str, **params):
+        if self.task_id is None:
+            got = await self._project_live(operation, **params)
+            if got is not None and got.get("error") != "not_found":
+                return got
+            raise _NoWorkingCopy(say("committedFileNotFound"))
         task = await self.task()
         if task is None:
             raise ValidationError(say("taskRequired"))
@@ -1159,16 +1167,12 @@ class ProjectFiles:
         read = None
         revision = None
         if source == "live":
-            if self.task_id is None:
-                got = await self._project_live("read", path=path, size=MAX_TEXT_BYTES)
-                if got is not None and got.get("error") != "not_found":
-                    read = got
-                else:
+            try:
+                read = await self.live("read", path=path, size=MAX_TEXT_BYTES)
+            except _NoWorkingCopy:
+                if self.task_id is None:
                     source = "committed"
-            else:
-                try:
-                    read = await self.live("read", path=path, size=MAX_TEXT_BYTES)
-                except _NoWorkingCopy:
+                else:
                     revision, source = await self._forge_copy()
         if read is not None:
             size, version = read["bytes"], read["version"]

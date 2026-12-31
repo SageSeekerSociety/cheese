@@ -29,7 +29,6 @@
   "checkPathEmpty": "检查的路径范围不能是空串",
   "checkPathsNotList": "检查 {name} 的 paths 必须是列表",
   "checkPathsTooMany": "一条检查的路径范围最多 {max} 个",
-  "chooseTaskToEdit": "选择要修改的任务",
   "dashboardDeleteMemory": "删除记忆",
   "dashboardNoProject": "这个看板只对其中项目的成员开放",
   "dashboardSetRemark": "设置队友备注",

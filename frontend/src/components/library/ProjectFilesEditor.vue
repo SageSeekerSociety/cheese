@@ -178,6 +178,7 @@ function confirmDiscard() {
         <ReviewMergePicker
           v-if="props.merge"
           :regions="props.merge.regions"
+          :agent-name="props.change?.author || t('work.library.projectFiles.name')"
           :busy="props.saving"
           @resolve="emit('resolve-merge', $event)"
           @cancel="emit('cancel-merge')"

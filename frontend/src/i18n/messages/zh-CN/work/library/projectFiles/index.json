@@ -14,7 +14,6 @@
   "restoreConfirmTitle": "恢复「{name}」到此版本？",
   "restoreConfirmText": "当前内容将被替换并生成一条新的版本记录，原有历史仍会保留。",
   "restoreFailed": "恢复失败，稍后重试",
-  "restored": "已恢复到此版本",
   "preview": "预览",
   "editSource": "编辑",
   "terminal": "终端",

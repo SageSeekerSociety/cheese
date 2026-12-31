@@ -29,7 +29,6 @@
   "checkPathEmpty": "A check's path scope can't be an empty string",
   "checkPathsNotList": "The paths of check {name} must be a list",
   "checkPathsTooMany": "A check can have at most {max} path scopes",
-  "chooseTaskToEdit": "Choose the task to edit",
   "dashboardDeleteMemory": "delete a memory",
   "dashboardNoProject": "This dashboard is open only to members of its projects",
   "dashboardSetRemark": "set a teammate remark",
