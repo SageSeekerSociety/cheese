@@ -348,7 +348,7 @@ onMounted(async () => {
   editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyP, () => emit('quick-open'))
   editor.onMouseDown(() => emit('person'))
   editor.onKeyDown(() => emit('person'))
-  editor.onMouseWheel(() => emit('person'))
+  host.value.addEventListener('wheel', onWheel, { passive: true })
   agentMarks = editor.createDecorationsCollection()
   if (linkedFiles) showLinkedModel()
   showLines()
@@ -356,6 +356,7 @@ onMounted(async () => {
 })
 
 // ---- the AI teammate's change (`agent`, 跟随) ----
+const onWheel = () => emit('person')
 let agentMarks: Monaco.editor.IEditorDecorationsCollection | null = null
 let agentZone: string | null = null
 /** What the zone shows, so a frame that changed nothing redraws nothing. */
@@ -555,6 +556,7 @@ watch(
 )
 onBeforeUnmount(() => {
   unmounted = true
+  host.value?.removeEventListener('wheel', onWheel)
   stopOpener?.()
   editor?.dispose()
   if (linked) lsp?.closeDocument(linked)
