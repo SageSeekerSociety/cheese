@@ -96,7 +96,12 @@ def test_a_kept_result_says_which_call_came_back_and_whether_it_failed(client):
 
     landed = [frame for frame in heard if frame.get("type") == "landed"]
     assert [call for frame in landed for call in frame["calls"]] == [
-        {"call_id": "e1", "failed": False},
+        {
+            "call_id": "e1",
+            "failed": False,
+            "path": "/work/kernel/proc.c",
+            "text": "return pid;",
+        },
         {"call_id": "e2", "failed": True},
     ]
 

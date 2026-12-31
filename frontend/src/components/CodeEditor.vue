@@ -25,6 +25,7 @@ export interface AgentEditMark {
 
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
+import { findLandedOffset } from '../lib/followEdits'
 import { useAppTheme } from '../theme'
 
 // The actual VS Code editor (Monaco) — loaded the first time an editor mounts,
@@ -278,6 +279,8 @@ function showLinkedModel() {
     agentZone = null
     agentZoneKey = ''
     agentShown = ''
+    agentWriteFile = ''
+    agentWriteFrom = null
   }
   applying = false
   const view = switching ? views.get(props.filename) : undefined
@@ -359,6 +362,9 @@ let agentZone: string | null = null
 let agentZoneKey = ''
 /** Where following last brought the change into view: it is not scrolled to again. */
 let agentShown = ''
+/** Character offset where the current `writing` edit sat, so `landed` marks the right occurrence. */
+let agentWriteFile = ''
+let agentWriteFrom: number | null = null
 
 function clearAgentZone() {
   if (!editor || agentZone === null) return
@@ -402,12 +408,15 @@ function drawAgent() {
     agentMarks.clear()
     clearAgentZone()
     agentShown = ''
+    agentWriteFile = ''
+    agentWriteFrom = null
     return
   }
   const content = model.getValue()
   if (mark.state === 'landed') {
     clearAgentZone()
-    const at = mark.text ? content.indexOf(mark.text) : -1
+    const near = agentWriteFile === props.filename ? agentWriteFrom : null
+    const at = findLandedOffset(content, mark.text, near)
     if (at < 0) {
       agentMarks.clear()
       return
@@ -436,6 +445,8 @@ function drawAgent() {
     clearAgentZone()
     return
   }
+  agentWriteFile = props.filename
+  agentWriteFrom = from
   const start = model.getPositionAt(from)
   const end = model.getPositionAt(to)
   agentMarks.set(

@@ -728,13 +728,18 @@ watch(
   () => (follow.following.value ? follow.current.value?.file ?? null : null),
   (file) => file && void showFollowed(file)
 )
+const followAgentName = computed(() => {
+  const handle = follow.current.value?.agent
+  return (handle && props.memberNames[handle]) || props.agentName
+})
+const canFollowCentre = computed(() => canFollow.value && !centreShown.value.startsWith(FILE_TAB))
 const agentEdit = computed(() => {
   const edit = follow.current.value
   if (!edit) return null
   return {
     file: edit.file,
     mark: {
-      name: props.agentName,
+      name: followAgentName.value,
       color: avatarColor(edit.agent),
       old: edit.old,
       oldPending: edit.oldPending,
@@ -1708,7 +1713,7 @@ defineExpose({
           <template v-if="taskFiles.committedCopy.value" #after-title><CommittedCopyMark /></template>
           <FollowButton
             v-if="canFollow"
-            :name="agentName"
+            :name="followAgentName"
             :color="followColor"
             :on="follow.following.value"
             :editing="follow.active.value"
@@ -1768,10 +1773,10 @@ defineExpose({
             @keep="keepTab"
             @body="centreBody = $event"
           >
-            <template v-if="canFollow || (centreShown === FILE_TABS && taskFiles.openPath.value)" #end>
+            <template v-if="canFollowCentre || (centreShown === FILE_TABS && taskFiles.openPath.value)" #end>
               <FollowButton
-                v-if="canFollow"
-                :name="agentName"
+                v-if="canFollowCentre"
+                :name="followAgentName"
                 :color="followColor"
                 :on="follow.following.value"
                 :editing="follow.active.value"

@@ -25,7 +25,7 @@ function setup() {
   const reread: string[] = []
   const scope = effectScope()
   const follow = scope.run(() =>
-    useFollowEdits({ listed: () => ['kernel/proc.c', 'user/sh.c'], landed: (file) => reread.push(file) })
+    useFollowEdits({ listed: () => ['kernel/proc.c', 'user/sh.c', 'README.md'], landed: (file) => reread.push(file) })
   )!
   return { follow, reread, scope }
 }
@@ -49,6 +49,24 @@ describe('跟随', () => {
     expect(follow.current.value?.state).toBe('landed')
     expect(follow.active.value).toBe(false)
     expect(reread).toEqual(['kernel/proc.c'])
+  })
+
+  it('a fast edit that landed without a prior live frame still rereads and highlights the file', () => {
+    const { follow, reread } = setup()
+    follow.frame({
+      type: 'landed',
+      agent: 'cheese',
+      calls: [{ call_id: 'fast-1', failed: false, path: '/work/kernel/proc.c', text: 'return pid;' }],
+    })
+    expect(follow.current.value).toMatchObject({ file: 'kernel/proc.c', text: 'return pid;', state: 'landed' })
+    expect(reread).toEqual(['kernel/proc.c'])
+  })
+
+  it('once the checkout root is known, an unlisted nested file does not match a root file of the same name', () => {
+    const { follow } = setup()
+    follow.frame(live('e1', ARGS))
+    follow.frame(live('e2', '{"file_path":"/work/docs/README.md","old_string":"a","new_string":"b"}'))
+    expect(follow.current.value?.file).toBe('kernel/proc.c')
   })
 
   it('a change that failed changed nothing: no read, nothing drawn', () => {

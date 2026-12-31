@@ -17,6 +17,15 @@ export interface LiveFrame {
   blocks: LiveBlock[]
 }
 
+export interface LandedCall {
+  call_id: string
+  failed: boolean
+  /** Present for succeeded Edit/Write calls so short edits that missed a `live` frame still reload/mark. */
+  path?: string
+  /** Scrubbed new text for succeeded Edit/Write calls when within size limits. */
+  text?: string
+}
+
 /**
  * Tool calls of an agent that have run: their records just landed (backend
  * `app/domain/agent/landed_frames.py`). `call_id` is the `id` the call's `live` block
@@ -25,5 +34,5 @@ export interface LiveFrame {
 export interface LandedFrame {
   type: 'landed'
   agent: string
-  calls: { call_id: string; failed: boolean }[]
+  calls: LandedCall[]
 }

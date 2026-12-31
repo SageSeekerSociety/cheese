@@ -7,7 +7,7 @@ import type { LiveBlock } from '../types/live'
 
 import { describe, expect, it } from 'vitest'
 
-import { checkoutPath, editOf } from './followEdits'
+import { checkoutPath, editOf, findLandedOffset } from './followEdits'
 
 const edit = (args: string, name = 'Edit'): LiveBlock => ({ type: 'tool', id: 'e1', name, arguments: args })
 
@@ -49,6 +49,19 @@ describe('the task file a path names', () => {
 
   it('is none outside the checkout', () => {
     expect(checkoutPath('/tmp/scratch.c', listed)).toBeNull()
+    expect(checkoutPath('/tmp/README.md', ['README.md'])).toBeNull()
     expect(checkoutPath('/work/xproc.c', ['proc.c'])).toBeNull()
+    expect(checkoutPath('/work/docs/README.md', ['kernel/proc.c', 'README.md'], '/work/')).toBeNull()
+    expect(checkoutPath('/work/README.md', ['kernel/proc.c', 'README.md'], '/work/')).toBe('README.md')
+  })
+})
+
+describe('where a landed edit sits in the reloaded file', () => {
+  it('picks the occurrence nearest the replaced passage rather than an earlier identical line', () => {
+    const content = `return 0;${'\n'.repeat(20)}return 0;\n`
+    const second = content.lastIndexOf('return 0;')
+    expect(findLandedOffset(content, 'return 0;', second)).toBe(second)
+    expect(findLandedOffset(content, 'return 0;', second - 2)).toBe(second)
+    expect(findLandedOffset(content, 'return 0;', null)).toBe(0)
   })
 })

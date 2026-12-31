@@ -69,17 +69,60 @@ export function editOf(block: LiveBlock, agent: string): FollowedEdit | null {
   }
 }
 
+const SYSTEM_PREFIXES = ['/tmp/', '/var/tmp/', '/private/tmp/', '/etc/', '/dev/', '/proc/', '/sys/']
+
 /**
- * The task file an environment path names: the listed file whose path the named one ends with,
- * the longest such. A path already relative to the checkout is itself when listed. Null when no
- * listed file matches (outside the checkout, or not listed yet).
+ * The task file an environment path names: when `root` (the checkout directory ending with `/`)
+ * is known, `named` must sit directly under it; otherwise the longest listed path `named` ends
+ * with (excluding OS system/temp directories). Null when no listed file matches.
  */
-export function checkoutPath(named: string, listed: readonly string[]): string | null {
+export function checkoutPath(named: string, listed: readonly string[], root: string | null = null): string | null {
   const clean = named.replace(/\\/g, '/')
+  if (SYSTEM_PREFIXES.some((prefix) => clean.startsWith(prefix))) return null
+  if (root && clean.startsWith('/')) {
+    if (!clean.startsWith(root)) return null
+    const rel = clean.slice(root.length)
+    return listed.includes(rel) ? rel : null
+  }
   let best: string | null = null
   for (const path of listed) {
     if (clean !== path && !clean.endsWith(`/${path}`)) continue
     if (!best || path.length > best.length) best = path
+  }
+  return best
+}
+
+/**
+ * Checkout root prefix (ending with `/`) inferred when an absolute environment path matched a
+ * nested listed path (one containing `/`), e.g. `/work/kernel/proc.c` + `kernel/proc.c` -> `/work/`.
+ */
+export function checkoutRootOf(named: string, matched: string): string | null {
+  const clean = named.replace(/\\/g, '/')
+  if (!clean.startsWith('/') || !matched.includes('/')) return null
+  if (!clean.endsWith(`/${matched}`)) return null
+  return clean.slice(0, clean.length - matched.length)
+}
+
+/**
+ * Offset of `text` in the reloaded file `content`: when `near` (where the replaced passage sat)
+ * is known, pick the occurrence closest to `near` so an earlier identical line is not highlighted.
+ */
+export function findLandedOffset(content: string, text: string, near: number | null): number {
+  if (!text) return -1
+  if (near === null || near < 0) return content.indexOf(text)
+  if (content.startsWith(text, near)) return near
+  let best = -1
+  let bestDist = Infinity
+  let pos = 0
+  while (pos <= content.length) {
+    const at = content.indexOf(text, pos)
+    if (at < 0) break
+    const dist = Math.abs(at - near)
+    if (dist < bestDist) {
+      best = at
+      bestDist = dist
+    }
+    pos = at + 1
   }
   return best
 }

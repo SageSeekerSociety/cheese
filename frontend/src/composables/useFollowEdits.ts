@@ -15,7 +15,7 @@ import type { LandedFrame } from '../types/live'
 
 import { computed, onScopeDispose, ref } from 'vue'
 
-import { checkoutPath, editOf } from '../lib/followEdits'
+import { checkoutPath, checkoutRootOf, editOf } from '../lib/followEdits'
 
 /** How long a landed change stays marked. */
 export const LANDED_MS = 4000
@@ -38,7 +38,16 @@ export function useFollowEdits(opts: {
   const edits = ref<Record<string, FollowedEdit & { at: number }>>({})
   const following = ref(false)
   const clock = ref(now())
+  const root = ref<string | null>(null)
   let timer: ReturnType<typeof setTimeout> | null = null
+
+  function learnRoot(named: string, listed: readonly string[]) {
+    if (root.value) return
+    const matched = checkoutPath(named, listed, null)
+    if (!matched) return
+    const inferred = checkoutRootOf(named, matched)
+    if (inferred) root.value = inferred
+  }
 
   function tick() {
     if (timer) clearTimeout(timer)
@@ -60,9 +69,11 @@ export function useFollowEdits(opts: {
   function onLive(agent: string, blocks: Extract<WsServerFrame, { type: 'live' }>['blocks']) {
     let changed = false
     const next = { ...edits.value }
+    const listed = opts.listed()
     for (const block of blocks) {
       const edit = editOf(block, agent)
       if (!edit) continue
+      learnRoot(edit.path, listed)
       const had = next[edit.call]
       // A call that already ran keeps what it was; a late frame does not take it back.
       if (had && had.state !== 'writing') continue
@@ -80,13 +91,33 @@ export function useFollowEdits(opts: {
     let changed = false
     const next = { ...edits.value }
     const files = new Set<string>()
-    for (const { call_id, failed } of frame.calls) {
+    const listed = opts.listed()
+    for (const { call_id, failed, path, text } of frame.calls) {
       const edit = next[call_id]
-      if (!edit || edit.state !== 'writing') continue
-      next[call_id] = { ...edit, state: failed ? 'failed' : 'landed', at: now() }
-      changed = true
-      const file = checkoutPath(edit.path, opts.listed())
-      if (file && !failed) files.add(file)
+      if (edit) {
+        if (edit.state !== 'writing') continue
+        next[call_id] = { ...edit, state: failed ? 'failed' : 'landed', at: now() }
+        changed = true
+        learnRoot(edit.path, listed)
+        const file = checkoutPath(edit.path, listed, root.value)
+        if (file && !failed) files.add(file)
+      } else if (!failed && path) {
+        // Short Edit/Write that ran before any `live` frame reached the room.
+        learnRoot(path, listed)
+        next[call_id] = {
+          call: call_id,
+          agent: frame.agent,
+          path,
+          old: null,
+          oldPending: false,
+          text: text ?? '',
+          state: 'landed',
+          at: now(),
+        }
+        changed = true
+        const file = checkoutPath(path, listed, root.value)
+        if (file) files.add(file)
+      }
     }
     if (changed) {
       edits.value = next
@@ -108,7 +139,7 @@ export function useFollowEdits(opts: {
     let best: { edit: FollowedEdit & { at: number }; file: string } | null = null
     for (const edit of Object.values(edits.value)) {
       if (edit.state === 'failed') continue
-      const file = checkoutPath(edit.path, listed)
+      const file = checkoutPath(edit.path, listed, root.value)
       if (!file) continue
       if (!best || edit.at >= best.edit.at) best = { edit, file }
     }
@@ -138,6 +169,7 @@ export function useFollowEdits(opts: {
   function reset() {
     edits.value = {}
     following.value = false
+    root.value = null
     tick()
   }
 

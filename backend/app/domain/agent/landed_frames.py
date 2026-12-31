@@ -15,20 +15,69 @@ frame. A row journaled twice may say the same call twice; a reader treats the
 second as the first.
 """
 
+from collections import OrderedDict
+
 from app.core.db import SessionFactory
+from app.core.obs import scrub_secrets
 from app.domain.agent.realtime.broker import get_broker
 from app.domain.session_record import service as session_records
 from app.domain.session_record.views import parts
 
+_EDIT_TOOLS = {"edit", "write"}
+_MAX_PENDING_EDITS = 512
+_MAX_LANDED_TEXT = 65536
+#: Pending Edit/Write calls remembered between journal pages so a short edit
+#: whose `live` frame was coalesced away still carries its target path and
+#: scrubbed text when its result lands.
+_PENDING_EDITS: OrderedDict[str, tuple[str, str]] = OrderedDict()
+
+
+def _edit_target(part: dict) -> tuple[str, str] | None:
+    if part.get("kind") != "tool":
+        return None
+    name = str(part.get("name") or "").casefold()
+    if name not in _EDIT_TOOLS:
+        return None
+    args = part.get("input")
+    if not isinstance(args, dict):
+        return None
+    path = args.get("file_path") or args.get("path")
+    if not isinstance(path, str) or not path:
+        return None
+    raw = args.get("content") if name == "write" else args.get("new_string")
+    text = raw if isinstance(raw, str) else ""
+    return path, text
+
 
 def landed(rows: list[dict]) -> list[dict]:
-    """The calls these journal rows answer, in order: id and whether it failed."""
+    """The calls these journal rows answer, in order: id and whether it failed.
+
+    Succeeded Edit/Write calls also carry their scrubbed path (and scrubbed
+    replacement text when within `_MAX_LANDED_TEXT`), so a reader whose `live`
+    frame was coalesced out by a fast tool call can still reload and mark it.
+    """
     calls = []
     for row in rows:
         for part in parts(row["record"]):
             call = part.get("call_id")
-            if part["kind"] == "output" and call:
-                calls.append({"call_id": call, "failed": bool(part["failed"])})
+            if not call:
+                continue
+            if target := _edit_target(part):
+                _PENDING_EDITS[call] = target
+                _PENDING_EDITS.move_to_end(call)
+                if len(_PENDING_EDITS) > _MAX_PENDING_EDITS:
+                    _PENDING_EDITS.popitem(last=False)
+                continue
+            if part["kind"] == "output":
+                failed = bool(part["failed"])
+                entry: dict = {"call_id": call, "failed": failed}
+                target = _PENDING_EDITS.pop(call, None)
+                if target and not failed:
+                    path, text = target
+                    entry["path"] = scrub_secrets(path)
+                    if len(text) <= _MAX_LANDED_TEXT:
+                        entry["text"] = scrub_secrets(text)
+                calls.append(entry)
     return calls
 
 
