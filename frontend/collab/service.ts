@@ -248,7 +248,7 @@ export function createCollabServer(config: CollabConfig): Server {
       await storeLive(document)
     },
 
-    async onUnloadDocument({ documentName }) {
+    async afterUnloadDocument({ documentName }) {
       humanTouched.delete(documentName)
     },
 

@@ -175,7 +175,14 @@ async function until(check: () => boolean, ms = 5000) {
 
 function replace(
   http: string,
-  body: { content: string; base: string | null; actor: string; check?: boolean; agent_authors?: string[] }
+  body: {
+    content: string
+    base: string | null
+    actor: string
+    check?: boolean
+    agent_authors?: string[]
+    editor_is_agent?: boolean
+  }
 ) {
   return fetch(`${http}/internal/documents/${encodeURIComponent(DOC)}/replace`, {
     method: 'POST',
