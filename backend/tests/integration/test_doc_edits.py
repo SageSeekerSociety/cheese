@@ -21,6 +21,7 @@ from app.domain.agent.announce import instance_of_seat
 from app.domain.agent.repositories import AgentTurnRepository
 from app.domain.living_doc import collab
 from tests.integration.conftest import (
+    join_project_team,
     open_task,
     read_task,
     room_agent_seat,
@@ -654,6 +655,21 @@ def test_doc_edit_policy_endpoint_requires_edit_settings_and_announces_change(cl
     """Changing doc-edit-policy requires ``edit_settings``, rejects invalid
     modes, and posts a setting-change notice in the project's root channel."""
     room, project = _room(client)
+    join_project_team(client, project, "bob")
+
+    # A regular member without edit_settings can read but not update the policy.
+    readable = client.get(
+        f"/projects/{project}/doc-edit-policy",
+        headers=session_auth_headers("bob"),
+    )
+    assert readable.status_code == 200, readable.text
+    forbidden = client.put(
+        f"/projects/{project}/doc-edit-policy",
+        json={"mode": "always_direct"},
+        headers=session_auth_headers("bob"),
+    )
+    assert forbidden.status_code == 403, forbidden.text
+
     # Invalid mode is rejected.
     bad = client.put(
         f"/projects/{project}/doc-edit-policy",
