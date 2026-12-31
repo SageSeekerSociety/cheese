@@ -42,8 +42,7 @@ export function useFollowEdits(opts: {
   let timer: ReturnType<typeof setTimeout> | null = null
 
   function learnRoot(named: string, listed: readonly string[]) {
-    if (root.value) return
-    const matched = checkoutPath(named, listed, null)
+    const matched = checkoutPath(named, listed, root.value)
     if (!matched) return
     const inferred = checkoutRootOf(named, matched)
     if (inferred) root.value = inferred
@@ -96,10 +95,17 @@ export function useFollowEdits(opts: {
       const edit = next[call_id]
       if (edit) {
         if (edit.state !== 'writing') continue
-        next[call_id] = { ...edit, state: failed ? 'failed' : 'landed', at: now() }
+        const finalPath = path ?? edit.path
+        next[call_id] = {
+          ...edit,
+          path: finalPath,
+          text: !failed && text !== undefined ? text : edit.text,
+          state: failed ? 'failed' : 'landed',
+          at: now(),
+        }
         changed = true
-        learnRoot(edit.path, listed)
-        const file = checkoutPath(edit.path, listed, root.value)
+        learnRoot(finalPath, listed)
+        const file = checkoutPath(finalPath, listed, root.value)
         if (file && !failed) files.add(file)
       } else if (!failed && path) {
         // Short Edit/Write that ran before any `live` frame reached the room.

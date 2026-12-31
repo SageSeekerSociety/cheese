@@ -69,6 +69,19 @@ describe('跟随', () => {
     expect(follow.current.value?.file).toBe('kernel/proc.c')
   })
 
+  it('a landed frame completes truncated live text and a stray outside path does not lock out the checkout', () => {
+    const { follow, reread } = setup()
+    follow.frame(live('e0', '{"file_path":"/other/kernel/proc.c","old_string":"a","new_string":"b"}'))
+    follow.frame(live('e1', '{"file_path":"/work/kernel/proc.c","old_string":"return -1;","new_string":"ret'))
+    follow.frame({
+      type: 'landed',
+      agent: 'cheese',
+      calls: [{ call_id: 'e1', failed: false, path: '/work/kernel/proc.c', text: 'return pid;' }],
+    })
+    expect(follow.current.value).toMatchObject({ file: 'kernel/proc.c', text: 'return pid;', state: 'landed' })
+    expect(reread).toEqual(['kernel/proc.c'])
+  })
+
   it('a change that failed changed nothing: no read, nothing drawn', () => {
     const { follow, reread } = setup()
     follow.frame(live('e1', ARGS))

@@ -176,3 +176,84 @@ def test_reappending_already_kept_records_does_not_repeat_landed(client):
     assert first == 2
     assert second == 0
     assert [frame for frame in heard if frame.get("type") == "landed"] == []
+
+
+def test_pending_edits_do_not_leak_across_conversations_with_same_call_id(client):
+    project = _project(client, "OS lab")
+    topic_a = uuid.UUID(_room(client, project, "session-a"))
+    topic_b = uuid.UUID(_room(client, project, "session-b"))
+    ref_a = SessionRef(uuid.uuid4(), topic_a, "cheese", harness=CLAUDE_CODE)
+    ref_b = SessionRef(uuid.uuid4(), topic_b, "cheese", harness=CLAUDE_CODE)
+    start = datetime.now(UTC)
+
+    edit_b = {
+        "type": "assistant",
+        "message": {
+            "role": "assistant",
+            "content": [
+                {
+                    "type": "tool_use",
+                    "id": "shared-call-1",
+                    "name": "Edit",
+                    "input": {
+                        "file_path": "/work/secret_b.c",
+                        "old_string": "old",
+                        "new_string": "secret from B",
+                    },
+                }
+            ],
+        },
+    }
+
+    async def run():
+        broker = get_broker()
+        await landed_frames.keep_and_tell(
+            client.test_request_factory,
+            ref_a,
+            [
+                {
+                    "sequence": 1,
+                    "at": start.isoformat(),
+                    "record": _edit("shared-call-1"),
+                }
+            ],
+        )
+        await landed_frames.keep_and_tell(
+            client.test_request_factory,
+            ref_b,
+            [{"sequence": 1, "at": start.isoformat(), "record": edit_b}],
+        )
+        heard_a = []
+        async with broker.subscribe(str(topic_a)) as queue:
+            await landed_frames.keep_and_tell(
+                client.test_request_factory,
+                ref_a,
+                [
+                    {
+                        "sequence": 2,
+                        "at": (start + timedelta(seconds=1)).isoformat(),
+                        "record": _result("shared-call-1", "updated"),
+                    }
+                ],
+            )
+            while True:
+                try:
+                    heard_a.append(await asyncio.wait_for(queue.get(), 0.2))
+                except TimeoutError:
+                    return heard_a
+
+    heard_a = client.portal.call(run)
+    calls = [
+        call
+        for frame in heard_a
+        if frame.get("type") == "landed"
+        for call in frame["calls"]
+    ]
+    assert calls == [
+        {
+            "call_id": "shared-call-1",
+            "failed": False,
+            "path": "/work/kernel/proc.c",
+            "text": "return pid;",
+        }
+    ]

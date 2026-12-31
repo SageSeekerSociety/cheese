@@ -79,8 +79,7 @@ const SYSTEM_PREFIXES = ['/tmp/', '/var/tmp/', '/private/tmp/', '/etc/', '/dev/'
 export function checkoutPath(named: string, listed: readonly string[], root: string | null = null): string | null {
   const clean = named.replace(/\\/g, '/')
   if (SYSTEM_PREFIXES.some((prefix) => clean.startsWith(prefix))) return null
-  if (root && clean.startsWith('/')) {
-    if (!clean.startsWith(root)) return null
+  if (root && clean.startsWith(root)) {
     const rel = clean.slice(root.length)
     return listed.includes(rel) ? rel : null
   }

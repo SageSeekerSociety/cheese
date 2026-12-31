@@ -26,10 +26,11 @@ from app.domain.session_record.views import parts
 _EDIT_TOOLS = {"edit", "write"}
 _MAX_PENDING_EDITS = 512
 _MAX_LANDED_TEXT = 65536
-#: Pending Edit/Write calls remembered between journal pages so a short edit
-#: whose `live` frame was coalesced away still carries its target path and
-#: scrubbed text when its result lands.
-_PENDING_EDITS: OrderedDict[str, tuple[str, str]] = OrderedDict()
+#: Pending Edit/Write calls remembered between journal pages (scoped per
+#: conversation and agent handle so calls from different sessions never collide)
+#: so a short edit whose `live` frame was coalesced away still carries its
+#: target path and scrubbed text when its result lands.
+_PENDING_EDITS: OrderedDict[tuple[str, str, str], tuple[str, str]] = OrderedDict()
 
 
 def _edit_target(part: dict) -> tuple[str, str] | None:
@@ -49,7 +50,7 @@ def _edit_target(part: dict) -> tuple[str, str] | None:
     return path, text
 
 
-def landed(rows: list[dict]) -> list[dict]:
+def landed(rows: list[dict], *, scope: tuple[str, str] = ("", "")) -> list[dict]:
     """The calls these journal rows answer, in order: id and whether it failed.
 
     Succeeded Edit/Write calls also carry their scrubbed path (and scrubbed
@@ -62,16 +63,17 @@ def landed(rows: list[dict]) -> list[dict]:
             call = part.get("call_id")
             if not call:
                 continue
+            key = (scope[0], scope[1], call)
             if target := _edit_target(part):
-                _PENDING_EDITS[call] = target
-                _PENDING_EDITS.move_to_end(call)
+                _PENDING_EDITS[key] = target
+                _PENDING_EDITS.move_to_end(key)
                 if len(_PENDING_EDITS) > _MAX_PENDING_EDITS:
                     _PENDING_EDITS.popitem(last=False)
                 continue
             if part["kind"] == "output":
                 failed = bool(part["failed"])
                 entry: dict = {"call_id": call, "failed": failed}
-                target = _PENDING_EDITS.pop(call, None)
+                target = _PENDING_EDITS.pop(key, None)
                 if target and not failed:
                     path, text = target
                     entry["path"] = scrub_secrets(path)
@@ -89,7 +91,8 @@ async def keep_and_tell(
     """Keep the rows (`session_record.service.append`), then say which calls
     they answer; how many rows were new."""
     kept = await session_records.append(sessions, stream, rows)
-    if kept and (calls := landed(rows)):
+    scope = (str(stream.conversation_id), stream.agent_handle)
+    if kept and (calls := landed(rows, scope=scope)):
         await get_broker().publish(
             str(stream.conversation_id),
             {"type": "landed", "agent": stream.agent_handle, "calls": calls},
