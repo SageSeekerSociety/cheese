@@ -143,3 +143,58 @@ async def shells_of(
             },
         },
     )
+
+
+async def project_refusal(
+    db: AsyncSession, project_id: uuid.UUID, user_id: int, *, hub
+) -> Refusal | None:
+    """Why this person may not open a terminal in the project's shared
+    environment as it stands, if they may not."""
+    environment = await environment_rows.environment_of_project(db, project_id)
+    if environment is None:
+        return None
+    target = hub.target(environment.device_id) if environment.device_id else ""
+    return _refused_on(target, await _personal_owner(db, environment), user_id)
+
+
+async def project_shells_of(
+    db: AsyncSession,
+    project_id: uuid.UUID,
+    *,
+    user_id: int,
+    handle: str,
+) -> Shells | None:
+    """Where this person's shells in the project's shared environment run:
+    the single shared container (`ProjectEnvironment`) with per-person
+    isolated PTY shells (`owner` bound to ``user_id``)."""
+    environment = await environment_rows.environment_of_project(db, project_id)
+    if environment is None:
+        return None
+    target = await environment_rows.view(db, environment.id)
+    if (
+        target is None
+        or target.get("status", READY) != READY
+        or not environment_rows.holds_a_copy(target)
+    ):
+        return None
+    attachment = await db.scalar(
+        select(EnvironmentAttachment.id).where(
+            EnvironmentAttachment.environment_id == environment.id,
+            EnvironmentAttachment.user_id == user_id,
+        )
+    )
+    if attachment is None:
+        return None
+    return Shells(
+        device_id=target["device_id"],
+        state=executor_state(target),
+        params={
+            "owner": str(user_id),
+            "in_project": True,
+            "caller": {
+                "attachment": str(attachment),
+                "conversation": str(environment.topic_id),
+                "author": handle,
+            },
+        },
+    )

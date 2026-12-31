@@ -160,8 +160,19 @@ def identity(caller):
 
 
 def task_checkout(executor, params):
-    """The task's checkout, as `task_fs` reads it: the room's workspace for a
-    task with no checkout of its own (``in_workspace``)."""
+    """The checkout `task_fs` and `terminals` work in:
+    - ``in_project``: the project's shared official checkout
+      (``~/.cheese/checkout``), or ``executor.root`` when the project has no
+      repository checkout yet;
+    - ``in_workspace``: the room's workspace (``executor.root``);
+    - otherwise: the task's own worktree (``~/.cheese/tasks/<task_id>``)."""
+    if params.get("in_project"):
+        home = Path(executor.env["HOME"]).resolve()
+        checkout = (home / ".cheese" / "checkout").resolve()
+        checkout.relative_to(home)
+        if checkout.is_dir():
+            return checkout
+        return executor.root
     if params.get("in_workspace"):
         return executor.root
     home = Path(executor.env["HOME"]).resolve()

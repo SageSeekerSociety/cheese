@@ -46,14 +46,14 @@ from app.api.routes.connector.screen import (
     _as_int,
     _sign_in_lasts,
 )
-from app.api.write_access import Can, InChannel
+from app.api.write_access import Can, InChannel, InProject
 from app.common.auth import AccessClaims, verify_access_token
 from app.core.config import settings
 from app.core.errors import BaseError
 from app.domain.agent.device_hub import DeviceOffline, device_hub
 from app.domain.agent.device_hub.streams import HubStream, StreamsUnsupported
 from app.domain.identity.actor import Actor
-from app.domain.machine import preview_wake, task_machine, terminals
+from app.domain.machine import preview_wake, project_machine, task_machine, terminals
 from app.domain.project_permissions import Permission
 from app.domain.room_task.place import TaskStatus
 from app.domain.user.services import user_by_handle
@@ -62,6 +62,7 @@ router = APIRouter(prefix="/connector", tags=["connector"])
 logger = logging.getLogger(__name__)
 
 _EDITS = Can(Permission.edit_content, at="topic_id").dependency
+_PROJECT_EDITS = Can(Permission.edit_content, at="project_id").dependency
 #: The frames the executor writes on a shell's stream (`runtime_terminal`):
 #: a type byte and a four-byte length.
 _HEAD = 5
@@ -200,6 +201,145 @@ async def _refuse(websocket: WebSocket, reason: str) -> None:
         await websocket.close(code=1000)
 
 
+class _ProjectPerson:
+    """Who is at a project-level terminal, as the door last found them."""
+
+    def __init__(self, project_id: uuid.UUID, user_id: int, actor: Actor):
+        self.project_id, self.user_id, self.actor = project_id, user_id, actor
+        self.handle = actor.handle
+
+
+async def _project_door(
+    db: AsyncSession, project_id: uuid.UUID, token: str, claims: AccessClaims | None
+) -> _ProjectPerson | None:
+    """The person, when they may open a terminal in the project's shared
+    environment now: signed in, a person rather than an AI teammate, allowed to
+    edit project content, and the project not archived."""
+    if claims is None or not await _sign_in_lasts(db, claims):
+        return None
+    resolver = ActorResolver(session=db, bearer=token, cheese_token="")
+    try:
+        at: InProject = await _PROJECT_EDITS(
+            project_id=project_id, db=db, resolver=resolver
+        )
+    except Exception:
+        return None
+    if not at.actor.authenticated or at.actor.via == "cheese":
+        return None
+    user_id = at.actor.user_id
+    if user_id is None:
+        user = await user_by_handle(db, at.actor.handle)
+        if user is None:
+            return None
+        user_id = user.id
+    return _ProjectPerson(at.project.id, user_id, at.actor)
+
+
+async def _serve_terminal(
+    websocket: WebSocket,
+    *,
+    db: AsyncSession,
+    shells: terminals.Shells,
+    terminal_id: str,
+    cols: int,
+    rows: int,
+    wake,
+    recheck,
+) -> None:
+    await wake()
+    header = json.dumps(
+        {
+            "method": "terminal",
+            "params": {
+                **shells.params,
+                "id": terminal_id,
+                "cols": _as_int(cols, 80),
+                "rows": _as_int(rows, 24),
+            },
+        }
+    )
+    try:
+        stream = await device_hub.open_executor_stream(
+            shells.device_id, shells.state, header
+        )
+    except StreamsUnsupported:
+        await _refuse(websocket, terminals.Refusal.outdated)
+        return
+    except DeviceOffline:
+        await _refuse(websocket, "unavailable")
+        return
+    relay = _Relay(websocket, stream)
+    machine = asyncio.create_task(relay.from_machine())
+    incoming: asyncio.Task[Any] | None = None
+    review = asyncio.create_task(asyncio.sleep(VIEW_RECHECK_EVERY_S))
+    typed_at = woke_at = time.monotonic()
+    cap = float(settings.cloud_sandbox_background_cap_s)
+    try:
+        while True:
+            if incoming is None:
+                incoming = asyncio.create_task(websocket.receive())
+            done, _ = await asyncio.wait(
+                {incoming, review, machine}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if machine in done:
+                if relay.refused is not None:
+                    await _refuse(websocket, relay.refused)
+                else:
+                    with contextlib.suppress(Exception):
+                        await websocket.close(code=1000)
+                break
+            if review in done:
+                review = asyncio.create_task(asyncio.sleep(VIEW_RECHECK_EVERY_S))
+                ok_still = await recheck()
+                await db.commit()
+                if not ok_still:
+                    with contextlib.suppress(Exception):
+                        await websocket.close(
+                            code=4401, reason="this sign-in has ended"
+                        )
+                    break
+                now = time.monotonic()
+                if relay.busy and now - typed_at < cap:
+                    woke_at = now
+                    await wake()
+                continue
+            message = incoming.result()
+            incoming = None
+            if message["type"] == "websocket.disconnect":
+                break
+            data = message.get("bytes")
+            if data is not None:
+                if data:
+                    await stream.send(_frame(b"i", data))
+                    typed_at = time.monotonic()
+                    if typed_at - woke_at >= WAKE_EVERY_S:
+                        woke_at = typed_at
+                        await wake()
+                continue
+            try:
+                control = json.loads(message.get("text") or "")
+            except ValueError:
+                continue
+            if not isinstance(control, dict):
+                continue
+            if control.get("type") == "ack":
+                await relay.acked()
+            elif control.get("type") == "resize":
+                size = {
+                    "cols": _as_int(control.get("cols"), 80),
+                    "rows": _as_int(control.get("rows"), 24),
+                }
+                await stream.send(_frame(b"r", json.dumps(size).encode()))
+    except (WebSocketDisconnect, DeviceOffline):
+        pass
+    finally:
+        review.cancel()
+        machine.cancel()
+        if incoming is not None:
+            incoming.cancel()
+        await stream.close()
+
+
 @router.websocket("/tasks/{task_id}/terminals/{terminal_id}")
 async def terminal_socket(
     websocket: WebSocket,
@@ -257,101 +397,75 @@ async def terminal_socket(
         await _refuse(websocket, "unavailable")
         return
     bind = db.bind
-    await preview_wake.wake_for_files(bind, person.task_id, user_id=person.user_id)
-    header = json.dumps(
-        {
-            "method": "terminal",
-            "params": {
-                **shells.params,
-                "id": terminal_id,
-                "cols": _as_int(cols, 80),
-                "rows": _as_int(rows, 24),
-            },
-        }
+    await _serve_terminal(
+        websocket,
+        db=db,
+        shells=shells,
+        terminal_id=terminal_id,
+        cols=cols,
+        rows=rows,
+        wake=lambda: preview_wake.wake_for_files(
+            bind, person.task_id, user_id=person.user_id
+        ),
+        recheck=lambda: _still_open(_door(db, task_id, token or "", claims)),
     )
-    try:
-        stream = await device_hub.open_executor_stream(
-            shells.device_id, shells.state, header
+
+
+async def _still_open(check) -> bool:
+    return await check is not None
+
+
+@router.websocket("/projects/{project_id}/terminals/{terminal_id}")
+async def project_terminal_socket(
+    websocket: WebSocket,
+    project_id: uuid.UUID,
+    terminal_id: str,
+    db: DbSession,
+    token: str | None = Query(default=None),
+    cols: int = Query(default=80),
+    rows: int = Query(default=24),
+) -> None:
+    """Relay one browser tab to one of the caller's own isolated PTY shells in
+    the project's shared environment (`ProjectEnvironment`)."""
+    claims = verify_access_token(token or "")
+    person = await _project_door(db, project_id, token or "", claims)
+    refused = shells = None
+    if person is not None:
+        refused = await terminals.project_refusal(
+            db, person.project_id, person.user_id, hub=device_hub
         )
-    except StreamsUnsupported:
-        await _refuse(websocket, terminals.Refusal.outdated)
+        if refused is None:
+            try:
+                await project_machine.attach(db, person.project_id, person.actor)
+            except BaseError:
+                await db.rollback()
+        shells = await terminals.project_shells_of(
+            db,
+            person.project_id,
+            user_id=person.user_id,
+            handle=person.handle,
+        )
+    await db.commit()
+    if person is None:
+        await websocket.close(code=1008, reason="cannot open this terminal")
         return
-    except DeviceOffline:
+    await websocket.accept()
+    if refused is not None:
+        await _refuse(websocket, refused)
+        return
+    if shells is None:
         await _refuse(websocket, "unavailable")
         return
-    relay = _Relay(websocket, stream)
-    machine = asyncio.create_task(relay.from_machine())
-    incoming: asyncio.Task[Any] | None = None
-    review = asyncio.create_task(asyncio.sleep(VIEW_RECHECK_EVERY_S))
-    typed_at = woke_at = time.monotonic()
-    cap = float(settings.cloud_sandbox_background_cap_s)
-    try:
-        while True:
-            if incoming is None:
-                incoming = asyncio.create_task(websocket.receive())
-            done, _ = await asyncio.wait(
-                {incoming, review, machine}, return_when=asyncio.FIRST_COMPLETED
-            )
-            if machine in done:
-                if relay.refused is not None:
-                    await _refuse(websocket, relay.refused)
-                else:
-                    with contextlib.suppress(Exception):
-                        await websocket.close(code=1000)
-                break
-            if review in done:
-                review = asyncio.create_task(asyncio.sleep(VIEW_RECHECK_EVERY_S))
-                if await _door(db, task_id, token or "", claims) is None:
-                    await db.commit()
-                    with contextlib.suppress(Exception):
-                        await websocket.close(
-                            code=4401, reason="this sign-in has ended"
-                        )
-                    break
-                await db.commit()
-                # Watching a program run in the shell is using the sandbox,
-                # for as long as a background command of the agent's would.
-                now = time.monotonic()
-                if relay.busy and now - typed_at < cap:
-                    woke_at = now
-                    await preview_wake.wake_for_files(
-                        bind, person.task_id, user_id=person.user_id
-                    )
-                continue
-            message = incoming.result()
-            incoming = None
-            if message["type"] == "websocket.disconnect":
-                break
-            data = message.get("bytes")
-            if data is not None:
-                if data:
-                    await stream.send(_frame(b"i", data))
-                    typed_at = time.monotonic()
-                    if typed_at - woke_at >= WAKE_EVERY_S:
-                        woke_at = typed_at
-                        await preview_wake.wake_for_files(
-                            bind, person.task_id, user_id=person.user_id
-                        )
-                continue
-            try:
-                control = json.loads(message.get("text") or "")
-            except ValueError:
-                continue
-            if not isinstance(control, dict):
-                continue
-            if control.get("type") == "ack":
-                await relay.acked()
-            elif control.get("type") == "resize":
-                size = {
-                    "cols": _as_int(control.get("cols"), 80),
-                    "rows": _as_int(control.get("rows"), 24),
-                }
-                await stream.send(_frame(b"r", json.dumps(size).encode()))
-    except (WebSocketDisconnect, DeviceOffline):
-        pass
-    finally:
-        review.cancel()
-        machine.cancel()
-        if incoming is not None:
-            incoming.cancel()
-        await stream.close()
+    bind = db.bind
+    await _serve_terminal(
+        websocket,
+        db=db,
+        shells=shells,
+        terminal_id=terminal_id,
+        cols=cols,
+        rows=rows,
+        wake=lambda: preview_wake.wake_for_project_files(
+            bind, person.project_id, user_id=person.user_id
+        ),
+        recheck=lambda: _still_open(_project_door(db, project_id, token or "", claims)),
+    )

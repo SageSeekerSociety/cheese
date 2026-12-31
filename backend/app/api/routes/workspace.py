@@ -25,7 +25,6 @@ from app.auth.project_access import may_read_project
 from app.auth.project_roles import may
 from app.core.errors import (
     AuthenticationRequiredError,
-    ForbiddenError,
     GatewayUnavailableError,
     NotFoundError,
     ValidationError,
@@ -34,10 +33,9 @@ from app.core.sandbox_auth import verify_scoped_token
 from app.core.sentences import say
 from app.domain.agent import execution
 from app.domain.agent.chat import ChatService
-from app.domain.agent.file_edits import announce_edit, changed_lines
-from app.domain.agent_instance.adapters import project_team, seat_project
+from app.domain.agent.file_edits import announce_edit
 from app.domain.agent_session.services import AgentSessionService
-from app.domain.machine.preview_wake import wake_for_files
+from app.domain.machine.preview_wake import wake_for_files, wake_for_project_files
 from app.domain.machine.task_machine import SEARCH_WAIT_S, prepare_for_person
 from app.domain.project.services import ProjectService
 from app.domain.project_permissions import Permission
@@ -45,9 +43,7 @@ from app.domain.repository.forge_files import SEARCH_QUERY_MAX, ProjectFiles
 from app.domain.repository.ports import PrepareWorkingCopy, WakeWorkingCopy
 from app.domain.review import forge_clients
 from app.domain.review.landed import tasks_that_landed
-from app.domain.room_task import dispatch as task_dispatch
 from app.domain.room_task.place import Task, TaskStatus, TopicStatus, place_or_404
-from app.domain.room_task.schemas import TaskOut
 from app.domain.room_task.services import TaskService
 from app.domain.topic.services import TopicService
 
@@ -135,14 +131,17 @@ async def require_place_access(
     return work
 
 
-async def _wake(db: DbSession, resolver: ActorResolverDep) -> WakeWorkingCopy:
-    """What wakes a task's sandbox before this request reaches it
-    (`preview_wake.wake_for_files`): the person asking, when one is, is the
-    one whose attachment there has acted."""
+async def _wake(
+    db: DbSession,
+    resolver: ActorResolverDep,
+    task: uuid.UUID | None = None,
+) -> WakeWorkingCopy:
+    """What wakes a task's or project's sandbox before this request reaches it:
+    `wake_for_files` for a task, `wake_for_project_files` for the project's
+    shared official environment."""
     person = await resolver.person()
-    return partial(
-        wake_for_files, db.bind, user_id=person.user_id if person is not None else None
-    )
+    fn = wake_for_files if task is not None else wake_for_project_files
+    return partial(fn, db.bind, user_id=person.user_id if person is not None else None)
 
 
 Wake = Annotated[WakeWorkingCopy, Depends(_wake)]
@@ -332,16 +331,17 @@ async def write_file(
     topic: uuid.UUID | None = None,
     task: uuid.UUID | None = None,
 ) -> dict:
-    """Save an edited workspace file (人改文件即指令). Writes to the topic's
-    worktree.
+    """Save an edited file: directly to the project's official version when
+    ``task`` is omitted, or to the task's isolated worktree when ``task`` is
+    given (人改文件即指令).
 
     `version` is the one the caller read and `base` the text it read. If the
     file moved on in between, the two sets of edits are merged against `base`:
     a clean merge is saved, overlapping edits answer 409 with the regions to
-    pick from. A person's save is then said in the task, and the task's AI
-    teammate is told before its next tool call to re-read the file.
+    pick from. For a task, a person's save is also announced to the task's AI
+    teammate.
     """
-    await ProjectService(db).get_or_404(project_id)
+    project = await ProjectService(db).get_or_404(project_id)
     await require_role(
         db,
         await resolver.resolve(project_id=project_id),
@@ -349,13 +349,32 @@ async def write_file(
         Permission.edit_content,
     )
     path = (body.get("path") or "").strip()
-    content = body.get("content") or ""
+    content = body.get("content")
+    if not isinstance(content, str):
+        content = ""
     version = body.get("version") or None
     base = body.get("base")
     if not path:
         raise ValidationError(say("pathEmpty"))
     if task is None:
-        raise ValidationError(say("chooseTaskToEdit"))
+        if project.archived_at is not None:
+            raise ValidationError(say("projectArchived"))
+        actor = await resolver.resolve(project_id=project_id)
+        saved = await ProjectFiles(
+            db,
+            project_id,
+            None,
+            release_session=True,
+            executor=execution.call,
+            wake=wake,
+        ).save_project(
+            path,
+            content,
+            version,
+            base if isinstance(base, str) else None,
+            author_handle=actor.handle,
+        )
+        return ok(saved)
     actor = await resolver.resolve(project_id=project_id, topic_id=task)
     saved = await ProjectFiles(
         db,
@@ -369,14 +388,6 @@ async def write_file(
     ).save(path, content, version, base if isinstance(base, str) else None)
     row = await TaskService(db).get(task)
     if row is not None and actor.authenticated and actor.via != "cheese":
-        previous = saved["previous"]
-        if (
-            previous is None
-            or changed_lines(previous, saved.get("content", content)) is not None
-        ) and await task_dispatch.say_opened(db, row):
-            # Its own transaction: a transaction numbers the lines of one
-            # set of conversations (`conversation.numbering`).
-            await db.commit()
         said = await announce_edit(
             db,
             task=row,
@@ -426,16 +437,29 @@ async def arrange_file(
     db: DbSession,
     wake: Wake,
     resolver: ActorResolverDep,
-    _edits: Annotated[InProject, Can(Permission.edit_content)],
+    at: Annotated[InProject, Can(Permission.edit_content)],
     task: uuid.UUID | None = None,
 ) -> dict:
-    """A person creating, renaming or deleting a file or folder of a task's
-    copy, as they save one (`write_file`): with the same permission, and
-    bringing the task's machine back when none holds the copy."""
-    if task is None:
-        raise ValidationError(say("chooseTaskToEdit"))
+    """Create, rename or delete a file or folder: directly on the project's
+    official version when ``task`` is omitted, or in the task's isolated copy
+    when ``task`` is given."""
     if body.operation == "move" and not body.to:
         raise ValidationError(say("pathEmpty"))
+    if task is None:
+        done = await ProjectFiles(
+            db,
+            project_id,
+            None,
+            release_session=True,
+            executor=execution.call,
+            wake=wake,
+        ).arrange_project(
+            body.operation,
+            body.path.strip(),
+            body.to.strip() if body.to else None,
+            author_handle=at.actor.handle,
+        )
+        return ok({"path": done.get("path", body.path)})
     actor = await resolver.resolve(project_id=project_id, topic_id=task)
     done = await ProjectFiles(
         db,
@@ -446,48 +470,49 @@ async def arrange_file(
         wake=wake,
         prepare=partial(prepare_for_person, db.bind, actor),
     ).arrange(body.operation, body.path.strip(), body.to.strip() if body.to else None)
-    row = await TaskService(db).get(task)
-    if row is not None and await task_dispatch.say_opened(db, row):
-        await db.commit()
     return ok({"path": done.get("path", body.path)})
 
 
-class FileEditIn(BaseModel):
-    #: The project file the person is reading when they press 「编辑」.
+class FileRestoreIn(BaseModel):
+    #: The project file to restore.
     path: str = Field(min_length=1, max_length=1024)
+    #: The commit SHA from `GET /projects/{id}/history` whose version to restore.
+    sha: str = Field(min_length=4, max_length=64)
 
 
-@router.post("/{project_id}/files/edit", **typed_response(TaskOut))
-async def edit_project_file(
-    body: FileEditIn,
+class FileRestoreOut(BaseModel):
+    path: str
+    version: str
+    content: str | None = None
+    commit: str
+
+
+@router.post(
+    "/{project_id}/file/restore",
+    dependencies=[Depends(require_place_access)],
+    **typed_response(FileRestoreOut),
+)
+async def restore_project_file(
+    project_id: uuid.UUID,
+    body: FileRestoreIn,
     db: DbSession,
-    at: Annotated[InProject, Can(Permission.tasks)],
+    wake: Wake,
+    at: Annotated[InProject, Can(Permission.edit_content)],
 ) -> dict:
-    """「编辑」 in 项目文件: the task the person edits this file in, owned by
-    them, in the project's 综合. Its AI teammate starts only on a message, as
-    in any task. Until it changes something it is not said in 综合 nor listed
-    anywhere, and the person's next 「编辑」 in the project opens that same task
-    again rather than a second empty one (`dispatch.open_to_edit`)."""
-    actor = at.actor
-    if not actor.authenticated or actor.via == "cheese":
-        raise ForbiddenError(say("taskCreatedByPerson"))
-    path = body.path.strip().strip("/")
-    if not path:
-        raise ValidationError(say("pathEmpty"))
-    if at.project.root_topic_id is None:
-        raise NotFoundError(say("topicNotFound"))
-    task = await task_dispatch.open_to_edit(
+    """Restore one project file to its exact content at historical commit
+    ``sha``, recording a new commit on the default branch without rewriting
+    history and syncing to the shared environment when running."""
+    restored = await ProjectFiles(
         db,
-        project_id=at.project.id,
-        room_id=at.project.root_topic_id,
-        person=actor.handle,
-        path=path,
-        seat_project=seat_project,
-        team=project_team,
+        project_id,
+        None,
+        release_session=True,
+        executor=execution.call,
+        wake=wake,
+    ).restore_project_file(
+        body.path.strip(), body.sha.strip(), author_handle=at.actor.handle
     )
-    out = TaskOut.model_validate(task).model_dump(mode="json")
-    await db.commit()
-    return ok(out)
+    return ok(restored)
 
 
 class LandedTaskOut(BaseModel):

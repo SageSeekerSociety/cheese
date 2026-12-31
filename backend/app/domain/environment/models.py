@@ -188,6 +188,46 @@ class ConversationEnvironment(Base):
     )
 
 
+class ProjectEnvironment(Base):
+    """The shared execution environment a project's official version works in:
+    one lightweight container/workspace per project where members share the
+    official files while keeping per-person isolated PTY shells.
+
+    ``environment_id`` is NULL while the project has none (never started, or
+    reset to a clean state). ``left_host_id`` is the platform host it last
+    left, so the next placement avoids that host when requested.
+    """
+
+    __tablename__ = "project_environments"
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey(
+            "projects.id",
+            ondelete="CASCADE",
+            name="fk_project_environments_project_id_projects",
+        ),
+        primary_key=True,
+    )
+    environment_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey(
+            "environments.id",
+            ondelete="SET NULL",
+            name="fk_project_environments_environment_id_environments",
+        ),
+        index=True,
+        nullable=True,
+    )
+    left_host_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey(
+            "cloud_hosts.id",
+            ondelete="SET NULL",
+            name="fk_project_environments_left_host_id_cloud_hosts",
+        ),
+        index=True,
+        nullable=True,
+    )
+
+
 class EnvironmentAttachment(Base):
     """Somebody attached to an environment now: who a command there runs as.
     Two kinds of attacher, exactly one named: an agent session

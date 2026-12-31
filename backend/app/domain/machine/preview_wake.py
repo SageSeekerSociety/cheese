@@ -264,6 +264,42 @@ async def wake_for_files(
     await thaw_preview_on_machine(bind, environment_id=environment.id, hub=hub)
 
 
+async def wake_for_project_files(
+    bind, project_id: uuid.UUID, *, user_id: int | None = None, hub=None
+) -> None:
+    """Thaw the frozen sandbox holding a project's shared environment
+    (`ProjectEnvironment`) and bump its idle clock, mirroring `wake_for_files`."""
+    async with AsyncSession(bind, expire_on_commit=False) as db:
+        environment = await environment_rows.environment_of_project(db, project_id)
+        if environment is None or environment.sandbox_home_id is None:
+            return
+        now = datetime.now(UTC)
+        await db.execute(
+            update(SandboxHome)
+            .where(
+                SandboxHome.id == environment.sandbox_home_id,
+                SandboxHome.stopped_at.is_(None),
+                SandboxHome.frozen_at.is_(None),
+                SandboxHome.active_at <= now - ACTIVE_STEP,
+            )
+            .values(active_at=now)
+        )
+        if user_id is not None:
+            await db.execute(
+                update(EnvironmentAttachment)
+                .where(
+                    EnvironmentAttachment.environment_id == environment.id,
+                    EnvironmentAttachment.user_id == user_id,
+                    EnvironmentAttachment.acted_at <= now - ACTIVE_STEP,
+                )
+                .values(acted_at=now)
+            )
+        await db.commit()
+        if not await _frozen(db, environment.sandbox_home_id):
+            return
+    await thaw_preview_on_machine(bind, environment_id=environment.id, hub=hub)
+
+
 async def _frozen(db: AsyncSession, home_id: uuid.UUID) -> bool:
     return (
         await db.scalar(

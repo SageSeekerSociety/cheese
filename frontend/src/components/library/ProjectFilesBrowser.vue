@@ -1,9 +1,6 @@
 <script setup lang="ts">
-// 资料库里的「项目文件」：项目当前版本的文件，左边一棵目录树，右边看一份。
-//
-// 它和资料库的列表不是一种东西：资料库是一份份给进来的原件，这里是一整个项目——目录
-// 有意义，文件一起变，人想知道的是「项目现在什么样、最近改了什么」。所以这里没有类型
-// 筛选、排序、来源，也不能上传、替换、改名；要改就新建任务。
+// 资料库里的「项目文件」（移动端浏览视图）：项目当前版本的文件，一次一页展示目录树或文件内容。
+// 桌面端使用 `ProjectFilesEditor.vue` 直接实时编辑正式版文件。
 //
 // **只认 props**：取数、地址上开着哪一份、改动记录都在 `views/library/ProjectFilesView.vue`。
 // 树怎么折在 `lib/changesTree.ts`（任务「改动」那棵树用的同一份）；这里只画行。
@@ -40,7 +37,6 @@ const emit = defineEmits<{
   'file-history': []
   download: []
   'open-task': [taskId: string]
-  'new-task': []
 }>()
 
 const searching = computed(() => !!props.query.trim())
@@ -107,9 +103,6 @@ const prose = computed(() => {
       </p>
       <p class="t-meta c-muted project-files__note">
         {{ t('work.library.projectFiles.note') }}
-        <button type="button" class="project-files__link" @click="emit('new-task')">
-          {{ t('work.library.projectFiles.newTask') }}
-        </button>
       </p>
     </nav>
 

@@ -946,6 +946,9 @@ class Attacher:
     env: dict = field(default_factory=dict)
     #: The caller hands a ``notice`` to the agent beside its tool's result.
     tells_agent: bool = False
+    #: Non-None when attaching to the project's shared environment
+    #: (`ProjectEnvironment`) rather than a conversation's environment.
+    project_id: uuid.UUID | None = None
 
     @classmethod
     def agent(
@@ -976,6 +979,23 @@ class Attacher:
             user_id=actor.user_id,
             actor=actor,
             env=env,
+        )
+
+    @classmethod
+    def project_person(
+        cls,
+        actor: Actor,
+        project_id: uuid.UUID,
+        conversation_id: uuid.UUID,
+        env: dict,
+    ) -> "Attacher":
+        assert actor.user_id is not None  # a signed-in person
+        return cls(
+            conversation_id=conversation_id,
+            user_id=actor.user_id,
+            actor=actor,
+            env=env,
+            project_id=project_id,
         )
 
 
@@ -1233,30 +1253,41 @@ async def _settle(db, holder, row, environment, *, topic_id):
 
 async def _settle_person(db, holder, attacher: Attacher, *, topic_id):
     """The environment a person's bring-up works in, the person attached to
-    it (`attachments.settle_person`): where the conversation's work is.
-    Answers the environment, its attachment's id, and the choice it is of,
-    which is what is placed."""
+    it (`attachments.settle_person` or `attachments.settle_project_person`):
+    where the conversation's or project's work is. Answers the environment,
+    its attachment's id, and the choice it is of, which is what is placed."""
     assert attacher.user_id is not None and attacher.conversation_id is not None
     default = (await holder.default_of(db, attacher.conversation_id)).model_dump()
-    attached = await attachments.settle_person(
-        db,
-        user_id=attacher.user_id,
-        conversation_id=attacher.conversation_id,
-        default=default,
-        where=environment_rows.Where(
-            topic_id=topic_id,
-            project_id=holder.project_id,
-            generation=holder.generation,
-            choice=default,
-        ),
+    where = environment_rows.Where(
+        topic_id=topic_id,
+        project_id=holder.project_id,
+        generation=holder.generation,
+        choice=default,
     )
+    if attacher.project_id is not None:
+        attached = await attachments.settle_project_person(
+            db,
+            project_id=attacher.project_id,
+            user_id=attacher.user_id,
+            conversation_id=attacher.conversation_id,
+            default=default,
+            where=where,
+        )
+    else:
+        attached = await attachments.settle_person(
+            db,
+            user_id=attacher.user_id,
+            conversation_id=attacher.conversation_id,
+            default=default,
+            where=where,
+        )
     settled = await db.get(Environment, attached.environment_id)
     assert settled is not None  # the attachment's key
     return settled, attached.id, parse_environment(settled.choice)
 
 
 async def attach_person(db, attacher: Attacher) -> uuid.UUID:
-    """Attach a person to where the conversation's work is
+    """Attach a person to where the conversation's or project's work is
     (`_settle_person`), under the holder's lock, and answer that
     environment. Flushes; the caller commits."""
     assert attacher.conversation_id is not None  # a person names it
@@ -1347,7 +1378,12 @@ async def _attempt(db, *, topic_id, attacher: Attacher, hub):
                 await attachments.abandon(db, row)
                 settled = await _settle(db, holder, row, environment, topic_id=topic_id)
             else:
-                await attachments.abandon_person(db, attachment_id)
+                if attacher.project_id is not None:
+                    await attachments.abandon_project_person(
+                        db, attachment_id, attacher.project_id
+                    )
+                else:
+                    await attachments.abandon_person(db, attachment_id)
                 settled, attachment_id, environment = await _settle_person(
                     db, holder, attacher, topic_id=topic_id
                 )

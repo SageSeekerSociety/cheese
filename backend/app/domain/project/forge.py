@@ -476,6 +476,68 @@ async def repository_data(
     return response.text if diff else response.json()
 
 
+async def repository_write(
+    project_id: uuid.UUID,
+    session: AsyncSession,
+    method: str,
+    path: str,
+    *,
+    payload: dict[str, Any] | None = None,
+    release_session: bool = False,
+) -> tuple[int, Any]:
+    """Send a write request (POST/PUT/PATCH/DELETE) to the project's forge
+    repository API, returning ``(status_code, body)``.
+
+    404/409/422 are returned to the caller so optimistic concurrency conflicts
+    (stale blob sha, non-fast-forward ref update, missing path) can be handled
+    or three-way merged cleanly; transport, auth, rate-limit and 5xx errors
+    raise as `repository_data` does."""
+    binding = await binding_for_project(project_id, session)
+    tokens = await tokens_for_project(project_id, session)
+    if binding is None or tokens is None:
+        raise GatewayUnavailableError(say("forgeRepositoryUnavailable"))
+    if release_session:
+        await release_read_session(session)
+    try:
+        token, _ = await tokens.write_token()
+        async with forge_client(timeout=30) as client:
+            response = await client.request(
+                method,
+                f"{binding.api_url.rstrip('/')}/repos/{binding.repo}{path}",
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Accept": "application/json",
+                },
+                json=payload,
+            )
+    except httpx.TimeoutException as exc:
+        raise GatewayUnavailableError(say("forgeTimeout")) from exc
+    except httpx.RequestError as exc:
+        raise GatewayUnavailableError(say("forgeUnreachable")) from exc
+    except GitHubAppError as exc:
+        raise GatewayUnavailableError(say("forgeRepositoryUnavailable")) from exc
+    if forge_quota.rate_limited(response):
+        raise ForgeRateLimitedError(_rate_limit_message(response))
+    if response.status_code in (404, 409, 422):
+        body = None
+        if response.content:
+            try:
+                body = response.json()
+            except ValueError:
+                body = None
+        return response.status_code, body
+    if response.is_error:
+        raise GatewayUnavailableError(
+            say("forgeWriteFailed", status=response.status_code)
+        )
+    if not response.content:
+        return response.status_code, None
+    try:
+        return response.status_code, response.json()
+    except ValueError:
+        return response.status_code, None
+
+
 class ForgeRateLimitedError(GatewayUnavailableError):
     """The forge's API quota for this installation is used up for now.
 

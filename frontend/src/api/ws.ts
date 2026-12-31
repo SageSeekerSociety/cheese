@@ -28,6 +28,14 @@ export function taskTerminalWsUrl(taskId: string, terminalId: string, cols: numb
   return `${connectorWsBase()}/connector/tasks/${encodeURIComponent(taskId)}/terminals/${encodeURIComponent(terminalId)}?${query}`
 }
 
+// A person's isolated PTY shell in the project's shared environment (`ProjectEnvironment`).
+export function projectTerminalWsUrl(projectId: string, terminalId: string, cols: number, rows: number): string {
+  const query = new URLSearchParams({ cols: String(cols), rows: String(rows) })
+  const token = authToken()
+  if (token) query.set('token', token)
+  return `${connectorWsBase()}/connector/projects/${encodeURIComponent(projectId)}/terminals/${encodeURIComponent(terminalId)}?${query}`
+}
+
 // A language server on a task's machine, for the 文件 panel's editor: one per page, task and
 // language. Reached the same way as the terminal socket.
 export function taskLanguageWsUrl(taskId: string, language: string): string {
