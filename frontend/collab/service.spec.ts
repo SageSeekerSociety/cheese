@@ -884,6 +884,28 @@ describe('an edit to part of the live document', () => {
     expect(backend.content).toBe('第一段人通过 HTTP 改的。\n\n第二段讲范围。')
     expect(backend.sent.at(-1)?.suggested).toBe(true)
   })
+
+  it('keeps an AI-created document in direct mode after an agent replace', async () => {
+    const { backend, http } = await setup('')
+    const created = await replace(http, {
+      content: '第一段 AI 初稿。\n',
+      base: null,
+      actor: 'cheese-agent',
+      editor_is_agent: true,
+    })
+    expect(created.status).toBe(200)
+
+    const edited = await edit(http, {
+      edits: [{ old: '第一段 AI 初稿。', new: '第一段 AI 修订。' }],
+      actor: 'cheese-agent',
+      mode: 'direct',
+      editor_is_agent: true,
+      suggest_on_unsaved_human: true,
+    })
+    expect(edited.status).toBe(200)
+    expect((await edited.json()).mode).toBe('direct')
+    expect(backend.content).toBe('第一段 AI 修订。')
+  })
 })
 
 /** A copy of `doc` with `text` inserted after the first paragraph, marked as a suggestion by `id`. */

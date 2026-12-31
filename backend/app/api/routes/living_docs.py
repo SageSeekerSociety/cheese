@@ -325,6 +325,7 @@ async def create_document(
                 actor=actor.handle,
                 # Stored text needs no check; Markdown from outside an editor does.
                 check=body.copy_of is None,
+                editor_is_agent=drafted_by is not None,
             )
         except Exception:
             # Nothing made it in: the document goes, rather than stay empty
@@ -1122,12 +1123,14 @@ async def _write_back(db, resolver: ActorResolver, same, parts, redo: bool) -> d
             for e in reversed(c.payload.get("edits") or [])
         ]
     agent_authors = await _agent_authors(db, doc.id)
+    editor_is_agent = await IdentityService(db).is_agent(actor.handle)
     await db.commit()
     try:
         await collab.edit(
             doc.id,
             edits=[{"old": e["old"], "new": e["new"]} for e in edits],
             actor=actor.handle,
+            editor_is_agent=editor_is_agent,
             agent_authors=agent_authors,
         )
     except (ConflictError, UnprocessableEntityError) as exc:

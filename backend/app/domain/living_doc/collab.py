@@ -139,11 +139,11 @@ async def replace(
     content: str,
     base: str | None,
     actor: str,
+    editor_is_agent: bool,
     operation: dict | None = None,
     check: bool = False,
     agent_authors: list[str] | None = None,
     refuse_on_unsaved_human: bool = False,
-    editor_is_agent: bool = False,
 ) -> dict:
     """Make the live document read ``content``, as ``actor``.
 
@@ -230,9 +230,9 @@ async def edit(
     *,
     edits: list[dict],
     actor: str,
+    editor_is_agent: bool,
     mode: str = "direct",
     reason: str | None = None,
-    editor_is_agent: bool = False,
     agent_authors: list[str] | None = None,
     suggest_on_unsaved_human: bool = False,
 ) -> dict:
