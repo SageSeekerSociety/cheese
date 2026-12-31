@@ -1,14 +1,16 @@
-"""project_environments: shared project-level execution environment; drop unsaid_tasks
+"""project_environments: shared project-level execution environment
 
 Revision ID: a7c4e9b21d08
 Revises: 190f9d9e2fe7
 Create Date: 2026-12-30
 
-Project files are edited directly in the project's official version rather than
-opening hidden unsaid tasks (#5414), so ``unsaid_tasks`` is removed. Alongside
-it, ``project_environments`` associates each project with its single shared
-execution environment (container/workspace) where members share official files
-with per-person isolated PTY shells.
+Associates each project with its single shared execution environment
+(container/workspace) where members share official files with per-person
+isolated PTY shells.
+
+``unsaid_tasks`` is no longer mapped or accessed by application code in this
+release; per zero-downtime migration rules (.claude/rules/migrations.md), the
+table itself is dropped in a follow-up migration after this release deploys.
 """
 
 from collections.abc import Sequence
@@ -25,9 +27,7 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    with_lock_retries("projects")
-    with_lock_retries("environments")
-    with_lock_retries("cloud_hosts")
+    with_lock_retries("projects, environments, cloud_hosts")
     op.create_table(
         "project_environments",
         sa.Column("project_id", sa.Uuid(), nullable=False),
@@ -63,29 +63,9 @@ def upgrade() -> None:
         "project_environments",
         ["left_host_id"],
     )
-    with_lock_retries("unsaid_tasks")
-    op.drop_table("unsaid_tasks")
 
 
 def downgrade() -> None:
-    with_lock_retries("tasks")
-    op.create_table(
-        "unsaid_tasks",
-        sa.Column("task_id", sa.Uuid(), nullable=False),
-        sa.Column(
-            "created_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
-            nullable=False,
-        ),
-        sa.ForeignKeyConstraint(
-            ["task_id"],
-            ["tasks.id"],
-            ondelete="CASCADE",
-            name="fk_unsaid_tasks_task_id_tasks",
-        ),
-        sa.PrimaryKeyConstraint("task_id"),
-    )
     op.drop_index(
         "ix_project_environments_left_host_id",
         table_name="project_environments",

@@ -314,6 +314,7 @@
     "remove_table teaching_unit",
     "remove_table topic_memberships_unseated_f1a9c3e07b42",
     "remove_table topics_private_parties_b8e3f2a10c64",
+    "remove_table unsaid_tasks",
     "remove_table user_following_relationship",
     "remove_table users"
   ]
