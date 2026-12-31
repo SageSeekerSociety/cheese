@@ -716,6 +716,12 @@ app = FastAPI(
     dependencies=[Depends(refuse_unsealed_writes)],
     version="0.1.0",
     lifespan=lifespan,
+    # FastAPI's own /openapi.json, /docs and /redoc answer anyone. The document
+    # is served again, to signed-in callers only, by
+    # app/api/routes/openapi_document.py; the two HTML pages stay off.
+    openapi_url=None,
+    docs_url=None,
+    redoc_url=None,
     # A trailing slash is a 404, never a redirect — because behind this gateway a
     # slash-redirect cannot be made correct. Starlette answers an unmatched
     # `/topics/42/` with a 307 whose `Location` is ORIGIN-ABSOLUTE and built from

@@ -26,8 +26,9 @@ Every route is bare, so every URL has exactly one `/api`:
 You do not have to take this on trust. **The published schema carries the base**:
 `GET https://<host>/api/openapi.json` returns a `servers` list whose first entry
 is `/api`, so any OpenAPI client composes `servers[0].url + path` and gets a
-working URL with no special knowledge. Swagger UI at `https://<host>/api/docs`
-does the same.
+working URL with no special knowledge. The document is for signed-in callers:
+without a valid credential (a person's sign-in or an agent's session
+credential) it is a 401. FastAPI's Swagger UI and ReDoc pages are not served.
 
 Nothing at the deployment layer *adds* a prefix. The frontend image owns the
 public origin and forwards the API with one nginx block:
