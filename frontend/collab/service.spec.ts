@@ -441,6 +441,7 @@ interface EditBody {
   reason?: string | null
   editor_is_agent?: boolean
   agent_authors?: string[]
+  suggest_on_unsaved_human?: boolean
 }
 
 describe('what the backend tells a document’s editors', () => {
@@ -715,6 +716,37 @@ describe('an edit to part of the live document', () => {
     if (!typed.ok) throw new Error('could not type')
     writeNode(a.doc, typed.doc)
     await until(() => backend.stores > stores && backend.content.includes('人改的'))
+    expect(backend.sent.at(-1)?.suggestions).toEqual([expect.objectContaining({ author: 'cheese-agent' })])
+  })
+
+  it('flushes unsaved human typing under the person’s actor and switches an AI direct edit to suggest when guarded', async () => {
+    const { backend, url, http } = await setup(TWO, { debounceMs: 5000, maxDebounceMs: 30000 })
+    const a = client(url, ticket('xiaowang'))
+    await until(() => exportMarkdown(a.doc).includes('第二段') && backend.state !== null)
+
+    // Person edits paragraph 1; debounce is 5s so it stays unsaved in memory.
+    writeMarkdown(a.doc, '第一段人刚改的。\n\n第二段讲范围。\n')
+    await until(() => exportMarkdown(a.doc).includes('人刚改的'))
+    // Wait briefly for the Yjs update to reach the Hocuspocus server without triggering debounce.
+    await new Promise((r) => setTimeout(r, 100))
+    expect(backend.content).toBe(TWO)
+
+    const response = await edit(http, {
+      edits: [{ old: '第二段讲范围。', new: '第二段 AI 修改。' }],
+      actor: 'cheese-agent',
+      mode: 'direct',
+      editor_is_agent: true,
+      suggest_on_unsaved_human: true,
+    })
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(body.mode).toBe('suggest')
+    expect(body.edits).toHaveLength(1)
+    expect(body.edits[0].suggestion_id).toBeTruthy()
+    // The human edit was persisted under xiaowang first; AI edit became a pending suggestion.
+    expect(backend.versions.some((v) => v.actors.includes('xiaowang') && v.content.includes('人刚改的'))).toBe(true)
+    expect(backend.content).toBe('第一段人刚改的。\n\n第二段讲范围。')
+    expect(backend.sent.at(-1)?.suggested).toBe(true)
     expect(backend.sent.at(-1)?.suggestions).toEqual([expect.objectContaining({ author: 'cheese-agent' })])
   })
 })

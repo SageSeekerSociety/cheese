@@ -76,4 +76,42 @@ describe('useProjectDocEditPolicySettings', () => {
     await tick()
     expect(getDocEditPolicy).toHaveBeenCalledTimes(1)
   })
+
+  it('waits for an in-flight save before reloading after leaving and returning to the section', async () => {
+    const on = ref(true)
+    let persisted = 'always_suggest'
+    let finishPut!: (value: { mode: string }) => void
+    getDocEditPolicy.mockImplementation(async () => stateOf(persisted))
+    setDocEditPolicy.mockImplementation(
+      () =>
+        new Promise<{ mode: string }>((resolve) => {
+          finishPut = (val) => {
+            persisted = val.mode
+            resolve(val)
+          }
+        })
+    )
+
+    const { state } = host(() => 'p', { enabled: () => on.value })
+    await tick()
+    expect(state.state.value).toEqual(stateOf('always_suggest'))
+
+    // Start saving always_direct, then leave the tab and come back before PUT finishes.
+    const saving = state.choose('always_direct')
+    on.value = false
+    await nextTick()
+    on.value = true
+    await nextTick()
+    await tick()
+
+    // Reload must wait for the in-flight PUT rather than issuing a stale GET.
+    expect(getDocEditPolicy).toHaveBeenCalledTimes(1)
+
+    finishPut(stateOf('always_direct'))
+    await saving
+    await tick()
+
+    expect(getDocEditPolicy).toHaveBeenCalledTimes(2)
+    expect(state.state.value).toEqual(stateOf('always_direct'))
+  })
 })

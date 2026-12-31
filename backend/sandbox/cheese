@@ -4368,7 +4368,7 @@ def _document(host, args: dict | None = None) -> dict:
 #: What to do after a refused edit, where rereading the document is not it: a
 #: change that cannot be a suggestion stays one however the original is quoted.
 _EDIT_NEXT = {
-    "structure": "如果项目要求修改文档先提建议，就在对话里把要改的结构告诉成员；否则可以不设 suggest 直接改。",
+    "structure": "如果项目要求修改文档先提建议，就在对话里说要怎么改结构；否则可以不设 suggest 直接改。",
 }
 
 
@@ -4764,11 +4764,10 @@ def _doc_set(args: dict, host) -> str:
         if data.get("reason") == "policy_suggest":
             why = str(
                 error.get("message")
-                or "按这个项目的文档修改设置，修改这份文档要先提建议，不能整篇覆盖"
+                or "按这个项目的文档修改设置，修改这份文档要先提建议，不能整篇覆盖。"
+                "改用 cheese_doc(action=edit) 逐处提出修改建议"
             ).rstrip("。")
-            raise PlatformToolError(
-                f"没写进去，文档没有变：{why}。改用 cheese_doc(action=edit) 逐处提出修改建议。"
-            ) from exc
+            raise PlatformToolError(f"没写进去，文档没有变：{why}。") from exc
         if data.get("reason") == "suggestions":
             # 有人留的修改建议还挂着：整份覆盖会把它们一起丢掉，服务拒绝。
             why = str(
@@ -6195,10 +6194,10 @@ def _say_environment(args, data, env) -> str:
     )
     if not data.get("keeps_nothing"):
         return said
-    # 频道（主线、支线）和还没开始的任务里的会话改动留不下，换到哪里都一样：只听到「换好了」，
+    # 讨论串和已关闭任务里的会话改动留不下，换到哪里都一样：只听到「换好了」，
     # 它会在推送被拒以后再换，去找一个推得上去的环境，而没有这样的环境。
     return (
-        f"{said}这个会话在频道里或还没开始的任务里，改动留不下，换环境不会改变这一点："
+        f"{said}这个会话在讨论串或已关闭的任务里，改动留不下，换环境不会改变这一点："
         "能跑命令、改文件，但推送不进项目；要改项目，创建一个任务。"
     )
 
@@ -9094,8 +9093,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="准备项目默认分支的代码并输出路径",
         description=(
             "在 ~/.cheese/checkout 准备项目默认分支的代码（已有且没改过就更新到最新），"
-            "输出路径；不会改变当前 shell 的目录。频道里看代码、跑命令用它：这里的"
-            "改动留不下，要改项目就建任务（cheese_task 的 open）。"
+            "输出路径；不会改变当前 shell 的目录。频道主线里看代码、做小改用它；"
+            "讨论串里改动留不下，要改项目就建任务（cheese_task 的 open）。"
         ),
     )
     psync = sub.add_parser(

@@ -49,6 +49,19 @@ async def document_has_human_edits(session: AsyncSession, doc: Document) -> bool
     return any(actor not in agents for actor in actors)
 
 
+async def doc_edit_policy_of(
+    session: AsyncSession, doc: Document
+) -> DocEditPolicy | None:
+    """The document edit policy of ``doc``'s project, or None when ``doc`` does
+    not belong to a project."""
+    if doc.project_id is None:
+        return None
+    project = await ProjectService(session).get(doc.project_id)
+    if project is None:
+        return DocEditPolicy.suggest_human_edited
+    return DocEditPolicy(project.doc_edit_policy)
+
+
 async def requires_suggestion(
     session: AsyncSession,
     doc: Document,
@@ -57,16 +70,25 @@ async def requires_suggestion(
 ) -> bool:
     """Whether the project's ``doc_edit_policy`` requires an AI teammate's edit
     to ``doc`` to be submitted as a suggestion instead of writing directly."""
-    if not editor_is_agent or doc.project_id is None:
+    if not editor_is_agent:
         return False
-    project = await ProjectService(session).get(doc.project_id)
-    policy = (
-        project.doc_edit_policy
-        if project is not None
-        else DocEditPolicy.suggest_human_edited.value
-    )
-    if policy == DocEditPolicy.always_direct.value:
+    policy = await doc_edit_policy_of(session, doc)
+    if policy is None or policy == DocEditPolicy.always_direct:
         return False
-    if policy == DocEditPolicy.always_suggest.value:
+    if policy == DocEditPolicy.always_suggest:
         return True
     return await document_has_human_edits(session, doc)
+
+
+async def suggests_on_unsaved_human(
+    session: AsyncSession,
+    doc: Document,
+    *,
+    editor_is_agent: bool,
+) -> bool:
+    """Whether an agent write that is currently allowed directly must still
+    switch to suggest mode (or be refused for whole-document writes) if the
+    collaboration service holds unsaved human edits in its debounce window."""
+    if not editor_is_agent:
+        return False
+    return await doc_edit_policy_of(session, doc) == DocEditPolicy.suggest_human_edited

@@ -707,3 +707,111 @@ def test_doc_edit_policy_endpoint_requires_edit_settings_and_announces_change(cl
         and (b.get("meta") or {}).get("to") == "always_direct"
         for b in blocks
     )
+
+
+def test_default_policy_switches_to_suggest_when_human_has_unsaved_collab_edits(
+    client,
+):
+    """Under ``suggest_human_edited``, if a person has edited an AI-authored
+    document inside the collab debounce window before it was persisted, an AI
+    edit flushes the human edit under the person's authorship and lands as a
+    suggestion instead of overwriting directly."""
+    room, project = _room(client)
+    seat = room_agent_seat(client, room)
+    task = open_task(client, room, contributors=["bob"])["id"]
+    agent = task_agent_headers(project, task, seat)
+    client.portal.call(
+        client.collab.type_in,
+        uuid.UUID(task),
+        "第一段 AI 初稿。\n\n第二段 AI 初稿。",
+        seat,
+    )
+    # Person edits paragraph 1 in the live editor, not yet flushed to DB.
+    client.portal.call(
+        client.collab.type_unsaved,
+        uuid.UUID(task),
+        "第一段人刚改的。\n\n第二段 AI 初稿。",
+        "alice",
+    )
+
+    res = _edit(client, task, agent, ("第二段 AI 初稿。", "第二段 AI 修改。"))
+    assert res.status_code == 200, res.text
+    assert res.json()["data"]["mode"] == "suggest"
+    doc = _doc(client, task)
+    assert doc["content"] == "第一段人刚改的。\n\n第二段 AI 初稿。"
+    assert len(doc["pending_suggestions"]) == 1
+    assert any(entry["actor"] == "alice" for entry in _history(client, task))
+
+
+def test_restore_and_live_ticket_enforce_doc_edit_policy_for_agents(client):
+    """``POST /documents/{id}/restore`` refuses agent restores when the policy
+    requires suggestions, and ``GET /documents/{id}/ticket`` marks agent live
+    tickets ``suggest_only=True`` while leaving human editors direct."""
+    room, project = _room(client)
+    _set_doc_policy(client, project, "always_suggest")
+    seat = room_agent_seat(client, room)
+    agent = _project_agent_headers(project, room, seat)
+
+    created = client.post(
+        f"/projects/{project}/documents",
+        json={"title": "计划", "content": "第一版。"},
+        headers=agent,
+    )
+    assert created.status_code == 200, created.text
+    doc_id = created.json()["data"]["id"]
+
+    # Human updates the document to version 2.
+    edited = client.post(
+        f"/documents/{doc_id}/edits",
+        json={"edits": [{"old": "第一版。", "new": "第二版。"}]},
+        headers=session_auth_headers("alice"),
+    )
+    assert edited.status_code == 200, edited.text
+    doc = client.get(
+        f"/documents/{doc_id}", headers=session_auth_headers("alice")
+    ).json()["data"]
+
+    # Agent cannot bypass always_suggest via version restore.
+    restored = client.post(
+        f"/documents/{doc_id}/restore",
+        json={
+            "version": 1,
+            "expected_version": doc["doc_version"],
+            "operation_id": str(uuid.uuid4()),
+        },
+        headers=agent,
+    )
+    assert restored.status_code == 409, restored.text
+    assert restored.json()["error"]["data"]["reason"] == "policy_suggest"
+
+    # Agent live ticket is suggest_only while human ticket remains direct.
+    agent_ticket = client.get(f"/documents/{doc_id}/ticket", headers=agent).json()[
+        "data"
+    ]
+    assert agent_ticket["read_only"] is False
+    assert agent_ticket["suggest_only"] is True
+    human_ticket = client.get(
+        f"/documents/{doc_id}/ticket", headers=session_auth_headers("alice")
+    ).json()["data"]
+    assert human_ticket["read_only"] is False
+    assert human_ticket["suggest_only"] is False
+
+    # Human can still restore directly.
+    human_restore = client.post(
+        f"/documents/{doc_id}/restore",
+        json={
+            "version": 1,
+            "expected_version": doc["doc_version"],
+            "operation_id": str(uuid.uuid4()),
+        },
+        headers=session_auth_headers("alice"),
+    )
+    assert human_restore.status_code == 200, human_restore.text
+
+    # Switching to always_direct lifts suggest_only on agent tickets.
+    _set_doc_policy(client, project, "always_direct")
+    direct_ticket = client.get(f"/documents/{doc_id}/ticket", headers=agent).json()[
+        "data"
+    ]
+    assert direct_ticket["read_only"] is False
+    assert direct_ticket["suggest_only"] is False

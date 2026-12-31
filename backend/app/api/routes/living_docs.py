@@ -57,7 +57,7 @@ from app.domain.library import service as library
 from app.domain.living_doc import collab, room_file_collab
 from app.domain.living_doc import links as doc_links
 from app.domain.living_doc.overview import overview_document
-from app.domain.living_doc.policy import requires_suggestion
+from app.domain.living_doc.policy import requires_suggestion, suggests_on_unsaved_human
 from app.domain.living_doc.schemas import (
     DocumentIn,
     DocumentRenameIn,
@@ -586,6 +586,10 @@ async def document_ticket(
         and reached.actor.authenticated
         and not agent
         and not await frozen(db, reached, Permission.comment)
+    ) or (
+        not cannot_edit
+        and agent
+        and await requires_suggestion(db, reached.doc, editor_is_agent=True)
     )
     read_only = cannot_edit and not suggest_only
     return ok(
@@ -717,6 +721,9 @@ async def replace_document(
     )
     content = settled.text
     agent_authors = await _agent_authors(db, doc.id)
+    refuse_unsaved_human = bool((doc.content or "").strip()) and (
+        await suggests_on_unsaved_human(db, doc, editor_is_agent=editor_is_agent)
+    )
     # Nothing of this request may stay open across the call: the service's
     # store takes the document's lock in a transaction of its own.
     await db.commit()
@@ -730,6 +737,7 @@ async def replace_document(
         operation=operation,
         check=True,
         agent_authors=agent_authors,
+        refuse_on_unsaved_human=refuse_unsaved_human,
     )
     await db.refresh(doc)
     await tell_origin_room(db, _origin(resolver, actor), doc, author)
@@ -794,6 +802,9 @@ async def edit_doc_passages(
     # (and an explicit suggest request) follow their own mode.
     forced_suggest = await requires_suggestion(db, doc, editor_is_agent=editor_is_agent)
     mode = "suggest" if body.mode == "suggest" or forced_suggest else "direct"
+    unsaved_guard = mode == "direct" and await suggests_on_unsaved_human(
+        db, doc, editor_is_agent=editor_is_agent
+    )
     # The service's store takes the document's lock in a transaction of its own.
     agent_authors = await _agent_authors(db, doc.id)
     await db.commit()
@@ -805,7 +816,9 @@ async def edit_doc_passages(
         reason=body.reason,
         editor_is_agent=editor_is_agent,
         agent_authors=agent_authors,
+        suggest_on_unsaved_human=unsaved_guard,
     )
+    effective_mode = str(result.get("mode") or mode)
     if delegation is not None:
         if delegation.user_id is not None and delegation.work:
             # Kept for whoever asked, to be shown and undone (``changes``).
@@ -815,7 +828,11 @@ async def edit_doc_passages(
                 work=delegation.work,
                 kind="doc",
                 target=doc.id,
-                payload={"document": str(doc.id), "mode": mode, "edits": edits},
+                payload={
+                    "document": str(doc.id),
+                    "mode": effective_mode,
+                    "edits": edits,
+                },
             )
             await db.commit()
     else:
@@ -828,7 +845,7 @@ async def edit_doc_passages(
             author,
             edits=changed,
             suggested=[e["suggestion_id"] for e in changed if e.get("suggestion_id")]
-            if mode == "suggest"
+            if effective_mode == "suggest"
             else None,
         )
     stored = result.get("stored") or {}
@@ -840,7 +857,7 @@ async def edit_doc_passages(
         _with_canvases(
             ok(
                 {
-                    "mode": mode,
+                    "mode": effective_mode,
                     "edits": result.get("edits") or [],
                     "doc_version": (stored.get("data") or {}).get("doc_version"),
                 },
@@ -917,6 +934,12 @@ async def restore_document(
         raise AuthenticationRequiredError(say("docRestoreNeedsWriter"))
     await require_writable(db, reached)
     doc, actor = reached.doc, reached.actor
+    editor_is_agent = await IdentityService(db).is_agent(actor.handle)
+    if await requires_suggestion(db, doc, editor_is_agent=editor_is_agent):
+        raise ConflictError(
+            say("docReplaceNeedsSuggest"),
+            data={"reason": "policy_suggest"},
+        )
     operation = {
         "actor": await operation_actor(db, actor),
         "action": "restore",
@@ -930,6 +953,9 @@ async def restore_document(
         raise NotFoundError(say("docVersionNotFound"))
     base = await _base(db, doc, body.expected_version)
     agent_authors = await _agent_authors(db, doc.id)
+    refuse_unsaved_human = await suggests_on_unsaved_human(
+        db, doc, editor_is_agent=editor_is_agent
+    )
     await db.commit()
     return await collab.replace(
         doc.id,
@@ -938,6 +964,7 @@ async def restore_document(
         actor=actor.handle,
         operation=operation,
         agent_authors=agent_authors,
+        refuse_on_unsaved_human=refuse_unsaved_human,
     )
 
 

@@ -50,8 +50,8 @@ class FakeCollab:
         self.refuse_suggestions = False
         #: Per document: the suggestions pending in it.
         self.pending: dict[str, list[dict]] = {}
-        #: Per document: (text, handle) typed since the last store.
-        self._unsaved: dict[str, tuple[str, str]] = {}
+        #: Per document: (text, handle, is_agent) typed since the last store.
+        self._unsaved: dict[str, tuple[str, str, bool]] = {}
         #: Per document: the frames told to whoever has it open.
         self.told: dict[str, list[dict]] = {}
 
@@ -87,15 +87,20 @@ class FakeCollab:
         async with self._client() as backend:
             loaded = (await backend.get(f"/internal/collab/documents/{name}")).json()
             unsaved = self._unsaved.pop(name, None)
+            if unsaved and not unsaved[2] and body.get("refuse_on_unsaved_human"):
+                await self._store(backend, name, unsaved[0], unsaved[1])
+                return httpx.Response(409, json={"error": "policy_suggest"})
             live = unsaved[0] if unsaved else loaded["content"]
             stale = live.strip() if body["base"] is None else live != body["base"]
             if stale:
                 if unsaved:
-                    await self._store(backend, name, *unsaved)
+                    await self._store(backend, name, unsaved[0], unsaved[1])
                     loaded = (
                         await backend.get(f"/internal/collab/documents/{name}")
                     ).json()
                 return httpx.Response(409, json={"doc_version": loaded["doc_version"]})
+            if unsaved:
+                await self._store(backend, name, unsaved[0], unsaved[1])
             stored = await backend.put(
                 f"/internal/collab/documents/{name}",
                 json={
@@ -124,10 +129,22 @@ class FakeCollab:
 
     async def _edit(self, name: str, body: dict) -> httpx.Response:
         async with self._client() as backend:
-            text = (await backend.get(f"/internal/collab/documents/{name}")).json()[
-                "content"
-            ]
+            unsaved = self._unsaved.pop(name, None)
+            if unsaved:
+                await self._store(backend, name, unsaved[0], unsaved[1])
+                text = unsaved[0]
+            else:
+                text = (await backend.get(f"/internal/collab/documents/{name}")).json()[
+                    "content"
+                ]
             suggest = body["mode"] == "suggest"
+            if (
+                not suggest
+                and body.get("suggest_on_unsaved_human")
+                and unsaved is not None
+                and not unsaved[2]
+            ):
+                suggest = True
             agents = set(body.get("agent_authors") or [])
             editor_is_agent = bool(body.get("editor_is_agent"))
             pending = list(self.pending.get(name, []))
@@ -178,15 +195,24 @@ class FakeCollab:
             )
         if stored.status_code != 200:
             return httpx.Response(502, json={"message": stored.text})
-        return httpx.Response(200, json={"stored": stored.json(), "edits": applied})
+        return httpx.Response(
+            200,
+            json={
+                "stored": stored.json(),
+                "edits": applied,
+                "mode": "suggest" if suggest else "direct",
+            },
+        )
 
     async def type_in(self, task_id: uuid.UUID, content: str, *actors: str) -> dict:
         name = await self._task_document(task_id)
         async with self._client() as backend:
             return await self._store(backend, name, content, *actors)
 
-    async def type_unsaved(self, task_id: uuid.UUID, content: str, actor: str) -> None:
-        self._unsaved[await self._task_document(task_id)] = (content, actor)
+    async def type_unsaved(
+        self, task_id: uuid.UUID, content: str, actor: str, *, agent: bool = False
+    ) -> None:
+        self._unsaved[await self._task_document(task_id)] = (content, actor, agent)
 
     async def _task_document(self, task_id: uuid.UUID) -> str:
         """The service name of the task's document. An editor holds a ticket

@@ -142,6 +142,7 @@ async def replace(
     operation: dict | None = None,
     check: bool = False,
     agent_authors: list[str] | None = None,
+    refuse_on_unsaved_human: bool = False,
 ) -> dict:
     """Make the live document read ``content``, as ``actor``.
 
@@ -179,6 +180,7 @@ async def replace(
                     "operation": operation,
                     "check": check,
                     "agent_authors": agent_authors or [],
+                    "refuse_on_unsaved_human": refuse_on_unsaved_human,
                 },
                 headers={"Authorization": f"Bearer {_key('internal')}"},
             )
@@ -188,6 +190,11 @@ async def replace(
     if response.status_code == 422 and body.get("error") == "content":
         raise UnprocessableEntityError(body["message"], data={"line": body.get("line")})
     if response.status_code == 409:
+        if body.get("error") == "policy_suggest":
+            raise ConflictError(
+                say("docReplaceNeedsSuggest"),
+                data={"reason": "policy_suggest"},
+            )
         if body.get("error") == "suggestions":
             raise ConflictError(
                 say("docReplaceHitsSuggestions", n=body.get("count", 0)),
@@ -225,6 +232,7 @@ async def edit(
     reason: str | None = None,
     editor_is_agent: bool = False,
     agent_authors: list[str] | None = None,
+    suggest_on_unsaved_human: bool = False,
 ) -> dict:
     """Change passages of the live document, as ``actor``.
 
@@ -259,6 +267,7 @@ async def edit(
                     "reason": reason,
                     "editor_is_agent": editor_is_agent,
                     "agent_authors": agent_authors or [],
+                    "suggest_on_unsaved_human": suggest_on_unsaved_human,
                 },
                 headers={"Authorization": f"Bearer {_key('internal')}"},
             )

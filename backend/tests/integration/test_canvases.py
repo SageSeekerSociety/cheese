@@ -420,6 +420,16 @@ def test_reading_the_document_brings_its_canvas_as_text(client):
 
 def test_cheese_writing_a_new_canvas_block_is_told_which_canvas_it_got(client):
     pid, task, doc, _ = _task_canvas(client)
+    # Allow direct whole-document writes on alice's doc so this test exercises
+    # canvas creation through cheese_doc(action=set).
+    assert (
+        client.put(
+            f"/projects/{pid}/doc-edit-policy",
+            json={"mode": "always_direct"},
+            headers=session_auth_headers("dave"),
+        ).status_code
+        == 200
+    )
     host = _host(client, pid, task)
     cheese.run_platform_tool("cheese_doc", {"action": "get"}, host)
 

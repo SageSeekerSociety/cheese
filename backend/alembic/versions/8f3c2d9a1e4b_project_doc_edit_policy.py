@@ -47,8 +47,6 @@ def upgrade() -> None:
         _CHECK_EXPR,
         postgresql_not_valid=True,
     )
-    with op.get_context().autocommit_block():
-        op.execute(f"ALTER TABLE projects VALIDATE CONSTRAINT {_CHECK}")
 
 
 def downgrade() -> None:
