@@ -107,3 +107,67 @@ def test_records_that_answer_no_call_say_nothing(client):
     heard = _heard(client, topic, [_edit("e1")])
 
     assert [frame for frame in heard if frame.get("type") == "landed"] == []
+
+
+def test_landed_frames_are_not_replayed_to_a_late_subscriber(client):
+    topic = uuid.UUID(_room(client, _project(client, "OS lab"), "replay"))
+    ref = SessionRef(uuid.uuid4(), topic, "cheese", harness=CLAUDE_CODE)
+    start = datetime.now(UTC)
+    rows = [
+        {"sequence": 1, "at": start.isoformat(), "record": _edit("e1")},
+        {
+            "sequence": 2,
+            "at": (start + timedelta(seconds=1)).isoformat(),
+            "record": _result("e1", "The file has been updated."),
+        },
+    ]
+
+    async def run():
+        broker = get_broker()
+        await broker.publish(
+            str(topic), {"type": "turn_started", "turn_id": "t1", "agent": "cheese"}
+        )
+        await landed_frames.keep_and_tell(client.test_request_factory, ref, rows)
+        replayed = []
+        async with broker.subscribe(str(topic), replay=True) as queue:
+            while not queue.empty():
+                replayed.append(queue.get_nowait())
+        return replayed
+
+    replayed = client.portal.call(run)
+    assert [frame for frame in replayed if frame.get("type") == "landed"] == []
+
+
+def test_reappending_already_kept_records_does_not_repeat_landed(client):
+    topic = uuid.UUID(_room(client, _project(client, "OS lab"), "dedup"))
+    ref = SessionRef(uuid.uuid4(), topic, "cheese", harness=CLAUDE_CODE)
+    start = datetime.now(UTC)
+    rows = [
+        {"sequence": 1, "at": start.isoformat(), "record": _edit("e1")},
+        {
+            "sequence": 2,
+            "at": (start + timedelta(seconds=1)).isoformat(),
+            "record": _result("e1", "The file has been updated."),
+        },
+    ]
+
+    async def run():
+        broker = get_broker()
+        first = await landed_frames.keep_and_tell(
+            client.test_request_factory, ref, rows
+        )
+        heard = []
+        async with broker.subscribe(str(topic)) as queue:
+            second = await landed_frames.keep_and_tell(
+                client.test_request_factory, ref, rows
+            )
+            while True:
+                try:
+                    heard.append(await asyncio.wait_for(queue.get(), 0.2))
+                except TimeoutError:
+                    return first, second, heard
+
+    first, second, heard = client.portal.call(run)
+    assert first == 2
+    assert second == 0
+    assert [frame for frame in heard if frame.get("type") == "landed"] == []

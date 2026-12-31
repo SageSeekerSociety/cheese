@@ -272,7 +272,13 @@ function showLinkedModel() {
   const stale = held ? given.get(props.filename) !== props.modelValue : model.getValue() !== props.modelValue
   if (stale && model.getValue() !== props.modelValue) model.setValue(props.modelValue)
   given.set(props.filename, props.modelValue)
-  if (editor.getModel() !== model) editor.setModel(model)
+  if (editor.getModel() !== model) {
+    editor.setModel(model)
+    // Swapping the editor's model drops its view zones; reset cached handles so drawAgent redraws cleanly.
+    agentZone = null
+    agentZoneKey = ''
+    agentShown = ''
+  }
   applying = false
   const view = switching ? views.get(props.filename) : undefined
   if (view) editor.restoreViewState(view)
@@ -458,9 +464,18 @@ function drawAgent() {
 
 /** Following: bring the change into view, once for each place it moves to. */
 function revealAgent(where: string, first: number, last: number) {
-  if (!editor || !monaco || !props.agent?.follow || where === agentShown) return
+  if (!editor || !monaco || !props.agent?.follow) {
+    agentShown = ''
+    return
+  }
+  if (where === agentShown) return
   agentShown = where
-  editor.revealRangeInCenterIfOutsideViewport(new monaco.Range(first, 1, last, 1), monaco.editor.ScrollType.Smooth)
+  const model = editor.getModel()
+  const maxLine = model ? model.getLineCount() : last
+  editor.revealRangeInCenterIfOutsideViewport(
+    new monaco.Range(first, 1, Math.min(last, maxLine), 1),
+    monaco.editor.ScrollType.Smooth
+  )
 }
 
 watch(

@@ -77,17 +77,21 @@ export function useFollowEdits(opts: {
   }
 
   function onLanded(frame: LandedFrame) {
+    let changed = false
     const next = { ...edits.value }
     const files = new Set<string>()
     for (const { call_id, failed } of frame.calls) {
       const edit = next[call_id]
       if (!edit || edit.state !== 'writing') continue
       next[call_id] = { ...edit, state: failed ? 'failed' : 'landed', at: now() }
+      changed = true
       const file = checkoutPath(edit.path, opts.listed())
       if (file && !failed) files.add(file)
     }
-    edits.value = next
-    tick()
+    if (changed) {
+      edits.value = next
+      tick()
+    }
     for (const file of files) opts.landed?.(file)
   }
 
@@ -100,23 +104,24 @@ export function useFollowEdits(opts: {
   /** The edit most recently moved, in a task file; null when there is none. */
   const current = computed<CurrentEdit | null>(() => {
     void clock.value
-    let best: (FollowedEdit & { at: number }) | null = null
+    const listed = opts.listed()
+    let best: { edit: FollowedEdit & { at: number }; file: string } | null = null
     for (const edit of Object.values(edits.value)) {
       if (edit.state === 'failed') continue
-      if (!best || edit.at >= best.at) best = edit
+      const file = checkoutPath(edit.path, listed)
+      if (!file) continue
+      if (!best || edit.at >= best.edit.at) best = { edit, file }
     }
     if (!best) return null
-    const file = checkoutPath(best.path, opts.listed())
-    if (!file) return null
     return {
-      call: best.call,
-      agent: best.agent,
-      path: best.path,
-      old: best.old,
-      oldPending: best.oldPending,
-      text: best.text,
-      state: best.state,
-      file,
+      call: best.edit.call,
+      agent: best.edit.agent,
+      path: best.edit.path,
+      old: best.edit.old,
+      oldPending: best.edit.oldPending,
+      text: best.edit.text,
+      state: best.edit.state,
+      file: best.file,
     }
   })
 

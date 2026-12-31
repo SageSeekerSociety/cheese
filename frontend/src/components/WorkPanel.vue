@@ -703,16 +703,22 @@ const taskTree = useTaskFileTree(taskFiles)
 
 // 跟随：AI 队友改文件时，编辑器跟到它在改的那份、看着改动一个字一个字写出来（`useFollowEdits`）。
 // 一处改动落到磁盘上，正开着的那份就重读，跟不跟随都一样；读者在编辑器里点、敲、滚，就不再跟随。
+const canFollow = computed(() => !!props.taskId && !props.review && !changesReadOnly.value)
 const follow = useFollowEdits({
   listed: () => taskFiles.files.value.map((file) => file.path),
   landed: (file) => {
-    if (taskFiles.openPath.value === file) void taskFiles.open(file)
+    if (taskFiles.openPath.value === file && !taskFiles.held.value && !taskFiles.saving.value) {
+      void taskFiles.open(file)
+    }
   },
 })
 watch(
   () => props.taskId,
   () => follow.reset()
 )
+watch(canFollow, (allowed) => {
+  if (!allowed) follow.stop()
+})
 /** 跟随时要看的那一份：换到「文件」那一格，打开它。 */
 async function showFollowed(file: string) {
   if (!shown('code') && !(await setTab('code', { guard: false }))) return
@@ -741,7 +747,12 @@ const agentEdit = computed(() => {
 const followColor = computed(() => avatarColor(follow.current.value?.agent ?? props.agentName))
 function toggleFollow() {
   if (follow.following.value) follow.stop()
-  else follow.start()
+  else {
+    follow.start()
+    if (props.taskId && !taskFiles.listed.value && !taskFiles.listing.value) {
+      void taskFiles.loadListing({ silent: true })
+    }
+  }
 }
 // 左栏「搜索」：搜这件任务的文件里的字。
 const taskSearch = useTaskSearch({ projectId: () => projectId.value, taskId: () => props.taskId })
@@ -1696,7 +1707,7 @@ defineExpose({
           <template #title><TaskFilePicker :files="taskFiles" @pick="pickFile" /></template>
           <template v-if="taskFiles.committedCopy.value" #after-title><CommittedCopyMark /></template>
           <FollowButton
-            v-if="!changesReadOnly"
+            v-if="canFollow"
             :name="agentName"
             :color="followColor"
             :on="follow.following.value"
@@ -1757,9 +1768,9 @@ defineExpose({
             @keep="keepTab"
             @body="centreBody = $event"
           >
-            <template #end>
+            <template v-if="canFollow || (centreShown === FILE_TABS && taskFiles.openPath.value)" #end>
               <FollowButton
-                v-if="!changesReadOnly"
+                v-if="canFollow"
                 :name="agentName"
                 :color="followColor"
                 :on="follow.following.value"

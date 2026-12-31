@@ -74,6 +74,14 @@ describe('跟随', () => {
     expect(follow.current.value?.file).toBe('user/sh.c')
   })
 
+  it('an edit outside the task checkout does not hide an active edit inside it', () => {
+    const { follow } = setup()
+    follow.frame(live('e1', ARGS))
+    follow.frame(live('e2', '{"file_path":"/tmp/scratch.c","old_string":"a","new_string":"b"}'))
+    expect(follow.current.value?.file).toBe('kernel/proc.c')
+    expect(follow.active.value).toBe(true)
+  })
+
   it('a landed change stops being marked after a while; an edit that never ran is dropped later', () => {
     vi.useFakeTimers()
     const { follow } = setup()

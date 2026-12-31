@@ -40,7 +40,7 @@ async def keep_and_tell(
     """Keep the rows (`session_record.service.append`), then say which calls
     they answer; how many rows were new."""
     kept = await session_records.append(sessions, stream, rows)
-    if calls := landed(rows):
+    if kept and (calls := landed(rows)):
         await get_broker().publish(
             str(stream.conversation_id),
             {"type": "landed", "agent": stream.agent_handle, "calls": calls},
