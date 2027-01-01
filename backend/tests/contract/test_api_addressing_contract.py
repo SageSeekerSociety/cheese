@@ -35,6 +35,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from app.core.sandbox_auth import SANDBOX_TOKEN
 from app.main import app
 from scripts.route_index_profile import run_profiled
 
@@ -91,7 +92,11 @@ def _through_gateway(external_url: str) -> str:
 
 
 def _published_schema(raw_client: TestClient) -> dict:
-    response = raw_client.get("/openapi.json")
+    # The document is for signed-in callers (app/api/routes/openapi_document.py);
+    # the sandbox token opens it without a database.
+    response = raw_client.get(
+        "/openapi.json", headers={"Authorization": f"Bearer {SANDBOX_TOKEN}"}
+    )
     assert response.status_code == 200
     return response.json()
 

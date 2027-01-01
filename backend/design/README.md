@@ -68,8 +68,9 @@ npx @redocly/cli preview-docs design/openapi.yaml
 FastAPI auto-generates OpenAPI from code. To compare:
 
 ```bash
-# Export from running server
-curl -s http://localhost:8081/openapi.json > /tmp/implemented.json
+# Export without a server: the document app.openapi() builds
+uv run python -m scripts.export_openapi --stdout > /tmp/implemented.json
+# (or from a running server, with a sign-in: GET /openapi.json is a 401 without one)
 
 # Convert designed spec to JSON
 npx @redocly/cli bundle design/openapi.yaml --ext json -o /tmp/designed.json

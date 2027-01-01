@@ -200,7 +200,7 @@ covers:
 
 | 约定 | 是什么 |
 |---|---|
-| 基地址 | `https://<主机>/api` + 后端声明的裸路径，逐字拼接。**schema 自带这个基**：`GET /api/openapi.json` 的 `servers[0].url` 就是 `/api` |
+| 基地址 | `https://<主机>/api` + 后端声明的裸路径，逐字拼接。**schema 自带这个基**：`GET /api/openapi.json` 的 `servers[0].url` 就是 `/api`。这份 schema 要带凭据（人的登录或芝士的会话凭据）才读得到，未登录 401；Swagger UI（`/docs`）和 ReDoc（`/redoc`）不再提供 |
 | 尾斜杠 | 是 404，不是重定向。别想着用 `root_path` 修：Starlette 0.35.0 起不再把 `root_path` 放回 slash redirect |
 | 浏览器路径 ≠ 路由路径 | 后端交给浏览器去解析的东西（代理 cookie 的 `Path`、改写进 HTML 的 URL、要放进 iframe 的 `url`）必须用 `app.api.proxy.browser_path()` 构造，不能用 `request.url.path`（那是被剥过的） |
 | 两条路由不能答同一个 URL | FastAPI 静默取先注册的那个，另一个的端点直接不存在。`tests/contract/test_api_addressing_contract.py` 对任何一对同 URL 失败 |
