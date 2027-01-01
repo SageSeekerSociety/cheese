@@ -318,6 +318,16 @@ def test_the_version_it_was_told_is_the_one_it_must_write_against(client):
     and the write it was about to make — based on version 1, the one it read at
     the top of the turn — is refused. Then the same content, rebased, lands."""
     pid, tid = _project_topic(client)
+    # Allow direct agent writes on alice's doc so this test exercises optimistic
+    # version locking on PUT /documents/{id}.
+    assert (
+        client.put(
+            f"/projects/{pid}/doc-edit-policy",
+            json={"mode": "always_direct"},
+            headers=session_auth_headers("alice"),
+        ).status_code
+        == 200
+    )
     _put(client, tid, DOC, 0)
     screen = _running_turn(client, tid)
     sandbox = {

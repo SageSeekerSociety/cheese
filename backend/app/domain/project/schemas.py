@@ -7,7 +7,7 @@ from typing import Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Mapped
 
-from app.domain.project.models import AiMode, ProjectAvatarKind
+from app.domain.project.models import AiMode, DocEditPolicy, ProjectAvatarKind
 from app.domain.shell_catalog import ShellOut
 
 
@@ -106,6 +106,7 @@ class ProjectOut(BaseModel):
     team_name: str | None = None
     external_task_id: int | None = None
     ai_mode: AiMode
+    doc_edit_policy: DocEditPolicy = DocEditPolicy.suggest_human_edited
     intent: str = ""
     root_topic_id: uuid.UUID | None
     created_at: datetime
@@ -153,3 +154,15 @@ class ProjectDefaultModelUpdate(BaseModel):
     """The project main model; null clears it (「自动」)."""
 
     model: str | None = None
+
+
+class ProjectDocEditPolicyOut(BaseModel):
+    """How AI teammates' edits to this project's documents take effect."""
+
+    mode: DocEditPolicy
+
+
+class ProjectDocEditPolicyUpdate(BaseModel):
+    """Update how AI teammates' edits to this project's documents take effect."""
+
+    mode: DocEditPolicy

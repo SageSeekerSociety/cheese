@@ -76,6 +76,13 @@ interface Context {
   agent: boolean
   /** Writes only suggestions of their own (./suggestGuard.ts). */
   suggestOnly: boolean
+  /** Internal direct connection used by replace/edit (already stored explicitly). */
+  direct?: boolean
+}
+
+interface PendingActor {
+  count: number
+  agent: boolean
 }
 
 // y-protocols/sync message types that carry an update.
@@ -86,25 +93,54 @@ export function createCollabServer(config: CollabConfig): Server {
   const ticketKey = deriveKey(config.secret, 'ticket')
   const internalKey = deriveKey(config.secret, 'internal')
   const backend = new Backend(config.backendUrl, `Bearer ${internalKey}`)
-  // Per document: whose changes the next store holds, and how many of them.
-  const pending = new Map<string, Map<string, number>>()
+  // Per document: whose changes the next store holds, how many of them, and
+  // whether every unsaved change from that handle came from an agent ticket.
+  const pending = new Map<string, Map<string, PendingActor>>()
+  // Documents that have received at least one non-agent edit while loaded in
+  // memory. Because human authorship in version history is monotonic, tracking
+  // this closes the window where storeLive has already popped `pending` while
+  // its backend PUT has not committed yet.
+  const humanTouched = new Set<string>()
   const retries = new Map<string, ReturnType<typeof setTimeout>>()
 
-  function noteChange(name: string, handle: string) {
-    const counts = pending.get(name) ?? new Map<string, number>()
-    counts.set(handle, (counts.get(handle) ?? 0) + 1)
+  function noteChange(name: string, handle: string, agent: boolean) {
+    if (!agent) humanTouched.add(name)
+    const counts = pending.get(name) ?? new Map<string, PendingActor>()
+    const prev = counts.get(handle)
+    counts.set(handle, {
+      count: (prev?.count ?? 0) + 1,
+      agent: prev ? prev.agent && agent : agent,
+    })
     pending.set(name, counts)
   }
 
-  function takeActors(name: string): Map<string, number> {
-    const counts = pending.get(name) ?? new Map<string, number>()
+  function hasPendingChanges(name: string): boolean {
+    const counts = pending.get(name)
+    return !!counts && counts.size > 0
+  }
+
+  function hasUnsavedHuman(name: string): boolean {
+    const counts = pending.get(name)
+    if (!counts) return false
+    for (const entry of counts.values()) {
+      if (!entry.agent) return true
+    }
+    return false
+  }
+
+  function hasHumanEdits(name: string): boolean {
+    return humanTouched.has(name) || hasUnsavedHuman(name)
+  }
+
+  function takeActors(name: string): Map<string, PendingActor> {
+    const counts = pending.get(name) ?? new Map<string, PendingActor>()
     pending.delete(name)
     return counts
   }
 
-  function putBack(name: string, counts: Map<string, number>) {
-    for (const [handle, n] of counts) {
-      for (let i = 0; i < n; i++) noteChange(name, handle)
+  function putBack(name: string, counts: Map<string, PendingActor>) {
+    for (const [handle, entry] of counts) {
+      for (let i = 0; i < entry.count; i++) noteChange(name, handle, entry.agent)
     }
   }
 
@@ -112,7 +148,7 @@ export function createCollabServer(config: CollabConfig): Server {
   async function storeLive(document: Document) {
     const name = document.name
     const counts = takeActors(name)
-    const actors = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([handle]) => handle)
+    const actors = [...counts.entries()].sort((a, b) => b[1].count - a[1].count).map(([handle]) => handle)
     try {
       await backend.store(name, {
         state: Y.encodeStateAsUpdate(document),
@@ -205,11 +241,15 @@ export function createCollabServer(config: CollabConfig): Server {
 
     async onChange({ documentName, context }) {
       const who = context as Context | undefined
-      if (who?.handle) noteChange(documentName, who.handle)
+      if (who?.handle && !who.direct) noteChange(documentName, who.handle, who.agent)
     },
 
     async onStoreDocument({ document }) {
       await storeLive(document)
+    },
+
+    async afterUnloadDocument({ documentName }) {
+      humanTouched.delete(documentName)
     },
 
     async onRequest({ request, response, instance }) {
@@ -249,25 +289,44 @@ export function createCollabServer(config: CollabConfig): Server {
          *  (the backend judges them): a whole-document write is dropped only if
          *  every pending suggestion is one of theirs, never a person's. */
         agent_authors?: string[]
+        /** Under ``suggest_human_edited``, refuse an agent whole-document write
+         *  when a person has unsaved edits in the debounce window. */
+        refuse_on_unsaved_human?: boolean
+        /** The writer (``actor``) is an agent seat (the backend judges it). */
+        editor_is_agent?: boolean
       }
       const problem = body.check ? checkMarkdownWrite(body.content) : null
       if (problem) {
         respond(response, 422, { error: 'content', message: problem.message, line: problem.line })
         throw null
       }
-      const connection = await instance.openDirectConnection(name, { handle: body.actor, agent: true })
+      const connection = await instance.openDirectConnection(name, { handle: body.actor, agent: true, direct: true })
       try {
         const document = connection.document as Document
         const outcome = await document.saveMutex.runExclusive(async () => {
+          let flushes = 0
+          while (hasPendingChanges(name) && flushes < 3) {
+            flushes++
+            await storeLive(document)
+          }
+          if (body.refuse_on_unsaved_human && hasHumanEdits(name)) {
+            return { refused: { error: 'policy_suggest' } as const }
+          }
+          // Capture a synchronous snapshot before any await: checking pending
+          // suggestions and base against `copy` guarantees keystrokes arriving
+          // during `storeLive` trigger a 409 conflict instead of being erased,
+          // and keystrokes arriving during `backend.store` survive the merge.
+          const snapshot = Y.encodeStateAsUpdate(document)
+          const snapshotVector = Y.encodeStateVector(document)
+          const copy = new Y.Doc()
+          Y.applyUpdate(copy, snapshot)
           // A suggestion a person left is still waiting on a decision:
           // rewriting the whole document from Markdown would drop it, so refuse
           // and let them decide first. An agent's own suggestion is dropped.
           const agents = new Set(body.agent_authors ?? [])
-          const theirs = liveSuggestions(document).filter((item) => !agents.has(item.author))
+          const theirs = liveSuggestions(copy).filter((item) => !agents.has(item.author))
           if (theirs.length) return { refused: { error: 'suggestions', count: theirs.length } as const }
-          if (!readsAs(document, body.base)) return { conflict: true as const }
-          const copy = new Y.Doc()
-          Y.applyUpdate(copy, Y.encodeStateAsUpdate(document))
+          if (!readsAs(copy, body.base)) return { conflict: true as const }
           writeMarkdown(copy, body.content)
           const stored = await backend.store(name, {
             state: Y.encodeStateAsUpdate(copy),
@@ -276,7 +335,8 @@ export function createCollabServer(config: CollabConfig): Server {
             operation: body.operation ?? null,
             suggestions: liveSuggestions(copy),
           })
-          Y.applyUpdate(document, Y.encodeStateAsUpdate(copy, Y.encodeStateVector(document)))
+          if (!body.editor_is_agent) humanTouched.add(name)
+          Y.applyUpdate(document, Y.encodeStateAsUpdate(copy, snapshotVector))
           return { conflict: false as const, stored }
         })
         if ('refused' in outcome) {
@@ -309,17 +369,29 @@ export function createCollabServer(config: CollabConfig): Server {
   // Part of the document changed by a writer outside an editor (see ./edit.ts).
   // Like a replace, it is computed on a copy, stored, and only then merged in.
   async function edit(instance: Hocuspocus, name: string, body: EditBody, response: ServerResponse) {
-    const connection = await instance.openDirectConnection(name, { handle: body.actor, agent: true })
+    const connection = await instance.openDirectConnection(name, { handle: body.actor, agent: true, direct: true })
     try {
       const document = connection.document as Document
       const outcome = await document.saveMutex.runExclusive(async () => {
-        const result = applyEdits(liveNode(document), body.edits, body.mode, body.actor, {
+        let flushes = 0
+        while (hasPendingChanges(name) && flushes < 3) {
+          flushes++
+          // Flush pending live-editor typing under its own authors before
+          // applying the API edit so human edits are never attributed to the AI
+          // and policy checks observe them immediately.
+          await storeLive(document)
+        }
+        const effectiveMode: EditMode =
+          body.mode === 'direct' && body.suggest_on_unsaved_human && hasHumanEdits(name) ? 'suggest' : body.mode
+        const snapshot = Y.encodeStateAsUpdate(document)
+        const snapshotVector = Y.encodeStateVector(document)
+        const copy = new Y.Doc()
+        Y.applyUpdate(copy, snapshot)
+        const result = applyEdits(liveNode(copy), body.edits, effectiveMode, body.actor, {
           editorIsAgent: body.editor_is_agent,
           agentAuthors: new Set(body.agent_authors ?? []),
         })
         if (!result.ok) return result
-        const copy = new Y.Doc()
-        Y.applyUpdate(copy, Y.encodeStateAsUpdate(document))
         writeNode(copy, result.doc)
         const stored = await backend.store(name, {
           state: Y.encodeStateAsUpdate(copy),
@@ -327,13 +399,14 @@ export function createCollabServer(config: CollabConfig): Server {
           actors: [body.actor],
           suggestions: liveSuggestions(copy),
           edits: result.edits,
-          suggested: body.mode === 'suggest',
+          suggested: effectiveMode === 'suggest',
           reason: body.reason ?? null,
         })
-        Y.applyUpdate(document, Y.encodeStateAsUpdate(copy, Y.encodeStateVector(document)))
-        return { ok: true as const, stored, edits: result.edits }
+        if (!body.editor_is_agent) humanTouched.add(name)
+        Y.applyUpdate(document, Y.encodeStateAsUpdate(copy, snapshotVector))
+        return { ok: true as const, stored, edits: result.edits, mode: effectiveMode }
       })
-      if (outcome.ok) respond(response, 200, { stored: outcome.stored, edits: outcome.edits })
+      if (outcome.ok) respond(response, 200, { stored: outcome.stored, edits: outcome.edits, mode: outcome.mode })
       else respond(response, outcome.status, outcome.body)
     } catch (error) {
       console.error(`[collab] edit ${name} failed`, error)
@@ -384,6 +457,9 @@ interface EditBody {
   /** Handles among the pending suggestions' authors that are agent seats: an
    *  agent's change may drop one of theirs, never a person's. */
   agent_authors?: string[]
+  /** Under ``suggest_human_edited``, switch to suggest mode if a person has
+   *  unsaved edits in the debounce window. */
+  suggest_on_unsaved_human?: boolean
 }
 
 function respond(response: ServerResponse, status: number, body: unknown) {

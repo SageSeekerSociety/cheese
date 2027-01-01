@@ -28,6 +28,16 @@ def test_document_edits_keep_each_sections_author_and_change_record(client):
     pid = client.get(
         f"/topics/{tid}/task", headers=session_auth_headers("alice")
     ).json()["data"]["project_id"]
+    # Allow direct agent writes on alice's doc so this test exercises per-section
+    # author attribution across mixed human/agent writes.
+    assert (
+        client.put(
+            f"/projects/{pid}/doc-edit-policy",
+            json={"mode": "always_direct"},
+            headers=session_auth_headers("alice"),
+        ).status_code
+        == 200
+    )
     response = client.put(
         _doc(client, tid),
         json={"content": DOC_V1, "expected_version": 0},

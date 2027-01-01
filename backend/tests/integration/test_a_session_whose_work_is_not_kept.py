@@ -1,17 +1,17 @@
-"""A session in a channel — its main line or a 讨论串 — keeps nothing; a task's
-keeps its work.
+"""A session in a 讨论串 keeps nothing; a channel's main line or a task's keeps
+its work.
 
-On a machine that is its own it reads, runs and changes files like any session:
-that is how it finds out what is wrong. What it does there never reaches the
-project: its sync is refused, the project's MCP servers stay out of reach, and
-the forge token it is handed reads and never pushes. On a machine it shares
-with others it only reads, because what it changed would stay among their
+On a machine that is its own, a 讨论串 reads, runs and changes files like any
+session: that is how it finds out what is wrong. What it does there never
+reaches the project: its sync is refused, the project's MCP servers stay out of
+reach, and the forge token it is handed reads and never pushes. On a machine it
+shares with others it only reads, because what it changed would stay among their
 work.
 
 The place decides that, not the credential: one signed while the session was
 in a 讨论串 goes on saying so until the session goes quiet, and once the 讨论串
-became a task (``place="became"``) the session works like any task's
-(``place="task"``).
+became a task (``place="became"``) the session works like a channel main line
+(``place="channel"``) or any task's (``place="task"``).
 """
 
 import json
@@ -178,7 +178,7 @@ MCP = ("mcp", {"server": "tracker", "method": "tools/call"})
 MCP_TOOL = ("invoke", {"id": "4", "tool": "create_issue", "server": "tracker"})
 
 
-@pytest.mark.parametrize("place", ["thread", "channel"])
+@pytest.mark.parametrize("place", ["thread"])
 @pytest.mark.parametrize("call", [BASH, SHELL, WRITE, EDIT, READ])
 async def test_on_its_own_machine_it_reads_runs_and_changes_files(
     client, monkeypatch, place, call
@@ -189,7 +189,7 @@ async def test_on_its_own_machine_it_reads_runs_and_changes_files(
     remote.assert_awaited()
 
 
-@pytest.mark.parametrize("place", ["thread", "channel"])
+@pytest.mark.parametrize("place", ["thread"])
 @pytest.mark.parametrize("call", [SYNC, MCP, MCP_TOOL])
 async def test_nothing_it_does_is_carried_off_the_machine(
     client, monkeypatch, place, call
@@ -217,7 +217,7 @@ async def test_on_a_shared_machine_it_only_reads(
         remote.assert_not_awaited()
 
 
-@pytest.mark.parametrize("place", ["task", "became"])
+@pytest.mark.parametrize("place", ["channel", "task", "became"])
 @pytest.mark.parametrize("own", [True, False, None])
 @pytest.mark.parametrize("call", [BASH, SHELL, WRITE, EDIT, READ])
 async def test_a_task_works_though_its_credential_says_scratch(
@@ -226,14 +226,15 @@ async def test_a_task_works_though_its_credential_says_scratch(
     """A credential is signed when the session starts and replaced only once
     the session goes quiet (`screen_identity`): a 讨论串 that becomes a task
     mid-turn goes on presenting one that says its work is not kept. The place
-    decides, so on a machine it shares it works all the same."""
+    decides, so on a machine it shares a channel main line or task works all
+    the same."""
     held = await _session(client, place, own=own)
     response, remote = _execute(client, monkeypatch, held, *call)
     assert response.status_code == 200, response.text
     remote.assert_awaited()
 
 
-@pytest.mark.parametrize("place", ["task", "became"])
+@pytest.mark.parametrize("place", ["channel", "task", "became"])
 @pytest.mark.parametrize("call", [SYNC, MCP, MCP_TOOL])
 async def test_a_task_carries_its_work_off_though_it_says_scratch(
     client, monkeypatch, place, call
@@ -283,7 +284,7 @@ def _forge_token(client, monkeypatch, held: dict) -> dict:
     return response.json()["data"]
 
 
-@pytest.mark.parametrize("place", ["thread", "channel"])
+@pytest.mark.parametrize("place", ["thread"])
 async def test_its_forge_token_reads_and_never_pushes(client, monkeypatch, place):
     held = await _session(client, place)
     data = _forge_token(client, monkeypatch, held)
@@ -291,13 +292,14 @@ async def test_its_forge_token_reads_and_never_pushes(client, monkeypatch, place
     assert data["read_only"] is True
 
 
-@pytest.mark.parametrize("place", ["thread", "task"])
+@pytest.mark.parametrize("place", ["thread", "channel", "task"])
 async def test_the_environments_own_credential_pushes_only_from_a_task(
     client, monkeypatch, place
 ):
     """The credential an environment is handed for itself — what goes
     outside its sandbox, or a command nobody named — keeps its
-    conversation's rule: a 讨论串's never gets the token that pushes."""
+    conversation's rule: a 讨论串's never gets the token that pushes, while a
+    channel main line or task does."""
     held = await _session(client, place)
     async with client.test_factory() as db:
         project = (await db.get(Topic, uuid.UUID(held["room"]))).project_id
@@ -319,7 +321,7 @@ async def test_the_environments_own_credential_pushes_only_from_a_task(
     assert data["token"] == ("reads" if place == "thread" else "pushes")
 
 
-@pytest.mark.parametrize("place", ["task", "became"])
+@pytest.mark.parametrize("place", ["channel", "task", "became"])
 async def test_a_task_gets_the_token_that_pushes(client, monkeypatch, place):
     held = await _session(client, place)
     data = _forge_token(client, monkeypatch, held)
@@ -444,7 +446,7 @@ async def test_a_session_that_keeps_nothing_is_told_so_when_it_moves(
     assert moved["keeps_nothing"] is True
 
 
-@pytest.mark.parametrize("place", ["task", "became"])
+@pytest.mark.parametrize("place", ["channel", "task", "became"])
 async def test_a_task_that_moves_is_not_told_it_keeps_nothing(
     client, monkeypatch, place
 ):

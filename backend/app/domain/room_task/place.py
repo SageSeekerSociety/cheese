@@ -30,7 +30,6 @@ from app.domain.topic.models import (
     Topic,
     TopicMembership,
     TopicStatus,
-    is_private_chat,
 )
 
 
@@ -81,17 +80,15 @@ class Place:
 
     @property
     def keeps_work(self) -> bool:
-        """Whether what a session does here may reach the project: only in an
-        open task. A channel's main line and its 支线 are talked in, and what
-        changes the project is done in a task. A 支线 that became a task
-        resolves as the task (`PlaceResolver.conversation`), so its session
-        keeps its work from then on. A closed task is talked in as a channel
-        is: about what was done, with nothing more done; reopening it is how
-        the work goes on. A private chat has no machine to keep work from and
-        answers as it always has."""
+        """Whether what a session does here may reach the project: in an open
+        task, in a channel's main line, or in a private chat. A 支线 is talked
+        in without changing the project until it becomes a task (when
+        `PlaceResolver.conversation` resolves it as the task, so its session
+        keeps its work from then on). A closed task keeps nothing until
+        reopened."""
         if self.task is not None:
             return self.task.status == TaskStatus.open
-        return self.thread is None and is_private_chat(self.room)
+        return self.thread is None
 
 
 #: What a caller may have read with the room and its project, in the same

@@ -55,6 +55,7 @@ class FakeBackend {
   versions: Version[] = []
   stores = 0
   sent: StoreSent[] = []
+  onStore?: (body: StoreSent) => Promise<void> | void
   server: HttpServer
   constructor(seed = '') {
     this.content = seed
@@ -67,26 +68,29 @@ class FakeBackend {
       const chunks: Buffer[] = []
       req.on('data', (c: Buffer) => chunks.push(c))
       req.on('end', () => {
-        res.setHeader('Content-Type', 'application/json')
-        if (req.method === 'GET') {
-          res.end(
-            JSON.stringify({
-              state: this.state ? this.state.toString('base64') : null,
-              content: this.content,
-              doc_version: this.versions.length,
-            })
-          )
-          return
-        }
-        const body = JSON.parse(Buffer.concat(chunks).toString())
-        this.stores++
-        this.sent.push({ ...body, state: undefined })
-        this.state = Buffer.from(body.state, 'base64')
-        if (body.content !== null && body.content !== this.content) {
-          this.content = body.content
-          this.versions.push({ content: body.content, actors: body.actors, converted: !!body.converted })
-        }
-        res.end(JSON.stringify({ doc_version: this.versions.length }))
+        void (async () => {
+          res.setHeader('Content-Type', 'application/json')
+          if (req.method === 'GET') {
+            res.end(
+              JSON.stringify({
+                state: this.state ? this.state.toString('base64') : null,
+                content: this.content,
+                doc_version: this.versions.length,
+              })
+            )
+            return
+          }
+          const body = JSON.parse(Buffer.concat(chunks).toString())
+          if (this.onStore) await this.onStore({ ...body, state: undefined })
+          this.stores++
+          this.sent.push({ ...body, state: undefined })
+          this.state = Buffer.from(body.state, 'base64')
+          if (body.content !== null && body.content !== this.content) {
+            this.content = body.content
+            this.versions.push({ content: body.content, actors: body.actors, converted: !!body.converted })
+          }
+          res.end(JSON.stringify({ doc_version: this.versions.length }))
+        })()
       })
     })
   }
@@ -171,7 +175,14 @@ async function until(check: () => boolean, ms = 5000) {
 
 function replace(
   http: string,
-  body: { content: string; base: string | null; actor: string; check?: boolean; agent_authors?: string[] }
+  body: {
+    content: string
+    base: string | null
+    actor: string
+    check?: boolean
+    agent_authors?: string[]
+    editor_is_agent?: boolean
+  }
 ) {
   return fetch(`${http}/internal/documents/${encodeURIComponent(DOC)}/replace`, {
     method: 'POST',
@@ -441,6 +452,7 @@ interface EditBody {
   reason?: string | null
   editor_is_agent?: boolean
   agent_authors?: string[]
+  suggest_on_unsaved_human?: boolean
 }
 
 describe('what the backend tells a document’s editors', () => {
@@ -716,6 +728,190 @@ describe('an edit to part of the live document', () => {
     writeNode(a.doc, typed.doc)
     await until(() => backend.stores > stores && backend.content.includes('人改的'))
     expect(backend.sent.at(-1)?.suggestions).toEqual([expect.objectContaining({ author: 'cheese-agent' })])
+  })
+
+  it('flushes unsaved human typing under the person’s actor and switches an AI direct edit to suggest when guarded', async () => {
+    const { backend, url, http } = await setup(TWO, { debounceMs: 5000, maxDebounceMs: 30000 })
+    const a = client(url, ticket('xiaowang'))
+    await until(() => exportMarkdown(a.doc).includes('第二段') && backend.state !== null)
+
+    // Person edits paragraph 1; debounce is 5s so it stays unsaved in memory.
+    writeMarkdown(a.doc, '第一段人刚改的。\n\n第二段讲范围。\n')
+    await until(() => exportMarkdown(a.doc).includes('人刚改的'))
+    // Wait briefly for the Yjs update to reach the Hocuspocus server without triggering debounce.
+    await new Promise((r) => setTimeout(r, 100))
+    expect(backend.content).toBe(TWO)
+
+    const response = await edit(http, {
+      edits: [{ old: '第二段讲范围。', new: '第二段 AI 修改。' }],
+      actor: 'cheese-agent',
+      mode: 'direct',
+      editor_is_agent: true,
+      suggest_on_unsaved_human: true,
+    })
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(body.mode).toBe('suggest')
+    expect(body.edits).toHaveLength(1)
+    expect(body.edits[0].suggestion_id).toBeTruthy()
+    // The human edit was persisted under xiaowang first; AI edit became a pending suggestion.
+    expect(backend.versions.some((v) => v.actors.includes('xiaowang') && v.content.includes('人刚改的'))).toBe(true)
+    expect(backend.content).toBe('第一段人刚改的。\n\n第二段讲范围。')
+    expect(backend.sent.at(-1)?.suggested).toBe(true)
+    expect(backend.sent.at(-1)?.suggestions).toEqual([expect.objectContaining({ author: 'cheese-agent' })])
+  })
+
+  it('still switches an AI direct edit to suggest when the human edit is already mid-store', async () => {
+    const { backend, url, http } = await setup(TWO, { debounceMs: 50, maxDebounceMs: 200 })
+    const a = client(url, ticket('xiaowang'))
+    await until(() => exportMarkdown(a.doc).includes('第二段') && backend.state !== null)
+
+    let releaseHumanStore!: () => void
+    let humanStoreStarted!: () => void
+    const started = new Promise<void>((resolve) => {
+      humanStoreStarted = resolve
+    })
+    backend.onStore = (sent) => {
+      if (sent.actors.includes('xiaowang')) {
+        backend.onStore = undefined
+        humanStoreStarted()
+        return new Promise<void>((resolve) => {
+          releaseHumanStore = resolve
+        })
+      }
+    }
+
+    // Human edits paragraph 1; debounce pops `pending` and enters backend.store.
+    writeMarkdown(a.doc, '第一段人正在存。\n\n第二段讲范围。\n')
+    await started
+
+    // While human's store is mid-flight (`pending` is already empty), AI sends a guarded direct edit.
+    const editPromise = edit(http, {
+      edits: [{ old: '第二段讲范围。', new: '第二段 AI 修改。' }],
+      actor: 'cheese-agent',
+      mode: 'direct',
+      editor_is_agent: true,
+      suggest_on_unsaved_human: true,
+    })
+    releaseHumanStore()
+    const response = await editPromise
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(body.mode).toBe('suggest')
+    expect(backend.content).toBe('第一段人正在存。\n\n第二段讲范围。')
+    expect(backend.sent.at(-1)?.suggested).toBe(true)
+  })
+
+  it('refuses a whole-document replace if someone types while pending changes are being flushed', async () => {
+    const { backend, url, http } = await setup(TWO, { debounceMs: 10_000, maxDebounceMs: 30_000 })
+    const a = client(url, ticket('xiaowang'))
+    await until(() => exportMarkdown(a.doc).includes('第二段') && backend.state !== null)
+
+    // Person edits and reverts back to TWO: text matches base, yet `pending` holds unsaved ops.
+    writeMarkdown(a.doc, '第一段临时改。\n\n第二段讲范围。\n')
+    await until(() => !a.provider.hasUnsyncedChanges)
+    writeMarkdown(a.doc, `${TWO}\n`)
+    await until(() => !a.provider.hasUnsyncedChanges)
+    await new Promise((r) => setTimeout(r, 80))
+
+    let flushStarted!: () => void
+    let releaseFlush!: () => void
+    const started = new Promise<void>((resolve) => {
+      flushStarted = resolve
+    })
+    backend.onStore = (sent) => {
+      if (sent.actors.includes('xiaowang')) {
+        backend.onStore = undefined
+        flushStarted()
+        return new Promise<void>((resolve) => {
+          releaseFlush = resolve
+        })
+      }
+    }
+
+    const replacePromise = replace(http, {
+      content: '整篇覆盖的新内容。\n',
+      base: TWO,
+      actor: 'bob',
+    })
+    await started
+
+    // While replace waits on storeLive(), person types new content that must not be lost.
+    writeMarkdown(a.doc, '第一段讲目标。\n\n第二段讲范围，新增关键文字。\n')
+    await until(() => !a.provider.hasUnsyncedChanges)
+    await new Promise((r) => setTimeout(r, 80))
+    releaseFlush()
+
+    const response = await replacePromise
+    expect(response.status).toBe(409)
+    await until(() => backend.content.includes('新增关键文字'))
+    expect(exportMarkdown(a.doc)).toContain('新增关键文字')
+    expect(exportMarkdown(a.doc)).not.toContain('整篇覆盖的新内容')
+  })
+
+  it('switches a queued AI direct edit to suggest after a human HTTP edit runs first', async () => {
+    const { backend, http } = await opened()
+    let releaseHumanEdit!: () => void
+    let humanEditStarted!: () => void
+    const started = new Promise<void>((resolve) => {
+      humanEditStarted = resolve
+    })
+    backend.onStore = (sent) => {
+      if (sent.actors.includes('alice')) {
+        backend.onStore = undefined
+        humanEditStarted()
+        return new Promise<void>((resolve) => {
+          releaseHumanEdit = resolve
+        })
+      }
+    }
+
+    // Human edits via HTTP /edit (direct connection); AI queues a guarded direct edit while human store is mid-flight.
+    const humanPromise = edit(http, {
+      edits: [{ old: '第一段讲目标。', new: '第一段人通过 HTTP 改的。' }],
+      actor: 'alice',
+      mode: 'direct',
+      editor_is_agent: false,
+    })
+    await started
+
+    const aiPromise = edit(http, {
+      edits: [{ old: '第二段讲范围。', new: '第二段 AI 修改。' }],
+      actor: 'cheese-agent',
+      mode: 'direct',
+      editor_is_agent: true,
+      suggest_on_unsaved_human: true,
+    })
+    releaseHumanEdit()
+
+    expect((await humanPromise).status).toBe(200)
+    const aiResponse = await aiPromise
+    expect(aiResponse.status).toBe(200)
+    expect((await aiResponse.json()).mode).toBe('suggest')
+    expect(backend.content).toBe('第一段人通过 HTTP 改的。\n\n第二段讲范围。')
+    expect(backend.sent.at(-1)?.suggested).toBe(true)
+  })
+
+  it('keeps an AI-created document in direct mode after an agent replace', async () => {
+    const { backend, http } = await setup('')
+    const created = await replace(http, {
+      content: '第一段 AI 初稿。\n',
+      base: null,
+      actor: 'cheese-agent',
+      editor_is_agent: true,
+    })
+    expect(created.status).toBe(200)
+
+    const edited = await edit(http, {
+      edits: [{ old: '第一段 AI 初稿。', new: '第一段 AI 修订。' }],
+      actor: 'cheese-agent',
+      mode: 'direct',
+      editor_is_agent: true,
+      suggest_on_unsaved_human: true,
+    })
+    expect(edited.status).toBe(200)
+    expect((await edited.json()).mode).toBe('direct')
+    expect(backend.content).toBe('第一段 AI 修订。')
   })
 })
 

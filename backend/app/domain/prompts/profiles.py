@@ -58,15 +58,15 @@ ROOM_TOOLS = frozenset(
     }
 )
 
-#: The channel's main line: it talks with the members and coordinates the
-#: channel's tasks, so it holds what that takes and none of the tools that do
-#: the work — that is a task's. It reads files and looks things up (`Read`,
-#: `Bash`) to write a clear task, writes no file, and keeps the project's
-#: memory with the memory tool (`cheese_memory`). `cheese_doc` reads and edits
-#: the project's goals, which its opening shows. `cheese_find` finds what was
-#: said weeks ago or in another channel, which a session living for weeks needs.
-#: `cheese_hand_in` hands the project's work in to its 题目 for the member who
-#: asks there, once they agree.
+#: The channel's main line: it talks with members, handles light work directly
+#: (quick answers, drafting or editing documents, small code or file edits),
+#: and delegates multi-step, parallel, long-running or sandbox-isolated work to
+#: dedicated task sessions via ``cheese_task.open`` / ``cheese_task.tell``.
+#: It holds full file and document tools (``Read``, ``Write``, ``Edit``,
+#: ``Glob``, ``Grep``, ``Bash``, ``cheese_doc``, ``cheese_library``,
+#: ``cheese_canvas``, ``cheese_app``) and keeps the project's memory with
+#: ``cheese_memory``, while leaving task-only tools (``cheese_card``,
+#: ``todo_write``, ``cheese_task.state``, ``Agent``) to tasks.
 MAIN_LINE_TOOLS = frozenset(
     {
         "chat_send",
@@ -80,8 +80,9 @@ MAIN_LINE_TOOLS = frozenset(
         "cheese_task.close",
         "cheese_task.reopen",
         "cheese_hand_in",
-        "cheese_doc.get",
-        "cheese_doc.edit",
+        "cheese_doc",
+        "cheese_canvas",
+        "cheese_app",
         "cheese_library",
         "cheese_web",
         "cheese_help",
@@ -90,6 +91,10 @@ MAIN_LINE_TOOLS = frozenset(
         "platform_request",
         "Skill",
         "Read",
+        "Write",
+        "Edit",
+        "Glob",
+        "Grep",
         "Bash",
     }
 )
@@ -221,9 +226,10 @@ _ROOM_REMINDERS = (
 )
 
 
-#: The main line's own rulebook, in place of the rules for doing the work:
-#: those (push, checklist, task state, asking with cards, documents, project
-#: skills) belong to the task it opens.
+#: The main line's rulebook: it handles light work directly (including writing
+#: or editing documents and small file edits) and coordinates tasks for heavier
+#: work. Task-specific rules (push, checklist, task state, asking with cards,
+#: project skills) stay on the task profile.
 MAIN_LINE_SYSTEM = (
     Include("system/own_name", needs=("name",)),
     Include(BASE),
@@ -233,6 +239,7 @@ MAIN_LINE_SYSTEM = (
     Include("main_line/teammates"),
     Include("main_line/speaking"),
     Include("writing", slots={"speaking": "说话"}),
+    Include("system/doc_skill"),
     Include("memory/multi_person", when=_memory_synced),
     Include(SKILLS),
     Include("system/role", needs=("role",)),
@@ -296,7 +303,10 @@ PROFILES: dict[Kind, Profile] = {
         # a main line started before that copies its own earlier turns.
         # 2: memory is kept with the memory tool, not as files the session
         # writes; one started before that writes files nobody reads.
-        generation=2,
+        # 3: the main line holds full file/document tools and handles light work
+        # directly, delegating only heavy, parallel or isolated work to tasks;
+        # earlier main lines refused file edits and opened a task for everything.
+        generation=3,
         compacts_when_cold=True,
     ),
     # Generation 1 of the three: memory is kept with the memory tool, not as

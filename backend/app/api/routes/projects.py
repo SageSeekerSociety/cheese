@@ -15,7 +15,7 @@ from app.api.deps import (
     get_chat_service,
     get_profile_registry,
 )
-from app.api.member_settings import change_project_settings
+from app.api.member_settings import change_doc_edit_policy, change_project_settings
 from app.api.place import (
     channels_unseen,
     live_rooms_seen,
@@ -80,6 +80,8 @@ from app.domain.project.schemas import (
     CommitCreditUpdate,
     ProjectAvatarOut,
     ProjectCreate,
+    ProjectDocEditPolicyOut,
+    ProjectDocEditPolicyUpdate,
     ProjectOut,
     StartStepsOut,
 )
@@ -816,6 +818,36 @@ async def set_task_naming(
             "available": naming.available(),
         }
     )
+
+
+@router.get(
+    "/{project_id}/doc-edit-policy",
+    **typed_response(ProjectDocEditPolicyOut),
+)
+async def get_doc_edit_policy(
+    project_id: uuid.UUID, db: DbSession, resolver: ActorResolverDep
+) -> dict:
+    """How AI teammates' edits to this project's documents take effect."""
+    actor = await resolver.resolve(project_id=project_id)
+    await resolver.authorize_project(actor, project_id=project_id)
+    project = await ProjectService(db).get_or_404(project_id)
+    return ok({"mode": project.doc_edit_policy})
+
+
+@router.put(
+    "/{project_id}/doc-edit-policy",
+    **typed_response(ProjectDocEditPolicyOut),
+)
+async def set_doc_edit_policy(
+    at: Annotated[InProject, Can(Permission.edit_settings)],
+    body: ProjectDocEditPolicyUpdate,
+    db: DbSession,
+    resolver: ActorResolverDep,
+) -> dict:
+    """Change how AI teammates' edits to this project's documents take effect."""
+    del resolver
+    mode = await change_doc_edit_policy(db, at.project, body.mode, by=at.actor.handle)
+    return ok({"mode": mode})
 
 
 # --- Project stewardship: who answers for a project ---------------------------

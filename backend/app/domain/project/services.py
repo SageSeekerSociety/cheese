@@ -18,6 +18,7 @@ from app.domain.project.forge import PreparedRepository
 from app.domain.project.member_settings import MEMBER_SETTINGS, SettingChange
 from app.domain.project.models import (
     AiMode,
+    DocEditPolicy,
     Project,
     ProjectGitInstallation,
     ProjectStarterPush,
@@ -589,6 +590,19 @@ class ProjectService:
             for key in sorted(MEMBER_SETTINGS & {*patch, *remove})
             if before.get(key) != after.get(key)
         ]
+
+    async def set_doc_edit_policy(
+        self, project: Project, mode: DocEditPolicy
+    ) -> tuple[str, str]:
+        """Update ``project.doc_edit_policy`` under the project's row lock and
+        return ``(before, after)``."""
+        await self._repo.lock_settings(project)
+        before = project.doc_edit_policy
+        after = mode.value
+        if before != after:
+            project.doc_edit_policy = after
+            await self._session.flush()
+        return before, after
 
     async def archive(self, project_id: uuid.UUID, *, by: str) -> Project:
         """Archive the project (idempotent): it leaves its members' lists,

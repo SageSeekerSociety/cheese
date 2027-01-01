@@ -35,7 +35,7 @@ from app.domain.notice_meta import (
     notice,
 )
 from app.domain.project.member_settings import MEMBER_SETTINGS
-from app.domain.project.models import Project
+from app.domain.project.models import DocEditPolicy, Project
 from app.domain.project.services import ProjectService
 from app.domain.repository.identity import CREDIT_OWNER, credit_mode
 from app.domain.room_task import naming
@@ -68,6 +68,43 @@ _EFFORTS = {
     "high": "settingEffortHigh",
     "max": "settingEffortMax",
 }
+
+_DOC_EDIT_POLICIES = {
+    DocEditPolicy.suggest_human_edited.value: "settingDocEditSuggestHumanEdited",
+    DocEditPolicy.always_suggest.value: "settingDocEditAlwaysSuggest",
+    DocEditPolicy.always_direct.value: "settingDocEditAlwaysDirect",
+}
+
+
+async def change_doc_edit_policy(
+    db: AsyncSession,
+    project: Project,
+    mode: DocEditPolicy,
+    *,
+    by: str,
+) -> str:
+    """Update how AI teammates' edits to this project's documents take effect
+    and announce the change in the project's 综合."""
+    before, after = await ProjectService(db).set_doc_edit_policy(project, mode)
+    if before != after:
+        await _say(
+            db,
+            project,
+            by=by,
+            content=say(
+                "projectSettingChanged",
+                actor=f"<@{by}>",
+                setting=say("settingDocEditPolicy"),
+                before=say(
+                    _DOC_EDIT_POLICIES.get(before, "settingDocEditSuggestHumanEdited")
+                ),
+                after=say(
+                    _DOC_EDIT_POLICIES.get(after, "settingDocEditSuggestHumanEdited")
+                ),
+            ),
+            record={"setting": "doc_edit_policy", "from": before, "to": after},
+        )
+    return after
 
 
 async def change_project_settings(
