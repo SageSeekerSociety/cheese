@@ -35,7 +35,8 @@ from app.domain.project.forge import (
     default_branch_if_any,
     repository_data,
 )
-from app.domain.repository import merge3, task_rows
+from app.domain.project.models import Project
+from app.domain.repository import forge_writes, merge3, task_rows
 from app.domain.repository.kept_work import kept_work
 from app.domain.repository.ports import (
     CompareStatus,
@@ -228,7 +229,14 @@ class ProjectFiles:
 
     async def source(self, requested: str):
         task = await self.task()
-        if requested != "live" or task is None or not task_rows.is_open(task):
+        if task is None:
+            if requested != "live" or self._executor is None:
+                return "committed"
+            found = await self._project_working_copy()
+            if found is not None and not found[1]:
+                return "live"
+            return "committed"
+        if requested != "live" or not task_rows.is_open(task):
             return "committed"
         found = await self._working_copy(task)
         if (found is None or found[1]) and await self._pushed(task):
@@ -245,6 +253,77 @@ class ProjectFiles:
         return await environment_rows.working_copy(
             self.session, task.id, str(room.resource_id or room.id)
         )
+
+    async def _project_working_copy(self) -> tuple[dict, bool] | None:
+        """The project's shared environment holding its official checkout, if
+        one is active for the root room's current generation."""
+        if self.session is None or self._executor is None:
+            return None
+        project = await self.session.get(Project, self.project_id)
+        if project is None or project.root_topic_id is None:
+            return None
+        room = await self.session.get(Topic, project.root_topic_id)
+        if room is None:
+            return None
+        return await environment_rows.project_working_copy(
+            self.session, self.project_id, str(room.resource_id or room.id)
+        )
+
+    async def _on_project_machine(
+        self, target: dict, operation: str, params: dict
+    ) -> dict:
+        """One file operation on the project's shared environment checkout."""
+        if self._executor is None:
+            # i18n-exempt: internal wiring bug, never shown to a user
+            raise RuntimeError("executor was not handed in")
+        await self._release()
+        if self._wake is not None:
+            await self._wake(self.project_id)
+        try:
+            async with asyncio.timeout(30):
+                result = await self._executor(
+                    target,
+                    "task_fs",
+                    {
+                        "in_project": True,
+                        "operation": operation,
+                        **params,
+                    },
+                )
+        except (TimeoutError, DeviceOffline) as exc:
+            raise EnvironmentNotResponding() from exc
+        except DeviceCallError as exc:
+            logger.warning(
+                "project %s: %s on its shared environment failed: %s",
+                self.project_id,
+                operation,
+                exc,
+            )
+            if exc.failure_code == EXECUTOR_UNREACHABLE:
+                raise _ExecutorAbsent from exc
+            raise EnvironmentNotResponding() from exc
+        if result.get("error") == "conflict":
+            raise ConflictError(say("taskFileChangedReload"))
+        return result
+
+    async def _project_live(self, operation: str, **params) -> dict | None:
+        """Run ``operation`` against the project's live shared environment when
+        one is ready; returns None when none holds a live checkout or the
+        executor is unreachable so callers fall back cleanly to the forge."""
+        if self._executor is None:
+            return None
+        found = await self._project_working_copy()
+        if found is None or found[1]:
+            return None
+        try:
+            result = await self._on_project_machine(found[0], operation, params)
+        except (_ExecutorAbsent, EnvironmentNotResponding):
+            return None
+        if result.get("error") == "not_found" and (
+            result.get("missing") == "worktree" or operation in _WHOLE_COPY
+        ):
+            return None
+        return result
 
     async def _laid_back(self, task: Any) -> str | None:
         """The task's kept snapshot (`kept_work`) when a new checkout lays it
@@ -345,6 +424,11 @@ class ProjectFiles:
         raise _NoWorkingCopy(say("taskFileNotOnMachine"))
 
     async def live(self, operation: str, **params):
+        if self.task_id is None:
+            got = await self._project_live(operation, **params)
+            if got is not None and got.get("error") != "not_found":
+                return got
+            raise _NoWorkingCopy(say("committedFileNotFound"))
         task = await self.task()
         if task is None:
             raise ValidationError(say("taskRequired"))
@@ -496,12 +580,37 @@ class ProjectFiles:
 
     async def files(self, source: str):
         """The copy's files, the source they were read from, and the folders
-        that hold no file yet (only a machine's copy has those)."""
+        that hold no file yet (only a machine's copy or `.gitkeep` folders have
+        those)."""
         source = await self.source(source)
         if source == "live":
-            tree = await self.live("tree")
-            return tree["files"], source, tree.get("dirs", [])
-        return await self._listing(await self.revision()), source, []
+            if self.task_id is None:
+                tree = await self._project_live("tree")
+                if tree is not None:
+                    return tree["files"], "live", tree.get("dirs", [])
+                source = "committed"
+            else:
+                tree = await self.live("tree")
+                return tree["files"], source, tree.get("dirs", [])
+        listed = await self._listing(await self.revision())
+        if self.task_id is not None:
+            return listed, source, []
+        # Folders created directly on the forge hold a `.gitkeep` placeholder:
+        # hide the placeholder itself and expose empty folders in `dirs`.
+        visible: list[dict] = []
+        keep_dirs: set[str] = set()
+        non_empty_dirs: set[str] = set()
+        for entry in listed:
+            path = entry["path"]
+            parts = path.split("/")
+            if parts[-1] == ".gitkeep" and len(parts) > 1:
+                keep_dirs.add("/".join(parts[:-1]))
+                continue
+            visible.append(entry)
+            for idx in range(1, len(parts)):
+                non_empty_dirs.add("/".join(parts[:idx]))
+        empty_dirs = sorted(keep_dirs - non_empty_dirs)
+        return visible, source, empty_dirs
 
     async def search(self, query: str, source: str) -> dict:
         """The lines of the task's copy that hold ``query``, by file: what
@@ -971,12 +1080,41 @@ class ProjectFiles:
         source = await self.source(source)
         head = None
         if source == "live":
-            try:
-                return await self._live_bytes(path), source
-            except _NoWorkingCopy:
-                head, source = await self._forge_copy()
+            if self.task_id is None:
+                live_bytes = await self._project_live_bytes(path)
+                if live_bytes is not None:
+                    return live_bytes, "live"
+                source = "committed"
+            else:
+                try:
+                    return await self._live_bytes(path), source
+                except _NoWorkingCopy:
+                    head, source = await self._forge_copy()
         head = head or await self.revision()
         return await self._blob(await self._entry(path, head), self.session), source
+
+    async def _project_live_bytes(self, path: str) -> bytes | None:
+        first = await self._project_live("read", path=path, size=2 * 1024 * 1024)
+        if first is None or first.get("error") == "not_found":
+            return None
+        chunks = [base64.b64decode(first["data"])]
+        offset = len(chunks[0])
+        while offset < first["bytes"]:
+            part = await self._project_live(
+                "read",
+                path=path,
+                offset=offset,
+                size=2 * 1024 * 1024,
+                version=first["version"],
+            )
+            if part is None or part.get("error") == "not_found":
+                return None
+            chunk = base64.b64decode(part["data"])
+            if not chunk:
+                raise ConflictError(say("fileChangedWhileReading"))
+            chunks.append(chunk)
+            offset += len(chunk)
+        return b"".join(chunks)
 
     async def _forge_copy(self) -> tuple[str, str]:
         """The commit a task's files are read from while no machine holds
@@ -1032,7 +1170,10 @@ class ProjectFiles:
             try:
                 read = await self.live("read", path=path, size=MAX_TEXT_BYTES)
             except _NoWorkingCopy:
-                revision, source = await self._forge_copy()
+                if self.task_id is None:
+                    source = "committed"
+                else:
+                    revision, source = await self._forge_copy()
         if read is not None:
             size, version = read["bytes"], read["version"]
             data = base64.b64decode(read["data"])
@@ -1065,9 +1206,11 @@ class ProjectFiles:
             "too_large": large,
             "version": version,
             "source": source,
-            # Only a copy on a machine takes a save; one read off the forge
-            # is the task's files, waiting for a machine to hold them.
-            "editable": read is not None and not large and text is not None,
+            # Official project files (`task_id is None`) are directly editable
+            # even when read from the forge; task files need a machine copy.
+            "editable": (read is not None or self.task_id is None)
+            and not large
+            and text is not None,
         }
 
     async def write(self, path: str, content: str, version: str | None):
@@ -1142,3 +1285,329 @@ class ProjectFiles:
             data=base64.b64encode(data).decode(),
             version=version,
         )
+
+    async def _gitignore_rules(self, path: str, revision: str) -> dict[str, bytes]:
+        """Collect `.gitignore` files along ``path``'s ancestor directories so
+        git can decide whether ``path`` is excluded from version history."""
+        rules: dict[str, bytes] = {}
+        for ignore_path in forge_writes.gitignore_ancestors(path):
+            live = await self._project_live("read", path=ignore_path, size=256 * 1024)
+            if live is not None and live.get("error") != "not_found":
+                rules[ignore_path] = base64.b64decode(live["data"])
+                continue
+            blob = await self.raw_at(ignore_path, revision)
+            if blob is not None:
+                rules[ignore_path] = blob
+        return rules
+
+    async def _sync_project_live(
+        self,
+        operation: str,
+        path: str,
+        *,
+        content: str | None = None,
+        to: str | None = None,
+    ) -> None:
+        """Mirror a committed project-file change into the running shared
+        environment if one is ready, so open terminals see the edit right away.
+        Best effort: the forge commit is authoritative."""
+        if self._executor is None:
+            return
+        try:
+            params: dict[str, Any] = {"path": path, "force": True}
+            if content is not None:
+                params["content"] = content
+            if to is not None:
+                params["to"] = to
+            await self._project_live(operation, **params)
+        except Exception:
+            logger.warning(
+                "project %s: syncing %s %s to shared environment failed",
+                self.project_id,
+                operation,
+                path,
+                exc_info=True,
+            )
+
+    async def save_project(
+        self,
+        path: str,
+        content: str,
+        version: str | None,
+        base: str | None,
+        *,
+        author_handle: str,
+    ) -> dict:
+        """Save an edited official project file directly to the project's
+        default branch, with 3-way merge on concurrent edits, `.gitignore`
+        exclusion, and immediate sync to any running shared environment."""
+        path = clean_path(path)
+        raw_content = content.encode("utf-8")
+        if len(raw_content) > MAX_TEXT_BYTES:
+            raise ValidationError(
+                say("fileTooLarge", size=f"{MAX_TEXT_BYTES // (1024 * 1024)} MB")
+            )
+        if not version:
+            raise ConflictError(say("taskFileReadBeforeSave"))
+
+        revision = await self.revision()
+        rules = await self._gitignore_rules(path, revision)
+        if forge_writes.is_ignored_by_rules(path, rules):
+            # Build artifacts / temporary files matched by `.gitignore` never
+            # enter git version history.
+            live = await self._project_live(
+                "write", path=path, content=content, version=version
+            )
+            if live is not None:
+                if live.get("error") == "conflict":
+                    raise ConflictError(say("taskFileChangedReload"))
+                if "version" in live and "error" not in live:
+                    return {
+                        "path": path,
+                        "version": live["version"],
+                        "source": "live",
+                        "merged": False,
+                        "committed": False,
+                        "ignored": True,
+                    }
+            raise ValidationError(say("projectFileIgnoredByGitignore"))
+
+        author = await forge_writes.commit_author(self.session, author_handle)
+        final_content = content
+        merged = False
+        for attempt in range(2):
+            head = revision if attempt == 0 else await self.revision()
+            try:
+                entry = await self._entry(path, head)
+                blob = await self._blob(entry, self.session)
+                theirs_version = content_version(blob)
+                theirs_text = decode_text(blob)
+                if theirs_text is None:
+                    raise ValidationError(say("pathNotReadableFile"))
+                exists_on_forge = True
+                existing_sha = entry["sha"]
+            except NotFoundError:
+                exists_on_forge = False
+                existing_sha = None
+                theirs_version = None
+                theirs_text = None
+
+            if exists_on_forge and theirs_version != version:
+                if base is None or content_version(base.encode("utf-8")) != version:
+                    raise ConflictError(say("taskFileChangedReload"))
+                assert theirs_text is not None
+                regions = merge3.merge(base, content, theirs_text)
+                combined = merge3.merged_text(regions)
+                if combined is None:
+                    raise ConflictError(
+                        say("taskFileEditsOverlap"),
+                        data={
+                            "regions": [region.as_dict() for region in regions],
+                            "version": theirs_version,
+                            "base": theirs_text,
+                        },
+                    )
+                final_content = combined
+                merged = True
+            else:
+                final_content = content
+                merged = False
+
+            final_bytes = final_content.encode("utf-8")
+            change = forge_writes.FileChange(
+                operation="update" if exists_on_forge else "create",
+                path=path,
+                content=final_bytes,
+                sha=existing_sha,
+            )
+            try:
+                commit_sha = await forge_writes.commit_changes(
+                    self.project_id,
+                    self.session,
+                    [change],
+                    message=f"Update {path}" if exists_on_forge else f"Create {path}",
+                    author=author,
+                    release_session=self.release_session,
+                )
+            except ConflictError:
+                if attempt == 0 and base is not None:
+                    continue
+                raise
+            await self._sync_project_live("write", path, content=final_content)
+            return {
+                "path": path,
+                "version": content_version(final_bytes),
+                "source": "committed",
+                "merged": merged,
+                "committed": True,
+                "commit": commit_sha,
+                **({"content": final_content} if merged else {}),
+            }
+        raise ConflictError(say("taskFileChangedReload"))
+
+    async def arrange_project(
+        self,
+        operation: str,
+        path: str,
+        to: str | None = None,
+        *,
+        author_handle: str,
+    ) -> dict:
+        """Create, mkdir, rename/move, or delete a file or folder directly on
+        the project's official default branch, respecting `.gitignore`."""
+        path = clean_path(path.strip("/"))
+        target = clean_path(to.strip("/")) if to is not None else None
+        revision = await self.revision()
+        author = await forge_writes.commit_author(self.session, author_handle)
+        entries = await self.committed_entries(revision)
+        by_path = {entry["path"]: entry for entry in entries if entry["kind"] == "blob"}
+
+        if operation in ("create", "mkdir"):
+            rules = await self._gitignore_rules(path, revision)
+            if forge_writes.is_ignored_by_rules(
+                path, rules, is_dir=(operation == "mkdir")
+            ):
+                raise ValidationError(say("projectFileIgnoredByGitignore"))
+            prefix = path + "/"
+            if path in by_path or any(p.startswith(prefix) for p in by_path):
+                raise ConflictError(say("taskFileExists"))
+            file_path = f"{path}/.gitkeep" if operation == "mkdir" else path
+            commit_sha = await forge_writes.commit_changes(
+                self.project_id,
+                self.session,
+                [
+                    forge_writes.FileChange(
+                        operation="create", path=file_path, content=b""
+                    )
+                ],
+                message=f"Create {path}",
+                author=author,
+                release_session=self.release_session,
+            )
+            await self._sync_project_live(operation, path)
+            return {
+                "path": path,
+                "commit": commit_sha,
+                **({"version": content_version(b"")} if operation == "create" else {}),
+            }
+
+        prefix = path + "/"
+        matched = [
+            entry for p, entry in by_path.items() if p == path or p.startswith(prefix)
+        ]
+        if not matched:
+            raise NotFoundError(say("committedFileNotFound"))
+
+        if operation == "delete":
+            changes = [
+                forge_writes.FileChange(
+                    operation="delete", path=entry["path"], sha=entry["oid"]
+                )
+                for entry in matched
+            ]
+            commit_sha = await forge_writes.commit_changes(
+                self.project_id,
+                self.session,
+                changes,
+                message=f"Delete {path}",
+                author=author,
+                release_session=self.release_session,
+            )
+            await self._sync_project_live("delete", path)
+            return {"path": path, "commit": commit_sha}
+
+        if operation == "move":
+            if not target:
+                raise ValidationError(say("pathEmpty"))
+            if target == path or target.startswith(prefix):
+                raise ValidationError(say("taskFilePathOutside"))
+            is_dir = any(p.startswith(prefix) for p in by_path)
+            rules = await self._gitignore_rules(target, revision)
+            if forge_writes.is_ignored_by_rules(target, rules, is_dir=is_dir):
+                raise ValidationError(say("projectFileIgnoredByGitignore"))
+            target_prefix = target + "/"
+            if target in by_path or any(p.startswith(target_prefix) for p in by_path):
+                raise ConflictError(say("taskFileExists"))
+            blobs = await self.committed_blobs([entry["oid"] for entry in matched])
+            changes = []
+            for entry in matched:
+                old_p = entry["path"]
+                new_p = target + old_p[len(path) :]
+                changes.append(
+                    forge_writes.FileChange(
+                        operation="create",
+                        path=new_p,
+                        content=blobs[entry["oid"]],
+                        mode=entry["mode"],
+                    )
+                )
+                changes.append(
+                    forge_writes.FileChange(
+                        operation="delete",
+                        path=old_p,
+                        sha=entry["oid"],
+                        mode=entry["mode"],
+                    )
+                )
+            commit_sha = await forge_writes.commit_changes(
+                self.project_id,
+                self.session,
+                changes,
+                message=f"Move {path} to {target}",
+                author=author,
+                release_session=self.release_session,
+            )
+            await self._sync_project_live("move", path, to=target)
+            return {"path": target, "commit": commit_sha}
+
+        raise ValidationError(say("pathEmpty"))
+
+    async def restore_project_file(
+        self, path: str, sha: str, *, author_handle: str
+    ) -> dict:
+        """Restore ``path`` in the project's official version to its exact
+        bytes at historical commit ``sha``, creating a new commit without
+        rewriting history."""
+        path = clean_path(path)
+        sha = sha.strip()
+        if not sha or sha.startswith("-"):
+            raise ValidationError(say("commitInvalid"))
+        restored_bytes = await self.raw_at(path, sha)
+        if restored_bytes is None:
+            raise NotFoundError(say("projectFileRestoreNotFound"))
+        revision = await self.revision()
+        rules = await self._gitignore_rules(path, revision)
+        if forge_writes.is_ignored_by_rules(path, rules):
+            raise ValidationError(say("projectFileIgnoredByGitignore"))
+        try:
+            current_entry = await self._entry(path, revision)
+            exists_now = True
+            current_sha = current_entry["sha"]
+        except NotFoundError:
+            exists_now = False
+            current_sha = None
+        author = await forge_writes.commit_author(self.session, author_handle)
+        commit_sha = await forge_writes.commit_changes(
+            self.project_id,
+            self.session,
+            [
+                forge_writes.FileChange(
+                    operation="update" if exists_now else "create",
+                    path=path,
+                    content=restored_bytes,
+                    sha=current_sha,
+                )
+            ],
+            message=f"Restore {path} to {sha[:7]}",
+            author=author,
+            release_session=self.release_session,
+        )
+        decoded = decode_text(restored_bytes)
+        if decoded is not None:
+            await self._sync_project_live("write", path, content=decoded)
+        return {
+            "path": path,
+            "version": content_version(restored_bytes),
+            "content": decoded,
+            "commit": commit_sha,
+        }

@@ -1,11 +1,15 @@
 <script setup lang="ts">
-// 资料库 › 项目文件的画面：页头写「资料库 / 项目文件」，旁边一行是最近一次改动，「改动
-// 记录」看整个项目的。桌面上下面是只读的编辑器（`ProjectFilesEditor`：左边目录树，中间一排
-// 打开着的几份），页头右边「编辑」开一件任务来改翻到的那一份；手机上是目录树和开着的那一份
-// 各占一页（`ProjectFilesBrowser`）。
+// 资料库 › 项目文件的画面：页头写「资料库 / 项目文件」，旁边一行是最近一次改动，右侧是
+// 「改动记录」与默认收起的「终端」开关。桌面上直接实时编辑正式版文件（`ProjectFilesEditor`），
+// 手机上目录树和内容各占一页（`ProjectFilesBrowser`）。
 //
-// **只认 props**：取数、地址、跳转都在同目录的 `ProjectFiles.vue`。
+// **只认 props**：取数、自动保存、地址、跳转都在同目录的 `ProjectFiles.vue`。
+import type { FileArrangement } from '@/api'
+import type { OpenProjectFile } from '@/components/library/ProjectFilesEditor.vue'
+import type { ProjectTerminalBinder } from '@/components/library/ProjectTerminalHost.vue'
+import type { TerminalName } from '@/composables/useTaskTerminals'
 import type { ProjectChange, WorkspaceFile } from '@/cx_types'
+import type { MergeConflict } from '@/types/reviewComment'
 
 import BaseButton from '@/components/base/BaseButton.vue'
 import BaseLoadError from '@/components/base/BaseLoadError.vue'
@@ -19,6 +23,7 @@ import { relTime } from '@/lib/relTime'
 const props = defineProps<{
   projectId: string
   files: WorkspaceFile[]
+  dirs: string[]
   loading: boolean
   loadError: string
   /** 项目最近一次改动；项目还没有提交、或读不到时是 null。 */
@@ -26,15 +31,36 @@ const props = defineProps<{
   query: string
   collapsedDirs: Set<string>
   viewing: WorkspaceFile | null
-  /** 桌面上打开着的几份，按打开的先后。 */
-  open: string[]
-  /** 「编辑」按下了，任务还在开。 */
-  editing: boolean
+  openFile: OpenProjectFile | null
+  fileLoading: boolean
+  fileError: string
+  canEdit: boolean
+  dirty: boolean
+  saving: boolean
+  saveError: string
+  arrangeError: string
+  ignoredNotice: boolean
+  conflict: boolean
+  merge: MergeConflict | null
+  touched: Set<string>
   change: ProjectChange | null
   read: ((asPdf: boolean) => Promise<ArrayBuffer>) | null
+  arrange: (change: FileArrangement) => Promise<boolean>
   wide: boolean
+  terminalOpen: boolean
+  terminalIds: string[]
+  terminalNames: Record<string, TerminalName>
+  activeTerminalId: string | null
+  terminalResetting: boolean
+  terminalResetGeneration: number
+  terminalResetError: string
+  bindTerminal: ProjectTerminalBinder
   historyOpen: boolean
   historyTitle: string
+  historyFileName: string
+  historyCanRestore: boolean
+  historyRestoringSha: string | null
+  historyRestoreError: string
   history: ProjectChange[]
   historyLoading: boolean
   historyFailed: string | null
@@ -44,16 +70,29 @@ const emit = defineEmits<{
   'update:query': [value: string]
   retry: []
   select: [path: string]
+  edit: [content: string]
+  save: []
+  'retry-file': []
+  'retry-save': []
+  'clear-arrange-error': []
+  'reload-latest': []
+  'keep-mine': []
+  'resolve-merge': [content: string]
+  'cancel-merge': []
   'toggle-dir': [path: string]
   /** 看改动记录：`null` 是整个项目的，给了路径就是那一份的。 */
   'show-history': [path: string | null]
   download: []
   'open-task': [taskId: string]
-  'new-task': []
-  /** 关掉打开着的一份。 */
-  close: [path: string]
-  /** 开一件任务来改翻到的那一份。 */
-  edit: []
+  'toggle-terminal': []
+  'collapse-terminal': []
+  'select-terminal': [id: string]
+  'add-terminal': []
+  'close-terminal': [id: string]
+  'named-terminal': [id: string, name: Partial<TerminalName>]
+  'reset-environment': []
+  'clear-reset-error': []
+  'restore-history': [sha: string]
   'close-history': []
   'retry-history': []
 }>()
@@ -69,9 +108,8 @@ const emit = defineEmits<{
     width="full"
     fill
   >
-    <template v-if="props.wide || (props.latest && !props.viewing)" #meta>
-      <span v-if="props.wide" class="project-files-page__tag">{{ t('work.library.projectFiles.readOnly') }}</span>
-      <span v-if="props.latest" class="project-files-page__latest t-body">
+    <template v-if="props.latest && (props.wide || !props.viewing)" #meta>
+      <span class="project-files-page__latest t-body">
         <v-icon icon="mdi-source-commit" size="18" class="c-faint" />
         <span class="c-muted">{{
           t(props.latest.task ? 'work.library.projectFiles.latestAccepted' : 'work.library.projectFiles.latestChanged')
@@ -89,7 +127,7 @@ const emit = defineEmits<{
         <span class="c-muted">{{ relTime(props.latest.at) }}</span>
       </span>
       <BaseButton
-        v-if="!props.wide && props.latest"
+        v-if="!props.wide"
         size="sm"
         icon="mdi-history"
         :aria-label="t('work.library.projectFiles.history')"
@@ -100,8 +138,15 @@ const emit = defineEmits<{
       <BaseButton v-if="props.latest" size="sm" prepend-icon="mdi-history" @click="emit('show-history', null)">
         {{ t('work.library.projectFiles.history') }}
       </BaseButton>
-      <BaseButton kind="primary" size="sm" :disabled="!props.viewing" :loading="props.editing" @click="emit('edit')">
-        {{ t('work.library.projectFiles.edit') }}
+      <BaseButton
+        v-if="props.canEdit"
+        :kind="props.terminalOpen ? 'secondary' : 'ghost'"
+        size="sm"
+        prepend-icon="mdi-console"
+        :aria-pressed="props.terminalOpen ? 'true' : 'false'"
+        @click="emit('toggle-terminal')"
+      >
+        {{ t('work.library.projectFiles.terminal') }}
       </BaseButton>
     </template>
 
@@ -119,15 +164,51 @@ const emit = defineEmits<{
       <ProjectFilesEditor
         v-else-if="props.wide"
         :files="props.files"
-        :open="props.open"
+        :dirs="props.dirs"
         :viewing="props.viewing"
+        :open-file="props.openFile"
+        :file-loading="props.fileLoading"
+        :file-error="props.fileError"
+        :can-edit="props.canEdit"
+        :dirty="props.dirty"
+        :saving="props.saving"
+        :save-error="props.saveError"
+        :arrange-error="props.arrangeError"
+        :ignored-notice="props.ignoredNotice"
+        :conflict="props.conflict"
+        :merge="props.merge"
+        :touched="props.touched"
         :change="props.change"
         :read="props.read"
+        :arrange="props.arrange"
+        :terminal-open="props.terminalOpen"
+        :terminal-ids="props.terminalIds"
+        :terminal-names="props.terminalNames"
+        :active-terminal-id="props.activeTerminalId"
+        :terminal-resetting="props.terminalResetting"
+        :terminal-reset-generation="props.terminalResetGeneration"
+        :terminal-reset-error="props.terminalResetError"
+        :bind-terminal="props.bindTerminal"
         @select="(path: string) => emit('select', path)"
-        @close="(path: string) => emit('close', path)"
+        @edit="(content: string) => emit('edit', content)"
+        @save="emit('save')"
+        @retry-file="emit('retry-file')"
+        @retry-save="emit('retry-save')"
+        @clear-arrange-error="emit('clear-arrange-error')"
+        @reload-latest="emit('reload-latest')"
+        @keep-mine="emit('keep-mine')"
+        @resolve-merge="(content: string) => emit('resolve-merge', content)"
+        @cancel-merge="emit('cancel-merge')"
         @file-history="props.viewing && emit('show-history', props.viewing.path)"
         @download="emit('download')"
         @open-task="(id: string) => emit('open-task', id)"
+        @collapse-terminal="emit('collapse-terminal')"
+        @select-terminal="(id: string) => emit('select-terminal', id)"
+        @add-terminal="emit('add-terminal')"
+        @close-terminal="(id: string) => emit('close-terminal', id)"
+        @named-terminal="(id: string, name: Partial<TerminalName>) => emit('named-terminal', id, name)"
+        @reset-environment="emit('reset-environment')"
+        @clear-reset-error="emit('clear-reset-error')"
       />
       <ProjectFilesBrowser
         v-else
@@ -144,7 +225,6 @@ const emit = defineEmits<{
         @file-history="props.viewing && emit('show-history', props.viewing.path)"
         @download="emit('download')"
         @open-task="(id: string) => emit('open-task', id)"
-        @new-task="emit('new-task')"
       />
     </Transition>
 
@@ -154,9 +234,14 @@ const emit = defineEmits<{
       :changes="props.history"
       :loading="props.historyLoading"
       :failed="props.historyFailed"
+      :can-restore="props.historyCanRestore"
+      :file-name="props.historyFileName"
+      :restoring-sha="props.historyRestoringSha"
+      :restore-error="props.historyRestoreError"
       @close="emit('close-history')"
       @retry="emit('retry-history')"
       @open-task="(id: string) => emit('open-task', id)"
+      @restore="(sha: string) => emit('restore-history', sha)"
     />
   </AppPage>
 </template>
@@ -169,16 +254,6 @@ const emit = defineEmits<{
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
-}
-
-.project-files-page__tag {
-  flex: none;
-  padding: 0 6px;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: var(--lh-13);
-  background: var(--fill-2);
-  border-radius: var(--radius-sm);
 }
 
 .project-files-page__task {

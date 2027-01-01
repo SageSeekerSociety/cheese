@@ -30,6 +30,7 @@ from app.domain.environment.models import (
     ConversationEnvironment,
     Environment,
     EnvironmentAttachment,
+    ProjectEnvironment,
 )
 
 #: The keys of an environment's dict that are columns of the environment;
@@ -95,6 +96,22 @@ async def environment_of_conversation(
     )
 
 
+async def environment_of_project(
+    db: AsyncSession, project_id: uuid.UUID
+) -> Environment | None:
+    """The shared environment a project's official version points to. None
+    while the project has none (never started, or reset)."""
+    return await db.scalar(
+        select(Environment)
+        .join(
+            ProjectEnvironment,
+            ProjectEnvironment.environment_id == Environment.id,
+        )
+        .where(ProjectEnvironment.project_id == project_id)
+        .execution_options(populate_existing=True)
+    )
+
+
 async def view(db: AsyncSession, environment_id: uuid.UUID) -> dict | None:
     """The environment as one dict (`described`), with no attachment's keys;
     None while it is on no machine."""
@@ -147,6 +164,22 @@ async def working_copy(
     fact, and does not enter into this. None while it points to none that
     holds a copy (`holds_a_copy`) of this generation."""
     environment = await environment_of_conversation(db, conversation_id)
+    if environment is None or environment.room_resource_id != generation:
+        return None
+    found = await view(db, environment.id)
+    if found is None or not holds_a_copy(found):
+        return None
+    return found, found.get("status") == RELEASED
+
+
+async def project_working_copy(
+    db: AsyncSession, project_id: uuid.UUID, generation: str
+) -> tuple[dict, bool] | None:
+    """The shared environment holding this project's official working copy on
+    the root room's current ``generation``, as `view` reads it, and whether it
+    has been released (``RELEASED``). None while the project points to none
+    holding a copy."""
+    environment = await environment_of_project(db, project_id)
     if environment is None or environment.room_resource_id != generation:
         return None
     found = await view(db, environment.id)
@@ -261,15 +294,37 @@ async def pointer(
     return pointer
 
 
+async def project_pointer(
+    db: AsyncSession, project_id: uuid.UUID
+) -> ProjectEnvironment:
+    """The project's shared-environment pointer, made if it had none, locked:
+    two members bringing up or resetting the project environment at once agree
+    on one row."""
+    await db.execute(
+        insert(ProjectEnvironment)
+        .values(project_id=project_id)
+        .on_conflict_do_nothing(index_elements=[ProjectEnvironment.project_id])
+    )
+    row = await db.scalar(
+        select(ProjectEnvironment)
+        .where(ProjectEnvironment.project_id == project_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    assert row is not None  # inserted above
+    return row
+
+
 async def forget_if_unused(db: AsyncSession, environment_id: uuid.UUID) -> None:
     """Delete the environment when nobody is attached to it and no
-    conversation points to it: nothing can find it again. What it named on
-    the platform — its sandbox — is the idle sweep's from here, as any
-    sandbox nobody uses."""
+    conversation or project points to it: nothing can find it again. What it
+    named on the platform — its sandbox — is the idle sweep's from here, as
+    any sandbox nobody uses."""
     used = await db.scalar(
         select(
             exists().where(EnvironmentAttachment.environment_id == environment_id)
             | exists().where(ConversationEnvironment.environment_id == environment_id)
+            | exists().where(ProjectEnvironment.environment_id == environment_id)
         )
     )
     if not used:

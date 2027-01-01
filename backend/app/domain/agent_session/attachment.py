@@ -38,6 +38,7 @@ from app.domain.environment.models import (
     ConversationEnvironment,
     Environment,
     EnvironmentAttachment,
+    ProjectEnvironment,
 )
 
 # What an agent is owed, as its session's ``environment_notice`` keeps it.
@@ -510,8 +511,8 @@ def _pointers_of(environment_id: uuid.UUID) -> ColumnElement[bool]:
 
 
 async def left_host_of(db: AsyncSession, environment_id: uuid.UUID) -> str | None:
-    """The host a conversation working in this environment asked to be
-    moved off, and has not been placed off since."""
+    """The host a conversation or project working in this environment asked to
+    be moved off, and has not been placed off since."""
     found = await db.scalar(
         select(ConversationEnvironment.left_host_id)
         .where(
@@ -520,18 +521,35 @@ async def left_host_of(db: AsyncSession, environment_id: uuid.UUID) -> str | Non
         )
         .limit(1)
     )
+    if found is None:
+        found = await db.scalar(
+            select(ProjectEnvironment.left_host_id)
+            .where(
+                ProjectEnvironment.environment_id == environment_id,
+                ProjectEnvironment.left_host_id.is_not(None),
+            )
+            .limit(1)
+        )
     return str(found) if found else None
 
 
 async def placed_off(db: AsyncSession, environment_id: uuid.UUID) -> None:
     """The environment was placed somewhere again: the host its
-    conversations asked to be moved off no longer matters. Written only when
-    there is one to forget."""
+    conversations or project asked to be moved off no longer matters. Written
+    only when there is one to forget."""
     await db.execute(
         update(ConversationEnvironment)
         .where(
             _pointers_of(environment_id),
             ConversationEnvironment.left_host_id.is_not(None),
+        )
+        .values(left_host_id=None)
+    )
+    await db.execute(
+        update(ProjectEnvironment)
+        .where(
+            ProjectEnvironment.environment_id == environment_id,
+            ProjectEnvironment.left_host_id.is_not(None),
         )
         .values(left_host_id=None)
     )
@@ -733,6 +751,83 @@ async def abandon_person(db: AsyncSession, attachment_id: uuid.UUID) -> None:
     await db.execute(
         update(ConversationEnvironment)
         .where(ConversationEnvironment.environment_id == attached.environment_id)
+        .values(environment_id=None)
+    )
+    await _let_go_of(db, attached, keep=False)
+
+
+async def settle_project_person(
+    db: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    user_id: int,
+    conversation_id: uuid.UUID,
+    default: dict,
+    where: environment_rows.Where,
+) -> EnvironmentAttachment:
+    """Attach a person to the project's single shared environment
+    (`ProjectEnvironment`), creating a new one of ``default`` when none is
+    pointed or the pointed one belongs to an earlier room generation.
+
+    Every member working in the project's official files or terminal shares
+    this one environment while keeping their own `EnvironmentAttachment` and
+    per-person PTY shells."""
+    pointer = await environment_rows.project_pointer(db, project_id)
+    pointed = (
+        await db.get(Environment, pointer.environment_id, populate_existing=True)
+        if pointer.environment_id is not None
+        else None
+    )
+    if pointed is not None and pointed.room_resource_id == where.generation:
+        target = pointed
+    else:
+        target = environment_rows.new_environment(
+            db,
+            environment_rows.Where(
+                topic_id=where.topic_id,
+                project_id=where.project_id,
+                generation=where.generation,
+                choice=default,
+            ),
+        )
+        await db.flush()
+        pointer.environment_id = target.id
+    there = await db.scalar(
+        select(EnvironmentAttachment)
+        .where(
+            EnvironmentAttachment.user_id == user_id,
+            EnvironmentAttachment.environment_id == target.id,
+        )
+        .with_for_update()
+    )
+    if there is not None:
+        return there
+    attached = EnvironmentAttachment(
+        id=uuid.uuid4(),
+        environment_id=target.id,
+        user_id=user_id,
+        conversation_id=conversation_id,
+        generation=str(uuid.uuid4()),
+    )
+    db.add(attached)
+    await db.flush()
+    return attached
+
+
+async def abandon_project_person(
+    db: AsyncSession, attachment_id: uuid.UUID, project_id: uuid.UUID
+) -> None:
+    """A project's shared environment is on a machine nothing can reach any
+    more: the project stops pointing to it, and the person leaves it."""
+    attached = await db.get(EnvironmentAttachment, attachment_id)
+    if attached is None:
+        return
+    await db.execute(
+        update(ProjectEnvironment)
+        .where(
+            ProjectEnvironment.project_id == project_id,
+            ProjectEnvironment.environment_id == attached.environment_id,
+        )
         .values(environment_id=None)
     )
     await _let_go_of(db, attached, keep=False)

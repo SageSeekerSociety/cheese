@@ -104,18 +104,16 @@ def context(self, known_files=None):
 
 
 def task_fs(self, params):
-    """Read, search or edit one task's live worktree, never the room's host
-    filesystem.
+    """Read, search or edit one task's live worktree or a project's shared
+    official checkout, never the room's host filesystem.
 
-    A task without a checkout (``in_workspace``: its project has no
-    repository) is worked in the room's workspace, and is read there."""
-    task_id = str(uuid.UUID(params["task_id"]))
-    home = Path(self.env["HOME"]).resolve()
-    if params.get("in_workspace"):
-        root = self.root
-    else:
-        root = (home / ".cheese" / "tasks" / task_id).resolve()
-        root.relative_to(home)
+    - ``in_project``: the project's shared official checkout (`~/.cheese/checkout`
+      or `self.root` when there is no repository).
+    - ``in_workspace``: a task without a checkout of its own, worked in `self.root`.
+    - otherwise: the task's own worktree under `~/.cheese/tasks/<task_id>`."""
+    in_project = bool(params.get("in_project"))
+    task_id = None if in_project else str(uuid.UUID(params["task_id"]))
+    root = core.task_checkout(self, params)
     if not root.is_dir():
         return {"error": "not_found", "missing": "worktree"}
     operation = params["operation"]
@@ -154,69 +152,93 @@ def task_fs(self, params):
                 )
         return {"diff": diff.decode("utf-8", errors="replace")}
     if operation == "tree":
-        listed = (
-            subprocess.run(
-                [
-                    "git",
-                    "-C",
-                    str(root),
-                    "ls-files",
-                    "-c",
-                    "-o",
-                    "--exclude-standard",
-                    "-z",
-                ],
-                capture_output=True,
-                check=True,
-            )
-            .stdout.decode()
-            .split("\0")
-        )
-        files = []
-        for name in sorted(set(listed) - {""}):
-            path = root / name
-            try:
-                path.resolve().relative_to(root)
-                if path.is_file():
-                    files.append({"path": name, "bytes": path.stat().st_size})
-            except (ValueError, OSError):
-                continue
-        # A folder a person made and has put nothing in yet: Git lists no
-        # file for it, so it is named on its own.
-        untracked = subprocess.run(
+        git_tree = subprocess.run(
             [
                 "git",
                 "-C",
                 str(root),
                 "ls-files",
+                "-c",
                 "-o",
-                "--directory",
                 "--exclude-standard",
                 "-z",
             ],
             capture_output=True,
-            check=True,
-        ).stdout.decode()
-        dirs = [
-            name.rstrip("/")
-            for name in sorted(set(untracked.split("\0")) - {""})
-            if name.endswith("/")
-            and (root / name).is_dir()
-            and not (root / name).is_symlink()
-            and not any((root / name).iterdir())
-        ]
-        return {"files": files, "dirs": dirs}
+        )
+        if git_tree.returncode == 0:
+            listed = git_tree.stdout.decode().split("\0")
+            files = []
+            for name in sorted(set(listed) - {""}):
+                path = root / name
+                try:
+                    path.resolve().relative_to(root)
+                    if path.is_file():
+                        files.append({"path": name, "bytes": path.stat().st_size})
+                except (ValueError, OSError):
+                    continue
+            # A folder a person made and has put nothing in yet: Git lists no
+            # file for it, so it is named on its own.
+            untracked = subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(root),
+                    "ls-files",
+                    "-o",
+                    "--directory",
+                    "--exclude-standard",
+                    "-z",
+                ],
+                capture_output=True,
+                check=True,
+            ).stdout.decode()
+            dirs = [
+                name.rstrip("/")
+                for name in sorted(set(untracked.split("\0")) - {""})
+                if name.endswith("/")
+                and (root / name).is_dir()
+                and not (root / name).is_symlink()
+                and not any((root / name).iterdir())
+            ]
+            return {"files": files, "dirs": dirs}
+        # Non-git workspace fallback (a project with no git repo yet).
+        files, dirs = [], []
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = sorted(d for d in dirnames if d != ".git")
+            here = Path(dirpath)
+            if here != root and not dirnames and not filenames:
+                dirs.append(here.relative_to(root).as_posix())
+            for name in sorted(filenames):
+                path = here / name
+                try:
+                    path.resolve().relative_to(root)
+                    if path.is_file():
+                        files.append(
+                            {
+                                "path": path.relative_to(root).as_posix(),
+                                "bytes": path.stat().st_size,
+                            }
+                        )
+                except (ValueError, OSError):
+                    continue
+        return {"files": sorted(files, key=lambda f: f["path"]), "dirs": sorted(dirs)}
     if operation == "search":
         return _search(root, params)
     relative = _relative(params.get("path", ""))
     if operation in ("create", "mkdir", "move", "delete"):
         answer = _arrange(root, relative, operation, params)
-        if "error" not in answer and not params.get("in_workspace"):
+        if (
+            "error" not in answer
+            and not in_project
+            and not params.get("in_workspace")
+            and task_id is not None
+        ):
             keep_soon(self, task_id)
         return answer
     path = (root / relative).resolve()
     path.relative_to(root)
-    if not path.is_file():
+    force_write = bool(params.get("force")) and in_project and operation == "write"
+    if not path.is_file() and not force_write:
         return {"error": "not_found", "missing": "file"}
     if operation == "read":
         offset = params.get("offset", 0)
@@ -248,6 +270,21 @@ def task_fs(self, params):
         }
     if operation in ("write", "write_bytes"):
         limit = (1 if operation == "write" else 10) * 1024 * 1024
+        if force_write:
+            data = params["content"].encode("utf-8")
+            if len(data) > limit:
+                # i18n-exempt: executor-side bound; the backend route checks with say('fileTooLarge') first
+                raise ValueError("Text file is too large")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = path.with_name(path.name + ".cheese-save-" + uuid.uuid4().hex)
+            try:
+                temporary.write_bytes(data)
+                if path.is_file():
+                    temporary.chmod(path.stat().st_mode & 0o777)
+                os.replace(temporary, path)
+            finally:
+                temporary.unlink(missing_ok=True)
+            return {"version": hashlib.sha256(data).hexdigest()[:16]}
         if path.stat().st_size > limit:
             raise ValueError("Text file is too large")
         old = path.read_bytes()
@@ -272,7 +309,7 @@ def task_fs(self, params):
             os.replace(temporary, path)
         finally:
             temporary.unlink(missing_ok=True)
-        if not params.get("in_workspace"):
+        if not in_project and not params.get("in_workspace") and task_id is not None:
             keep_soon(self, task_id)
         return {"version": hashlib.sha256(data).hexdigest()[:16]}
     raise ValueError("Unknown task filesystem operation")

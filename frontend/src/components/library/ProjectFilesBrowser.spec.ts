@@ -77,12 +77,10 @@ describe('项目文件的目录树', () => {
     expect(screen.getByText(t('work.library.projectFiles.noMatch'))).toBeTruthy()
   })
 
-  it('要改文件就报新建任务', async () => {
-    const { emitted } = mount()
+  it('底部说明项目正式版支持桌面端实时编辑与终端', () => {
+    mount()
 
-    await fireEvent.click(screen.getByText(t('work.library.projectFiles.newTask')))
-
-    expect(emitted()['new-task']).toHaveLength(1)
+    expect(screen.getByText(t('work.library.projectFiles.note'))).toBeTruthy()
   })
 })
 
